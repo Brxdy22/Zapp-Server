@@ -161,14 +161,14 @@ export function playIn(i, ch, rebuild = false) {
   if (Hls.isSupported()) {
     const small = i !== P.active;
     const h = (r.hls = new Hls({
-      // Start 3 s behind the newest segment (Dispatcharr adds ~5 s upstream);
-      // past 8 s jump back;
-      // between those, play slightly faster to catch up.
-      liveSyncDuration: 3,
-      liveMaxLatencyDuration: 8,
-      maxLiveSyncPlaybackRate: 1.05,
+      // Upstream TS arrives in bursts with gaps up to ~8 s, so sit ~12 s
+      // behind the newest segment to ride them out; past 20 s jump back.
+      liveSyncDuration: 12,
+      liveMaxLatencyDuration: 20,
+      maxLiveSyncPlaybackRate: 1, // no speed-up catch-up (it drained the buffer)
       lowLatencyMode: false,
-      ...(small ? { maxBufferLength: 10 } : {}),
+      maxBufferLength: 30,
+      ...(small ? { maxBufferLength: 20 } : {}),
     }));
     h.on(Hls.Events.FRAG_BUFFERED, () => (r.tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {

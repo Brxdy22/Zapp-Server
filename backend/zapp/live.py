@@ -10,7 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
-LIVE_SEGS = 3  # segments served to clients (~6 s): players start at the live edge
+LIVE_SEGS = 9  # segments served to clients (~18-22 s): room for a ~12 s live offset
 IDLE = 120  # covers a paused tab; still frees the provider connection soon
 log = logging.getLogger("zapp.live")
 
