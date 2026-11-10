@@ -140,7 +140,7 @@
         <button class="retry" onclick={retry}>Retry</button>
       </div>
     {:else if P.blocked}
-      <button class="overlay" onclick={tryPlay} aria-label="Play">
+      <button class="overlay" onclick={() => tryPlay()} aria-label="Play">
         <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
       </button>
     {/if}

@@ -61,12 +61,41 @@ export function attach(el) {
   });
 }
 
-export function tryPlay() {
-  if (!video) return;
-  video.play().catch((e) => {
-    if (e?.name === 'NotAllowedError') P.blocked = true;
-    // AbortError: a newer load replaced this one; ignore
-  });
+// Autoplay. Each channel start gets a token so stale retries are ignored.
+// AbortError (load swap / element move) is normal: retry shortly. The play
+// overlay shows only when the browser refuses autoplay with no user
+// activation yet (e.g. page opened on a bookmarked channel), or after retries.
+let token = 0;
+let attempts = 0;
+
+function unblockOnClick() {
+  const go = () => {
+    removeEventListener('pointerdown', go, true);
+    removeEventListener('keydown', go, true);
+    if (P.blocked) tryPlay();
+  };
+  addEventListener('pointerdown', go, true);
+  addEventListener('keydown', go, true);
+}
+
+export function tryPlay(my = token) {
+  if (!video || my !== token) return;
+  video.play().then(
+    () => my === token && (P.blocked = false),
+    (e) => {
+      if (my !== token || !P.ch) return;
+      const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
+      if (e?.name === 'NotAllowedError' && !active) {
+        P.blocked = true;
+        return unblockOnClick();
+      }
+      if (attempts++ < 4) return setTimeout(() => tryPlay(my), 400);
+      if (e?.name === 'NotAllowedError') {
+        P.blocked = true;
+        unblockOnClick();
+      }
+    }
+  );
 }
 
 export function play(ch, rebuild = false) {
@@ -79,6 +108,8 @@ export function play(ch, rebuild = false) {
   if (hls) hls.destroy();
   hls = null;
   wasPaused = false;
+  const my = ++token;
+  attempts = 0;
   applyVolume();
   if (Hls.isSupported()) {
     const h = (hls = new Hls({ liveSyncDurationCount: 3 }));
@@ -99,13 +130,15 @@ export function play(ch, rebuild = false) {
       const ch = P.ch;
       setTimeout(() => h === hls && P.ch === ch && play(ch, true), 1000 * tries);
     });
+    h.on(Hls.Events.MANIFEST_PARSED, () => tryPlay(my));
     h.loadSource(src);
     h.attachMedia(video);
   } else {
     video.src = src;
   }
+  video.addEventListener('canplay', () => video.paused && tryPlay(my), { once: true });
   applyVolume();
-  tryPlay();
+  tryPlay(my);
 }
 
 // Resume after pause: reload and jump to live edge if the window moved past us.
