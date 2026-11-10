@@ -1,0 +1,19 @@
+# Copy to docker-compose.yml and fill in your own values.
+services:
+  zapp:
+    build: .
+    container_name: zapp
+    restart: unless-stopped
+    environment:
+      DISPATCHARR_URL: "http://dispatcharr.example:9191"
+      DISPATCHARR_USER: "change-me"
+      DISPATCHARR_PASS: "change-me"
+      DATA_DIR: "/data"
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    volumes:
+      - zapp-data:/data
+
+volumes:
+  zapp-data:
