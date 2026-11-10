@@ -1,7 +1,8 @@
 # Copy to docker-compose.yml and fill in your own values.
 services:
   zapp:
-    build: .
+    image: brxdy22/zapp:latest
+    # To build from source instead, replace the line above with: build: .
     container_name: zapp
     restart: unless-stopped
     environment:
