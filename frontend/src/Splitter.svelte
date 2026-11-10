@@ -1,7 +1,12 @@
 <script>
   import { P, setDockH, dockLimits } from './player.svelte.js';
   // def: default height in px for this page (used when nothing is saved)
-  let { def } = $props();
+  // onchange(h): called after user resizes (h = null on reset)
+  let { def, onchange = () => {} } = $props();
+  function set(v, persist = true) {
+    setDockH(v, persist);
+    onchange(P.dockH);
+  }
   const h = $derived(P.dockH ?? def());
 
   function down(e) {
@@ -9,11 +14,11 @@
     e.preventDefault();
     const y0 = e.clientY;
     const h0 = h;
-    const move = (m) => setDockH(h0 + m.clientY - y0, false);
+    const move = (m) => set(h0 + m.clientY - y0, false);
     const up = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
-      setDockH(P.dockH);
+      set(P.dockH);
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
@@ -21,11 +26,11 @@
 
   function key(e) {
     const step = e.shiftKey ? 64 : 16;
-    if (e.key === 'ArrowUp') setDockH(h - step);
-    else if (e.key === 'ArrowDown') setDockH(h + step);
-    else if (e.key === 'Home') setDockH(dockLimits().min);
-    else if (e.key === 'End') setDockH(dockLimits().max);
-    else if (e.key === 'Enter') setDockH(null);
+    if (e.key === 'ArrowUp') set(h - step);
+    else if (e.key === 'ArrowDown') set(h + step);
+    else if (e.key === 'Home') set(dockLimits().min);
+    else if (e.key === 'End') set(dockLimits().max);
+    else if (e.key === 'Enter') set(null);
     else return;
     e.preventDefault();
   }
@@ -43,7 +48,7 @@
   aria-valuemax={dockLimits().max}
   tabindex="0"
   onpointerdown={down}
-  ondblclick={() => setDockH(null)}
+  ondblclick={() => set(null)}
   onkeydown={key}
 >
   <span></span>

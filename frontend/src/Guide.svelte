@@ -93,6 +93,30 @@
   const nowX = $derived(win ? ((now - win.s) / MIN) * PX : 0);
   // Details: a selected program, or what is airing now on a pinned channel
   let pin = $state(null);
+
+  // Wide mode: full-width player, details in a bar under it (persisted)
+  let wide = $state(readWide());
+  let previewEl = $state();
+  function readWide() {
+    try {
+      return localStorage.getItem('zapp.guideWide') === '1';
+    } catch {
+      return false;
+    }
+  }
+  function setWide(v) {
+    wide = v;
+    try {
+      localStorage.setItem('zapp.guideWide', v ? '1' : '0');
+    } catch {}
+  }
+  // Resize bar snap: wide once the 16:9 player would pass 60% of the row
+  function snap(h) {
+    if (h == null) return setWide(false);
+    const w = previewEl?.clientWidth || innerWidth;
+    const want = (h * 16) / 9 > 0.6 * w;
+    if (want !== wide) setWide(want);
+  }
   const detail = $derived.by(() => {
     if (pin != null) {
       const ch = D.channels.find((c) => c.id === pin);
@@ -202,7 +226,7 @@
 </script>
 
 <div class="guide">
-  <div class="preview" style="--dock-h:{dockH}px;--dock-w:{(dockH * 16) / 9}px">
+  <div class="preview" class:wide bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{(dockH * 16) / 9}px">
     <div class="dock" use:dockTarget></div>
     {#if P.floating && P.ch}
       <div class="ph">
@@ -226,7 +250,10 @@
       {/if}
     </details>
   </div>
-  <Splitter def={guideDef} />
+  <div class="barrow">
+    <Splitter def={guideDef} onchange={snap} />
+    <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? 'Normal' : 'Wide'}</button>
+  </div>
 
   <div class="chips">
     <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>Favourites</button>
@@ -262,6 +289,7 @@
             <div class="chan" style="width:{CH_W}px" class:playing={P.ch?.id === row.ch.id}>
               <button
                 class="chanbtn"
+                ondblclick={() => setWide(!wide)}
                 class:sel={sel.r === row.i && sel.p === -1}
                 tabindex="-1"
                 onclick={() => {
@@ -313,6 +341,41 @@
     gap: 12px;
     height: 100%;
     min-height: 0;
+  }
+  .barrow {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .barrow :global(.split) {
+    flex: 1;
+  }
+  .mode {
+    flex: none;
+    padding: 2px 10px;
+    font: inherit;
+    font-size: 0.75rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .mode:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+  .preview.wide {
+    flex-direction: column;
+  }
+  .preview.wide .dock,
+  .preview.wide .ph {
+    width: 100%;
+  }
+  .preview.wide .info {
+    height: auto;
+    max-height: 18vh;
   }
   .preview {
     flex: none;
