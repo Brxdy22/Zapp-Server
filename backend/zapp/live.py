@@ -10,6 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
+LIVE_SEGS = 3  # segments served to clients (~6 s): players start at the live edge
 IDLE = 120  # covers a paused tab; still frees the provider connection soon
 log = logging.getLogger("zapp.live")
 
@@ -20,10 +21,12 @@ class Remux:
         self.uuid = uuid
         self.dir = root / uuid
         self.last = time.time()
+        self.caught_up = False
         self.proc = None
         self.pump = None
 
     async def start(self):
+        self.started = time.time()
         shutil.rmtree(self.dir, ignore_errors=True)
         self.dir.mkdir(parents=True)
         self.proc = await asyncio.create_subprocess_exec(
@@ -82,6 +85,32 @@ class Remux:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
+def _trim(text: str, keep: int) -> str:
+    """Keep only the newest `keep` segments; bump MEDIA-SEQUENCE to match."""
+    lines = text.splitlines()
+    head, segs, cur = [], [], []
+    for ln in lines:
+        if not ln:
+            continue
+        if ln.startswith("#") and not segs and not cur and not (ln.startswith(("#EXTINF", "#EXT-X-PROGRAM-DATE-TIME")) or ln == "#EXT-X-DISCONTINUITY"):
+            head.append(ln)
+        elif ln.startswith("#"):
+            cur.append(ln)
+        else:
+            segs.append(cur + [ln])
+            cur = []
+    drop = max(0, len(segs) - keep)
+    out = []
+    for ln in head:
+        if ln.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+            ln = f"#EXT-X-MEDIA-SEQUENCE:{int(ln.split(':', 1)[1]) + drop}"
+        out.append(ln)
+    for seg in segs[drop:]:
+        out.extend(seg)
+    out.extend(cur)  # trailing tags (e.g. ENDLIST)
+    return "\n".join(out) + "\n"
+
+
 class Live:
     def __init__(self, dc, data_dir: Path):
         self.dc = dc
@@ -114,12 +143,25 @@ class Live:
             job.last = time.time()
             return job
 
+    def _caught_up(self, job) -> bool:
+        """A fresh start first gets the upstream backlog in a burst. Serve the
+        playlist only once segments arrive at real-time pace, else players
+        would start on old backlog segments and stay far behind live."""
+        if job.caught_up:
+            return True
+        segs = sorted(job.dir.glob("*.ts"), key=lambda p: p.stat().st_mtime)
+        if len(segs) >= 2 and segs[-1].stat().st_mtime - segs[-2].stat().st_mtime > 1.0:
+            job.caught_up = True
+        elif time.time() - job.started > 20:  # give up waiting
+            job.caught_up = True
+        return job.caught_up
+
     async def playlist(self, uuid: str) -> bytes | None:
         job = await self.job(uuid)
         f = job.dir / "index.m3u8"
-        for _ in range(60):  # wait up to ~15 s for first segments
-            if f.is_file():
-                return f.read_bytes()
+        for _ in range(100):  # wait up to ~25 s for first real-time segments
+            if f.is_file() and self._caught_up(job):
+                return _trim(f.read_text(), LIVE_SEGS).encode()
             if not job.alive:
                 return None
             await asyncio.sleep(0.25)

@@ -160,7 +160,16 @@ export function playIn(i, ch, rebuild = false) {
   applyAudio(i);
   if (Hls.isSupported()) {
     const small = i !== P.active;
-    const h = (r.hls = new Hls({ liveSyncDurationCount: 3, ...(small ? { maxBufferLength: 10 } : {}) }));
+    const h = (r.hls = new Hls({
+      // Start 3 s behind the newest segment (Dispatcharr adds ~5 s upstream);
+      // past 8 s jump back;
+      // between those, play slightly faster to catch up.
+      liveSyncDuration: 3,
+      liveMaxLatencyDuration: 8,
+      maxLiveSyncPlaybackRate: 1.05,
+      lowLatencyMode: false,
+      ...(small ? { maxBufferLength: 10 } : {}),
+    }));
     h.on(Hls.Events.FRAG_BUFFERED, () => (r.tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {
       console.warn('hls', `tile ${i + 1}`, d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
