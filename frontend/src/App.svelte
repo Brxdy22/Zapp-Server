@@ -1,127 +1,185 @@
 <script>
-  import Hls from 'hls.js';
+  import Live from './Live.svelte';
 
-  let data = $state({ channels: [], groups: [] });
-  let error = $state('');
-  let current = $state(null);
-  let video;
-  let hls;
+  const NAV = [
+    { id: 'live', label: 'Live', d: 'M3 6h18v12H3zM8 21h8M12 18v3' },
+    { id: 'guide', label: 'Guide', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
+    { id: 'movies', label: 'Movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
+    { id: 'series', label: 'Series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
+    { id: 'favourites', label: 'Favourites', d: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z' },
+    { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
+  ];
 
-  const grouped = $derived(
-    data.groups.map((g) => ({ ...g, channels: data.channels.filter((c) => c.group_id === g.id) }))
-  );
+  const parse = () => {
+    const [page = 'live', arg] = location.hash.replace(/^#\/?/, '').split('/');
+    return { page: NAV.some((n) => n.id === page) ? page : 'live', arg: arg ? Number(arg) : null };
+  };
+  let route = $state(parse());
 
   $effect(() => {
-    fetch('/api/channels')
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((d) => (data = d))
-      .catch(() => (error = 'could not load channels'));
+    const on = () => (route = parse());
+    addEventListener('hashchange', on);
+    return () => removeEventListener('hashchange', on);
   });
-
-  function play(ch) {
-    current = ch;
-    const src = `/api/live/${ch.id}/index.m3u8`;
-    if (hls) hls.destroy();
-    hls = null;
-    if (Hls.isSupported()) {
-      const h = (hls = new Hls({ liveSyncDurationCount: 3 }));
-      let tries = 0;
-      h.on(Hls.Events.FRAG_BUFFERED, () => (tries = 0));
-      h.on(Hls.Events.ERROR, (_, d) => {
-        if (!d.fatal) return;
-        if (tries++ > 5) return h.destroy();
-        if (d.type === Hls.ErrorTypes.MEDIA_ERROR) h.recoverMediaError();
-        else setTimeout(() => h === hls && h.startLoad(-1), 1000);
-      });
-      h.loadSource(src);
-      h.attachMedia(video);
-    } else {
-      video.src = src;
-    }
-    video.play().catch(() => {});
-  }
-
-  // Resume after pause: reload and jump to live edge if the window moved past us.
-  let wasPaused = false;
-  function resume() {
-    if (!hls || !wasPaused) return;
-    wasPaused = false;
-    hls.startLoad(-1);
-    const edge = hls.liveSyncPosition;
-    const start = video.seekable.length ? video.seekable.start(0) : 0;
-    if (edge != null && video.currentTime < start) video.currentTime = edge;
-  }
 </script>
 
-<main>
-  <aside>
-    {#if error}<p>{error}</p>{/if}
-    {#each grouped as g (g.id)}
-      <h3>{g.name}</h3>
-      {#each g.channels as ch (ch.id)}
-        <button class:on={current?.id === ch.id} onclick={() => play(ch)}>
-          {#if ch.logo_id}<img src={`/api/logo/${ch.logo_id}`} alt="" loading="lazy" onerror={(e) => (e.currentTarget.style.visibility = 'hidden')} />{/if}
-          <span>{ch.number ?? ''} {ch.name}</span>
-        </button>
-      {/each}
+<div class="app">
+  <nav>
+    <div class="brand">zapp</div>
+    {#each NAV as n (n.id)}
+      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live'}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
+        <span>{n.label}</span>
+      </a>
     {/each}
-  </aside>
-  <section>
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={video} controls autoplay onplay={resume} onpause={() => (wasPaused = true)}></video>
-    {#if current}<p>{current.name}</p>{/if}
-  </section>
-</main>
+  </nav>
+  <main>
+    {#if route.page === 'live'}
+      <Live channelId={route.arg} />
+    {:else}
+      <div class="soon-page">
+        <h1>{NAV.find((n) => n.id === route.page).label}</h1>
+        <p>Coming soon.</p>
+      </div>
+    {/if}
+  </main>
+</div>
 
 <style>
+  :global(:root) {
+    --bg: #0f1114;
+    --surface: #181b20;
+    --hover: #22262d;
+    --border: #2b3038;
+    --text: #e8eaed;
+    --muted: #9aa0a8;
+    --accent: #4cc3ff;
+    --accent-soft: rgba(76, 195, 255, 0.14);
+    --on-accent: #06202e;
+    --radius: 12px;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :global(:root) {
+      --bg: #f4f5f7;
+      --surface: #ffffff;
+      --hover: #eceef2;
+      --border: #d9dde3;
+      --text: #15181c;
+      --muted: #5c636d;
+      --accent: #0077b3;
+      --accent-soft: rgba(0, 119, 179, 0.12);
+      --on-accent: #ffffff;
+      color-scheme: light;
+    }
+  }
   :global(body) {
     margin: 0;
     font-family: system-ui, sans-serif;
-    background: #111;
-    color: #eee;
+    font-size: 15px;
+    background: var(--bg);
+    color: var(--text);
   }
-  main {
+  :global(:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .app {
     display: flex;
     height: 100vh;
+    height: 100dvh;
   }
-  aside {
-    width: 320px;
-    overflow-y: auto;
-    border-right: 1px solid #333;
-  }
-  h3 {
-    margin: 0.8rem 0.5rem 0.2rem;
-    font-size: 0.8rem;
-    color: #999;
-  }
-  button {
+  nav {
+    flex: none;
+    width: 88px;
     display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 12px 8px;
+    box-sizing: border-box;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+  }
+  .brand {
+    text-align: center;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 4px 0 12px;
+  }
+  nav a {
+    display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    padding: 0.3rem 0.5rem;
-    background: none;
-    border: 0;
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
+    gap: 4px;
+    padding: 10px 4px;
+    font-size: 0.75rem;
+    color: var(--muted);
+    text-decoration: none;
+    border-radius: 10px;
   }
-  button:hover,
-  button.on {
-    background: #2a2a2a;
+  nav a:hover {
+    background: var(--hover);
+    color: var(--text);
   }
-  img {
-    width: 32px;
-    height: 24px;
-    object-fit: contain;
+  nav a.soon {
+    opacity: 0.5;
   }
-  section {
+  nav a.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+    opacity: 1;
+  }
+  svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  main {
     flex: 1;
-    padding: 1rem;
+    min-width: 0;
+    padding: 16px;
+    box-sizing: border-box;
+    overflow: hidden;
   }
-  video {
-    width: 100%;
-    max-height: 80vh;
-    background: #000;
+  .soon-page {
+    color: var(--muted);
+  }
+  .soon-page h1 {
+    color: var(--text);
+    margin-top: 0;
+  }
+  @media (max-width: 700px) {
+    .app {
+      flex-direction: column-reverse;
+      height: auto;
+      min-height: 100dvh;
+    }
+    nav {
+      position: sticky;
+      bottom: 0;
+      width: 100%;
+      flex-direction: row;
+      justify-content: space-around;
+      padding: 4px 4px calc(4px + env(safe-area-inset-bottom, 0px));
+      border-right: 0;
+      border-top: 1px solid var(--border);
+    }
+    .brand {
+      display: none;
+    }
+    nav a {
+      flex: 1;
+      min-width: 0;
+      padding: 6px 2px;
+      font-size: 0.65rem;
+    }
+    main {
+      overflow: visible;
+    }
   }
 </style>
