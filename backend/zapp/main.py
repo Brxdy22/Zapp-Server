@@ -3,16 +3,61 @@ import contextlib
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
-from starlette.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from . import config, db
+from .channels import Channels
+from .dispatcharr import Dispatcharr
+from .live import Live
 
 cfg = config.load()
 
 
 async def health(request):
     return JSONResponse({"ok": True, "name": "zapp"})
+
+
+async def channels(request):
+    try:
+        return JSONResponse(await request.app.state.channels.get())
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+
+
+async def _uuid(request):
+    ch = await request.app.state.channels.find(request.path_params["cid"])
+    if not ch:
+        raise HTTPException(404)
+    return ch["uuid"]
+
+
+async def live_playlist(request):
+    status, body = await request.app.state.live.playlist(await _uuid(request))
+    return Response(
+        body, status_code=status,
+        media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-cache"},
+    )
+
+
+async def live_segment(request):
+    r = await request.app.state.live.segment(await _uuid(request), request.path_params["seq"])
+    if r is None:
+        raise HTTPException(404)
+    return StreamingResponse(
+        r.aiter_bytes(), media_type="video/mp2t", background=BackgroundTask(r.aclose)
+    )
+
+
+async def logo(request):
+    r = await request.app.state.dc.get(f"/api/channels/logos/{request.path_params['lid']}/cache/")
+    if r.status_code != 200:
+        raise HTTPException(404)
+    return Response(
+        r.content, media_type=r.headers.get("content-type", "image/png"),
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 async def spa(request):
@@ -32,15 +77,23 @@ async def spa(request):
 @contextlib.asynccontextmanager
 async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
+    app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
+    app.state.channels = Channels(app.state.dc, app.state.db)
+    app.state.live = Live(app.state.dc)
     try:
         yield
     finally:
+        await app.state.dc.close()
         app.state.db.close()
 
 
 app = Starlette(
     routes=[
         Route("/api/health", health),
+        Route("/api/channels", channels),
+        Route("/api/live/{cid:int}/index.m3u8", live_playlist),
+        Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
+        Route("/api/logo/{lid:int}", logo),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,
