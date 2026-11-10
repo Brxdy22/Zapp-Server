@@ -44,7 +44,7 @@ cp docker-compose.example.yml docker-compose.yml   # fill in your values
 docker compose up -d
 ```
 
-The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
+The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
 
 Dev: `cd backend && python -m zapp.main` and `cd frontend && npm install && npm run dev` (Vite proxies `/api` to the backend).
 
