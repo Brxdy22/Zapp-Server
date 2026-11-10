@@ -62,6 +62,10 @@
     --accent: #4cc3ff;
     --accent-soft: rgba(76, 195, 255, 0.14);
     --on-accent: #06202e;
+    --panel: #1e2228; /* sticky guide header / channel column */
+    --block: #262b32; /* guide program blocks */
+    --block-hover: #30363f;
+    --divider: #252a31;
     --radius: 12px;
     color-scheme: dark;
   }
@@ -76,6 +80,10 @@
       --accent: #0077b3;
       --accent-soft: rgba(0, 119, 179, 0.12);
       --on-accent: #ffffff;
+      --panel: #f0f2f5;
+      --block: #e9ecf1;
+      --block-hover: #dde2e9;
+      --divider: #e3e7ec;
       color-scheme: light;
     }
   }

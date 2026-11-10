@@ -12,6 +12,7 @@
   import { P, play, dockTarget, setDockH, dockLimits } from './player.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
+  import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
   const guideDef = () => innerHeight * 0.32;
   const dockH = $derived(P.dockH ?? guideDef());
@@ -265,7 +266,6 @@
     reveal();
   }
 
-  const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 </script>
 
@@ -282,7 +282,7 @@
       <summary>{detail ? detail.prog.title : 'Details'}</summary>
       {#if detail}
         <p class="meta">
-          {#if !detail.prog.none}{fmt(detail.prog.s)} - {fmt(detail.prog.e)} · {/if}{detail.ch.number ?? ''}
+          {#if !detail.prog.none}{range(detail.prog.s, detail.prog.e)} · {/if}{detail.ch.number ?? ''}
           {detail.ch.name}
         </p>
         {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
@@ -336,8 +336,11 @@
         <div class="head" style="width:{CH_W + win.w}px">
           <div class="corner" style="width:{CH_W}px"></div>
           {#each slots as t, i (t)}
-            <div class="slot" style="left:{CH_W + i * 30 * PX}px">{fmt(t)}</div>
+            <div class="slot" style="left:{CH_W + i * 30 * PX}px">{time(t)}</div>
           {/each}
+          {#if nowX > 0 && nowX < win.w}
+            <div class="nowtag" style="left:{CH_W + nowX}px">{time(now)}</div>
+          {/if}
         </div>
         {#each visible as row (row.ch.id)}
           <div class="row" style="top:{HEAD_H + row.i * ROW_H}px;width:{CH_W + win.w}px">
@@ -367,6 +370,7 @@
                 class:none={p.none}
                 class:clip={p.clip}
                 class:air={p.s <= now && p.e > now}
+                class:playing={P.ch?.id === row.ch.id && p.s <= now && p.e > now}
                 class:sel={sel.r === row.i && sel.p === j}
                 style="left:{CH_W + p.x}px;width:{p.w}px"
                 tabindex="-1"
@@ -375,7 +379,7 @@
                   pin = null;
                 }}
                 ondblclick={() => playRow(row)}
-                ><b>{p.title}</b>{#if !p.none}<small>{fmt(p.s)}</small>{/if}</button
+                ><b>{p.title}</b>{#if !p.none}<small>{range(p.s, p.e)}</small>{/if}</button
               >
             {/each}
           </div>
@@ -557,15 +561,30 @@
     top: 0;
     z-index: 3;
     height: 32px;
-    background: var(--surface);
+    background: var(--panel);
     border-bottom: 1px solid var(--border);
   }
   .corner {
     position: sticky;
     left: 0;
     height: 100%;
-    background: var(--surface);
+    background: var(--panel);
     z-index: 1;
+  }
+  .nowtag {
+    position: absolute;
+    top: 6px;
+    transform: translateX(-50%);
+    padding: 1px 6px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 18px;
+    white-space: nowrap;
+    color: var(--on-accent);
+    background: var(--accent);
+    border-radius: 999px;
+    z-index: 1;
+    font-variant-numeric: tabular-nums;
   }
   .slot {
     position: absolute;
@@ -573,6 +592,8 @@
     line-height: 32px;
     padding-left: 6px;
     font-size: 0.8rem;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
     color: var(--muted);
     border-left: 1px solid var(--border);
   }
@@ -580,6 +601,7 @@
     position: absolute;
     left: 0;
     height: 52px;
+    box-shadow: inset 0 -1px 0 var(--divider);
   }
   .chan {
     position: sticky;
@@ -592,9 +614,9 @@
     gap: 8px;
     gap: 2px;
     padding: 0 2px 0 4px;
-    background: var(--surface);
+    background: var(--panel);
     border-right: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
   }
   .chanbtn {
     flex: 1;
@@ -607,13 +629,13 @@
     font: inherit;
     color: inherit;
     text-align: left;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--block);
+    border: 1px solid transparent;
     border-radius: 6px;
     cursor: pointer;
   }
   .chanbtn:hover {
-    background: var(--hover);
+    background: var(--block-hover);
   }
   .chan.playing .chanbtn {
     background: var(--accent-soft);
@@ -662,11 +684,12 @@
     font: inherit;
     text-align: left;
     color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--block);
+    border: 1px solid transparent;
     border-radius: 6px;
     cursor: pointer;
     contain: strict;
+    font-variant-numeric: tabular-nums;
   }
   .prog b,
   .prog small {
@@ -683,10 +706,14 @@
     font-size: 0.75rem;
   }
   .prog:hover {
-    background: var(--hover);
+    background: var(--block-hover);
+    border-color: var(--accent-soft);
   }
   .prog.air {
-    background: var(--accent-soft);
+    background: color-mix(in srgb, var(--accent) 14%, var(--block));
+  }
+  .prog.playing {
+    border-color: var(--accent);
   }
   .prog.none {
     color: var(--muted);
