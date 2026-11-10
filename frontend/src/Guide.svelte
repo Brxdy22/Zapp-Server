@@ -9,7 +9,7 @@
 
 <script>
   import { untrack } from 'svelte';
-  import { P, play, dockTarget } from './player.svelte.js';
+  import { P, play, dockTarget, setDockH, dockLimits } from './player.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
   import Splitter from './Splitter.svelte';
@@ -110,6 +110,22 @@
       localStorage.setItem('zapp.guideWide', v ? '1' : '0');
     } catch {}
   }
+  // Double-click a channel cell: player to max height (same path as dragging
+  // the bar fully down); again restores the previous height.
+  let prevH; // undefined = nothing to restore
+  function maxToggle(row) {
+    playRow(row);
+    const max = dockLimits().max;
+    if (prevH !== undefined && P.dockH === max) {
+      setDockH(prevH);
+      prevH = undefined;
+    } else {
+      prevH = P.dockH;
+      setDockH(max);
+    }
+    snap(P.dockH);
+  }
+
   // Resize bar snap: wide once the 16:9 player would pass 60% of the row
   function snap(h) {
     if (h == null) return setWide(false);
@@ -289,7 +305,7 @@
             <div class="chan" style="width:{CH_W}px" class:playing={P.ch?.id === row.ch.id}>
               <button
                 class="chanbtn"
-                ondblclick={() => setWide(!wide)}
+                ondblclick={() => maxToggle(row)}
                 class:sel={sel.r === row.i && sel.p === -1}
                 tabindex="-1"
                 onclick={() => {
