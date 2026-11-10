@@ -30,7 +30,7 @@
 
 <div class="app">
   <nav>
-    <div class="brand">zapp</div>
+    <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
       <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live'}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>

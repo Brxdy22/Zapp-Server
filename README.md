@@ -1,8 +1,6 @@
-# zapp
+# Zapp
 
 Browser IPTV player for a self-hosted Dispatcharr server. Live TV, guide and VOD in one small container (Python backend, Svelte frontend, SQLite, ffmpeg on demand).
-
-`zapp` is a placeholder name.
 
 ## Status
 
