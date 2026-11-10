@@ -8,6 +8,7 @@
 </script>
 
 <script>
+  import { untrack } from 'svelte';
   import { P, play, dockTarget } from './player.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
@@ -90,8 +91,34 @@
   const visible = $derived(rows.slice(first, last).map((row, k) => ({ ...row, i: first + k })));
 
   const nowX = $derived(win ? ((now - win.s) / MIN) * PX : 0);
-  const selRow = $derived(rows[sel.r]);
-  const selProg = $derived(selRow?.progs[sel.p]);
+  // Details: a selected program, or what is airing now on a pinned channel
+  let pin = $state(null);
+  const detail = $derived.by(() => {
+    if (pin != null) {
+      const ch = D.channels.find((c) => c.id === pin);
+      if (!ch) return null;
+      const progs = parsed[ch.id] || [];
+      const prog = progs.find((p) => p.s <= now && p.e > now) || {
+        title: progs.length ? 'Nothing airing now' : 'No guide data',
+        none: true,
+        description: '',
+      };
+      return { ch, prog };
+    }
+    const row = rows[sel.r];
+    return row && row.progs[sel.p] ? { ch: row.ch, prog: row.progs[sel.p] } : null;
+  });
+
+  // A channel started some other way (Live, hash link): show what it airs now
+  $effect(() => {
+    const id = P.ch?.id;
+    if (id == null) return;
+    untrack(() => {
+      pin = id;
+      const r = rows.findIndex((x) => x.ch.id === id);
+      if (r >= 0) sel = { r, p: -1 };
+    });
+  });
 
   // Keep selection valid and default it to the program airing now
   $effect(() => {
@@ -166,6 +193,7 @@
     } else return;
     e.preventDefault();
     sel = { r, p };
+    pin = p < 0 ? rows[r].ch.id : null;
     reveal();
   }
 
@@ -176,16 +204,22 @@
 <div class="guide">
   <div class="preview" style="--dock-h:{dockH}px;--dock-w:{(dockH * 16) / 9}px">
     <div class="dock" use:dockTarget></div>
+    {#if P.floating && P.ch}
+      <div class="ph">
+        <span>Playing in mini player</span>
+        <button class="play" onclick={() => (P.floating = false)}>Dock player</button>
+      </div>
+    {/if}
     <details class="info" open>
-      <summary>{selProg ? selProg.title : 'Details'}</summary>
-      {#if selProg && selRow}
+      <summary>{detail ? detail.prog.title : 'Details'}</summary>
+      {#if detail}
         <p class="meta">
-          {#if !selProg.none}{fmt(selProg.s)} - {fmt(selProg.e)} · {/if}{selRow.ch.number ?? ''}
-          {selRow.ch.name}
+          {#if !detail.prog.none}{fmt(detail.prog.s)} - {fmt(detail.prog.e)} · {/if}{detail.ch.number ?? ''}
+          {detail.ch.name}
         </p>
-        {#if selProg.description}<p class="desc">{selProg.description}</p>{/if}
-        <button class="play" onclick={() => playRow(selRow)}>
-          {P.ch?.id === selRow.ch.id ? 'Watching' : 'Watch'}
+        {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
+        <button class="play" onclick={() => playRow({ ch: detail.ch })}>
+          {P.ch?.id === detail.ch.id ? 'Watching' : 'Watch'}
         </button>
       {:else}
         <p class="meta">Select a program.</p>
@@ -232,6 +266,7 @@
                 tabindex="-1"
                 onclick={() => {
                   sel = { r: row.i, p: -1 };
+                  pin = row.ch.id;
                   playRow(row);
                 }}
               >
@@ -252,7 +287,10 @@
                 class:sel={sel.r === row.i && sel.p === j}
                 style="left:{CH_W + p.x}px;width:{p.w}px"
                 tabindex="-1"
-                onclick={() => (sel = { r: row.i, p: j })}
+                onclick={() => {
+                  sel = { r: row.i, p: j };
+                  pin = null;
+                }}
                 ondblclick={() => playRow(row)}
                 ><b>{p.title}</b>{#if !p.none}<small>{fmt(p.s)}</small>{/if}</button
               >
@@ -288,6 +326,20 @@
   }
   .dock:empty {
     display: none;
+  }
+  .ph {
+    flex: none;
+    width: min(60%, var(--dock-w));
+    height: var(--dock-h);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--muted);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius);
   }
   .info {
     flex: 1;
@@ -528,8 +580,13 @@
     .preview {
       flex-direction: column;
     }
-    .dock {
+    .dock,
+    .ph {
       width: 100%;
+    }
+    .ph {
+      height: auto;
+      padding: 12px;
     }
     .info {
       height: auto;

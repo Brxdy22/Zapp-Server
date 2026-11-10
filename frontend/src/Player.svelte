@@ -1,5 +1,5 @@
 <script>
-  import { P, host, attach, save, tryPlay, togglePlay, setMuted, setVolume, close } from './player.svelte.js';
+  import { P, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close } from './player.svelte.js';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
@@ -66,9 +66,19 @@
     addEventListener('pointerup', up);
   }
 
+  // Return: dock on the current page if it has a dock, else go to Live
   function dock() {
     P.floating = false;
-    if (P.ch) location.hash = `#/live/${P.ch.id}`;
+    if (!P.dockEl && P.ch) location.hash = `#/live/${P.ch.id}`;
+  }
+
+  // Drag the docked player out: becomes the floating player under the pointer
+  function popDrag(e) {
+    if (e.button !== 0) return;
+    const w = clamp({ x: 0, y: 0, w: geo?.w ?? 360 }).w;
+    geo = clamp({ w, x: e.clientX - w / 2, y: e.clientY - HEAD / 2 });
+    P.floating = true;
+    drag(e, 'move');
   }
 
   $effect(() => {
@@ -108,7 +118,7 @@
         onpointerdown={(e) => e.stopPropagation()}
         aria-label="Volume"
       />
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label="Return to Live">
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label="Dock player">
         <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16" /></svg>
       </button>
       <button onpointerdown={(e) => e.stopPropagation()} onclick={close} aria-label="Close">
@@ -119,7 +129,17 @@
   <div class="screen">
     <!-- svelte-ignore a11y_media_has_caption -->
     <video bind:this={video} controls={docked} autoplay playsinline></video>
-    {#if P.blocked}
+    {#if docked && P.ch}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="grab" onpointerdown={popDrag} title="Drag to pop out"><span></span></div>
+    {/if}
+    {#if P.error}
+      <div class="err" role="alert">
+        <p>Playback failed</p>
+        <small>{P.error}</small>
+        <button class="retry" onclick={retry}>Retry</button>
+      </div>
+    {:else if P.blocked}
       <button class="overlay" onclick={tryPlay} aria-label="Play">
         <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
       </button>
@@ -205,6 +225,61 @@
     stroke-width: 1.8;
     stroke-linecap: round;
     stroke-linejoin: round;
+  }
+  .grab {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    cursor: grab;
+    touch-action: none;
+    opacity: 0;
+    background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+    transition: opacity 0.15s;
+  }
+  .screen:hover .grab {
+    opacity: 1;
+  }
+  .grab span {
+    width: 40px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.8);
+  }
+  .err {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 12px;
+    text-align: center;
+    color: #eee;
+    background: rgba(0, 0, 0, 0.75);
+  }
+  .err p {
+    margin: 0;
+    font-weight: 600;
+  }
+  .err small {
+    color: #bbb;
+    word-break: break-word;
+  }
+  .retry {
+    width: auto;
+    padding: 6px 16px;
+    font: inherit;
+    color: var(--on-accent);
+    background: var(--accent);
+    border-radius: 999px;
+  }
+  .retry:hover {
+    background: var(--accent);
   }
   .overlay {
     position: absolute;

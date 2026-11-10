@@ -67,7 +67,10 @@
   <div class="dock" use:dockTarget style={P.dockH ? `--dock-h:${P.dockH}px` : ''}></div>
   {#if !P.floating}<Splitter def={liveDef} />{/if}
   {#if P.floating && P.ch}
-    <div class="popped muted">Playing in mini player</div>
+    <div class="popped muted">
+      Playing in mini player
+      <button class="pop" onclick={() => (P.floating = false)}>Dock player</button>
+    </div>
   {/if}
 
   <div class="now">
@@ -139,6 +142,9 @@
     display: none;
   }
   .popped {
+    display: flex;
+    align-items: center;
+    gap: 12px;
     flex: none;
     padding: 8px 14px;
     border: 1px dashed var(--border);

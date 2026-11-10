@@ -7,6 +7,7 @@ export const P = $state({
   dockEl: null, // Live page dock target (null when not on Live)
   handled: null, // last routed channel id acted on
   blocked: false, // autoplay refused: show play overlay
+  error: '', // fatal playback error after retries
   paused: true,
   muted: false,
   volume: 0.5,
@@ -15,6 +16,7 @@ export const P = $state({
 let video = null;
 let hls = null;
 let wasPaused = false;
+let tries = 0; // fatal-error retries for the current channel, kept across rebuilds
 
 function load(key, dflt) {
   try {
@@ -67,10 +69,12 @@ export function tryPlay() {
   });
 }
 
-export function play(ch) {
+export function play(ch, rebuild = false) {
   if (!video) return;
   P.ch = ch;
   P.blocked = false;
+  P.error = '';
+  if (!rebuild) tries = 0;
   const src = `/api/live/${ch.id}/index.m3u8`;
   if (hls) hls.destroy();
   hls = null;
@@ -78,13 +82,22 @@ export function play(ch) {
   applyVolume();
   if (Hls.isSupported()) {
     const h = (hls = new Hls({ liveSyncDurationCount: 3 }));
-    let tries = 0;
     h.on(Hls.Events.FRAG_BUFFERED, () => (tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {
-      if (!d.fatal) return;
-      if (tries++ > 5) return h.destroy();
-      if (d.type === Hls.ErrorTypes.MEDIA_ERROR) h.recoverMediaError();
-      else setTimeout(() => h === hls && h.startLoad(-1), 1000);
+      console.warn('hls', d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
+      if (!d.fatal || h !== hls) return;
+      if (tries++ >= 5) {
+        h.destroy();
+        if (h === hls) hls = null;
+        const code = d.response?.code ? ` (HTTP ${d.response.code})` : '';
+        P.error = `${d.type}: ${d.details}${code}`;
+        return;
+      }
+      if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
+      // Network/manifest/level errors (e.g. stale playlist after a server
+      // restart): rebuild from scratch with a growing delay.
+      const ch = P.ch;
+      setTimeout(() => h === hls && P.ch === ch && play(ch, true), 1000 * tries);
     });
     h.loadSource(src);
     h.attachMedia(video);
@@ -103,6 +116,10 @@ function resume() {
   const edge = hls.liveSyncPosition;
   const start = video.seekable.length ? video.seekable.start(0) : 0;
   if (edge != null && video.currentTime < start) video.currentTime = edge;
+}
+
+export function retry() {
+  if (P.ch) play(P.ch);
 }
 
 export function togglePlay() {
@@ -130,6 +147,7 @@ export function close() {
   P.ch = null;
   P.floating = false;
   P.blocked = false;
+  P.error = '';
 }
 
 // Live page dock target. On destroy, move the player out synchronously so the
