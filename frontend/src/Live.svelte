@@ -1,36 +1,33 @@
 <script>
   import { P, play, dockTarget } from './player.svelte.js';
+  import { D, loadData, inGroup, FAV } from './data.svelte.js';
+  import Star from './Star.svelte';
 
   let { channelId = null } = $props();
 
-  let data = $state({ channels: [], groups: [] });
-  let error = $state('');
   let group = $state(null);
   let query = $state('');
   let sel = $state(0);
   let listEl;
 
-  const groupName = $derived(Object.fromEntries(data.groups.map((g) => [g.id, g.name])));
+  const groupName = $derived(Object.fromEntries(D.groups.map((g) => [g.id, g.name])));
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
-    return data.channels.filter(
+    return D.channels.filter(
       (c) =>
-        (group === null || c.group_id === group) &&
+        inGroup(c, group) &&
         (!q || c.name.toLowerCase().includes(q) || String(c.number ?? '').startsWith(q))
     );
   });
 
   $effect(() => {
-    fetch('/api/channels')
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((d) => (data = d))
-      .catch(() => (error = 'Could not load channels.'));
+    loadData();
   });
 
   // Route -> playback (also restores a bookmarked channel once the list loads)
   $effect(() => {
     const id = channelId;
-    const ch = data.channels.find((c) => c.id === id);
+    const ch = D.channels.find((c) => c.id === id);
     if (ch && id !== P.handled) {
       P.handled = id;
       if (P.ch?.id !== id) play(ch);
@@ -89,14 +86,15 @@
   <div class="filters">
     <input type="search" placeholder="Search name or number" bind:value={query} onkeydown={onKey} />
     <div class="chips">
+      <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>Favourites</button>
       <button class="chip" class:on={group === null} onclick={() => (group = null)}>All</button>
-      {#each data.groups as g (g.id)}
+      {#each D.groups as g (g.id)}
         <button class="chip" class:on={group === g.id} onclick={() => (group = g.id)}>{g.name}</button>
       {/each}
     </div>
   </div>
 
-  {#if error}<p class="muted pad">{error}</p>{/if}
+  {#if D.error}<p class="muted pad">{D.error}</p>{/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
   <ul class="list" bind:this={listEl} tabindex="0" onkeydown={onKey} aria-label="Channels">
     {#each filtered as ch, i (ch.id)}
@@ -117,6 +115,7 @@
           <span class="name">{ch.name}</span>
           <span class="muted grp">{groupName[ch.group_id] ?? ''}</span>
         </button>
+        <Star id={ch.id} /> 
       </li>
     {/each}
   </ul>
@@ -246,6 +245,10 @@
     list-style: none;
     background: var(--surface);
     border-radius: var(--radius);
+  }
+  .list li {
+    display: flex;
+    align-items: center;
   }
   .row {
     display: flex;

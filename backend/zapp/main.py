@@ -4,11 +4,13 @@ import contextlib
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
 from . import config, db
 from .channels import Channels
 from .dispatcharr import Dispatcharr
+from .guide import Guide
 from .live import Live
 
 cfg = config.load()
@@ -23,6 +25,33 @@ async def channels(request):
         return JSONResponse(await request.app.state.channels.get())
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+
+
+async def guide(request):
+    try:
+        hours = min(24, max(1, int(request.query_params.get("hours", 12))))
+    except ValueError:
+        hours = 12
+    try:
+        return JSONResponse(await request.app.state.guide.get(hours))
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+
+
+async def favourites(request):
+    rows = request.app.state.db.execute("SELECT channel_id FROM favourites ORDER BY rowid").fetchall()
+    return JSONResponse([r[0] for r in rows])
+
+
+async def favourite(request):
+    conn = request.app.state.db
+    cid = request.path_params["cid"]
+    if request.method == "PUT":
+        conn.execute("INSERT OR IGNORE INTO favourites (channel_id) VALUES (?)", (cid,))
+    else:
+        conn.execute("DELETE FROM favourites WHERE channel_id=?", (cid,))
+    conn.commit()
+    return Response(status_code=204)
 
 
 async def _uuid(request):
@@ -84,6 +113,7 @@ async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
     app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
     app.state.channels = Channels(app.state.dc, app.state.db)
+    app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.data_dir)
     try:
         yield
@@ -97,6 +127,9 @@ app = Starlette(
     routes=[
         Route("/api/health", health),
         Route("/api/channels", channels),
+        Route("/api/guide", guide),
+        Route("/api/favourites", favourites),
+        Route("/api/favourites/{cid:int}", favourite, methods=["PUT", "DELETE"]),
         Route("/api/live/{cid:int}/index.m3u8", live_playlist),
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
         Route("/api/logo/{lid:int}", logo),
@@ -104,6 +137,18 @@ app = Starlette(
     ],
     lifespan=lifespan,
 )
+
+
+# Gzip JSON and frontend assets, never video segments or logos.
+_inner = app
+_gzip = GZipMiddleware(_inner, minimum_size=1024)
+
+
+async def app(scope, receive, send):  # noqa: F811
+    path = scope.get("path", "") if scope["type"] == "http" else ""
+    if path.startswith(("/api/live/", "/api/logo/")):
+        return await _inner(scope, receive, send)
+    return await _gzip(scope, receive, send)
 
 
 def run():

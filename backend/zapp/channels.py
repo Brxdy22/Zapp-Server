@@ -4,7 +4,7 @@ import json
 import time
 
 TTL = 300
-KEY = "channels"
+KEY = "channels.v2"
 
 
 class Channels:
@@ -30,6 +30,7 @@ class Channels:
                 "name": c.get("effective_name") or c["name"],
                 "group_id": c.get("effective_channel_group_id", c.get("channel_group_id")),
                 "logo_id": c.get("effective_logo_id", c.get("logo_id")),
+                "tvg_id": c.get("effective_tvg_id", c.get("tvg_id")),
             })
         out.sort(key=lambda c: (c["number"] is None, c["number"] or 0, c["name"]))
         used = {c["group_id"] for c in out}

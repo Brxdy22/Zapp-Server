@@ -1,0 +1,507 @@
+<script module>
+  // Track grid viewport height without a resize loop per render
+  function observe(node) {
+    const ro = new ResizeObserver(() => node.dispatchEvent(new Event('scroll')));
+    ro.observe(node);
+    return { destroy: () => ro.disconnect() };
+  }
+</script>
+
+<script>
+  import { P, play, dockTarget } from './player.svelte.js';
+  import { D, loadData, inGroup, FAV } from './data.svelte.js';
+  import Star from './Star.svelte';
+
+  let { channelId = null } = $props();
+
+  const PX = 4; // px per minute; 30 min = 120 px
+  const MIN = 60000;
+  const ROW_H = 52;
+  const HEAD_H = 32;
+  const BUF = 6;
+  const CH_W = typeof innerWidth !== 'undefined' && innerWidth < 700 ? 128 : 220;
+
+  let guide = $state(null);
+  let gerr = $state('');
+  let group = $state(null);
+  let now = $state(Date.now());
+  let sel = $state({ r: 0, p: 0 });
+  let gridEl = $state();
+  let scrollTop = $state(0);
+  let viewH = $state(600);
+  let scrolledToNow = false;
+
+  $effect(() => {
+    loadData();
+    fetch('/api/guide?hours=12')
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((g) => (guide = g))
+      .catch(() => (gerr = 'Could not load guide.'));
+    const t = setInterval(() => (now = Date.now()), 30000);
+    return () => clearInterval(t);
+  });
+
+  // Window aligned to 30-min slots
+  const win = $derived.by(() => {
+    if (!guide) return null;
+    const s = Math.floor(Date.parse(guide.start) / (30 * MIN)) * 30 * MIN;
+    const e = Math.ceil(Date.parse(guide.end) / (30 * MIN)) * 30 * MIN;
+    return { s, e, w: ((e - s) / MIN) * PX };
+  });
+  const slots = $derived(win ? Array.from({ length: (win.e - win.s) / (30 * MIN) }, (_, i) => win.s + i * 30 * MIN) : []);
+
+  // Parse programs once per load
+  const parsed = $derived.by(() => {
+    const out = {};
+    if (!guide || !win) return out;
+    for (const [cid, progs] of Object.entries(guide.channels)) {
+      out[cid] = progs.map((p) => {
+        const s = Date.parse(p.start);
+        const e = Date.parse(p.end);
+        const a = Math.max(s, win.s);
+        const b = Math.min(e, win.e);
+        return { ...p, s, e, x: ((a - win.s) / MIN) * PX, w: ((b - a) / MIN) * PX, clip: s < win.s };
+      });
+    }
+    return out;
+  });
+
+  const rows = $derived(
+    D.channels
+      .filter((c) => inGroup(c, group))
+      .map((ch) => {
+        const progs = parsed[ch.id];
+        return {
+          ch,
+          progs: progs?.length
+            ? progs
+            : win
+              ? [{ title: 'No guide data', none: true, s: win.s, e: win.e, x: 0, w: win.w, description: '' }]
+              : [],
+        };
+      })
+  );
+
+  const first = $derived(Math.max(0, Math.floor((scrollTop - HEAD_H) / ROW_H) - BUF));
+  const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + BUF));
+  const visible = $derived(rows.slice(first, last).map((row, k) => ({ ...row, i: first + k })));
+
+  const nowX = $derived(win ? ((now - win.s) / MIN) * PX : 0);
+  const selRow = $derived(rows[sel.r]);
+  const selProg = $derived(selRow?.progs[sel.p]);
+
+  // Keep selection valid and default it to the program airing now
+  $effect(() => {
+    if (!rows.length) return;
+    if (sel.r >= rows.length) sel = { r: rows.length - 1, p: 0 };
+    else if (!rows[sel.r].progs[sel.p]) sel = { r: sel.r, p: nowIndex(rows[sel.r].progs, now) };
+  });
+
+  $effect(() => {
+    if (gridEl && win && !scrolledToNow) {
+      scrolledToNow = true;
+      gridEl.scrollLeft = Math.max(0, nowX - 120);
+      const r = rows[sel.r];
+      if (r) sel = { r: sel.r, p: nowIndex(r.progs, now) };
+    }
+  });
+
+  function nowIndex(progs, t) {
+    const i = progs.findIndex((p) => p.s <= t && p.e > t);
+    return i < 0 ? 0 : i;
+  }
+
+  function measure() {
+    scrollTop = gridEl.scrollTop;
+    viewH = gridEl.clientHeight;
+  }
+
+  function playRow(r) {
+    if (!r) return;
+    const h = `#/guide/${r.ch.id}`;
+    if (location.hash === h) {
+      P.handled = r.ch.id;
+      if (P.ch?.id !== r.ch.id) play(r.ch);
+    } else location.hash = h;
+  }
+
+  // Route -> playback in the preview dock
+  $effect(() => {
+    const id = channelId;
+    const ch = D.channels.find((c) => c.id === id);
+    if (ch && id !== P.handled) {
+      P.handled = id;
+      if (P.ch?.id !== id) play(ch);
+    }
+  });
+
+  function reveal() {
+    const p = rows[sel.r]?.progs[sel.p];
+    if (!gridEl || !p) return;
+    const top = HEAD_H + sel.r * ROW_H;
+    if (top - HEAD_H < gridEl.scrollTop) gridEl.scrollTop = top - HEAD_H;
+    else if (top + ROW_H > gridEl.scrollTop + gridEl.clientHeight) gridEl.scrollTop = top + ROW_H - gridEl.clientHeight;
+    const vw = gridEl.clientWidth - CH_W;
+    if (p.x < gridEl.scrollLeft) gridEl.scrollLeft = p.x;
+    else if (p.x + Math.min(p.w, vw) > gridEl.scrollLeft + vw) gridEl.scrollLeft = p.x + Math.min(p.w, vw) - vw;
+  }
+
+  function onKey(e) {
+    const row = rows[sel.r];
+    if (!row) return;
+    let { r, p } = sel;
+    if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
+    else if (e.key === 'ArrowLeft') p = Math.max(0, p - 1);
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const t = Math.max(row.progs[p]?.s ?? now, win.s);
+      r = Math.min(rows.length - 1, Math.max(0, r + (e.key === 'ArrowDown' ? 1 : -1)));
+      p = nowIndex(rows[r].progs, t);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      return playRow(row);
+    } else return;
+    e.preventDefault();
+    sel = { r, p };
+    reveal();
+  }
+
+  const fmt = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
+</script>
+
+<div class="guide">
+  <div class="preview">
+    <div class="dock" use:dockTarget></div>
+    <details class="info" open>
+      <summary>{selProg ? selProg.title : 'Details'}</summary>
+      {#if selProg && selRow}
+        <p class="meta">
+          {#if !selProg.none}{fmt(selProg.s)} - {fmt(selProg.e)} · {/if}{selRow.ch.number ?? ''}
+          {selRow.ch.name}
+        </p>
+        {#if selProg.description}<p class="desc">{selProg.description}</p>{/if}
+        <button class="play" onclick={() => playRow(selRow)}>
+          {P.ch?.id === selRow.ch.id ? 'Watching' : 'Watch'}
+        </button>
+      {:else}
+        <p class="meta">Select a program.</p>
+      {/if}
+    </details>
+  </div>
+
+  <div class="chips">
+    <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>Favourites</button>
+    {#each D.groups as g (g.id)}
+      <button class="chip" class:on={group === g.id} onclick={() => (group = g.id)}>{g.name}</button>
+    {/each}
+    <button class="chip" class:on={group === null} onclick={() => (group = null)}>All</button>
+  </div>
+
+  {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
+
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="grid"
+    bind:this={gridEl}
+    onscroll={measure}
+    onkeydown={onKey}
+    tabindex="0"
+    role="grid"
+    aria-label="Guide"
+    use:observe
+  >
+    {#if win}
+      <div class="inner" style="width:{CH_W + win.w}px;height:{HEAD_H + rows.length * ROW_H}px">
+        <div class="head" style="width:{CH_W + win.w}px">
+          <div class="corner" style="width:{CH_W}px"></div>
+          {#each slots as t, i (t)}
+            <div class="slot" style="left:{CH_W + i * 30 * PX}px">{fmt(t)}</div>
+          {/each}
+        </div>
+        {#each visible as row (row.ch.id)}
+          <div class="row" style="top:{HEAD_H + row.i * ROW_H}px;width:{CH_W + win.w}px">
+            <div class="chan" style="width:{CH_W}px" class:playing={P.ch?.id === row.ch.id}>
+              <span class="logo"
+                >{#if row.ch.logo_id}<img src={`/api/logo/${row.ch.logo_id}`} alt="" loading="lazy" onerror={hide} />{/if}</span
+              >
+              <span class="num">{row.ch.number ?? ''}</span>
+              <span class="name">{row.ch.name}</span>
+              <Star id={row.ch.id} />
+            </div>
+            {#each row.progs as p, j}
+              <button
+                class="prog"
+                class:none={p.none}
+                class:clip={p.clip}
+                class:air={p.s <= now && p.e > now}
+                class:sel={sel.r === row.i && sel.p === j}
+                style="left:{CH_W + p.x}px;width:{p.w}px"
+                tabindex="-1"
+                onclick={() => (sel = { r: row.i, p: j })}
+                ondblclick={() => playRow(row)}
+                ><b>{p.title}</b>{#if !p.none}<small>{fmt(p.s)}</small>{/if}</button
+              >
+            {/each}
+          </div>
+        {/each}
+        <div class="now" style="left:{CH_W + nowX}px"></div>
+      </div>
+    {:else if !gerr}
+      <p class="meta pad">Loading guide...</p>
+    {/if}
+  </div>
+</div>
+
+
+<style>
+  .guide {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    height: 100%;
+    min-height: 0;
+  }
+  .preview {
+    flex: none;
+    display: flex;
+    gap: 12px;
+    min-width: 0;
+  }
+  .dock {
+    flex: none;
+    width: min(46%, 520px);
+  }
+  .dock:empty {
+    display: none;
+  }
+  .dock :global(video) {
+    max-height: 32vh !important;
+  }
+  .info {
+    flex: 1;
+    min-width: 0;
+    max-height: 32vh;
+    overflow-y: auto;
+    padding: 12px 16px;
+    background: var(--surface);
+    border-radius: var(--radius);
+  }
+  summary {
+    font-weight: 600;
+    font-size: 1.1rem;
+    cursor: pointer;
+  }
+  .meta {
+    color: var(--muted);
+    margin: 6px 0;
+  }
+  .pad {
+    padding: 12px;
+  }
+  .desc {
+    margin: 8px 0;
+    line-height: 1.45;
+  }
+  .play {
+    margin-top: 4px;
+    padding: 7px 18px;
+    font: inherit;
+    font-weight: 600;
+    color: var(--on-accent);
+    background: var(--accent);
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .chips {
+    flex: none;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .chip {
+    flex: none;
+    padding: 5px 12px;
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .chip:hover {
+    background: var(--hover);
+  }
+  .chip.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .grid {
+    flex: 1;
+    min-height: 200px;
+    overflow: auto;
+    background: var(--surface);
+    border-radius: var(--radius);
+    overscroll-behavior: contain;
+  }
+  .inner {
+    position: relative;
+  }
+  .head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    height: 32px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .corner {
+    position: sticky;
+    left: 0;
+    height: 100%;
+    background: var(--surface);
+    z-index: 1;
+  }
+  .slot {
+    position: absolute;
+    top: 0;
+    line-height: 32px;
+    padding-left: 6px;
+    font-size: 0.8rem;
+    color: var(--muted);
+    border-left: 1px solid var(--border);
+  }
+  .row {
+    position: absolute;
+    left: 0;
+    height: 52px;
+  }
+  .chan {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    box-sizing: border-box;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 4px 0 8px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .chan.playing {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .logo {
+    flex: none;
+    width: 34px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+  }
+  .logo img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .num {
+    flex: none;
+    color: var(--accent);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.9rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .prog {
+    position: absolute;
+    top: 3px;
+    height: 46px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 0 8px;
+    overflow: hidden;
+    font: inherit;
+    text-align: left;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+    contain: strict;
+  }
+  .prog b,
+  .prog small {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .prog b {
+    font-weight: 500;
+    font-size: 0.88rem;
+  }
+  .prog small {
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+  .prog:hover {
+    background: var(--hover);
+  }
+  .prog.air {
+    background: var(--accent-soft);
+  }
+  .prog.none {
+    color: var(--muted);
+    font-style: italic;
+  }
+  .prog.clip {
+    border-left: 3px solid var(--muted);
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .prog.sel {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--accent);
+    z-index: 1;
+    pointer-events: none;
+  }
+  @media (max-width: 700px) {
+    .guide {
+      height: auto;
+    }
+    .preview {
+      flex-direction: column;
+    }
+    .dock {
+      width: 100%;
+    }
+    .info {
+      max-height: none;
+    }
+    .grid {
+      flex: none;
+      height: 60vh;
+    }
+    .logo {
+      display: none;
+    }
+  }
+</style>

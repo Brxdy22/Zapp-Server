@@ -1,5 +1,6 @@
 <script>
   import Live from './Live.svelte';
+  import Guide from './Guide.svelte';
   import Player from './Player.svelte';
 
   const NAV = [
@@ -28,7 +29,7 @@
   <nav>
     <div class="brand">zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live'}>
+      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live' && n.id !== 'guide'}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -37,6 +38,8 @@
   <main>
     {#if route.page === 'live'}
       <Live channelId={route.arg} />
+    {:else if route.page === 'guide'}
+      <Guide channelId={route.arg} />
     {:else}
       <div class="soon-page">
         <h1>{NAV.find((n) => n.id === route.page).label}</h1>
