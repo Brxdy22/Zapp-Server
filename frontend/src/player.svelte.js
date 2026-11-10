@@ -3,8 +3,8 @@ import Hls from 'hls.js';
 
 export const P = $state({
   ch: null, // playing channel
-  floating: false, // user popped out while on Live
-  dockEl: null, // Live page dock target (null when not on Live)
+  floating: false, // user popped out while on the Live page
+  dockEl: null, // Live page dock target (null on other routes)
   handled: null, // last routed channel id acted on
   blocked: false, // autoplay refused: show play overlay
   error: '', // fatal playback error after retries
@@ -196,7 +196,7 @@ export function dockTarget(node) {
   };
 }
 
-// Docked preview height (px), shared by Live and Guide; null = page default.
+// Docked preview height (px), Live page; null = page default.
 P.dockH = load('zapp.dockH', null);
 export function dockLimits() {
   return { min: 160, max: Math.max(160, Math.round(innerHeight * 0.6)) };

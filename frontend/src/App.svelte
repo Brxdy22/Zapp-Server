@@ -1,11 +1,9 @@
 <script>
-  import Live from './Live.svelte';
   import Guide from './Guide.svelte';
   import Player from './Player.svelte';
 
   const NAV = [
-    { id: 'live', label: 'Live', d: 'M3 6h18v12H3zM8 21h8M12 18v3' },
-    { id: 'guide', label: 'Guide', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
+    { id: 'live', label: 'Live', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
     { id: 'movies', label: 'Movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
     { id: 'series', label: 'Series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
     { id: 'favourites', label: 'Favourites', d: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z' },
@@ -14,6 +12,11 @@
 
   const parse = () => {
     const [page = 'live', arg] = location.hash.replace(/^#\/?/, '').split('/');
+    // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
+    if (page === 'guide') {
+      history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);
+      return { page: 'live', arg: arg ? Number(arg) : null };
+    }
     return { page: NAV.some((n) => n.id === page) ? page : 'live', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
@@ -29,7 +32,7 @@
   <nav>
     <div class="brand">zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live' && n.id !== 'guide'}>
+      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live'}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -37,8 +40,6 @@
   </nav>
   <main>
     {#if route.page === 'live'}
-      <Live channelId={route.arg} />
-    {:else if route.page === 'guide'}
       <Guide channelId={route.arg} />
     {:else}
       <div class="soon-page">

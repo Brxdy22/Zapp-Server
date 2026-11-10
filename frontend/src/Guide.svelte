@@ -70,9 +70,37 @@
     return out;
   });
 
+  // Search by channel name or number
+  let query = $state('');
+  let searchEl;
+  const q = $derived(query.trim().toLowerCase());
+  const match = (c, t) => !t || c.name.toLowerCase().includes(t) || String(c.number ?? '').startsWith(t);
+  $effect(() => {
+    const on = (e) => {
+      const t = e.target;
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      e.preventDefault();
+      searchEl?.focus();
+    };
+    addEventListener('keydown', on);
+    return () => removeEventListener('keydown', on);
+  });
+  function searchKey(e) {
+    if (e.key === 'ArrowDown' || e.key === 'Enter') {
+      e.preventDefault();
+      sel = { r: 0, p: -1 };
+      pin = rows[0]?.ch.id ?? null;
+      gridEl?.focus();
+      if (gridEl) gridEl.scrollTop = 0;
+    } else if (e.key === 'Escape') {
+      query = '';
+    }
+  }
+
   const rows = $derived(
     D.channels
-      .filter((c) => inGroup(c, group))
+      .filter((c) => inGroup(c, group) && match(c, q))
       .map((ch) => {
         const progs = parsed[ch.id];
         return {
@@ -188,7 +216,7 @@
 
   function playRow(r) {
     if (!r) return;
-    const h = `#/guide/${r.ch.id}`;
+    const h = `#/live/${r.ch.id}`;
     if (location.hash === h) {
       P.handled = r.ch.id;
       if (P.ch?.id !== r.ch.id) play(r.ch);
@@ -271,12 +299,23 @@
     <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? 'Normal' : 'Wide'}</button>
   </div>
 
+  <div class="filters">
+  <input
+    class="search"
+    type="search"
+    placeholder="Search  ( / )"
+    aria-label="Search channels by name or number"
+    bind:value={query}
+    bind:this={searchEl}
+    onkeydown={searchKey}
+  />
   <div class="chips">
     <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>Favourites</button>
     {#each D.groups as g (g.id)}
       <button class="chip" class:on={group === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
     <button class="chip" class:on={group === null} onclick={() => (group = null)}>All</button>
+  </div>
   </div>
 
   {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
@@ -457,8 +496,27 @@
     border-radius: 999px;
     cursor: pointer;
   }
-  .chips {
+  .filters {
     flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .search {
+    flex: none;
+    width: 220px;
+    box-sizing: border-box;
+    padding: 6px 12px;
+    font: inherit;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+  }
+  .chips {
+    flex: 1;
+    min-width: 0;
     display: flex;
     gap: 6px;
     overflow-x: auto;
@@ -653,6 +711,13 @@
     pointer-events: none;
   }
   @media (max-width: 700px) {
+    .filters {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .search {
+      width: 100%;
+    }
     .guide {
       height: auto;
     }
