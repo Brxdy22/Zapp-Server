@@ -41,7 +41,7 @@
       <h3>{g.name}</h3>
       {#each g.channels as ch (ch.id)}
         <button class:on={current?.id === ch.id} onclick={() => play(ch)}>
-          {#if ch.logo_id}<img src={`/api/logo/${ch.logo_id}`} alt="" loading="lazy" />{/if}
+          {#if ch.logo_id}<img src={`/api/logo/${ch.logo_id}`} alt="" loading="lazy" onerror={(e) => (e.currentTarget.style.visibility = 'hidden')} />{/if}
           <span>{ch.number ?? ''} {ch.name}</span>
         </button>
       {/each}

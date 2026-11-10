@@ -3,8 +3,7 @@ import contextlib
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
-from starlette.background import BackgroundTask
-from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 from . import config, db
@@ -34,26 +33,32 @@ async def _uuid(request):
 
 
 async def live_playlist(request):
-    status, body = await request.app.state.live.playlist(await _uuid(request))
+    body = await request.app.state.live.playlist(await _uuid(request))
+    if body is None:
+        return Response(status_code=502)
     return Response(
-        body, status_code=status,
-        media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-cache"},
+        body, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-cache"}
     )
 
 
 async def live_segment(request):
-    r = await request.app.state.live.segment(await _uuid(request), request.path_params["seq"])
-    if r is None:
+    f = request.app.state.live.segment(await _uuid(request), request.path_params["seq"])
+    if f is None:
         raise HTTPException(404)
-    return StreamingResponse(
-        r.aiter_bytes(), media_type="video/mp2t", background=BackgroundTask(r.aclose)
-    )
+    return FileResponse(f, media_type="video/mp2t")
+
+
+missing_logos = set()
 
 
 async def logo(request):
+    lid = request.path_params["lid"]
+    if lid in missing_logos:
+        return Response(status_code=204)
     r = await request.app.state.dc.get(f"/api/channels/logos/{request.path_params['lid']}/cache/")
     if r.status_code != 200:
-        raise HTTPException(404)
+        missing_logos.add(lid)
+        return Response(status_code=204)
     return Response(
         r.content, media_type=r.headers.get("content-type", "image/png"),
         headers={"Cache-Control": "public, max-age=86400"},
@@ -79,10 +84,11 @@ async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
     app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
     app.state.channels = Channels(app.state.dc, app.state.db)
-    app.state.live = Live(app.state.dc)
+    app.state.live = Live(app.state.dc, cfg.data_dir)
     try:
         yield
     finally:
+        await app.state.live.close()
         await app.state.dc.close()
         app.state.db.close()
 

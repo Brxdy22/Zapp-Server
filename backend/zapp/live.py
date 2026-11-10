@@ -1,64 +1,140 @@
-"""Live playback via Dispatcharr's native HLS output.
-
-One Dispatcharr HLS session per channel, shared by all browser tabs, so one
-upstream connection per channel. Dispatcharr's reaper ends the session once
-polls stop; we drop our token after IDLE seconds so the next play re-opens.
+"""Live playback: one upstream MPEG-TS connection per channel, piped into one
+ffmpeg that copies video, converts audio to AAC (browsers cannot play AC3)
+and writes short HLS segments to a tmp dir. Shared by all clients; killed
+after IDLE seconds without requests and on shutdown.
 """
 import asyncio
+import logging
+import shutil
 import time
+from pathlib import Path
 
-IDLE = 30
+IDLE = 20
+log = logging.getLogger("zapp.live")
+
+
+class Remux:
+    def __init__(self, dc, uuid: str, root: Path):
+        self.dc = dc
+        self.uuid = uuid
+        self.dir = root / uuid
+        self.last = time.time()
+        self.proc = None
+        self.pump = None
+
+    async def start(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.dir.mkdir(parents=True)
+        self.proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+            "-fflags", "+genpts", "-i", "pipe:0",
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+            "-f", "hls", "-hls_time", "2", "-hls_list_size", "6",
+            "-hls_flags", "delete_segments+omit_endlist",
+            "-hls_segment_filename", str(self.dir / "%d.ts"),
+            str(self.dir / "index.m3u8"),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+        )
+        self.pump = asyncio.create_task(self._pump())
+
+    async def _pump(self):
+        r = None
+        try:
+            r = await self.dc.open_stream(
+                f"/proxy/ts/stream/{self.uuid}?output_format=mpegts"
+            )
+            if r.status_code != 200:
+                log.warning("upstream status %s", r.status_code)
+                return
+            async for chunk in r.aiter_bytes():
+                self.proc.stdin.write(chunk)
+                await self.proc.stdin.drain()
+        except (asyncio.CancelledError, BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            log.warning("upstream error: %s", type(e).__name__)
+        finally:
+            if r is not None:
+                await r.aclose()
+            try:
+                self.proc.stdin.close()
+            except Exception:
+                pass
+
+    @property
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.returncode is None and not self.pump.done()
+
+    async def stop(self):
+        if self.pump:
+            self.pump.cancel()
+            await asyncio.gather(self.pump, return_exceptions=True)
+        if self.proc and self.proc.returncode is None:
+            self.proc.terminate()
+            try:
+                await asyncio.wait_for(self.proc.wait(), 5)
+            except asyncio.TimeoutError:
+                self.proc.kill()
+                await self.proc.wait()
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 class Live:
-    def __init__(self, dc):
+    def __init__(self, dc, data_dir: Path):
         self.dc = dc
-        self.sessions = {}  # channel uuid -> [token, last_used]
-        self.locks = {}
+        self.root = data_dir / "tmp" / "live"
+        shutil.rmtree(self.root, ignore_errors=True)
+        self.root.mkdir(parents=True)
+        self.jobs: dict[str, Remux] = {}
+        self.lock = asyncio.Lock()
+        self.reaper = asyncio.create_task(self._reap())
 
-    async def _open(self, uuid: str) -> str | None:
-        r = await self.dc.get(
-            f"/proxy/ts/stream/{uuid}", params={"output_format": "hls"}, follow_redirects=False
-        )
-        loc = r.headers.get("location", "")
-        if r.status_code in (301, 302, 303, 307) and "/proxy/hls/" in loc:
-            return loc.split("/proxy/hls/", 1)[1].split("/", 1)[0]
+    async def _reap(self):
+        while True:
+            await asyncio.sleep(5)
+            for uuid, job in list(self.jobs.items()):
+                if not job.alive or time.time() - job.last > IDLE:
+                    self.jobs.pop(uuid, None)
+                    await job.stop()
+
+    async def job(self, uuid: str) -> Remux:
+        async with self.lock:
+            job = self.jobs.get(uuid)
+            if job and not job.alive:
+                self.jobs.pop(uuid)
+                await job.stop()
+                job = None
+            if not job:
+                job = Remux(self.dc, uuid, self.root)
+                await job.start()
+                self.jobs[uuid] = job
+            job.last = time.time()
+            return job
+
+    async def playlist(self, uuid: str) -> bytes | None:
+        job = await self.job(uuid)
+        f = job.dir / "index.m3u8"
+        for _ in range(60):  # wait up to ~15 s for first segments
+            if f.is_file():
+                return f.read_bytes()
+            if not job.alive:
+                return None
+            await asyncio.sleep(0.25)
         return None
 
-    async def token(self, uuid: str, renew: bool = False) -> str | None:
-        lock = self.locks.setdefault(uuid, asyncio.Lock())
-        async with lock:
-            s = self.sessions.get(uuid)
-            if s and not renew and time.time() - s[1] < IDLE:
-                s[1] = time.time()
-                return s[0]
-            tok = await self._open(uuid)
-            if tok:
-                self.sessions[uuid] = [tok, time.time()]
-            else:
-                self.sessions.pop(uuid, None)
-            return tok
-
-    async def playlist(self, uuid: str):
-        """Returns (status, body)."""
-        for renew in (False, True):
-            tok = await self.token(uuid, renew=renew)
-            if not tok:
-                return 502, b""
-            r = await self.dc.get(f"/proxy/hls/{tok}/index.m3u8")
-            if r.status_code == 200:
-                return 200, r.content
-            if r.status_code == 404:  # temporarily stale; player retries
-                return 404, b""
-        return 502, b""
-
-    async def segment(self, uuid: str, seq: int):
-        s = self.sessions.get(uuid)
-        if not s:
+    def segment(self, uuid: str, seq: int) -> Path | None:
+        job = self.jobs.get(uuid)
+        if not job:
             return None
-        s[1] = time.time()
-        r = await self.dc.open_stream(f"/proxy/hls/{s[0]}/{seq}.ts")
-        if r.status_code != 200:
-            await r.aclose()
-            return None
-        return r
+        job.last = time.time()
+        f = job.dir / f"{seq}.ts"
+        return f if f.is_file() else None
+
+    async def close(self):
+        self.reaper.cancel()
+        for job in list(self.jobs.values()):
+            await job.stop()
+        self.jobs.clear()
+        shutil.rmtree(self.root, ignore_errors=True)
