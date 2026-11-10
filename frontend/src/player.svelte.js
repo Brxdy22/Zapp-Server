@@ -1,22 +1,37 @@
-// One app-wide player: one <video>, one hls.js instance, never remounted.
+// App-wide player store. Up to 4 tiles, each with its own <video> and
+// hls.js instance. Elements live in Player.svelte and are never remounted.
+// One ACTIVE tile has sound and the saved volume; others are muted.
+// P.ch / P.paused mirror the active tile for the rest of the app.
 import Hls from 'hls.js';
 
+export const MAX_TILES = 4; // cap (no Settings page yet)
+const N = 4;
+
 export const P = $state({
-  ch: null, // playing channel
+  ch: null, // active tile's channel
+  paused: true, // active tile paused
+  active: 0,
+  layout: 1, // 1, 2 or 4 tiles
   floating: false, // user popped out while on the Live page
   dockEl: null, // Live page dock target (null on other routes)
   handled: null, // last routed channel id acted on
-  blocked: false, // autoplay refused: show play overlay
-  error: '', // fatal playback error after retries
-  paused: true,
   muted: false,
   volume: 0.5,
+  dockH: null, // docked preview height px; null = page default
 });
 
-let video = null;
-let hls = null;
-let wasPaused = false;
-let tries = 0; // fatal-error retries for the current channel, kept across rebuilds
+// Per-tile reactive state
+export const T = $state(Array.from({ length: N }, () => ({ ch: null, error: '', blocked: false })));
+
+// Per-tile runtime (not reactive)
+const R = Array.from({ length: N }, () => ({
+  video: null,
+  hls: null,
+  token: 0,
+  attempts: 0,
+  tries: 0,
+  wasPaused: false,
+}));
 
 function load(key, dflt) {
   try {
@@ -35,156 +50,259 @@ export function save(key, v) {
 const vol = load('zapp.volume', { volume: 0.5, muted: false });
 P.volume = typeof vol.volume === 'number' ? Math.min(1, Math.max(0, vol.volume)) : 0.5;
 P.muted = !!vol.muted;
+P.dockH = load('zapp.dockH', null);
+P.layout = [1, 2, 4].includes(load('zapp.layout', 1)) ? Math.min(load('zapp.layout', 1), MAX_TILES) : 1;
 
-function applyVolume() {
-  if (!video) return;
-  video.volume = P.volume;
-  video.muted = P.muted;
+// Saved channel ids of all tiles + active index (restored by the Live page)
+export const savedTiles = load('zapp.tiles', { ids: [], active: 0 });
+if (savedTiles.active >= 0 && savedTiles.active < P.layout) P.active = savedTiles.active;
+
+function persistTiles() {
+  save('zapp.tiles', { ids: T.map((t) => t.ch?.id ?? null), active: P.active });
 }
 
-export function attach(el) {
-  video = el;
-  applyVolume();
+function sync() {
+  P.ch = T[P.active].ch;
+  const v = R[P.active].video;
+  P.paused = v ? v.paused : true;
+}
+
+function applyAudio(i) {
+  const v = R[i].video;
+  if (!v) return;
+  if (i === P.active) {
+    v.volume = P.volume;
+    v.muted = P.muted;
+  } else v.muted = true;
+}
+
+export function attach(i, el) {
+  const r = R[i];
+  r.video = el;
+  applyAudio(i);
   el.addEventListener('volumechange', () => {
+    if (i !== P.active) return;
     P.volume = el.volume;
     P.muted = el.muted;
     save('zapp.volume', { volume: el.volume, muted: el.muted });
   });
   el.addEventListener('pause', () => {
-    wasPaused = true;
-    P.paused = true;
+    r.wasPaused = true;
+    if (i === P.active) P.paused = true;
   });
   el.addEventListener('play', () => {
-    P.paused = false;
-    P.blocked = false;
-    resume();
+    if (i === P.active) P.paused = false;
+    T[i].blocked = false;
+    resume(i);
   });
 }
 
-// Autoplay. Each channel start gets a token so stale retries are ignored.
-// AbortError (load swap / element move) is normal: retry shortly. The play
-// overlay shows only when the browser refuses autoplay with no user
-// activation yet (e.g. page opened on a bookmarked channel), or after retries.
-let token = 0;
-let attempts = 0;
-
+// Autoplay with a per-start token so stale retries are ignored. AbortError
+// (load swap / element move) is normal: retry shortly. The play overlay shows
+// only when autoplay is refused with no user activation yet, or after retries.
 function unblockOnClick() {
   const go = () => {
     removeEventListener('pointerdown', go, true);
     removeEventListener('keydown', go, true);
-    if (P.blocked) tryPlay();
+    T.forEach((t, i) => t.blocked && tryPlay(i));
   };
   addEventListener('pointerdown', go, true);
   addEventListener('keydown', go, true);
 }
 
-export function tryPlay(my = token) {
-  if (!video || my !== token) return;
-  video.play().then(
-    () => my === token && (P.blocked = false),
+export function tryPlay(i = P.active, my = R[i].token) {
+  const r = R[i];
+  if (!r.video || my !== r.token) return;
+  r.video.play().then(
+    () => my === r.token && (T[i].blocked = false),
     (e) => {
-      if (my !== token || !P.ch) return;
+      if (my !== r.token || !T[i].ch) return;
       const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
       if (e?.name === 'NotAllowedError' && !active) {
-        P.blocked = true;
+        T[i].blocked = true;
         return unblockOnClick();
       }
-      if (attempts++ < 4) return setTimeout(() => tryPlay(my), 400);
+      if (r.attempts++ < 4) return setTimeout(() => tryPlay(i, my), 400);
       if (e?.name === 'NotAllowedError') {
-        P.blocked = true;
+        T[i].blocked = true;
         unblockOnClick();
       }
     }
   );
 }
 
-export function play(ch, rebuild = false) {
+function stopHls(i) {
+  const r = R[i];
+  r.token++;
+  if (r.hls) r.hls.destroy();
+  r.hls = null;
+  if (r.video) {
+    r.video.removeAttribute('src');
+    r.video.load();
+  }
+}
+
+// Start channel ch in tile i (rebuild = retry after error, keeps try count)
+export function playIn(i, ch, rebuild = false) {
+  const r = R[i];
+  const video = r.video;
   if (!video) return;
-  P.ch = ch;
-  P.blocked = false;
-  P.error = '';
-  if (!rebuild) tries = 0;
+  T[i].ch = ch;
+  T[i].blocked = false;
+  T[i].error = '';
+  if (!rebuild) r.tries = 0;
+  if (r.hls) r.hls.destroy();
+  r.hls = null;
+  r.wasPaused = false;
+  const my = ++r.token;
+  r.attempts = 0;
   const src = `/api/live/${ch.id}/index.m3u8`;
-  if (hls) hls.destroy();
-  hls = null;
-  wasPaused = false;
-  const my = ++token;
-  attempts = 0;
-  applyVolume();
+  applyAudio(i);
   if (Hls.isSupported()) {
-    const h = (hls = new Hls({ liveSyncDurationCount: 3 }));
-    h.on(Hls.Events.FRAG_BUFFERED, () => (tries = 0));
+    const small = i !== P.active;
+    const h = (r.hls = new Hls({ liveSyncDurationCount: 3, ...(small ? { maxBufferLength: 10 } : {}) }));
+    h.on(Hls.Events.FRAG_BUFFERED, () => (r.tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {
-      console.warn('hls', d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
-      if (!d.fatal || h !== hls) return;
-      if (tries++ >= 5) {
+      console.warn('hls', `tile ${i + 1}`, d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
+      if (!d.fatal || h !== r.hls) return;
+      if (r.tries++ >= 5) {
         h.destroy();
-        if (h === hls) hls = null;
+        r.hls = null;
         const code = d.response?.code ? ` (HTTP ${d.response.code})` : '';
-        P.error = `${d.type}: ${d.details}${code}`;
+        T[i].error = `${d.type}: ${d.details}${code}`;
         return;
       }
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
       // Network/manifest/level errors (e.g. stale playlist after a server
       // restart): rebuild from scratch with a growing delay.
-      const ch = P.ch;
-      setTimeout(() => h === hls && P.ch === ch && play(ch, true), 1000 * tries);
+      setTimeout(() => h === r.hls && T[i].ch === ch && playIn(i, ch, true), 1000 * r.tries);
     });
-    h.on(Hls.Events.MANIFEST_PARSED, () => tryPlay(my));
+    h.on(Hls.Events.MANIFEST_PARSED, () => tryPlay(i, my));
     h.loadSource(src);
     h.attachMedia(video);
   } else {
     video.src = src;
   }
-  video.addEventListener('canplay', () => video.paused && tryPlay(my), { once: true });
-  applyVolume();
-  tryPlay(my);
+  video.addEventListener('canplay', () => video.paused && tryPlay(i, my), { once: true });
+  applyAudio(i);
+  tryPlay(i, my);
+  if (i === P.active) sync();
+  persistTiles();
+}
+
+// Load a channel into the active tile
+export function play(ch) {
+  playIn(P.active, ch);
 }
 
 // Resume after pause: reload and jump to live edge if the window moved past us.
-function resume() {
-  if (!hls || !wasPaused) return;
-  wasPaused = false;
-  hls.startLoad(-1);
-  const edge = hls.liveSyncPosition;
-  const start = video.seekable.length ? video.seekable.start(0) : 0;
-  if (edge != null && video.currentTime < start) video.currentTime = edge;
+function resume(i) {
+  const r = R[i];
+  if (!r.hls || !r.wasPaused) return;
+  r.wasPaused = false;
+  r.hls.startLoad(-1);
+  const edge = r.hls.liveSyncPosition;
+  const v = r.video;
+  const start = v.seekable.length ? v.seekable.start(0) : 0;
+  if (edge != null && v.currentTime < start) v.currentTime = edge;
 }
 
-export function retry() {
-  if (P.ch) play(P.ch);
+export function retry(i = P.active) {
+  if (T[i].ch) playIn(i, T[i].ch);
+}
+
+function setHash() {
+  const h = P.ch ? `#/live/${P.ch.id}` : '#/live';
+  if (!P.dockEl || location.hash === h) return;
+  P.handled = P.ch?.id ?? null;
+  history.replaceState(null, '', h);
+  dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
+export function setActive(i) {
+  if (i === P.active || i < 0 || i >= P.layout) return;
+  const prev = P.active;
+  P.active = i;
+  applyAudio(prev);
+  applyAudio(i);
+  sync();
+  persistTiles();
+  setHash();
+}
+
+export function closeTile(i = P.active) {
+  stopHls(i);
+  T[i].ch = null;
+  T[i].error = '';
+  T[i].blocked = false;
+  if (i === P.active) {
+    for (let k = 1; k < P.layout; k++) {
+      const j = (i + k) % P.layout;
+      if (T[j].ch) {
+        P.active = j;
+        applyAudio(j);
+        if (!R[j].hls) playIn(j, T[j].ch); // was suspended (mini player)
+        break;
+      }
+    }
+    sync();
+    setHash();
+  }
+  persistTiles();
+  if (!P.ch) P.floating = false;
+}
+
+// Mini player close = close the active tile
+export const close = () => closeTile(P.active);
+
+export function setLayout(n) {
+  if (![1, 2, 4].includes(n) || n > MAX_TILES) return;
+  P.layout = n;
+  save('zapp.layout', n);
+  if (P.active >= n) {
+    // keep the playing channel: move it into tile 0
+    const ch = T[P.active].ch;
+    stopHls(P.active);
+    T[P.active].ch = null;
+    P.active = 0;
+    if (ch && T[0].ch?.id !== ch.id) playIn(0, ch);
+    applyAudio(0);
+  }
+  for (let i = n; i < N; i++) {
+    stopHls(i);
+    T[i].ch = null;
+  }
+  sync();
+  persistTiles();
+}
+
+// Non-active tiles run only while docked on the Live page
+export function suspendOthers() {
+  for (let i = 0; i < N; i++) if (i !== P.active && R[i].hls) stopHls(i);
+}
+export function resumeOthers() {
+  for (let i = 0; i < P.layout; i++) if (i !== P.active && T[i].ch && !R[i].hls) playIn(i, T[i].ch);
 }
 
 export function togglePlay() {
-  if (!video) return;
-  if (video.paused) tryPlay();
-  else video.pause();
+  const v = R[P.active].video;
+  if (!v) return;
+  if (v.paused) tryPlay(P.active);
+  else v.pause();
 }
-
 export function setMuted(m) {
-  if (video) video.muted = m;
+  const v = R[P.active].video;
+  if (v) v.muted = m;
 }
-export function setVolume(v) {
-  if (!video) return;
-  video.volume = v;
-  if (v > 0 && video.muted) video.muted = false;
-}
-
-export function close() {
-  if (hls) hls.destroy();
-  hls = null;
-  if (video) {
-    video.removeAttribute('src');
-    video.load();
-  }
-  P.ch = null;
-  P.floating = false;
-  P.blocked = false;
-  P.error = '';
+export function setVolume(x) {
+  const v = R[P.active].video;
+  if (!v) return;
+  v.volume = x;
+  if (x > 0 && v.muted) v.muted = false;
 }
 
 // Live page dock target. On destroy, move the player out synchronously so the
-// <video> is back in the document before the browser would pause it.
+// <video> elements are back in the document before the browser would pause them.
 export const host = { box: null, layer: null };
 export function dockTarget(node) {
   P.dockEl = node;
@@ -196,8 +314,6 @@ export function dockTarget(node) {
   };
 }
 
-// Docked preview height (px), Live page; null = page default.
-P.dockH = load('zapp.dockH', null);
 export function dockLimits() {
   return { min: 160, max: Math.max(160, Math.round(innerHeight * 0.6)) };
 }

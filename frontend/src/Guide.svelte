@@ -9,7 +9,9 @@
 
 <script>
   import { untrack } from 'svelte';
-  import { P, play, dockTarget, setDockH, dockLimits } from './player.svelte.js';
+  import {
+    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, MAX_TILES,
+  } from './player.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
   import { time, range } from './time.js';
@@ -159,7 +161,7 @@
   function snap(h) {
     if (h == null) return setWide(false);
     const w = previewEl?.clientWidth || innerWidth;
-    const want = (h * 16) / 9 > 0.6 * w;
+    const want = ((P.layout === 2 ? 2 : 1) * h * 16) / 9 > 0.6 * w;
     if (want !== wide) setWide(want);
   }
   const detail = $derived.by(() => {
@@ -224,6 +226,28 @@
     } else location.hash = h;
   }
 
+  // Multiview: restore other tiles' channels once channels load
+  let restored = false;
+  $effect(() => {
+    if (restored || !D.loaded) return;
+    restored = true;
+    untrack(() => {
+      const byId = (id) => D.channels.find((c) => c.id === id);
+      for (let i = 0; i < P.layout; i++) {
+        const ch = byId(savedTiles.ids?.[i]);
+        if (i !== P.active && ch && !T[i].ch) T[i].ch = ch;
+      }
+      if (channelId == null && !P.ch) {
+        const ch = byId(savedTiles.ids?.[P.active]);
+        if (ch) location.hash = `#/live/${ch.id}`;
+      }
+      if (P.dockEl && !P.floating) resumeOthers();
+    });
+  });
+  const LAYOUTS = [1, 2, 4].filter((n) => n <= MAX_TILES);
+  const distinct = $derived(new Set(T.slice(0, P.layout).map((t) => t.ch?.id).filter((x) => x != null)).size);
+  const dockW = $derived(((P.layout === 2 ? 2 : 1) * dockH * 16) / 9);
+
   // Route -> playback in the preview dock
   $effect(() => {
     const id = channelId;
@@ -270,7 +294,7 @@
 </script>
 
 <div class="guide">
-  <div class="preview" class:wide bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{(dockH * 16) / 9}px">
+  <div class="preview" class:wide bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{dockW}px">
     <div class="dock" use:dockTarget></div>
     {#if P.floating && P.ch}
       <div class="ph">
@@ -296,9 +320,19 @@
   </div>
   <div class="barrow">
     <Splitter def={guideDef} onchange={snap} />
+    {#if LAYOUTS.length > 1}
+      <div class="layouts" role="group" aria-label="Multiview layout">
+        {#each LAYOUTS as n (n)}
+          <button class="mode" class:on={P.layout === n} aria-pressed={P.layout === n} onclick={() => setLayout(n)}>{n}</button>
+        {/each}
+      </div>
+    {/if}
     <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? 'Normal' : 'Wide'}</button>
   </div>
 
+  {#if distinct >= 3}
+    <p class="hint">Each different channel uses one provider connection.</p>
+  {/if}
   <div class="filters">
   <input
     class="search"
@@ -420,6 +454,22 @@
     border: 1px solid var(--border);
     border-radius: 999px;
     cursor: pointer;
+  }
+  .layouts {
+    display: flex;
+    gap: 4px;
+  }
+  .mode.on,
+  .mode.on:hover {
+    color: var(--on-accent);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .hint {
+    flex: none;
+    margin: -4px 0 0;
+    font-size: 0.8rem;
+    color: var(--muted);
   }
   .mode:hover {
     color: var(--text);

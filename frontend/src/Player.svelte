@@ -1,9 +1,13 @@
 <script>
-  import { P, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close } from './player.svelte.js';
+  import { untrack } from 'svelte';
+  import {
+    P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
+    setActive, closeTile, suspendOthers, resumeOthers,
+  } from './player.svelte.js';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
-  let video;
+  let videos = [];
 
   const docked = $derived(!!P.dockEl && !P.floating);
   const show = $derived(docked || !!P.ch);
@@ -40,8 +44,28 @@
   $effect(() => {
     host.box = box;
     host.layer = layer;
-    attach(video);
+    videos.forEach((v, i) => attach(i, v));
   });
+
+  // Other tiles run only while docked on the Live page
+  $effect(() => {
+    const d = docked;
+    untrack(() => (d ? resumeOthers() : suspendOthers()));
+  });
+
+  // Keys 1-4 select a tile (not while typing)
+  $effect(() => {
+    const on = (e) => {
+      const t = e.target;
+      if (!docked || e.ctrlKey || e.metaKey || e.altKey || !/^[1-4]$/.test(e.key)) return;
+      if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      setActive(+e.key - 1);
+    };
+    addEventListener('keydown', on);
+    return () => removeEventListener('keydown', on);
+  });
+
+  const multi = $derived(docked && P.layout > 1);
 
   $effect(() => {
     const target = docked ? P.dockEl : layer;
@@ -126,24 +150,56 @@
       </button>
     </div>
   {/if}
-  <div class="screen">
-    <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={video} controls={docked} autoplay playsinline></video>
-    {#if docked && P.ch}
+  <div class="tiles" class:multi class:four={multi && P.layout === 4}>
+    {#each [0, 1, 2, 3] as i (i)}
+      {@const t = T[i]}
+      {@const act = i === P.active}
       <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="grab" onpointerdown={popDrag} title="Drag to pop out"><span></span></div>
-    {/if}
-    {#if P.error}
-      <div class="err" role="alert">
-        <p>Playback failed</p>
-        <small>{P.error}</small>
-        <button class="retry" onclick={retry}>Retry</button>
+      <div
+        class="screen"
+        class:active={multi && act}
+        hidden={!(docked ? i < P.layout : act)}
+        onpointerdown={() => setActive(i)}
+        role="group"
+        aria-label={`Tile ${i + 1}${act ? ', active' : ''}: ${t.ch?.name ?? 'empty'}`}
+      >
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video bind:this={videos[i]} controls={docked && act && !!t.ch} autoplay playsinline></video>
+        {#if docked && !t.ch}
+          <div class="empty">Pick a channel</div>
+        {/if}
+        {#if multi && t.ch}
+          <div class="thead" onpointerdown={(e) => act && popDrag(e)}>
+            <span class="title">{i + 1}. {t.ch.name}</span>
+            <button
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={() => (act ? setMuted(!P.muted) : setActive(i))}
+              aria-label={act && !P.muted ? 'Mute' : 'Unmute'}
+            >
+              <svg viewBox="0 0 24 24"
+                ><path d={act && !P.muted ? 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8' : 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6'} /></svg
+              >
+            </button>
+            <button onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTile(i)} aria-label="Close tile">
+              <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        {:else if docked && act && t.ch}
+          <div class="grab" onpointerdown={popDrag} title="Drag to pop out"><span></span></div>
+        {/if}
+        {#if t.error}
+          <div class="err" role="alert">
+            <p>Playback failed</p>
+            <small>{t.error}</small>
+            <button class="retry" onclick={() => retry(i)}>Retry</button>
+          </div>
+        {:else if t.blocked}
+          <button class="overlay" onclick={() => tryPlay(i)} aria-label="Play">
+            <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
+          </button>
+        {/if}
       </div>
-    {:else if P.blocked}
-      <button class="overlay" onclick={() => tryPlay()} aria-label="Play">
-        <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
-      </button>
-    {/if}
+    {/each}
   </div>
   {#if !docked}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -163,6 +219,65 @@
     background: var(--surface);
     border: 1px solid var(--border);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+  .tiles {
+    display: grid;
+    gap: 3px;
+    background: #000;
+  }
+  .tiles.multi {
+    grid-template-columns: 1fr 1fr;
+  }
+  .multi video {
+    max-height: var(--dock-h, 55vh);
+  }
+  .four video {
+    max-height: calc(var(--dock-h, 55vh) / 2 - 2px);
+  }
+  .screen[hidden] {
+    display: none;
+  }
+  .screen.active::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--accent);
+    pointer-events: none;
+    z-index: 2;
+  }
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #aaa;
+    font-size: 0.9rem;
+  }
+  .thead {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px 2px 10px;
+    color: #fff;
+    background: linear-gradient(rgba(0, 0, 0, 0.7), transparent);
+    opacity: 0;
+    transition: opacity 0.15s;
+    touch-action: none;
+  }
+  .screen.active .thead {
+    cursor: grab;
+  }
+  .screen:hover .thead,
+  .screen:focus-within .thead {
+    opacity: 1;
+  }
+  .thead button {
+    color: #fff;
   }
   .screen {
     position: relative;
