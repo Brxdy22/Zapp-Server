@@ -157,7 +157,7 @@
     background: #000;
   }
   .docked video {
-    max-height: 55vh;
+    max-height: var(--dock-h, 55vh);
   }
   .head {
     display: flex;

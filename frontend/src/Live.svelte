@@ -2,6 +2,8 @@
   import { P, play, dockTarget } from './player.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
+  import Splitter from './Splitter.svelte';
+  const liveDef = () => innerHeight * 0.55;
 
   let { channelId = null } = $props();
 
@@ -62,7 +64,8 @@
 </script>
 
 <div class="live">
-  <div class="dock" use:dockTarget></div>
+  <div class="dock" use:dockTarget style={P.dockH ? `--dock-h:${P.dockH}px` : ''}></div>
+  {#if !P.floating}<Splitter def={liveDef} />{/if}
   {#if P.floating && P.ch}
     <div class="popped muted">Playing in mini player</div>
   {/if}

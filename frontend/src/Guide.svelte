@@ -11,6 +11,9 @@
   import { P, play, dockTarget } from './player.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
+  import Splitter from './Splitter.svelte';
+  const guideDef = () => innerHeight * 0.32;
+  const dockH = $derived(P.dockH ?? guideDef());
 
   let { channelId = null } = $props();
 
@@ -94,7 +97,7 @@
   $effect(() => {
     if (!rows.length) return;
     if (sel.r >= rows.length) sel = { r: rows.length - 1, p: 0 };
-    else if (!rows[sel.r].progs[sel.p]) sel = { r: sel.r, p: nowIndex(rows[sel.r].progs, now) };
+    else if (sel.p >= 0 && !rows[sel.r].progs[sel.p]) sel = { r: sel.r, p: nowIndex(rows[sel.r].progs, now) };
   });
 
   $effect(() => {
@@ -137,10 +140,11 @@
 
   function reveal() {
     const p = rows[sel.r]?.progs[sel.p];
-    if (!gridEl || !p) return;
+    if (!gridEl) return;
     const top = HEAD_H + sel.r * ROW_H;
     if (top - HEAD_H < gridEl.scrollTop) gridEl.scrollTop = top - HEAD_H;
     else if (top + ROW_H > gridEl.scrollTop + gridEl.clientHeight) gridEl.scrollTop = top + ROW_H - gridEl.clientHeight;
+    if (!p) return;
     const vw = gridEl.clientWidth - CH_W;
     if (p.x < gridEl.scrollLeft) gridEl.scrollLeft = p.x;
     else if (p.x + Math.min(p.w, vw) > gridEl.scrollLeft + vw) gridEl.scrollLeft = p.x + Math.min(p.w, vw) - vw;
@@ -151,11 +155,11 @@
     if (!row) return;
     let { r, p } = sel;
     if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
-    else if (e.key === 'ArrowLeft') p = Math.max(0, p - 1);
+    else if (e.key === 'ArrowLeft') p = Math.max(-1, p - 1);
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const t = Math.max(row.progs[p]?.s ?? now, win.s);
       r = Math.min(rows.length - 1, Math.max(0, r + (e.key === 'ArrowDown' ? 1 : -1)));
-      p = nowIndex(rows[r].progs, t);
+      p = p < 0 ? -1 : nowIndex(rows[r].progs, t);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       return playRow(row);
@@ -170,7 +174,7 @@
 </script>
 
 <div class="guide">
-  <div class="preview">
+  <div class="preview" style="--dock-h:{dockH}px;--dock-w:{(dockH * 16) / 9}px">
     <div class="dock" use:dockTarget></div>
     <details class="info" open>
       <summary>{selProg ? selProg.title : 'Details'}</summary>
@@ -188,6 +192,7 @@
       {/if}
     </details>
   </div>
+  <Splitter def={guideDef} />
 
   <div class="chips">
     <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>Favourites</button>
@@ -221,11 +226,21 @@
         {#each visible as row (row.ch.id)}
           <div class="row" style="top:{HEAD_H + row.i * ROW_H}px;width:{CH_W + win.w}px">
             <div class="chan" style="width:{CH_W}px" class:playing={P.ch?.id === row.ch.id}>
-              <span class="logo"
-                >{#if row.ch.logo_id}<img src={`/api/logo/${row.ch.logo_id}`} alt="" loading="lazy" onerror={hide} />{/if}</span
+              <button
+                class="chanbtn"
+                class:sel={sel.r === row.i && sel.p === -1}
+                tabindex="-1"
+                onclick={() => {
+                  sel = { r: row.i, p: -1 };
+                  playRow(row);
+                }}
               >
-              <span class="num">{row.ch.number ?? ''}</span>
-              <span class="name">{row.ch.name}</span>
+                <span class="logo"
+                  >{#if row.ch.logo_id}<img src={`/api/logo/${row.ch.logo_id}`} alt="" loading="lazy" onerror={hide} />{/if}</span
+                >
+                <span class="num">{row.ch.number ?? ''}</span>
+                <span class="name">{row.ch.name}</span>
+              </button>
               <Star id={row.ch.id} />
             </div>
             {#each row.progs as p, j}
@@ -269,18 +284,16 @@
   }
   .dock {
     flex: none;
-    width: min(46%, 520px);
+    width: min(60%, var(--dock-w));
   }
   .dock:empty {
     display: none;
   }
-  .dock :global(video) {
-    max-height: 32vh !important;
-  }
   .info {
     flex: 1;
     min-width: 0;
-    max-height: 32vh;
+    height: var(--dock-h);
+    box-sizing: border-box;
     overflow-y: auto;
     padding: 12px 16px;
     background: var(--surface);
@@ -388,13 +401,38 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 0 4px 0 8px;
+    gap: 2px;
+    padding: 0 2px 0 4px;
     background: var(--surface);
     border-right: 1px solid var(--border);
     border-bottom: 1px solid var(--border);
   }
-  .chan.playing {
-    box-shadow: inset 3px 0 0 var(--accent);
+  .chanbtn {
+    flex: 1;
+    min-width: 0;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 6px;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .chanbtn:hover {
+    background: var(--hover);
+  }
+  .chan.playing .chanbtn {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .chanbtn.sel {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .logo {
     flex: none;
@@ -494,6 +532,7 @@
       width: 100%;
     }
     .info {
+      height: auto;
       max-height: none;
     }
     .grid {

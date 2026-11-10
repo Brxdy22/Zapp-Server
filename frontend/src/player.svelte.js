@@ -144,3 +144,17 @@ export function dockTarget(node) {
     },
   };
 }
+
+// Docked preview height (px), shared by Live and Guide; null = page default.
+P.dockH = load('zapp.dockH', null);
+export function dockLimits() {
+  return { min: 160, max: Math.max(160, Math.round(innerHeight * 0.6)) };
+}
+export function setDockH(h, persist = true) {
+  if (h == null) P.dockH = null;
+  else {
+    const { min, max } = dockLimits();
+    P.dockH = Math.round(Math.min(max, Math.max(min, h)));
+  }
+  if (persist) save('zapp.dockH', P.dockH);
+}
