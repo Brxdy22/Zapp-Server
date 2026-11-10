@@ -1,7 +1,8 @@
 """Live playback: one upstream MPEG-TS connection per channel, piped into one
 ffmpeg that copies video, converts audio to AAC (browsers cannot play AC3)
 and writes short HLS segments to a tmp dir. Shared by all clients; killed
-after IDLE seconds without requests and on shutdown.
+after IDLE seconds without requests (restarted on demand;
+segment numbers start at epoch seconds so sequence never goes backwards) and on shutdown.
 """
 import asyncio
 import logging
@@ -9,7 +10,7 @@ import shutil
 import time
 from pathlib import Path
 
-IDLE = 20
+IDLE = 120  # covers a paused tab; still frees the provider connection soon
 log = logging.getLogger("zapp.live")
 
 
@@ -30,7 +31,7 @@ class Remux:
             "-fflags", "+genpts", "-i", "pipe:0",
             "-map", "0:v:0", "-map", "0:a:0?",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-            "-f", "hls", "-hls_time", "2", "-hls_list_size", "6",
+            "-f", "hls", "-hls_time", "2", "-hls_list_size", "15", "-start_number", str(int(time.time())),
             "-hls_flags", "delete_segments+omit_endlist",
             "-hls_segment_filename", str(self.dir / "%d.ts"),
             str(self.dir / "index.m3u8"),

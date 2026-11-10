@@ -24,13 +24,32 @@
     if (hls) hls.destroy();
     hls = null;
     if (Hls.isSupported()) {
-      hls = new Hls({ liveDurationInfinity: true });
-      hls.loadSource(src);
-      hls.attachMedia(video);
+      const h = (hls = new Hls({ liveSyncDurationCount: 3 }));
+      let tries = 0;
+      h.on(Hls.Events.FRAG_BUFFERED, () => (tries = 0));
+      h.on(Hls.Events.ERROR, (_, d) => {
+        if (!d.fatal) return;
+        if (tries++ > 5) return h.destroy();
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR) h.recoverMediaError();
+        else setTimeout(() => h === hls && h.startLoad(-1), 1000);
+      });
+      h.loadSource(src);
+      h.attachMedia(video);
     } else {
       video.src = src;
     }
     video.play().catch(() => {});
+  }
+
+  // Resume after pause: reload and jump to live edge if the window moved past us.
+  let wasPaused = false;
+  function resume() {
+    if (!hls || !wasPaused) return;
+    wasPaused = false;
+    hls.startLoad(-1);
+    const edge = hls.liveSyncPosition;
+    const start = video.seekable.length ? video.seekable.start(0) : 0;
+    if (edge != null && video.currentTime < start) video.currentTime = edge;
   }
 </script>
 
@@ -49,7 +68,7 @@
   </aside>
   <section>
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={video} controls autoplay></video>
+    <video bind:this={video} controls autoplay onplay={resume} onpause={() => (wasPaused = true)}></video>
     {#if current}<p>{current.name}</p>{/if}
   </section>
 </main>
