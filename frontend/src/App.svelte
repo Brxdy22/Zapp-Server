@@ -1,5 +1,6 @@
 <script>
   import Live from './Live.svelte';
+  import Player from './Player.svelte';
 
   const NAV = [
     { id: 'live', label: 'Live', d: 'M3 6h18v12H3zM8 21h8M12 18v3' },
@@ -44,6 +45,7 @@
     {/if}
   </main>
 </div>
+<Player />
 
 <style>
   :global(:root) {

@@ -1,0 +1,254 @@
+<script>
+  import { P, host, attach, save, tryPlay, togglePlay, setMuted, setVolume, close } from './player.svelte.js';
+
+  let box; // moved between Live dock and floating layer; never remounted
+  let layer;
+  let video;
+
+  const docked = $derived(!!P.dockEl && !P.floating);
+  const show = $derived(docked || !!P.ch);
+
+  // Floating geometry (x, y, w); height follows 16:9 + header
+  const HEAD = 36;
+  const MIN_W = 240;
+  let geo = $state(loadGeo());
+
+  function loadGeo() {
+    try {
+      const g = JSON.parse(localStorage.getItem('zapp.float'));
+      if (g && typeof g.x === 'number') return g;
+    } catch {}
+    return null;
+  }
+  function clamp(g) {
+    const vw = innerWidth;
+    const vh = innerHeight;
+    const w = Math.min(Math.max(MIN_W, g.w), vw - 16);
+    const h = (w * 9) / 16 + HEAD;
+    return {
+      w,
+      x: Math.min(Math.max(8, g.x), vw - w - 8),
+      y: Math.min(Math.max(8, g.y), vh - h - 8),
+    };
+  }
+  const pos = $derived.by(() => {
+    if (geo) return clamp(geo);
+    const w = 360;
+    return clamp({ w, x: innerWidth - w - 16, y: innerHeight - (w * 9) / 16 - HEAD - 16 });
+  });
+
+  $effect(() => {
+    host.box = box;
+    host.layer = layer;
+    attach(video);
+  });
+
+  $effect(() => {
+    const target = docked ? P.dockEl : layer;
+    if (target && box.parentNode !== target) target.appendChild(box);
+  });
+
+  function drag(e, mode) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const start = { ...pos, px: e.clientX, py: e.clientY };
+    const move = (m) => {
+      const dx = m.clientX - start.px;
+      const dy = m.clientY - start.py;
+      geo = clamp(mode === 'move' ? { ...start, x: start.x + dx, y: start.y + dy } : { ...start, w: start.w + dx });
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      save('zapp.float', geo);
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  }
+
+  function dock() {
+    P.floating = false;
+    if (P.ch) location.hash = `#/live/${P.ch.id}`;
+  }
+
+  $effect(() => {
+    const on = () => geo && (geo = clamp(geo));
+    addEventListener('resize', on);
+    return () => removeEventListener('resize', on);
+  });
+</script>
+
+<div class="layer" bind:this={layer}></div>
+
+<div
+  bind:this={box}
+  class="player"
+  class:docked
+  class:floating={!docked}
+  hidden={!show}
+  style={docked ? '' : `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px`}
+>
+  {#if !docked}
+    <div class="head" onpointerdown={(e) => drag(e, 'move')} role="toolbar" tabindex="-1" aria-label="Mini player">
+      <span class="title">{P.ch?.name ?? ''}</span>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={togglePlay} aria-label={P.paused ? 'Play' : 'Pause'}>
+        <svg viewBox="0 0 24 24"><path d={P.paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
+      </button>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={() => setMuted(!P.muted)} aria-label={P.muted ? 'Unmute' : 'Mute'}>
+        <svg viewBox="0 0 24 24"><path d={P.muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
+      </button>
+      <input
+        class="vol"
+        type="range"
+        min="0"
+        max="1"
+        step="0.05"
+        value={P.muted ? 0 : P.volume}
+        oninput={(e) => setVolume(+e.currentTarget.value)}
+        onpointerdown={(e) => e.stopPropagation()}
+        aria-label="Volume"
+      />
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label="Return to Live">
+        <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16" /></svg>
+      </button>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={close} aria-label="Close">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+    </div>
+  {/if}
+  <div class="screen">
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video bind:this={video} controls={docked} autoplay playsinline></video>
+    {#if P.blocked}
+      <button class="overlay" onclick={tryPlay} aria-label="Play">
+        <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
+      </button>
+    {/if}
+  </div>
+  {#if !docked}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="grip" onpointerdown={(e) => drag(e, 'size')}></div>
+  {/if}
+</div>
+
+<style>
+  .player {
+    background: #000;
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .player.floating {
+    position: fixed;
+    z-index: 50;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+  .screen {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    background: #000;
+  }
+  video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+  }
+  .docked video {
+    max-height: 55vh;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 0 4px 0 10px;
+    cursor: move;
+    touch-action: none;
+    user-select: none;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.85rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    color: var(--text);
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  button:hover {
+    background: var(--hover);
+  }
+  .vol {
+    width: 64px;
+    accent-color: var(--accent);
+  }
+  svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .overlay:hover {
+    background: var(--accent);
+  }
+  .overlay svg {
+    width: 28px;
+    height: 28px;
+    fill: currentColor;
+  }
+  .grip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    touch-action: none;
+    background: linear-gradient(135deg, transparent 50%, var(--accent) 50%);
+    opacity: 0.7;
+  }
+  @media (max-width: 700px) {
+    .player.floating {
+      left: auto !important;
+      top: auto !important;
+      right: 8px;
+      bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      width: 220px !important;
+    }
+    .head {
+      cursor: default;
+    }
+    .vol,
+    .grip {
+      display: none;
+    }
+  }
+</style>
