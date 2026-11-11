@@ -1,5 +1,6 @@
 """Movie pages: TMDB details/cast/person (optional, TMDB_KEY) merged with
-Dispatcharr data, plus a tmdb_id -> catalogue index for person pages.
+Dispatcharr data. Person pages look titles up in the local movie index
+(catalog.py).
 
 TMDB answers are trimmed and cached in SQLite for 30 days; images go through
 the backend (resized WebP, disk + memory cache, see logos.py). Without
@@ -22,7 +23,6 @@ log = logging.getLogger("zapp.tmdb")
 
 TTL = 30 * 86400
 MISS_TTL = 86400  # TMDB 404 cached this long
-IDX_TTL = 86400  # catalogue index rebuilt daily (in the background)
 DMOV_TTL = 3600
 IMG_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}\.(jpg|jpeg|png)$")
 # kind -> (TMDB size, box, quality, memory entries)
@@ -73,16 +73,11 @@ class Tmdb:
         self.inflight: dict[str, asyncio.Future] = {}
         self.dmov: dict[int, tuple[float, dict]] = {}
         self.bodies: dict[str, tuple[float, Body]] = {}
-        self.idx = None  # tmdb id (str) -> [[movie id, name, year, poster, rating], ...]
-        self.idx_at = 0.0
-        self.idx_task = None
-        self.idx_fail = 0.0  # last failed build: retry after 60 s
+        self.catalog = None  # set by main (local movie index)
         if not self.on:
             log.info("TMDB_KEY not set: movie pages use Dispatcharr data only")
 
     async def close(self):
-        if self.idx_task:
-            self.idx_task.cancel()
         await self.api.aclose()
         await self.cdn.aclose()
 
@@ -139,6 +134,7 @@ class Tmdb:
             "runtime": d.get("runtime") or None, "release_date": d.get("release_date") or "",
             "genres": [g.get("name") for g in d.get("genres") or [] if g.get("name")],
             "vote": _num(d.get("vote_average")), "votes": d.get("vote_count") or 0,
+            "pop": round(d.get("popularity") or 0, 3),
             "backdrop": d.get("backdrop_path"), "poster": d.get("poster_path"), "cert": cert or "",
             "cast": [{"id": c["id"], "name": c.get("name"), "role": c.get("character") or "",
                       "photo": c.get("profile_path")} for c in (credits.get("cast") or [])[:CAST_MAX] if c.get("id")],
@@ -193,8 +189,6 @@ class Tmdb:
     # ---------- endpoints ----------
     async def details(self, mid: int):
         """Body for the title page, or None when Dispatcharr has no such movie."""
-        if self.on:
-            self.ensure_index()  # warm the person-page index while the user reads
         key = f"d{mid}"
         hit = self._hit(key)
         if hit:
@@ -207,6 +201,8 @@ class Tmdb:
         if tid:
             t = await self._tmdb(f"tmdb:movie:{tid}", f"/movie/{tid}",
                                  {"append_to_response": "credits,release_dates", "language": "en-US"}, self._trim_movie)
+            if t and self.catalog:
+                self.catalog.note(tid, t)  # genres/popularity for the grid: no second fetch
         t = t or {}
         dur = m.get("duration_secs")
         genres = t.get("genres") or [g.strip() for g in (m.get("genre") or "").split(",") if g.strip()]
@@ -228,87 +224,30 @@ class Tmdb:
         """Body for the cast page, or None when TMDB has nobody under tid."""
         if not self.on:
             return Body({"id": tid, "error": "no TMDB_KEY", "items": []})
-        idx = await self.index(wait=2)  # still building: page polls (ready=false)
+        ready = await self.catalog.wait_ready(2)  # still building: page polls (ready=false)
         key = f"p{tid}"
         hit = self._hit(key)
-        if hit and idx is not None:
+        if hit and ready:
             return hit
         p = await self._tmdb(f"tmdb:person:{tid}", f"/person/{tid}",
                              {"append_to_response": "movie_credits", "language": "en-US"}, self._trim_person)
         if p is False or (p is None and self.on):
             return None if p is False else Body({"id": tid, "error": "tmdb unavailable", "items": []})
         items, seen = [], set()
-        if idx is not None:
+        if ready:
+            rows = self.catalog.by_tmdb(c["id"] for c in p["credits"])  # duplicates: first one
             for c in sorted(p["credits"], key=lambda c: -c["pop"]):
-                for row in idx.get(str(c["id"]), ())[:1]:  # duplicates in the catalogue: first one
-                    if row[0] in seen:
-                        continue
+                row = rows.get(c["id"])
+                if row and row[0] not in seen:
                     seen.add(row[0])
                     items.append({"id": row[0], "name": row[1], "year": row[2] or c["year"], "poster": row[3],
                                   "rating": row[4], "role": c["role"]})
         out = {"id": tid, **{k: p[k] for k in ("name", "bio", "photo", "birthday", "deathday", "place", "dept")},
-               "credits": len(p["credits"]), "items": items, "ready": idx is not None}
+               "credits": len(p["credits"]), "items": items, "ready": ready}
         b = Body(out)
-        if idx is not None:
+        if ready:
             self.bodies[key] = (time.time() + 3600, b)
         return b
-
-    # ---------- catalogue index ----------
-    def ensure_index(self):
-        if self.idx is None:
-            row = self.db.execute("SELECT value, fetched FROM cache WHERE key='vodindex'").fetchone()
-            if row:
-                try:
-                    self.idx, self.idx_at = json.loads(row[0]), row[1]
-                except ValueError:
-                    pass
-        stale = self.idx is None or time.time() - self.idx_at > IDX_TTL
-        if stale and (self.idx_task is None or self.idx_task.done()) and time.time() - self.idx_fail > 60:
-            self.idx_task = asyncio.create_task(self._build())
-        return self.idx
-
-    async def index(self, wait: float = 0):
-        idx = self.ensure_index()
-        if idx is None and wait and self.idx_task:
-            await asyncio.wait({self.idx_task}, timeout=wait)
-        return self.idx
-
-    async def _build(self):
-        """Pages through Dispatcharr's movie list (DB only, no provider
-        traffic), 4 pages at a time."""
-        t0 = time.time()
-        idx: dict[str, list] = {}
-        try:
-            async def fetch(n):
-                for attempt in range(3):
-                    r = await self.dc.get("/api/vod/movies/", params={"page": n, "page_size": 100, "ordering": "id"})
-                    if r.status_code == 404:
-                        return {}
-                    if r.status_code == 200:
-                        return r.json()
-                    await asyncio.sleep(1 + attempt)
-                r.raise_for_status()
-
-            first = await fetch(1)
-            pages = -(-int(first.get("count") or 0) // 100)
-            page = lambda n: asyncio.sleep(0, first) if n == 1 else fetch(n)
-
-            for i in range(1, pages + 1, 4):
-                for d in await asyncio.gather(*(page(n) for n in range(i, min(i + 4, pages + 1)))):
-                    for m in (d or {}).get("results") or []:
-                        tid = _tid(m.get("tmdb_id"))
-                        if tid:
-                            idx.setdefault(str(tid), []).append(
-                                [m["id"], m.get("name"), m.get("year"), (m.get("logo") or {}).get("id"), _num(m.get("rating"))])
-            self.idx, self.idx_at = idx, time.time()
-            self.bodies = {k: v for k, v in self.bodies.items() if not k.startswith("p")}
-            self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES ('vodindex', ?, ?)",
-                            (json.dumps(idx, separators=(",", ":")), self.idx_at))
-            self.db.commit()
-            log.info("catalogue index: %d tmdb ids from %d pages in %.1f s", len(idx), pages, time.time() - t0)
-        except Exception as e:
-            self.idx_fail = time.time()
-            log.warning("catalogue index build failed: %s (retry in 60 s)", type(e).__name__)
 
     # ---------- images ----------
     def _img_fetch(self, kind):

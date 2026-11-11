@@ -307,7 +307,6 @@ class Vod:
         self.lock = asyncio.Lock()
         self.probing: dict[int, asyncio.Future] = {}
         self._enc = None
-        self.spike_task = None
         self.reaper = asyncio.create_task(self._reap())
 
     # ---------- catalogue ----------
@@ -369,15 +368,15 @@ class Vod:
     def touch(self, mid: int):
         self.seen[mid] = time.time()
 
-    async def source(self, mid: int, evict: bool = True) -> Source:
+    async def source(self, mid: int) -> Source:
         async with self.lock:
             src = self.sources.get(mid)
             if src and not src.closed:
                 return src
-            if evict:  # one movie at a time: its connection goes first
-                for other in list(self.sources):
-                    if other != mid:
-                        await self._stop(other, "another movie started")
+            # one movie at a time: its connection goes first
+            for other in list(self.sources):
+                if other != mid:
+                    await self._stop(other, "another movie started")
             m, rel = await self._meta(mid)
             src = self.sources[mid] = Source(self.dc, m, rel)
             self.touch(mid)
@@ -455,9 +454,8 @@ class Vod:
         row = self.db.execute("SELECT value FROM cache WHERE key=?", (f"vodinfo:{mid}",)).fetchone()
         return json.loads(row[0]) if row else None
 
-    async def info(self, mid: int, refresh: bool = False, evict: bool = True) -> dict:
-        if evict:
-            self.touch(mid)
+    async def info(self, mid: int, refresh: bool = False) -> dict:
+        self.touch(mid)
         if not refresh:
             hit = self._cached_info(mid)
             if hit:
@@ -467,7 +465,7 @@ class Vod:
             return await asyncio.shield(fut)
         fut = self.probing[mid] = asyncio.get_running_loop().create_future()
         try:
-            res = await self._probe(mid, evict)
+            res = await self._probe(mid)
             fut.set_result(res)
             return res
         except Exception as e:
@@ -477,8 +475,8 @@ class Vod:
         finally:
             self.probing.pop(mid, None)
 
-    async def _probe(self, mid: int, evict: bool) -> dict:
-        src = await self.source(mid, evict)
+    async def _probe(self, mid: int) -> dict:
+        src = await self.source(mid)
         m, rel = self.meta[mid]
         url = f"http://127.0.0.1:{self.port}/api/vod/src/{mid}?k={self.key}"
         t0 = time.time()
@@ -590,101 +588,7 @@ class Vod:
             await asyncio.sleep(0.15)
         return None
 
-    # ---------- spike list ----------
-    def spike_cached(self):
-        row = self.db.execute("SELECT value FROM cache WHERE key='vodspike'").fetchone()
-        return json.loads(row[0]) if row else None
-
-    def spike(self) -> dict:
-        hit = self.spike_cached()
-        if hit and hit.get("done"):
-            return hit
-        if self.spike_task is None or self.spike_task.done():
-            self.spike_task = asyncio.create_task(self._spike_build())
-        return hit or {"done": False, "items": []}
-
-    async def _spike_build(self):
-        """~20 movies across mp4/m4v/mkv and AAC/AC3/EAC3. Candidates come from
-        the DB (no provider traffic); probes run one at a time, only while no
-        movie is playing, each followed by stop_client."""
-        want_ext = {"mp4": 9, "mkv": 9, "m4v": 3}
-        cands: dict[str, list] = {e: [] for e in want_ext}
-        try:
-            for q in ({"year": 2021}, {"year": 2023}, {"year": 2019}, {"year": 2016}, {"year": 2024}):
-                for page in (1, 2, 3, 4):
-                    if all(len(cands[e]) >= want_ext[e] * 2 for e in want_ext):
-                        break
-                    d = await self.dc.get_json("/api/vod/movies/", params={**q, "page": page, "page_size": 100})
-                    res = d.get("results") or []
-                    allrels = []
-                    for i in range(0, len(res), 10):  # DB-only lookups, 10 at a time
-                        allrels += await asyncio.gather(*(
-                            self.dc.get_json(f"/api/vod/movies/{m['id']}/providers/") for m in res[i:i + 10]))
-                    for m, rels in zip(res, allrels):
-                        exts = {(r.get("container_extension") or "").lower() for r in rels}
-                        # bucket by the relation _meta will pick (mp4 > m4v > mkv)
-                        top = min(exts, key=lambda e: EXT_RANK.get(e, 9)) if exts else None
-                        if top in cands and len(cands[top]) < want_ext[top] * 2:
-                            cands[top].append(self._item(m))
-                    if not d.get("next"):
-                        break
-            log.info("spike: candidates %s", {e: len(v) for e, v in cands.items()})
-            # Probe every candidate (one at a time), then pick: one of each
-            # container/video/audio combo first, then fill up round-robin.
-            order = []
-            for i in range(max(len(v) for v in cands.values())):
-                for e in ("mp4", "mkv", "m4v"):
-                    if i < len(cands[e]):
-                        order.append((e, cands[e][i]))
-            pool = []
-            for e, it in order:
-                info = self._cached_info(it["id"])
-                if not info:
-                    if self.db.execute("SELECT 1 FROM cache WHERE key=?", (f"vodfail:{it['id']}",)).fetchone():
-                        continue
-                    while self.busy():  # never next to a playing movie
-                        await asyncio.sleep(5)
-                    try:
-                        info = await self.info(it["id"], evict=False)
-                    except Exception as ex:
-                        log.info("spike: probe %s failed: %s", it["name"], ex)
-                        self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, '1', ?)",
-                                        (f"vodfail:{it['id']}", time.time()))
-                        self.db.commit()
-                        continue
-                    finally:
-                        async with self.lock:
-                            if self.sources.get(it["id"]) and it["id"] not in self.jobs:
-                                await self._stop(it["id"], "spike probe done")
-                pool.append({**it, "info": {k: info.get(k) for k in ("format", "ext", "video", "audio", "auto", "duration")}})
-            combo = lambda x: (x["info"]["ext"], (x["info"]["video"] or {}).get("codec"), (x["info"]["audio"] or {}).get("codec"))
-            items, seen = [], set()
-            for x in pool:
-                if combo(x) not in seen:
-                    seen.add(combo(x))
-                    items.append(x)
-            rest = [x for x in pool if x not in items]
-            by_ext = {}
-            for x in rest:
-                by_ext.setdefault(x["info"]["ext"], []).append(x)
-            while len(items) < 20 and any(by_ext.values()):
-                for e in list(by_ext):
-                    if by_ext[e] and len(items) < 20:
-                        items.append(by_ext[e].pop(0))
-            items = items[:20]
-            self._save_spike({"done": True, "items": items, "built": int(time.time())})
-            log.info("spike: %d movies", len(items))
-        except Exception as ex:
-            log.warning("spike build failed: %s", ex)
-
-    def _save_spike(self, d):
-        self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES ('vodspike', ?, ?)",
-                        (json.dumps(d), time.time()))
-        self.db.commit()
-
     async def close(self):
         self.reaper.cancel()
-        if self.spike_task:
-            self.spike_task.cancel()
         for mid in list(self.sources) + list(self.jobs):
             await self._stop(mid, "shutdown")

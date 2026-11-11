@@ -14,6 +14,7 @@ from starlette.routing import Route
 
 from . import config, db
 from .body import Body
+from .catalog import SORTS, Catalog
 from .channels import Channels
 from .dispatcharr import Dispatcharr
 from .guide import Guide
@@ -124,21 +125,48 @@ async def vod_poster(request):
     return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
 
 
-async def vod_movies(request):
-    q = request.query_params
-    search = q.get("search", "").strip()[:100]
+def _int(v, lo, hi):
     try:
-        page = max(1, min(1000, int(q.get("page", 1))))
+        n = int(v)
+    except (TypeError, ValueError):
+        return None
+    return n if lo <= n <= hi else None
+
+
+async def vod_movies(request):
+    """Movies grid: local index (sort/filter/search in SQL); straight from
+    Dispatcharr (search + year order only) until the first index build ends."""
+    q = request.query_params
+    search = (q.get("q") or q.get("search") or "").strip()[:100]
+    try:
+        page = max(1, min(100000, int(q.get("page", 1))))
     except ValueError:
         page = 1
+    cat = request.app.state.catalog
+    if cat.ready:
+        sort = q.get("sort", "year")
+        try:
+            rating = float(q.get("min_rating") or 0)
+        except ValueError:
+            rating = 0
+        genres = tuple(sorted({g.strip()[:40] for g in q.get("genre", "").split(",") if g.strip()}))[:10]
+        b = cat.movies(sort=sort if sort in SORTS else "year", q=search,
+                       year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
+                       min_rating=rating if 0 < rating <= 10 else None, genres=genres,
+                       all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page)
+        return b.response(request)
     try:
-        return (await request.app.state.vod.movies(search, page)).response(request)
+        return (await request.app.state.vod.movies(search, min(page, 1000))).response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
 
 
-async def vod_spike(request):
-    return JSONResponse(request.app.state.vod.spike(), headers={"Cache-Control": "no-cache"})
+async def vod_genres(request):
+    return request.app.state.catalog.genres().response(request)
+
+
+async def vod_fill(request):
+    return JSONResponse(request.app.state.catalog.fill(), headers={"Cache-Control": "no-cache"})
 
 
 async def vod_info(request):
@@ -277,11 +305,13 @@ async def lifespan(app):
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
     app.state.tmdb = Tmdb(app.state.dc, app.state.db, cfg.data_dir)
+    app.state.catalog = app.state.tmdb.catalog = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy)
     try:
         yield
     finally:
         await app.state.guide.close()
         await app.state.live.close()
+        await app.state.catalog.close()
         await app.state.vod.close()
         await app.state.tmdb.close()
         await app.state.dc.close()
@@ -301,7 +331,8 @@ app = Starlette(
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),
         Route("/api/vod/movies", vod_movies),
-        Route("/api/vod/spike", vod_spike),
+        Route("/api/vod/genres", vod_genres),
+        Route("/api/vod/fill", vod_fill),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
         Route("/api/vod/movies/{mid:int}/details", vod_details),

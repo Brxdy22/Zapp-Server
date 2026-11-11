@@ -12,9 +12,9 @@
     { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
-  // Routes: #/live[/<ch>], #/movies, #/vod/movie/<id>[/play], #/vod/person/<tmdb id>
+  // Routes: #/live[/<ch>], #/movies[?filters], #/vod/movie/<id>[/play], #/vod/person/<tmdb id>
   const parse = () => {
-    const [page = 'live', arg, b, c] = location.hash.replace(/^#\/?/, '').split('/');
+    const [page = 'live', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
     if (page === 'guide') {
       history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);

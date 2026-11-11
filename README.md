@@ -16,9 +16,9 @@ Early (0.3-dev). Live TV works. Movies (VOD) playback is a rough first version.
 - **Layout:** resizable preview area, double-click a channel to enlarge, wide mode, keyboard navigation, light and dark themes, phone layout.
 - **Streaming:** one Dispatcharr connection per channel, shared by every tile and viewer of that channel. Video is copied as is; audio is converted to AAC because browsers cannot play AC3. A dropped upstream is reconnected without restarting the player.
 
-- **Movies (rough):** search, poster grid, a "spike" test row of mixed formats. Clicking a poster opens a title page (backdrop, poster, year, runtime, rating, genres, tagline, plot, cast with photos); a cast member opens their page (photo, bio, and their movies that are in your catalogue). Details come from TMDB when `TMDB_KEY` is set, else from Dispatcharr. Play opens the full player; **Collapse** shrinks it to a floating mini player (drag, resize, seek on hover, Exit) that keeps playing while you browse. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
+- **Movies (rough):** poster grid with search, sort (name, year, rating, recently added, popular) and filters (year range, minimum rating, genres with match all/any, has TMDB data). Sort, filter and paging run on a local movie index in SQLite, so the grid stays fast with tens of thousands of titles; filters are kept in the address (`#/movies?...`) so Back and reload keep them. On phones the filters fold behind a Filters button. Clicking a poster opens a title page (backdrop, poster, year, runtime, rating, genres, tagline, plot, cast with photos); a cast member opens their page (photo, bio, and their movies that are in your catalogue). Details come from TMDB when `TMDB_KEY` is set, else from Dispatcharr. Play opens the full player; **Collapse** shrinks it to a floating mini player (drag, resize, seek on hover, Exit) that keeps playing while you browse. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
 
-**Not yet:** Series, movie rows (popular, genres), Settings page, favourites sync with other apps, non-H.264 live video.
+**Not yet:** Series, Netflix-style movie rows, Settings page, favourites sync with other apps, non-H.264 live video.
 
 ## Good to know
 
@@ -52,7 +52,9 @@ All config comes from environment variables.
     env_file: ./zapp.env   # contains TMDB_KEY=your-key
 ```
 
-Answers are cached in SQLite for 30 days and images (backdrops, cast photos) are resized to WebP and cached under `DATA_DIR/tmdb`. Cast pages match TMDB credits to your catalogue by `tmdb_id`; Zapp builds that index from Dispatcharr in the background once a day.
+Answers are cached in SQLite for 30 days and images (backdrops, cast photos) are resized to WebP and cached under `DATA_DIR/tmdb`.
+
+**Movie index:** Zapp copies the movie list from Dispatcharr into SQLite in the background (at start, then daily; Dispatcharr's own database only, no provider traffic). Until the first build ends, the grid falls back to Dispatcharr search with year order. With `TMDB_KEY` set, a slow background job then fetches genres and popularity once for every movie with a `tmdb_id` (about 15 requests per second, 4 while a movie plays, pauses on TMDB rate limits, resumes after a restart; new titles are filled after the next daily build). The grid shows a small "TMDB data filling x%" note meanwhile. Until a movie is filled it keeps Dispatcharr's genres and rating and sorts last under Popular. Cast pages use the same index to match TMDB credits to your catalogue.
 
 **Segments in RAM (recommended):** live segments are rewritten every 2 seconds. Keep them off your disk with a tmpfs on the default segment folder:
 

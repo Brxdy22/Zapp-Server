@@ -1,40 +1,115 @@
 <script module>
   // Kept across title page visits: Back lands on the same list/scroll
-  const keep = { q: '', items: [], count: 0, more: false, page: 0, top: 0, spike: [], spikeDone: false };
+  const keep = { key: null, items: [], count: 0, more: false, page: 0, top: 0, idx: true };
+  let genreList = null; // last genre list: instant render on the next visit
+  const SS = 'zapp.movies';
+  const DEF = { sort: 'year', q: '', yf: '', yt: '', r: '', g: [], gm: 'all', t: false };
 </script>
 
 <script>
+  import { untrack } from 'svelte';
   import { seed } from './vod.svelte.js';
-  // Movies tab: search, poster grid (paged, loads as you scroll), spike row.
+  // Movies tab: search, sort + filter bar, poster grid (paged, loads as you
+  // scroll). Filters live in the hash (#/movies?sort=..) so Back keeps them,
+  // and in sessionStorage so the Movies tab link restores them too.
   // Own lazy chunk. Lists are $state.raw (replaced/appended, never mutated deep).
-  let q = $state(keep.q);
-  let items = $state.raw(keep.items);
-  let count = $state(keep.count);
-  let more = $state(keep.more);
+  const SORTS = [
+    ['year', 'Year: newest'],
+    ['year_asc', 'Year: oldest'],
+    ['name', 'Name A-Z'],
+    ['rating', 'Rating: high'],
+    ['rating_asc', 'Rating: low'],
+    ['added', 'Recently added'],
+    ['popular', 'Popular'],
+  ];
+
+  function fromHash() {
+    const i = location.hash.indexOf('?');
+    if (i < 0) {
+      try {
+        const s = JSON.parse(sessionStorage.getItem(SS) || 'null');
+        if (s) return { ...DEF, ...s };
+      } catch {}
+      return { ...DEF };
+    }
+    const p = new URLSearchParams(location.hash.slice(i + 1));
+    return {
+      sort: p.get('sort') || DEF.sort,
+      q: p.get('q') || '',
+      yf: p.get('yf') || '',
+      yt: p.get('yt') || '',
+      r: p.get('r') || '',
+      g: (p.get('g') || '').split(',').filter(Boolean),
+      gm: p.get('gm') === 'any' ? 'any' : 'all',
+      t: p.get('t') === '1',
+    };
+  }
+
+  const f = $state(fromHash());
+  let items = $state.raw([]);
+  let count = $state(0);
+  let more = $state(false);
   let loading = $state(false);
   let error = $state('');
-  let spike = $state.raw(keep.spike);
-  let spikeDone = $state(keep.spikeDone);
+  let idx = $state(true); // false: index still building, Dispatcharr fallback (search only)
+  let genres = $state.raw(genreList || []);
+  let fill = $state(null);
+  let open = $state(false); // filter panel on phones
+  let gOpen = $state(false); // genre popover
   let sentinel;
   let box;
-  let page = keep.page;
+  let page = 0;
   let gen = 0;
+
+  const yr = (v) => (/^\d{4}$/.test(String(v).trim()) ? String(v).trim() : '');
+  // API query (without page) and the hash query, both from the filter state
+  function api() {
+    const p = new URLSearchParams();
+    if (f.sort !== 'year') p.set('sort', f.sort);
+    if (f.q.trim()) p.set('q', f.q.trim());
+    if (yr(f.yf)) p.set('year_from', yr(f.yf));
+    if (yr(f.yt)) p.set('year_to', yr(f.yt));
+    if (f.r) p.set('min_rating', f.r);
+    if (f.g.length) p.set('genre', f.g.join(','));
+    if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
+    if (f.t) p.set('tmdb', '1');
+    return p.toString();
+  }
+  function hashQ() {
+    const p = new URLSearchParams();
+    if (f.sort !== DEF.sort) p.set('sort', f.sort);
+    if (f.q.trim()) p.set('q', f.q.trim());
+    if (yr(f.yf)) p.set('yf', yr(f.yf));
+    if (yr(f.yt)) p.set('yt', yr(f.yt));
+    if (f.r) p.set('r', f.r);
+    if (f.g.length) p.set('g', f.g.join(','));
+    if (f.gm === 'any') p.set('gm', 'any');
+    if (f.t) p.set('t', '1');
+    return p.toString();
+  }
+  const key = $derived(api());
+  const active = $derived(
+    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + (f.r ? 1 : 0) + f.g.length + (f.t ? 1 : 0),
+  );
 
   async function load(reset) {
     if (loading && !reset) return;
     const my = reset ? ++gen : gen;
+    const k = key;
     if (reset) page = 0;
     loading = true;
     error = '';
     try {
-      const r = await fetch(`/api/vod/movies?page=${page + 1}${q.trim() ? `&search=${encodeURIComponent(q.trim())}` : ''}`);
+      const r = await fetch(`/api/vod/movies?page=${page + 1}${k ? '&' + k : ''}`);
       if (!r.ok) throw new Error(r.status);
       const d = await r.json();
       if (my !== gen) return;
       page = d.page;
       count = d.count;
       more = d.more;
+      idx = !!d.index;
       items = reset ? d.items : [...items, ...d.items];
+      keep.key = k;
     } catch {
       if (my === gen) error = 'Could not load movies.';
     } finally {
@@ -42,20 +117,34 @@
     }
   }
 
-  // Search: debounced, first page again
+  // Filter change: hash + session updated, first page again (debounced for typing)
   let t = 0;
   let first = true;
   $effect(() => {
-    q;
-    if (first) {
-      first = false;
-      if (!items.length) load(true);
-      else box.scrollTop = keep.top;
-      return;
-    }
-    clearTimeout(t);
-    t = setTimeout(() => load(true), 250);
-    return () => clearTimeout(t);
+    const k = key;
+    const h = hashQ();
+    const want = `#/movies${h ? '?' + h : ''}`;
+    if (location.hash !== want) history.replaceState(null, '', want);
+    const js = JSON.stringify(f);
+    return untrack(() => {
+      try {
+        sessionStorage.setItem(SS, js);
+      } catch {}
+      if (first) {
+        first = false;
+        if (keep.key === k && keep.items.length) {
+          ({ items, count, more, page, idx } = keep);
+          queueMicrotask(() => box && (box.scrollTop = keep.top));
+        } else load(true);
+        return;
+      }
+      clearTimeout(t);
+      t = setTimeout(() => {
+        box.scrollTop = 0;
+        load(true);
+      }, 220);
+      return () => clearTimeout(t);
+    });
   });
 
   // Next page when the sentinel nears the viewport
@@ -67,22 +156,28 @@
     return () => io.disconnect();
   });
 
-  // Spike set: built server-side in the background; poll until done
+  // Genres (once per session) + TMDB fill progress (polled only while filling)
   $effect(() => {
     let alive = true;
-    let tries = 0;
-    const get = () =>
-      fetch('/api/vod/spike')
+    let tid = 0;
+    fetch('/api/vod/genres') // ETag: usually a 304
+      .then((r) => r.json())
+      .then((d) => alive && (genres = genreList = d.genres || []))
+      .catch(() => {});
+    const poll = () =>
+      fetch('/api/vod/fill')
         .then((r) => r.json())
         .then((d) => {
           if (!alive) return;
-          spike = d.items || [];
-          spikeDone = !!d.done;
-          if (!d.done && tries++ < 60) setTimeout(get, 10000);
+          fill = d;
+          if (d.on && d.pct < 100) tid = setTimeout(poll, 20000);
         })
         .catch(() => {});
-    get();
-    return () => (alive = false);
+    poll();
+    return () => {
+      alive = false;
+      clearTimeout(tid);
+    };
   });
 
   // Title page chunk ahead of the first click (tiny, idle time only)
@@ -91,31 +186,68 @@
     return () => (window.cancelIdleCallback || clearTimeout)(id);
   });
 
-  $effect(() => () => Object.assign(keep, { q, items, count, more, page, top: box?.scrollTop ?? 0, spike, spikeDone }));
+  $effect(() => () => Object.assign(keep, { items, count, more, page, idx, top: box?.scrollTop ?? 0 }));
 
-  const codecs = (i) => (i ? `${i.ext || '?'} · ${i.video?.codec ?? '?'}/${i.audio?.codec ?? '-'} → ${i.auto}` : '');
+  function toggleGenre(name) {
+    f.g = f.g.includes(name) ? f.g.filter((x) => x !== name) : [...f.g, name];
+  }
+  function reset() {
+    Object.assign(f, { ...DEF, q: f.q, sort: f.sort });
+  }
+  const filling = $derived(fill && fill.on && fill.pct < 100 ? `TMDB data filling ${Math.floor(fill.pct)}%` : '');
 </script>
+
+<svelte:window onclick={(e) => gOpen && !e.target.closest?.('.genres') && (gOpen = false)} />
 
 <div class="vod" bind:this={box}>
   <header>
-    <input type="search" placeholder="Search movies" bind:value={q} aria-label="Search movies" />
-    <span class="count">{count ? `${count.toLocaleString()} movies` : ''}</span>
-  </header>
-
-  {#if !q.trim() && (spike.length || !spikeDone)}
-    <h2>Spike test set {spikeDone ? '' : '(probing…)'}</h2>
-    <div class="row">
-      {#each spike as m (m.id)}
-        <a class="card" href={`#/vod/movie/${m.id}`} title={m.name} onclick={() => seed.set(m.id, m)}>
-          <div class="poster">
-            {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
-          </div>
-          <div class="name">{m.name}</div>
-          <div class="meta tag">{codecs(m.info)}</div>
-        </a>
-      {/each}
+    <div class="top">
+      <input type="search" placeholder="Search movies" bind:value={f.q} aria-label="Search movies" />
+      <select bind:value={f.sort} aria-label="Sort" disabled={!idx}>
+        {#each SORTS as [v, l] (v)}<option value={v}>{l}</option>{/each}
+      </select>
+      <button class="ftoggle" class:on={active} onclick={() => (open = !open)} aria-expanded={open}>
+        Filters{active ? ` (${active})` : ''}
+      </button>
     </div>
-  {/if}
+    <div class="filters" class:open>
+      <label class="years">
+        <span>Year</span>
+        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder="from" bind:value={f.yf} disabled={!idx} />
+        <span>–</span>
+        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder="to" bind:value={f.yt} disabled={!idx} />
+      </label>
+      <select bind:value={f.r} aria-label="Minimum rating" disabled={!idx}>
+        <option value="">Any rating</option>
+        {#each [5, 6, 7, 7.5, 8] as n (n)}<option value={String(n)}>★ {n}+</option>{/each}
+      </select>
+      <details class="genres" bind:open={gOpen}>
+        <summary class:on={f.g.length}>Genres{f.g.length ? ` (${f.g.length})` : ''}</summary>
+        <div class="pop">
+          {#if f.g.length > 1}
+            <div class="gm">
+              <button class:on={f.gm === 'all'} onclick={() => (f.gm = 'all')}>Match all</button>
+              <button class:on={f.gm === 'any'} onclick={() => (f.gm = 'any')}>Match any</button>
+            </div>
+          {/if}
+          <div class="chips">
+            {#each genres as g (g.name)}
+              <button class="chip" class:on={f.g.includes(g.name)} onclick={() => toggleGenre(g.name)}>{g.name}</button>
+            {:else}
+              <span class="muted">No genres yet.</span>
+            {/each}
+          </div>
+        </div>
+      </details>
+      <label class="check"><input type="checkbox" bind:checked={f.t} disabled={!idx} /> Has TMDB</label>
+      {#if active}<button class="link" onclick={reset}>Reset</button>{/if}
+    </div>
+    <div class="count">
+      {count ? `${count.toLocaleString()} movies` : ''}
+      {#if !idx}<span> · building index, sort and filters soon</span>{/if}
+      {#if filling}<span title="Genres and popularity come in slowly in the background"> · {filling}</span>{/if}
+    </div>
+  </header>
 
   <div class="grid">
     {#each items as m (m.id)}
@@ -142,37 +274,149 @@
   }
   header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 10px;
     margin-bottom: 12px;
   }
-  input {
+  .top,
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .top {
+    flex: 1 1 360px;
+    max-width: 640px;
+  }
+  .top input {
     flex: 1;
-    max-width: 420px;
-    padding: 8px 12px;
+    min-width: 0;
+  }
+  input,
+  select,
+  summary,
+  .ftoggle {
+    padding: 7px 10px;
     border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--surface);
     color: var(--text);
     font: inherit;
-  }
-  .count,
-  .msg {
-    color: var(--muted);
     font-size: 0.85rem;
   }
-  h2 {
-    font-size: 1rem;
-    margin: 4px 0 8px;
+  input:disabled,
+  select:disabled {
+    opacity: 0.5;
   }
-  .row {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: 132px;
-    gap: 12px;
-    overflow-x: auto;
-    padding-bottom: 8px;
-    margin-bottom: 16px;
+  .years {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .years input {
+    width: 4.6em;
+    padding-inline: 8px;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .years input::-webkit-inner-spin-button,
+  .years input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .ftoggle {
+    display: none;
+    cursor: pointer;
+  }
+  .ftoggle.on,
+  summary.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .genres {
+    position: relative;
+  }
+  summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  .pop {
+    position: absolute;
+    z-index: 5;
+    top: calc(100% + 6px);
+    left: 0;
+    width: min(420px, 80vw);
+    max-height: 50vh;
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip,
+  .gm button {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .chip.on,
+  .gm button.on {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .gm {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .check input {
+    accent-color: var(--accent);
+  }
+  .link {
+    background: none;
+    border: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+    padding: 4px;
+  }
+  .count,
+  .msg,
+  .muted {
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+  .count {
+    flex-basis: 100%;
   }
   .grid {
     display: grid;
@@ -213,12 +457,25 @@
     font-size: 0.72rem;
     color: var(--muted);
   }
-  .tag {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .sentinel {
     height: 1px;
+  }
+  @media (max-width: 700px) {
+    .top {
+      flex-basis: 100%;
+    }
+    .ftoggle {
+      display: block;
+    }
+    .filters {
+      display: none;
+    }
+    .filters.open {
+      display: flex;
+    }
+    .grid {
+      grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+      gap: 12px 8px;
+    }
   }
 </style>
