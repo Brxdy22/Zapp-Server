@@ -778,7 +778,7 @@
      sets inline width/height; then .pbody scrolls if content overflows. align-items:flex-start on .grid keeps
      a tall box from stretching its row siblings. */
   section {
-    flex: 1 1 420px;
+    flex: 1 1 100%;
     min-width: min(100%, 280px);
     max-width: 100%;
     min-height: 120px;
@@ -791,7 +791,7 @@
     flex-direction: column;
   }
   section.small {
-    flex-basis: 300px;
+    flex-basis: 100%;
   }
   .pbody {
     flex: 1 1 auto;
