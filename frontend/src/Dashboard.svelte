@@ -84,7 +84,35 @@
     } catch {}
   };
   let order = $state(loadOrder());
-  const isDefault = $derived(order.join() === PANEL_IDS.join());
+  // Panel sizes: fixed default (CSS), user-resizable by the corner grip. {id: {w, h}} in px, saved on resize end only.
+  const SIZES_KEY = 'zapp.dashboard.sizes';
+  const MIN_W = 280;
+  const MIN_H = 160;
+  const MAX_H = 1600;
+  const loadSizes = () => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SIZES_KEY) || 'null');
+      const out = {};
+      if (raw && typeof raw === 'object')
+        for (const id of PANEL_IDS) {
+          const v = raw[id];
+          const w = Number(v?.w) >= MIN_W ? Math.round(v.w) : 0;
+          const h = Number(v?.h) >= MIN_H ? Math.min(Math.round(v.h), MAX_H) : 0;
+          if (w || h) out[id] = { w, h };
+        }
+      return out;
+    } catch {
+      return {};
+    }
+  };
+  const saveSizes = (o) => {
+    try {
+      if (Object.keys(o).length) localStorage.setItem(SIZES_KEY, JSON.stringify(o));
+      else localStorage.removeItem(SIZES_KEY);
+    } catch {}
+  };
+  let sizes = $state(loadSizes());
+  const isDefault = $derived(order.join() === PANEL_IDS.join() && !Object.keys(sizes).length);
   let armId = $state(null); // panel whose title bar got the pointer: only it is draggable
   let dragId = $state(null);
   let dropId = $state(null);
@@ -136,6 +164,72 @@
   const resetLayout = () => {
     order = [...PANEL_IDS];
     saveOrder(order);
+    sizes = {};
+    saveSizes(sizes);
+  };
+
+  // Resize: pointer drag on the corner grip. Moves write el.style directly (one per animation frame),
+  // no state writes or storage until pointerup. Grip is outside the h2, so it never arms a panel drag.
+  const resizeStart = (e, id) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    armId = null;
+    const grip = e.currentTarget;
+    const el = grip.parentElement;
+    const r = el.getBoundingClientRect();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const maxW = el.parentElement.clientWidth;
+    let w = r.width;
+    let h = r.height;
+    let widthTouched = false;
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      if (widthTouched) {
+        el.style.width = `${w}px`;
+        el.style.flex = '0 1 auto';
+      }
+      el.style.height = `${h}px`;
+    };
+    const move = (ev) => {
+      const dx = ev.clientX - x0;
+      if (Math.abs(dx) > 2) widthTouched = true;
+      w = Math.round(Math.min(Math.max(r.width + dx, MIN_W), Math.max(maxW, MIN_W)));
+      h = Math.round(Math.min(Math.max(r.height + ev.clientY - y0, MIN_H), MAX_H));
+      if (!raf) raf = requestAnimationFrame(apply);
+    };
+    const end = () => {
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', end);
+      grip.removeEventListener('pointercancel', end);
+      if (raf) cancelAnimationFrame(raf);
+      apply();
+      const prev = sizes[id];
+      // Width untouched: keep the earlier saved width (or flexible default).
+      const next = { w: widthTouched ? w : prev?.w || 0, h };
+      if (prev?.w !== next.w || prev?.h !== next.h) {
+        sizes = { ...sizes, [id]: next };
+        saveSizes(sizes);
+      }
+      if (!next.w) {
+        el.style.width = '';
+        el.style.flex = '';
+      }
+    };
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {}
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', end);
+    grip.addEventListener('pointercancel', end);
+  };
+  const resizeReset = (id) => {
+    if (!sizes[id]) return;
+    const { [id]: _, ...rest } = sizes;
+    sizes = rest;
+    saveSizes(sizes);
   };
 </script>
 
@@ -152,7 +246,7 @@
     {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
     {#if err}<span class="err">Update failed: {err}</span>{/if}
     {#if s}
-      <span class="hint">Drag a panel title to reorder</span>
+      <span class="hint">Drag a panel title to reorder, its corner to resize</span>
       <button class="reset" type="button" disabled={isDefault} onclick={resetLayout}>Reset layout</button>
     {/if}
   </header>
@@ -328,11 +422,23 @@
           ondragover={(e) => dragOver(e, id)}
           ondrop={(e) => drop(e, id)}
           ondragend={dragEnd}
+          style:width={sizes[id]?.w ? `${sizes[id].w}px` : null}
+          style:flex={sizes[id]?.w ? '0 1 auto' : null}
+          style:height={sizes[id]?.h ? `${sizes[id].h}px` : null}
         >
-          {#if id === 'live'}{@render pLive()}
-          {:else if id === 'health'}{@render pHealth()}
-          {:else if id === 'usage'}{@render pUsage()}
-          {:else if id === 'catalog'}{@render pCatalog()}{/if}
+          <div class="pbody">
+            {#if id === 'live'}{@render pLive()}
+            {:else if id === 'health'}{@render pHealth()}
+            {:else if id === 'usage'}{@render pUsage()}
+            {:else if id === 'catalog'}{@render pCatalog()}{/if}
+          </div>
+          <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
+          <div
+            class="grip"
+            title="Drag to resize · double-click for default size"
+            onpointerdown={(e) => resizeStart(e, id)}
+            ondblclick={() => resizeReset(id)}
+          ></div>
         </section>
       {/each}
     </div>
@@ -368,32 +474,79 @@
   .small {
     font-size: 13px;
   }
+  /* Flex-wrap instead of grid so a user-set width is honoured; default panels share rows evenly. */
   .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 16px;
-    align-items: start;
+    align-items: flex-start;
   }
+  /* Fixed default size: polled lists scroll inside .pbody, the box never grows or shrinks. */
   section {
+    flex: 1 1 420px;
+    height: 400px;
+    min-width: min(100%, 280px);
+    max-width: 100%;
+    min-height: 160px;
+    box-sizing: border-box;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 16px 18px;
-    min-width: 0;
     position: relative;
+    display: flex;
+    flex-direction: column;
   }
-  section > :global(h2:first-child) {
+  .pbody {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 16px 18px;
+    border-radius: inherit;
+    contain: content;
+  }
+  .grip {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    touch-action: none;
+    z-index: 2;
+    border-bottom-right-radius: var(--radius);
+    background: linear-gradient(
+      135deg,
+      transparent 0 45%,
+      var(--muted) 45% 52%,
+      transparent 52% 64%,
+      var(--muted) 64% 71%,
+      transparent 71%
+    );
+    opacity: 0.55;
+  }
+  .grip:hover {
+    opacity: 1;
+  }
+  .pbody > :global(h2:first-child) {
     cursor: grab;
     user-select: none;
+    position: sticky;
+    top: -16px;
+    margin-top: -16px;
+    padding: 16px 0 8px;
+    margin-bottom: 4px;
+    background: var(--surface);
+    z-index: 1;
   }
-  section > :global(h2:first-child)::before {
+  .pbody > :global(h2:first-child)::before {
     content: '⠿';
     color: var(--muted);
     font-size: 14px;
     margin-right: -4px;
     opacity: 0.6;
   }
-  section > :global(h2:first-child:hover)::before {
+  .pbody > :global(h2:first-child:hover)::before {
     opacity: 1;
   }
   section.dragging {
