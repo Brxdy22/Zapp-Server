@@ -60,7 +60,11 @@
   const sys = $derived(s?.system || {});
   const dc = $derived(s?.dispatcharr);
   const usage = $derived(s?.usage);
-  const nowPlaying = $derived(s ? s.playing.live.length + s.playing.vod.length : 0);
+  // Combined view: Dispatcharr's lists (every app) joined with Zapp's own jobs server-side.
+  const st = $derived(s?.streams || { source: 'zapp', live: s?.playing.live || [], vod: s?.playing.vod || [] });
+  const nowPlaying = $derived(s ? st.live.length + st.vod.length : 0);
+  // Short client label from a user agent: "SomeApp/1.2 (Android ...)" -> "SomeApp"
+  const app = (c) => (c.zapp ? 'Zapp' : (c.ua || '').split(/[\s/(]/)[0] || 'client');
 
   // Box catalogue. The first four are the original panels and the default view; the rest can be added.
   // small: lower default height and narrower flex basis.
@@ -69,7 +73,7 @@
     health: { title: 'Server health', desc: 'CPU, RAM, disk, GPU and index state' },
     usage: { title: 'Usage', desc: 'Watch time, top channels and titles, recent plays' },
     catalog: { title: 'Catalog', desc: 'Library counts and TMDB match rates' },
-    playing: { title: 'Now playing', desc: 'Live channels and VOD playing in Zapp' },
+    playing: { title: 'Now playing', desc: 'Live channels and VOD playing in Dispatcharr, Zapp marked' },
     providers: { title: 'Provider connections', desc: 'Used and free slots per provider' },
     cpuram: { title: 'CPU and RAM', desc: 'Host CPU and memory, Zapp share, load', small: true },
     gpu: { title: 'GPU', desc: 'Utilisation, encoder, decoder, memory, temperature', small: true },
@@ -123,22 +127,18 @@
   const MIN_W = 280;
   const MIN_H = 160;
   const MAX_H = 1600;
-  const loadSizes = () => {
-    try {
-      const raw = JSON.parse(localStorage.getItem(SIZES_KEY) || 'null');
-      const out = {};
-      if (raw && typeof raw === 'object')
-        for (const id of ALL_IDS) {
-          const v = raw[id];
-          const w = Number(v?.w) >= MIN_W ? Math.round(v.w) : 0;
-          const h = Number(v?.h) >= MIN_H ? Math.min(Math.round(v.h), MAX_H) : 0;
-          if (w || h) out[id] = { w, h };
-        }
-      return out;
-    } catch {
-      return {};
-    }
+  const cleanSizes = (raw) => {
+    const out = {};
+    if (raw && typeof raw === 'object')
+      for (const id of ALL_IDS) {
+        const v = raw[id];
+        const w = Number(v?.w) >= MIN_W ? Math.round(v.w) : 0;
+        const h = Number(v?.h) >= MIN_H ? Math.min(Math.round(v.h), MAX_H) : 0;
+        if (w || h) out[id] = { w, h };
+      }
+    return out;
   };
+  const loadSizes = () => cleanSizes(read(SIZES_KEY));
   const saveSizes = (o) => {
     try {
       if (Object.keys(o).length) localStorage.setItem(SIZES_KEY, JSON.stringify(o));
@@ -147,6 +147,64 @@
   };
   let sizes = $state(loadSizes());
   const isDefault = $derived(order.join() === PANEL_IDS.join() && !Object.keys(sizes).length);
+
+  // Saved layout lives on the server (shared by every browser). localStorage keeps the working copy
+  // (instant first paint) plus the last known server copy, so the Save button state is right before
+  // the one GET on open returns. Nothing here runs on poll.
+  const SAVED_KEY = 'zapp.dashboard.saved';
+  const canon = (o, sz) =>
+    JSON.stringify([o, Object.keys(sz).sort().map((k) => [k, sz[k].w, sz[k].h])]);
+  const cleanLayout = (l) =>
+    l && Array.isArray(l.order) ? { order: uniq(l.order, ALL_IDS), sizes: cleanSizes(l.sizes) } : null;
+  let saved = $state(cleanLayout(read(SAVED_KEY)));
+  let saving = $state(false);
+  let saveErr = $state('');
+  const savedCanon = $derived(saved ? canon(saved.order, saved.sizes) : canon(PANEL_IDS, {}));
+  const dirty = $derived(canon(order, sizes) !== savedCanon);
+  const applyLayout = (l) => {
+    order = [...l.order];
+    saveOrder(order);
+    sizes = { ...l.sizes };
+    saveSizes(sizes);
+  };
+  $effect(() => {
+    const ctl = new AbortController();
+    fetch('/api/dashboard/layout', { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        const l = cleanLayout(d.layout);
+        const prev = saved ? canon(saved.order, saved.sizes) : null;
+        const next = l ? canon(l.order, l.sizes) : null;
+        // A save from another browser (or the first visit here) wins; when the server copy is the one
+        // this browser already knew, keep local unsaved edits.
+        if (l && next !== prev) applyLayout(l);
+        saved = l;
+        store(SAVED_KEY, l, !l);
+      })
+      .catch(() => {});
+    return () => ctl.abort();
+  });
+  const saveLayout = async () => {
+    if (saving) return;
+    saving = true;
+    saveErr = '';
+    try {
+      const r = await fetch('/api/dashboard/layout', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order, sizes }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const l = cleanLayout((await r.json()).layout);
+      saved = l;
+      store(SAVED_KEY, l, !l);
+    } catch (e) {
+      saveErr = String(e.message || e);
+    } finally {
+      saving = false;
+    }
+  };
   let armId = $state(null); // panel whose title bar got the pointer: only it is draggable
   let dragId = $state(null);
   let dropId = $state(null);
@@ -295,6 +353,16 @@
         {picker ? 'Done' : 'Add box'}
       </button>
       <button class="reset" type="button" disabled={isDefault} onclick={resetLayout}>Reset layout</button>
+      <button
+        class="reset save"
+        type="button"
+        disabled={!dirty || saving}
+        title={dirty ? 'Save this layout for every browser' : 'Layout matches the saved one'}
+        onclick={saveLayout}
+      >
+        {#if dirty && !saving}<i class="dot" aria-hidden="true"></i>{/if}{saving ? 'Saving…' : dirty ? 'Save layout' : 'Saved'}
+      </button>
+      {#if saveErr}<span class="err small">Save failed: {saveErr}</span>{/if}
     {/if}
   </header>
 
@@ -321,31 +389,60 @@
   {:else}
     {#snippet loading()}<p class="muted">Loading…</p>{/snippet}
 
+    {#snippet zbadge()}<span class="tag zapp" title="Played through Zapp">Zapp</span>{/snippet}
+
+    {#snippet clientLine(c)}
+      <div class="cl" title={c.ua || ''}>
+        {app(c)}{c.ip ? ` · ${c.ip}` : ''}{c.since ? ` · ${since(c.since)}` : ''}
+      </div>
+    {/snippet}
+
     {#snippet bPlaying()}
+      {#if st.source !== 'dispatcharr' && dc}
+        <p class="muted small notice">Dispatcharr not reachable · showing Zapp's own streams only.</p>
+      {/if}
       {#if nowPlaying}
-        <ul class="list">
-          {#each s.playing.live as j (j.id ?? j.name)}
+        <ul class="list streams">
+          {#each st.live as j, i (i)}
+            {@const cnt = j.clients?.length || j.viewers || 0}
             <li>
-              <span class="tag live">Live</span>
-              {#if j.id != null}<a href={`#/live/${j.id}`}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
-              <span class="meta">
-                {since(j.since)} · {j.viewers} viewer{j.viewers === 1 ? '' : 's'}
-                {#if j.fail}· <span class="bad">{j.fail}</span>{:else if !j.ready}· starting{:else if j.idle > 6}· stalled{/if}
-              </span>
+              <div class="row1">
+                <span class="tag live">Live</span>
+                {#if j.id != null}<a href={`#/live/${j.id}`}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
+                {#if j.zapp}{@render zbadge()}{/if}
+              </div>
+              <div class="row2 meta">
+                {since(j.since)} · {cnt} client{cnt === 1 ? '' : 's'}{j.provider ? ` · ${j.provider}` : ''}{j.res
+                  ? ` · ${j.res}`
+                  : ''}{j.codec ? ` ${j.codec}` : ''}{j.fps ? ` ${Math.round(j.fps)} fps` : ''}{j.kbps
+                  ? ` · ${(j.kbps / 1000).toFixed(1)} Mb/s`
+                  : ''}{j.zapp && j.viewers != null ? ` · ${j.viewers} in Zapp` : ''}
+                {#if j.fail}· <span class="bad">{j.fail}</span>{:else if j.ready === false}· starting{:else if j.idle > 6}· stalled{/if}
+              </div>
+              {#each j.clients || [] as c, k (k)}{@render clientLine(c)}{/each}
             </li>
           {/each}
-          {#each s.playing.vod as j (j.kind + j.id)}
+          {#each st.vod as j, i (i)}
             <li>
-              <span class="tag">{j.kind === 'episode' ? 'Episode' : 'Movie'}</span>
-              {#if href(j)}<a href={href(j)}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
-              <span class="meta">
-                {since(j.since)} · {j.mode}{j.enc ? ` (${j.enc})` : ''}{j.paused ? ' · buffered ahead' : ''}
-              </span>
+              <div class="row1">
+                <span class="tag">{j.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+                {#if j.id != null && href(j)}<a href={href(j)}>{j.name}</a>{:else}<span title={j.name}>{j.name}</span>{/if}
+                {#if j.zapp}{@render zbadge()}{/if}
+              </div>
+              <div class="row2 meta">
+                {since(j.since)}{j.pos != null ? ` · at ${dur(j.pos)}${j.dur ? ` / ${dur(j.dur)}` : ''}` : ''}{j.provider
+                  ? ` · ${j.provider}`
+                  : ''}{j.mode ? ` · ${j.mode}${j.enc ? ` (${j.enc})` : ''}` : ''}{j.paused ? ' · buffered ahead' : ''}{j.idle >
+                30
+                  ? ` · idle ${dur(j.idle)}`
+                  : ''}
+              </div>
+              {#if j.ua || j.ip}{@render clientLine(j)}{/if}
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="muted">Nothing playing in Zapp.</p>
+        <p class="muted">{st.source === 'dispatcharr' ? 'Nothing playing in Dispatcharr.' : 'Nothing playing in Zapp.'}</p>
       {/if}
     {/snippet}
 
@@ -912,6 +1009,46 @@
   .tag.live {
     background: var(--accent-soft);
     color: var(--accent);
+  }
+  .tag.zapp {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .streams li {
+    display: block;
+  }
+  .streams .row1 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .streams .row2 {
+    display: block;
+    white-space: normal;
+    margin-top: 2px;
+  }
+  .streams .cl {
+    font-size: 12px;
+    color: var(--muted);
+    padding-left: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .notice {
+    margin-top: 0;
+  }
+  .save {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
   }
   .prov li.off {
     opacity: 0.5;

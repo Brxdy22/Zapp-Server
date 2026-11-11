@@ -215,21 +215,67 @@ class Stats:
         accts, ts, vs = await asyncio.gather(get("/api/m3u/accounts/"), get("/proxy/ts/status"),
                                              get("/proxy/vod/stats/"))
         # checked/ms: when this cached sample was taken and how long Dispatcharr took (no extra requests)
-        out = {"ok": accts is not None, "checked": time.time(), "ms": round((time.monotonic() - t0) * 1000)}
+        out = {"ok": accts is not None or ts is not None, "checked": time.time(),
+               "ms": round((time.monotonic() - t0) * 1000)}
+        # m3u profile id -> account id / name (profiles are where Dispatcharr counts provider connections)
+        p2a, names = {}, {}
+        for a in accts if isinstance(accts, list) else ():
+            names[a.get("id")] = a.get("name") or f"#{a.get('id')}"
+            for p in a.get("profiles") or []:
+                p2a[p.get("id")] = a.get("id")
+        busy: dict = {}  # account id -> connections counted from the live/VOD lists below
+        live = []
+        if isinstance(ts, dict):
+            chans = ts.get("channels") or []
+            out["live_channels"] = ts.get("count", len(chans))
+            out["live_clients"] = sum(int(c.get("client_count") or 0) for c in chans)
+            for c in chans:  # never copy url/owner: url carries provider credentials
+                aid = p2a.get(c.get("m3u_profile_id"))
+                if aid is not None:
+                    busy[aid] = busy.get(aid, 0) + 1
+                live.append({
+                    "uuid": c.get("channel_id"), "name": c.get("channel_name") or c.get("stream_name") or "?",
+                    "state": c.get("state"), "since": _num(c.get("started_at")),
+                    "provider": names.get(aid), "res": c.get("resolution"), "codec": c.get("video_codec"),
+                    "fps": _num(c.get("source_fps")), "kbps": _num(c.get("avg_bitrate_kbps")),
+                    "clients": [{"id": k.get("client_id"), "ua": k.get("user_agent"), "ip": k.get("ip_address"),
+                                 "since": _num(k.get("connected_at"))} for k in c.get("clients") or []]})
+            out["live"] = live
+        if isinstance(vs, dict):
+            out["vod_connections"] = vs.get("total_connections")
+            vod = []
+            for v in vs.get("vod_connections") or []:
+                md = v.get("content_metadata") or {}
+                name = v.get("content_name") or "?"
+                if v.get("content_type") == "episode" and md.get("series_name"):
+                    sn, en = _num(md.get("season_number")), _num(md.get("episode_number"))
+                    se = f"S{int(sn):02d}E{int(en):02d}" if sn is not None and en is not None else ""
+                    ep = md.get("episode_name") or ""
+                    if (se and se in ep) or md["series_name"] in ep:
+                        ep = ""  # provider-style episode names repeat series and SxxEyy
+                    name = " ".join(x for x in (md["series_name"], se, ep) if x)
+                for k in v.get("connections") or []:
+                    prof = k.get("m3u_profile") or {}
+                    aid = prof.get("account_id") or p2a.get(prof.get("m3u_profile_id"))
+                    if aid is not None:
+                        busy[aid] = busy.get(aid, 0) + 1
+                    vod.append({"kind": "episode" if v.get("content_type") == "episode" else "movie", "name": name,
+                                "id": k.get("client_id"), "ua": k.get("user_agent"), "ip": k.get("client_ip"),
+                                "since": _num(k.get("connected_at")), "last": _num(k.get("last_activity")),
+                                "pos": _num(k.get("position_seconds")), "dur": _num(md.get("duration_secs")),
+                                "provider": names.get(aid) or prof.get("account_name")})
+            out["vod"] = vod
         if isinstance(accts, list):
             prov = []
             for a in accts:
                 profs = a.get("profiles") or []
                 used = sum(int(p.get("current_viewers") or 0) for p in profs if p.get("is_active", True))
+                # current_viewers is a DB field that often stays 0; the live/VOD lists are what runs now
+                used = max(used, busy.get(a.get("id"), 0))
                 limit = int(a.get("max_streams") or 0)
-                prov.append({"name": a.get("name") or f"#{a.get('id')}", "used": used, "limit": limit or None,
+                prov.append({"name": names[a.get("id")], "used": used, "limit": limit or None,
                              "active": bool(a.get("is_active", True))})
             out["providers"] = sorted(prov, key=lambda p: (not p["active"], -p["used"], p["name"].lower()))
-        if isinstance(ts, dict):
-            out["live_channels"] = ts.get("count", len(ts.get("channels") or []))
-            out["live_clients"] = sum(int(c.get("client_count") or 0) for c in ts.get("channels") or [])
-        if isinstance(vs, dict):
-            out["vod_connections"] = vs.get("total_connections")
         return out
 
     def _db(self):
@@ -298,7 +344,7 @@ class Stats:
         now = time.time()
         live = []
         for uuid, job in list(self.s.live.jobs.items()):
-            live.append({"id": self._chan_id(uuid), "name": job.name, "since": job.started,
+            live.append({"uuid": uuid, "id": self._chan_id(uuid), "name": job.name, "since": job.started,
                          "viewers": len(job.viewers), "alive": job.alive, "ready": job.caught_up,
                          "idle": round(now - job.last, 1), "fail": (job.fail or {}).get("reason")})
         vod = []
@@ -312,6 +358,64 @@ class Stats:
                         "enc": getattr(job, "enc", None) if job and job.mode == "transcode" else None,
                         "paused": bool(job and job.paused), "idle": round(now - v.seen.get(mid, now), 1)})
         return {"live": live, "vod": vod}
+
+    def _streams(self, dc, zp):
+        """Everything that plays now: Dispatcharr's lists (all apps) joined with Zapp's own jobs.
+
+        Dispatcharr is the source of truth for other apps; Zapp's own rows are checked against the live
+        job tables on every request, so a stream Zapp just stopped vanishes at once (Dispatcharr's view is
+        up to TTL["dc"] old) and one it just started shows before Dispatcharr lists it. In-memory only."""
+        now = time.time()
+        jobs = self.s.live.jobs
+        uas = {j.ua: uuid for uuid, j in list(jobs.items())}
+        zl = {r["uuid"]: r for r in zp["live"]}  # uuid -> zapp live row
+        v = self.s.vod
+        sids = {src.sid: mid for mid, src in list(v.sources.items()) if src.sid and not src.closed}
+        zvr = {(r["kind"], r["id"]): r for r in zp["vod"]}
+        my_ua = self.s.dc.http.headers.get("user-agent") or "\0"
+        ok = bool(dc and dc.get("ok") and "live" in dc)
+        live, vod = [], []
+        seen_l, seen_v = set(), set()
+        for c in (dc or {}).get("live") or () if ok else ():
+            clients = []
+            for k in c["clients"]:
+                ua = k.get("ua") or ""
+                own = "zapp-job/" in ua
+                if own and ua not in uas:
+                    continue  # Zapp already stopped this one; Dispatcharr's snapshot is behind
+                clients.append({"ip": k.get("ip"), "ua": ua, "since": k.get("since"), "zapp": own})
+            if c["clients"] and not clients:
+                continue
+            uuid = c.get("uuid")
+            z = zl.get(uuid)
+            seen_l.add(uuid)
+            row = {**c, "clients": clients, "id": self._chan_id(uuid) if uuid else None,
+                   "zapp": z is not None or any(k["zapp"] for k in clients), "others": sum(not k["zapp"] for k in clients)}
+            row.pop("uuid", None)
+            if z:  # Zapp's own job on this channel: its browser viewers and health
+                row.update(viewers=z["viewers"], ready=z["ready"], fail=z["fail"], idle=z["idle"])
+            live.append(row)
+        for uuid, z in zl.items():
+            if uuid not in seen_l:  # starting, or Dispatcharr not reachable
+                live.append({**z, "zapp": True, "only": True, "others": 0, "clients": [], "provider": None})
+        for k in (dc or {}).get("vod") or () if ok else ():
+            mid = sids.get(k.get("id"))
+            own = mid is not None
+            if not own and k.get("ua") == my_ua and k.get("ip") == "127.0.0.1":
+                continue  # Zapp's own session that already ended; Dispatcharr's snapshot is behind
+            row = {**k, "zapp": own, "idle": round(now - k["last"], 1) if k.get("last") else None}
+            row.pop("id", None)
+            if mid is not None:
+                key = ("episode" if isinstance(mid, str) else "movie", int(mid[1:]) if isinstance(mid, str) else mid)
+                seen_v.add(key)
+                z = zvr.get(key)
+                if z:
+                    row.update(id=z["id"], mode=z["mode"], enc=z["enc"], paused=z["paused"])
+            vod.append(row)
+        for key, z in zvr.items():
+            if key not in seen_v:
+                vod.append({**z, "zapp": True, "only": True, "provider": None})
+        return {"source": "dispatcharr" if ok else "zapp", "live": live, "vod": vod}
 
     def _index(self):
         out = {}
@@ -332,12 +436,17 @@ class Stats:
         ch = self.s.channels.data
         catalog = dict(dbp.get("catalog") or {})
         catalog["channels"] = len(ch["channels"]) if ch else None
+        zp = self._live()
+        dc = p.get("dc")
+        # raw live/VOD lists go out merged in "streams" only, not twice
+        dcs = {k: v for k, v in dc.items() if k not in ("live", "vod")} if dc else None
         out = {
             "now": time.time(),
             "version": __version__,
             "uptime": round(time.time() - self.started),
-            "playing": self._live(),
-            "dispatcharr": p.get("dc"),
+            "playing": zp,
+            "streams": self._streams(dc, zp),
+            "dispatcharr": dcs,
             "system": {**(p.get("sys") or {}), "gpu": p.get("gpu")},
             "index": self._index(),
             "catalog": catalog,
