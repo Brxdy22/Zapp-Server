@@ -54,7 +54,11 @@ SORTS = {
     "rating": "few, rating DESC, sname, id",
     "rating_asc": "rating IS NULL, few, rating, sname, id",
     "added": "added DESC, id DESC",
-    "popular": "pop DESC, id",
+    # recent titles (this year and 2 back) first by TMDB popularity, then 3-6 years back, then the rest
+    "popular": ("pop IS NULL, (CASE WHEN year BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 2 "
+                "AND CAST(strftime('%Y','now') AS INTEGER) THEN 0 "
+                "WHEN year BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 6 "
+                "AND CAST(strftime('%Y','now') AS INTEGER) THEN 1 ELSE 2 END), pop DESC, id"),
 }
 ARTICLE = re.compile(r"^(the|a|an)\s+", re.I)
 LEAD = re.compile(r"^[\W_]+")
@@ -231,8 +235,9 @@ class Catalog:
 
     def _todo(self, n):
         return [r[0] for r in self.db.execute(
-            "SELECT DISTINCT m.tmdb_id FROM movies m LEFT JOIN tmdb_meta t ON t.tmdb_id = m.tmdb_id "
-            "WHERE m.tmdb_id IS NOT NULL AND (t.tmdb_id IS NULL OR (t.ok < 0 AND t.fetched < ?)) LIMIT ?",
+            "SELECT m.tmdb_id FROM movies m LEFT JOIN tmdb_meta t ON t.tmdb_id = m.tmdb_id "
+            "WHERE m.tmdb_id IS NOT NULL AND (t.tmdb_id IS NULL OR (t.ok < 0 AND t.fetched < ?)) "
+            "GROUP BY m.tmdb_id ORDER BY MAX(m.year) DESC LIMIT ?",  # newest first: Popular needs them
             (time.time() - FILL_RETRY, n)).fetchall()]
 
     async def _slot(self):
