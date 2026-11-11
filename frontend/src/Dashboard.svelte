@@ -122,18 +122,22 @@
   let order = $state(loadOrder());
   const hidden = $derived(ALL_IDS.filter((x) => !order.includes(x)));
   let picker = $state(false);
-  // Panel sizes: fixed default (CSS), user-resizable by the corner grip. {id: {w, h}} in px, saved on resize end only.
+  // Panel sizes: auto by default (box fits its content, CSS only). The corner grip sets a manual size per axis.
+  // {id: {w, h}} in px, 0 = auto on that axis; saved on resize end only.
   const SIZES_KEY = 'zapp.dashboard.sizes';
   const MIN_W = 280;
-  const MIN_H = 160;
+  const MIN_H = 120;
   const MAX_H = 1600;
+  // Heights saved before autoscale that equal the old fixed defaults (400, small 220) mean "never resized" -> auto.
+  const OLD_H = (id) => (BOXES[id]?.small ? 220 : 400);
   const cleanSizes = (raw) => {
     const out = {};
     if (raw && typeof raw === 'object')
       for (const id of ALL_IDS) {
         const v = raw[id];
         const w = Number(v?.w) >= MIN_W ? Math.round(v.w) : 0;
-        const h = Number(v?.h) >= MIN_H ? Math.min(Math.round(v.h), MAX_H) : 0;
+        const rh = Math.round(Number(v?.h) || 0);
+        const h = rh >= MIN_H && rh !== OLD_H(id) ? Math.min(rh, MAX_H) : 0;
         if (w || h) out[id] = { w, h };
       }
     return out;
@@ -281,7 +285,7 @@
   const removeBox = (id) => {
     order = order.filter((x) => x !== id);
     saveOrder(order);
-    if (sizes[id]) resizeReset(id); // re-added box starts at its default size
+    if (sizes[id]) resizeReset(id); // re-added box starts at auto size
   };
 
   // Resize: pointer drag on the corner grip. Moves write el.style directly (one per animation frame),
@@ -299,7 +303,9 @@
     const maxW = el.parentElement.clientWidth;
     let w = r.width;
     let h = r.height;
+    // Only the axis the user actually moved becomes manual; the other keeps its saved size or stays auto.
     let widthTouched = false;
+    let heightTouched = false;
     let raf = 0;
     const apply = () => {
       raf = 0;
@@ -307,11 +313,12 @@
         el.style.width = `${w}px`;
         el.style.flex = '0 1 auto';
       }
-      el.style.height = `${h}px`;
+      if (heightTouched) el.style.height = `${h}px`;
     };
     const move = (ev) => {
       const dx = ev.clientX - x0;
       if (Math.abs(dx) > 2) widthTouched = true;
+      if (Math.abs(ev.clientY - y0) > 2) heightTouched = true;
       w = Math.round(Math.min(Math.max(r.width + dx, MIN_W), Math.max(maxW, MIN_W)));
       h = Math.round(Math.min(Math.max(r.height + ev.clientY - y0, MIN_H), MAX_H));
       if (!raf) raf = requestAnimationFrame(apply);
@@ -323,8 +330,9 @@
       if (raf) cancelAnimationFrame(raf);
       apply();
       const prev = sizes[id];
-      // Width untouched: keep the earlier saved width (or flexible default).
-      const next = { w: widthTouched ? w : prev?.w || 0, h };
+      // Untouched axis: keep the earlier saved value (or auto).
+      const next = { w: widthTouched ? w : prev?.w || 0, h: heightTouched ? h : prev?.h || 0 };
+      if (!next.w && !next.h) return;
       if (prev?.w !== next.w || prev?.h !== next.h) {
         sizes = { ...sizes, [id]: next };
         saveSizes(sizes);
@@ -333,6 +341,7 @@
         el.style.width = '';
         el.style.flex = '';
       }
+      if (!next.h) el.style.height = '';
     };
     try {
       grip.setPointerCapture(e.pointerId);
@@ -713,10 +722,13 @@
             <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
             <div
               class="grip"
-              title="Drag to resize · double-click for default size"
+              title={sizes[id] ? 'Drag to resize · double-click for auto size' : 'Auto size · drag to resize · double-click for auto size'}
               onpointerdown={(e) => resizeStart(e, id)}
               ondblclick={() => resizeReset(id)}
             ></div>
+            {#if sizes[id]}
+              <button class="auto" type="button" title="Back to auto size (fit content)" onclick={() => resizeReset(id)}>auto</button>
+            {/if}
           {/if}
         </section>
       {:else}
@@ -762,13 +774,14 @@
     gap: 16px;
     align-items: flex-start;
   }
-  /* Fixed default size: polled lists scroll inside .pbody, the box never grows or shrinks. */
+  /* Auto size by default: height fits content (no inner scroll), also when locked. A manual size from the grip
+     sets inline width/height; then .pbody scrolls if content overflows. align-items:flex-start on .grid keeps
+     a tall box from stretching its row siblings. */
   section {
     flex: 1 1 420px;
-    height: 400px;
     min-width: min(100%, 280px);
     max-width: 100%;
-    min-height: 160px;
+    min-height: 120px;
     box-sizing: border-box;
     background: var(--surface);
     border: 1px solid var(--border);
@@ -779,7 +792,6 @@
   }
   section.small {
     flex-basis: 300px;
-    height: 220px;
   }
   .pbody {
     flex: 1 1 auto;
@@ -812,6 +824,25 @@
   }
   .grip:hover {
     opacity: 1;
+  }
+  .auto {
+    position: absolute;
+    right: 18px;
+    bottom: 2px;
+    z-index: 2;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    cursor: pointer;
+    opacity: 0.6;
+  }
+  .auto:hover {
+    opacity: 1;
+    color: var(--text);
   }
   .pbody > :global(h2:first-child) {
     cursor: grab;
