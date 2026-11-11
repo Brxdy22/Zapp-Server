@@ -21,7 +21,7 @@ export const P = $state({
   muted: false,
   volume: 0.5,
   dockH: null, // docked preview height px; null = page default
-  off: false, // player exited: no dock/preview, guide takes the whole Live tab (not saved)
+  off: true, // no dock/preview until a channel starts or is exited: guide takes the whole Live tab (not saved)
 });
 
 // Per-tile reactive state
