@@ -398,7 +398,8 @@ LAYOUT_MAX = 8192  # bytes; a layout is a few hundred
 
 
 def _layout(raw):
-    """Clean a dashboard layout: {"order": [box ids], "sizes": {id: {"w": px, "h": px}}}. None if malformed."""
+    """Clean a dashboard layout: {"order": [box ids], "sizes": {id: {"w": px, "h": px}}, "locked": bool}.
+    None if malformed. Missing/non-bool locked -> False."""
     if not isinstance(raw, dict) or not isinstance(raw.get("order"), list):
         return None
     ok = lambda x: isinstance(x, str) and 0 < len(x) <= 40  # noqa: E731
@@ -416,7 +417,7 @@ def _layout(raw):
                 h = int(h) if isinstance(h, (int, float)) and 0 < h < 10000 else 0
                 if w or h:
                     sizes[k] = {"w": w, "h": h}
-    return {"order": order, "sizes": sizes}
+    return {"order": order, "sizes": sizes, "locked": raw.get("locked") is True}
 
 
 async def dashboard_layout(request):

@@ -146,26 +146,40 @@
     } catch {}
   };
   let sizes = $state(loadSizes());
+  // Lock: freezes the layout (no drag, resize, add/remove, reset). Part of the layout, so it is saved too.
+  const LOCK_KEY = 'zapp.dashboard.locked';
+  let locked = $state(read(LOCK_KEY) === true);
+  const setLocked = (v) => {
+    locked = v;
+    store(LOCK_KEY, true, !v);
+    if (v) {
+      picker = false;
+      dragEnd();
+    }
+  };
   const isDefault = $derived(order.join() === PANEL_IDS.join() && !Object.keys(sizes).length);
 
   // Saved layout lives on the server (shared by every browser). localStorage keeps the working copy
   // (instant first paint) plus the last known server copy, so the Save button state is right before
   // the one GET on open returns. Nothing here runs on poll.
   const SAVED_KEY = 'zapp.dashboard.saved';
-  const canon = (o, sz) =>
-    JSON.stringify([o, Object.keys(sz).sort().map((k) => [k, sz[k].w, sz[k].h])]);
+  const canon = (o, sz, lk) =>
+    JSON.stringify([o, Object.keys(sz).sort().map((k) => [k, sz[k].w, sz[k].h]), !!lk]);
   const cleanLayout = (l) =>
-    l && Array.isArray(l.order) ? { order: uniq(l.order, ALL_IDS), sizes: cleanSizes(l.sizes) } : null;
+    l && Array.isArray(l.order)
+      ? { order: uniq(l.order, ALL_IDS), sizes: cleanSizes(l.sizes), locked: l.locked === true }
+      : null;
   let saved = $state(cleanLayout(read(SAVED_KEY)));
   let saving = $state(false);
   let saveErr = $state('');
-  const savedCanon = $derived(saved ? canon(saved.order, saved.sizes) : canon(PANEL_IDS, {}));
-  const dirty = $derived(canon(order, sizes) !== savedCanon);
+  const savedCanon = $derived(saved ? canon(saved.order, saved.sizes, saved.locked) : canon(PANEL_IDS, {}, false));
+  const dirty = $derived(canon(order, sizes, locked) !== savedCanon);
   const applyLayout = (l) => {
     order = [...l.order];
     saveOrder(order);
     sizes = { ...l.sizes };
     saveSizes(sizes);
+    setLocked(l.locked);
   };
   $effect(() => {
     const ctl = new AbortController();
@@ -174,8 +188,8 @@
       .then((d) => {
         if (!d) return;
         const l = cleanLayout(d.layout);
-        const prev = saved ? canon(saved.order, saved.sizes) : null;
-        const next = l ? canon(l.order, l.sizes) : null;
+        const prev = saved ? canon(saved.order, saved.sizes, saved.locked) : null;
+        const next = l ? canon(l.order, l.sizes, l.locked) : null;
         // A save from another browser (or the first visit here) wins; when the server copy is the one
         // this browser already knew, keep local unsaved edits.
         if (l && next !== prev) applyLayout(l);
@@ -193,7 +207,7 @@
       const r = await fetch('/api/dashboard/layout', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ order, sizes }),
+        body: JSON.stringify({ order, sizes, locked }),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const l = cleanLayout((await r.json()).layout);
@@ -213,10 +227,10 @@
 
   const arm = (e, id) => {
     // Only the h2 title bar starts a drag; links/buttons in it and the panel body stay normal.
-    armId = e.button === 0 && e.target.closest('h2') && !e.target.closest('a,button,input') ? id : null;
+    armId = !locked && e.button === 0 && e.target.closest('h2') && !e.target.closest('a,button,input') ? id : null;
   };
   const dragStart = (e, id) => {
-    if (armId !== id) return e.preventDefault();
+    if (locked || armId !== id) return e.preventDefault();
     dragId = id;
     e.dataTransfer.effectAllowed = 'move';
     try {
@@ -273,7 +287,7 @@
   // Resize: pointer drag on the corner grip. Moves write el.style directly (one per animation frame),
   // no state writes or storage until pointerup. Grip is outside the h2, so it never arms a panel drag.
   const resizeStart = (e, id) => {
-    if (e.button !== 0) return;
+    if (locked || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     armId = null;
@@ -348,11 +362,33 @@
     {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
     {#if err}<span class="err">Update failed: {err}</span>{/if}
     {#if s}
-      <span class="hint">Drag a box title to reorder, its corner to resize</span>
-      <button class="reset" type="button" aria-expanded={picker} onclick={() => (picker = !picker)}>
-        {picker ? 'Done' : 'Add box'}
+      <span class="hint">{locked ? 'Layout locked' : 'Drag a box title to reorder, its corner to resize'}</span>
+      <button
+        class="reset lock"
+        class:on={locked}
+        type="button"
+        aria-pressed={locked}
+        aria-label="Lock layout"
+        title={locked ? 'Layout locked · click to unlock and edit' : 'Lock layout (no drag, resize, add or remove)'}
+        onclick={() => setLocked(!locked)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor" />
+          <path
+            d={locked ? 'M5.5 7V5a2.5 2.5 0 0 1 5 0v2' : 'M5.5 7V5a2.5 2.5 0 0 1 5 0'}
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          />
+        </svg>
       </button>
-      <button class="reset" type="button" disabled={isDefault} onclick={resetLayout}>Reset layout</button>
+      {#if !locked}
+        <button class="reset" type="button" aria-expanded={picker} onclick={() => (picker = !picker)}>
+          {picker ? 'Done' : 'Add box'}
+        </button>
+        <button class="reset" type="button" disabled={isDefault} onclick={resetLayout}>Reset layout</button>
+      {/if}
       <button
         class="reset save"
         type="button"
@@ -366,7 +402,7 @@
     {/if}
   </header>
 
-  {#if s && picker}
+  {#if s && picker && !locked}
     <div class="picker">
       {#if hidden.length}
         <ul>
@@ -597,7 +633,7 @@
       <p class="muted small">Started {new Date((s.now - s.uptime) * 1000).toLocaleString()}</p>
     {/snippet}
 
-    <div class="grid">
+    <div class="grid" class:locked>
       {#each order as id (id)}
         <!-- svelte-ignore a11y_no_static_element_interactions (mouse drag only; order also resettable) -->
         <section
@@ -606,7 +642,7 @@
           class:drop-before={dropId === id && !dropAfter}
           class:drop-after={dropId === id && dropAfter}
           class:row={dropRow}
-          draggable={armId === id}
+          draggable={!locked && armId === id}
           onpointerdown={(e) => arm(e, id)}
           onpointerup={() => (armId = null)}
           ondragstart={(e) => dragStart(e, id)}
@@ -621,7 +657,7 @@
             <h2>
               <span class="ttl">{BOXES[id].title}</span>
               {#if id === 'live' || id === 'playing'}<span class="pill" class:on={nowPlaying}>{nowPlaying} playing</span>{/if}
-              <button class="x" type="button" title="Remove box" aria-label={`Remove ${BOXES[id].title}`} onclick={() => removeBox(id)}>×</button>
+              {#if !locked}<button class="x" type="button" title="Remove box" aria-label={`Remove ${BOXES[id].title}`} onclick={() => removeBox(id)}>×</button>{/if}
             </h2>
             {#if id === 'live'}
               {@render bPlaying()}
@@ -673,13 +709,15 @@
             {:else if id === 'link'}{@render bLink()}
             {:else if id === 'about'}{@render bAbout()}{/if}
           </div>
-          <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
-          <div
-            class="grip"
-            title="Drag to resize · double-click for default size"
-            onpointerdown={(e) => resizeStart(e, id)}
-            ondblclick={() => resizeReset(id)}
-          ></div>
+          {#if !locked}
+            <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
+            <div
+              class="grip"
+              title="Drag to resize · double-click for default size"
+              onpointerdown={(e) => resizeStart(e, id)}
+              ondblclick={() => resizeReset(id)}
+            ></div>
+          {/if}
         </section>
       {:else}
         <p class="muted">No boxes shown. Use Add box to bring some back.</p>
@@ -795,6 +833,23 @@
   }
   .pbody > :global(h2:first-child:hover)::before {
     opacity: 1;
+  }
+  .grid.locked .pbody > :global(h2:first-child) {
+    cursor: auto;
+    user-select: text;
+  }
+  .grid.locked .pbody > :global(h2:first-child)::before {
+    content: none;
+  }
+  .reset.lock {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 7px;
+    color: var(--muted);
+  }
+  .lock.on {
+    color: var(--accent);
+    border-color: var(--accent);
   }
   section.dragging {
     opacity: 0.45;
@@ -1141,7 +1196,7 @@
     .hint {
       display: none;
     }
-    .reset:first-of-type {
+    .lock {
       margin-left: auto;
     }
   }
