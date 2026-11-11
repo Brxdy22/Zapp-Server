@@ -1,4 +1,4 @@
-// Shared channel list + favourites, loaded once per page load.
+// Shared channel list + favourites, loaded once per page load, plus AerioTV sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
 // proxies (every read of 300+ channel objects stays a plain property read).
 class Data {
@@ -36,6 +36,67 @@ export function toggleFav(id) {
   const on = !isFav(id);
   D.favs = on ? [...D.favs, id] : D.favs.filter((x) => x !== id);
   fetch(`/api/favourites/${id}`, { method: on ? 'PUT' : 'DELETE' }).catch(() => {});
+  // the server pushes to AerioTV 5 s after the last toggle: check back after that
+  S.pending = true;
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(() => syncNow('GET'), 7000);
+}
+
+// AerioTV favourites sync. All background: the star and the guide never wait on it.
+class Sync {
+  state = $state('idle'); // idle | syncing | ok | error | skipped | readonly | off
+  error = $state('');
+  lastOk = $state(0);
+  pending = $state(false);
+}
+export const S = new Sync();
+let rev = -1;
+let lastPull = 0;
+let checkTimer;
+let busy = false;
+
+async function syncNow(method = 'POST') {
+  if (busy) return;
+  busy = true;
+  if (method === 'POST') lastPull = Date.now();
+  try {
+    const r = await fetch('/api/sync', { method });
+    if (!r.ok) return;
+    const st = await r.json();
+    S.state = st.state;
+    S.error = st.error;
+    S.lastOk = st.lastOk;
+    S.pending = st.pending;
+    // sync changed the list (a TV starred something): refetch it
+    if (st.rev !== rev && (rev !== -1 || st.rev > 0)) {
+      const f = await fetch('/api/favourites');
+      if (f.ok) D.favs = await f.json();
+    }
+    rev = st.rev;
+    // a push still waiting (debounce, retry): look again shortly
+    if (st.pending && (st.state === 'ok' || st.state === 'syncing') && method === 'GET') {
+      clearTimeout(checkTimer);
+      checkTimer = setTimeout(() => syncNow('GET'), 5000);
+    }
+  } catch {
+    // offline: next focus or interval tries again
+  } finally {
+    busy = false;
+  }
+}
+
+let syncStarted = false;
+export function startSync() {
+  if (syncStarted) return;
+  syncStarted = true;
+  // pull on load, on focus after 5 min away, every 15 min while visible
+  setTimeout(() => syncNow('POST'), 1500); // after the first paint and channel fetch
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastPull > 5 * 60e3) syncNow('POST');
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible') syncNow('POST');
+  }, 15 * 60e3);
 }
 
 export const FAV = 'fav';

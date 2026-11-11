@@ -14,4 +14,9 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(data_dir / "zapp.db", check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    # 0.4: favourites keep their order (AerioTV sync is ordered); old rows sort by id
+    if "pos" not in {r[1] for r in conn.execute("PRAGMA table_info(favourites)")}:
+        conn.execute("ALTER TABLE favourites ADD COLUMN pos INTEGER")
+        conn.execute("UPDATE favourites SET pos = channel_id")
+        conn.commit()
     return conn

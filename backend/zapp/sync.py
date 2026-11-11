@@ -1,0 +1,342 @@
+"""Two-way favourites sync with AerioTV through Dispatcharr App Data
+(AerioTV docs/DispatcharrSyncSchema.md, schema v3, favourites only).
+
+One JSON value per user at users/me/app-data/<user>.aeriotv/. PUT replaces the
+whole value, so every write GETs it fresh, swaps only categories.favorites and
+the envelope, and sends every other byte back as it came. Favourite ids are
+Dispatcharr channel ids, the same ids Zapp uses.
+
+Merge is three-way against the last agreed list (meta "aerio.base"): a side
+that removed an id since then wins the removal, a side that added one wins the
+add, so a TV and Zapp changing favourites at the same time keep both changes.
+Ids Zapp does not know (gone, not built yet) are kept, never dropped.
+
+Everything runs in background tasks with short timeouts; the star toggle only
+touches SQLite and marks the list dirty."""
+import asyncio
+import copy
+import json
+import logging
+import os
+import time
+import uuid
+from pathlib import Path
+from datetime import datetime, timezone
+
+import httpx
+
+from . import __version__
+
+log = logging.getLogger("zapp.sync")
+
+KNOWN_VERSION = 3
+CAP = 1000
+DEBOUNCE = 5.0
+BACKOFF = (30, 120, 600)
+TIMEOUT = httpx.Timeout(10, connect=5)
+LEGACY_KEY = "app.molinete.aerio"
+BASE = "/api/accounts/users/me/app-data/"
+
+
+def user_key(username: str) -> str | None:
+    """Spec 2.1: lowercase ASCII, keep [a-z0-9_.-], other bytes -> -hh,
+    prefix u if it does not start alnum, cut to 46, append .aeriotv."""
+    out = []
+    for b in (username or "").encode("utf-8"):
+        c = chr(b)
+        if "A" <= c <= "Z":
+            out.append(c.lower())
+        elif ("a" <= c <= "z") or ("0" <= c <= "9") or c in "_.-":
+            out.append(c)
+        else:
+            out.append(f"-{b:02x}")
+    s = "".join(out)
+    if not s:
+        return None
+    if not s[0].isalnum():
+        s = "u" + s
+    return s[:46] + ".aeriotv"
+
+
+def _ids(raw) -> list[int]:
+    """Clean an ids list: ints only (bool is not an id), no duplicates, order kept."""
+    out, seen = [], set()
+    for x in raw if isinstance(raw, list) else []:
+        if isinstance(x, int) and not isinstance(x, bool) and x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
+
+
+def merge(base: list[int] | None, local: list[int], remote: list[int]) -> list[int]:
+    """Three-way merge. Remote order first, then local adds in local order.
+    No base (first sync): union, nothing is removed."""
+    b = set(base or ())
+    ls, rs = set(local), set(remote)
+    out = [i for i in remote if not (i in b and i not in ls)]  # drop local removals
+    out += [i for i in local if i not in rs and i not in b]  # local adds
+    return out[:CAP]
+
+
+def _parse(ts):
+    try:
+        return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def now_iso(after=None) -> str:
+    """Now, but always later than every timestamp in `after` (the fetched value):
+    devices apply a pull only when updatedAt is newer, so clock skew must not hide a write."""
+    t = time.time()
+    if isinstance(after, dict):
+        stamps = [after.get("updatedAt")] + [c.get("updatedAt") for c in (after.get("categories") or {}).values()
+                                             if isinstance(c, dict)]
+        t = max([t] + [_parse(x) + 1 for x in stamps])
+    return datetime.fromtimestamp(int(t), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def favs_of(value: dict) -> list[int]:
+    sub = (value.get("categories") or {}).get("favorites")
+    if not isinstance(sub, dict) or not isinstance(sub.get("data"), dict):
+        return []
+    return _ids(sub["data"].get("ids"))
+
+
+def check(value) -> str | None:
+    """None if the value may be read and written, else why not (spec 3, reader rules)."""
+    if not isinstance(value, dict):
+        return "malformed"
+    v = value.get("schemaVersion")
+    if not isinstance(v, int) or isinstance(v, bool):
+        return "malformed"
+    if v > KNOWN_VERSION:
+        return f"newer schema v{v}"
+    if v < KNOWN_VERSION:
+        return f"old schema v{v}"  # an AerioTV device migrates it; Zapp does not
+    if not isinstance(value.get("categories"), dict):
+        return "malformed"
+    return None
+
+
+def build(value: dict | None, ids: list[int], device_id: str, ts: str) -> dict:
+    """New value: the fetched one with only favourites + envelope replaced."""
+    out = copy.deepcopy(value) if value else {"schemaVersion": KNOWN_VERSION, "categories": {}}
+    cats = out.setdefault("categories", {})
+    old = cats.get("favorites") if isinstance(cats.get("favorites"), dict) else {}
+    sub = dict(old)  # keeps "extra" and any unknown sub-object fields
+    data = dict(old.get("data")) if isinstance(old.get("data"), dict) else {}
+    data["ids"] = ids  # unknown data members round-trip
+    sub.update(updatedAt=ts, deviceId=device_id, data=data)
+    cats["favorites"] = sub
+    out.update(schemaVersion=KNOWN_VERSION, deviceId=device_id, platform="web",
+               appVersion=f"zapp-{__version__}", updatedAt=ts)
+    return out
+
+
+def compact(value: dict) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+class FavSync:
+    def __init__(self, dc, conn, mode: str | None = None, backup_dir=None):
+        self.dc = dc
+        self.conn = conn
+        self.backup_dir = backup_dir
+        # AERIO_SYNC: on (default) | read (pull only, never PUT) | off
+        self.mode = (mode or os.environ.get("AERIO_SYNC") or "on").lower()
+        self.lock = asyncio.Lock()
+        self.key = None
+        self.dirty = False
+        self.rev = 0  # bumps when sync changes the local list (frontend refetches)
+        self.state = "off" if self.mode == "off" else "idle"
+        self.error = ""
+        self.last_ok = 0.0
+        self.last_pull = 0.0
+        self.fails = 0
+        self._timer = None
+        self._due = 0.0
+        self._retry = None
+        self.device_id = self._meta("aerio.deviceId")
+        if not self.device_id:
+            self.device_id = str(uuid.uuid4()).upper()
+            self._set_meta("aerio.deviceId", self.device_id)
+
+    # --- SQLite helpers (fast, sync; called on the event loop) ---
+    def _meta(self, k):
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (k,)).fetchone()
+        return row[0] if row else None
+
+    def _set_meta(self, k, v):
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (k, v))
+        self.conn.commit()
+
+    def base(self):
+        raw = self._meta("aerio.base")
+        try:
+            return _ids(json.loads(raw)) if raw is not None else None
+        except ValueError:
+            return None
+
+    def _set_base(self, ids):
+        self._set_meta("aerio.base", json.dumps(ids))
+
+    def local(self) -> list[int]:
+        return [r[0] for r in self.conn.execute("SELECT channel_id FROM favourites ORDER BY pos, channel_id")]
+
+    def _set_local(self, ids):
+        if ids == self.local():
+            return
+        self.conn.execute("DELETE FROM favourites")
+        self.conn.executemany("INSERT INTO favourites (channel_id, pos) VALUES (?, ?)",
+                              [(c, i) for i, c in enumerate(ids)])
+        self.conn.commit()
+        self.rev += 1
+
+    def _backup(self, value):
+        """Once, before Zapp's first ever write: keep the untouched value (private file)."""
+        if self.backup_dir is None:
+            return
+        d = Path(self.backup_dir)
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / f"aerio-appdata-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(compact(value))
+        self._set_meta("aerio.backup", f.name)
+        log.info("[DSYNC] backup saved before first write: %s", f.name)
+
+    def status(self) -> dict:
+        return {"state": self.state, "error": self.error, "lastOk": self.last_ok, "rev": self.rev,
+                "pending": self.dirty, "mode": self.mode}
+
+    # --- remote ---
+    async def _key(self):
+        if self.key is None:
+            me = await self.dc.get_json("/api/accounts/users/me/", timeout=TIMEOUT)
+            self.key = user_key(me.get("username", ""))
+            if self.key is None:
+                raise RuntimeError("no username")
+        return self.key
+
+    async def _fetch(self):
+        """(value or None if absent, read_only reason or None)."""
+        key = await self._key()
+        r = await self.dc.get(f"{BASE}{key}/", timeout=TIMEOUT)
+        if r.status_code == 404:
+            # Not moved to <user>.aeriotv yet: read the legacy key, but never write
+            # (an AerioTV device does the one-time move, spec 6.5)
+            lr = await self.dc.get(f"{BASE}{LEGACY_KEY}/", timeout=TIMEOUT)
+            if lr.status_code == 200:
+                return lr.json(), "legacy key (open AerioTV once to move it)"
+            if lr.status_code != 404:
+                lr.raise_for_status()
+            return None, None
+        r.raise_for_status()
+        return r.json(), None
+
+    async def _sync(self, push: bool):
+        """GET, merge, apply locally, PUT if needed and allowed. Caller holds the lock."""
+        if self.mode == "off":
+            return
+        self.state = "syncing"
+        value, ro = await self._fetch()
+        why = check(value) if value is not None else None
+        if why:
+            # Spec reader rules 1-2: ignore it, never overwrite it
+            log.warning("[DSYNC] skip %s: %s", self.key, why)
+            self.state, self.error = "skipped", why
+            return
+        remote = favs_of(value) if value is not None else []
+        was_dirty = self.dirty
+        self.dirty = False  # local edits from here on are caught by the next push
+        result = merge(self.base(), self.local(), remote)
+        self._set_local(result)
+        self.last_pull = time.time()
+        if result == remote:
+            self._set_base(result)
+        elif self.mode != "on" or ro:
+            self.dirty = was_dirty
+            self.state, self.error = "readonly", ro or "read-only mode"
+            return
+        else:
+            if value is not None and not self._meta("aerio.backup"):
+                self._backup(value)
+            body = compact(build(value, result, self.device_id, now_iso(value)))
+            r = await self.dc.put(f"{BASE}{self.key}/", content=body.encode(),
+                                  headers={"Content-Type": "application/json"}, timeout=TIMEOUT)
+            if r.status_code >= 300:
+                self.dirty = True
+                if r.status_code < 500:
+                    log.warning("[DSYNC] PUT %s %d %s", self.key, r.status_code, r.text[:200])
+                    self.state, self.error = "error", f"write refused ({r.status_code})"
+                    return
+                r.raise_for_status()
+            log.info("[DSYNC] PUT %s %d bytes, %d favourites", self.key, len(body), len(result))
+            self._set_base(result)
+        self.state, self.error, self.last_ok, self.fails = "ok", "", time.time(), 0
+
+    async def run(self, push: bool = False):
+        """One sync, errors become status (never raised)."""
+        async with self.lock:
+            try:
+                await self._sync(push)
+            except Exception as e:
+                self.fails += 1
+                self.state = "error"
+                self.error = "Dispatcharr unreachable" if isinstance(e, httpx.TransportError) else type(e).__name__
+                log.warning("[DSYNC] sync failed: %s", self.error)
+                if self.dirty or push:
+                    self.dirty = True
+                    self._schedule_retry()
+        return self.status()
+
+    async def pull(self):
+        """Browser-driven pull; a second tab within 20 s gets the fresh status."""
+        if time.time() - self.last_pull < 20 and self.state == "ok":
+            return self.status()
+        return await self.run()
+
+    def _schedule_retry(self):
+        if self._retry and not self._retry.done():
+            return
+        delay = BACKOFF[min(self.fails, len(BACKOFF)) - 1]
+
+        async def later():
+            await asyncio.sleep(delay)
+            if self.dirty:
+                await self.run(push=True)
+
+        self._retry = asyncio.create_task(later())
+
+    def changed(self):
+        """Local toggle: push 5 s after the last change (debounced). The timer
+        is never cancelled mid-PUT: it just waits until the deadline settles."""
+        if self.mode == "off":
+            return
+        self.dirty = True
+        self._due = time.monotonic() + DEBOUNCE
+        if self._timer and not self._timer.done():
+            return
+
+        async def later():
+            while True:
+                while (left := self._due - time.monotonic()) > 0:
+                    await asyncio.sleep(left)
+                await self.run(push=True)
+                # a toggle during that PUT found this task still running: go again
+                if not (self.dirty and self.state == "ok"):
+                    break
+
+        self._timer = asyncio.create_task(later())
+
+    async def close(self):
+        """Flush a pending write on shutdown (short, best effort)."""
+        for t in (self._timer, self._retry):
+            if t and not t.done():
+                t.cancel()
+        if self.dirty and self.mode == "on":
+            try:
+                await asyncio.wait_for(self.run(push=True), 8)
+            except Exception:
+                pass

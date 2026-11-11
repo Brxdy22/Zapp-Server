@@ -1,4 +1,4 @@
-"""Dispatcharr API client (reads, plus stopping zapp's own stream clients).
+"""Dispatcharr API client (reads, stopping zapp's own stream clients, App Data writes).
 JWT login, refresh before expiry, re-login on 401."""
 import asyncio
 import base64
@@ -58,11 +58,12 @@ class Dispatcharr:
                 await self._renew()
             return self._access
 
-    async def _req(self, method: str, path: str, **kw) -> httpx.Response:
+    async def _req(self, method: str, path: str, headers: dict | None = None, **kw) -> httpx.Response:
         """Request with auth; one re-login retry on 401."""
         for attempt in (0, 1):
             tok = await self.token(force=attempt == 1)
-            r = await self.http.request(method, path, headers={"Authorization": f"Bearer {tok}"}, **kw)
+            r = await self.http.request(method, path, headers={**(headers or {}), "Authorization": f"Bearer {tok}"},
+                                        **kw)
             if r.status_code != 401:
                 return r
         return r
@@ -72,6 +73,9 @@ class Dispatcharr:
 
     async def post(self, path: str, **kw) -> httpx.Response:
         return await self._req("POST", path, **kw)
+
+    async def put(self, path: str, **kw) -> httpx.Response:
+        return await self._req("PUT", path, **kw)
 
     async def get_json(self, path: str, **kw):
         r = await self.get(path, **kw)

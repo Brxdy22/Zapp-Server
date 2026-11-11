@@ -24,6 +24,7 @@ from .logos import Logos
 from .shows import Shows
 from .playback import Playback
 from .stats import Stats
+from .sync import FavSync
 from .tmdb import IMG_CC, Tmdb
 from .vod import MODES, Vod
 
@@ -70,19 +71,29 @@ async def guide(request):
 
 
 async def favourites(request):
-    rows = request.app.state.db.execute("SELECT channel_id FROM favourites ORDER BY rowid").fetchall()
-    return JSONResponse([r[0] for r in rows])
+    return JSONResponse(request.app.state.sync.local(), headers={"Cache-Control": "no-store"})
 
 
 async def favourite(request):
+    """Star toggle: SQLite first (instant), AerioTV push follows in the background."""
     conn = request.app.state.db
     cid = request.path_params["cid"]
     if request.method == "PUT":
-        conn.execute("INSERT OR IGNORE INTO favourites (channel_id) VALUES (?)", (cid,))
+        conn.execute("INSERT OR IGNORE INTO favourites (channel_id, pos) "
+                     "VALUES (?, (SELECT COALESCE(MAX(pos), -1) + 1 FROM favourites))", (cid,))
     else:
         conn.execute("DELETE FROM favourites WHERE channel_id=?", (cid,))
     conn.commit()
+    request.app.state.sync.changed()
     return Response(status_code=204)
+
+
+async def sync_status(request):
+    """GET: sync status. POST: pull now (merge + push if needed), then status.
+    The browser calls POST on load, on focus after 5 min, every 15 min."""
+    s = request.app.state.sync
+    st = await s.pull() if request.method == "POST" else s.status()
+    return JSONResponse(st, headers={"Cache-Control": "no-store"})
 
 
 async def _channel(request):
@@ -416,9 +427,11 @@ async def lifespan(app):
                              (300, 169), 75)
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
+    app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     try:
         yield
     finally:
+        await app.state.sync.close()
         await app.state.stats.close()
         await app.state.guide.close()
         await app.state.live.close()
@@ -497,6 +510,7 @@ app = Starlette(
         Route("/api/guide", guide),
         Route("/api/favourites", favourites),
         Route("/api/favourites/{cid:int}", favourite, methods=["PUT", "DELETE"]),
+        Route("/api/sync", sync_status, methods=["GET", "POST"]),
         Route("/api/live/{cid:int}/index.m3u8", live_playlist),
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
@@ -553,7 +567,8 @@ class _NoLiveAccess(logging.Filter):
     def filter(self, record):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
-            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume")) or "/hls/" in str(args[2])
+            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
+                                     "/api/sync")) or "/hls/" in str(args[2])
         ))
 
 

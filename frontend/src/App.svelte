@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Guide from './Guide.svelte';
   import Player from './Player.svelte';
+  import SyncDot from './SyncDot.svelte';
   import { V, nav } from './vod.svelte.js';
 
   const NAV = [
@@ -75,6 +76,7 @@
         <span>{n.label}</span>
       </a>
     {/each}
+    <SyncDot />
   </nav>
   <main>
     {#if route.page === 'live'}
