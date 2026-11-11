@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS plays_start ON plays (start);
 SAMPLE = 5  # play sampler tick
 MIN_PLAY = 15  # shorter plays (zapping through) are not logged
 BODY_TTL = 2.0
-TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "ch": 60.0, "pb": 15.0}
+TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "ch": 60.0, "pb": 15.0, "hero": 60.0, "res": 15.0}
 DC_TIMEOUT = 4.0
 GPU_TIMEOUT = 3.0
 GPU_Q = "name,utilization.gpu,utilization.encoder,utilization.decoder,memory.used,memory.total,temperature.gpu"

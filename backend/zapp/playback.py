@@ -7,6 +7,15 @@ TTL["pb"] and dropped when a play is logged; "now playing" is read from the
 in-memory job tables on every (3 s cached) answer. Artwork is resolved from
 local tables only (catalog index, TMDB cache rows, channel list) and sent as
 zapp image URLs, so the browser never talks to an outside host.
+
+Billboard (hero carousel): "popular" = the Movies/Series Popular sort, top
+POP_N each, from the local index (TTL["hero"]); TMDB backdrop/overview from
+the cache rows; titles without a cache row are fetched once in the
+background, a few per WARM_EVERY (TMDB only, never Dispatcharr).
+"resume" = VOD positions the player reports (POST /api/vod/resume, every
+~15 s while playing, on pause/close), one row per movie / episode;
+in progress = RES_MIN..RES_MAX of the duration, episodes grouped per series
+(latest episode wins), TTL["res"], dropped on each report.
 """
 import asyncio
 import json
@@ -26,6 +35,18 @@ RECENT_TITLES = 20
 RECENT_CHANNELS = 15
 TOP = 10
 SEG = 6  # vod.SEG: HLS segment length (s)
+POP_N = 10  # popular titles per kind
+RES_N = 12  # in-progress titles
+RES_MIN, RES_MAX = 0.03, 0.92  # in progress between these shares of the duration
+RES_KEEP = 365 * 86400
+WARM_EVERY = 600  # s between background TMDB fetches for popular titles without art
+OVERVIEW = 280
+RESUME_SCHEMA = """
+CREATE TABLE IF NOT EXISTS resume (
+  kind TEXT, item INTEGER, sid INTEGER, name TEXT, pos REAL, dur REAL, updated REAL,
+  PRIMARY KEY (kind, item)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS resume_updated ON resume (updated);
+"""
 PATH_RE = re.compile(r"^/?[A-Za-z0-9_-]{4,64}\.(jpg|jpeg|png)$")
 
 
@@ -42,6 +63,11 @@ def _sname(name):
     return (name or "").split(" · ", 1)[0]
 
 
+def _clip(t, n=OVERVIEW):
+    t = " ".join(t.split())
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+
+
 def _ep_label(name):
     parts = (name or "").split(" · ", 1)
     return parts[1] if len(parts) > 1 else ""
@@ -53,9 +79,14 @@ class Playback:
         self.s = stats.s
         self.art: dict[tuple, dict] = {}  # (kind, id) -> artwork/meta, from local tables
         self.art_task = None
-        self.body: tuple[float, bytes | None] = (0.0, None)
+        self.body: tuple[float, tuple[bytes, bytes] | None] = (0.0, None)  # (without, with popular)
         self.backfilled = False
         self.chans: tuple[float, dict] = (-1.0, {})
+        self.warm_task = None
+        self.warm_at = 0.0
+        with stats.dblock:
+            stats.conn.executescript(RESUME_SCHEMA)
+            stats.conn.commit()
 
     # ---------- local lookups (worker thread, stats.dblock held) ----------
     def _q(self, sql, *a):
@@ -68,6 +99,21 @@ class Playback:
         r = self._q("SELECT json_extract(value, '$.backdrop'), json_extract(value, '$.poster') FROM cache "
                     "WHERE key = ? AND json_valid(value)", key)
         return r[0] if r else (None, None)
+
+    def _tmdb_text(self, key):
+        """(row exists, backdrop, poster, overview, genres list) from a TMDB cache row."""
+        r = self._q("SELECT json_valid(value), json_extract(value, '$.backdrop'), json_extract(value, '$.poster'), "
+                    "json_extract(value, '$.overview'), json_extract(value, '$.genres') FROM cache WHERE key = ?", key)
+        if not r:
+            return False, None, None, "", []
+        ok, bd, tp, ov, g = r[0]
+        if not ok:
+            return True, None, None, "", []
+        try:
+            g = [x for x in json.loads(g or "[]") if isinstance(x, str)]
+        except ValueError:
+            g = []
+        return True, bd, tp, _clip(ov or ""), g
 
     def _dur(self, key):
         r = self._q("SELECT json_extract(value, '$.duration') FROM cache WHERE key = ? AND json_valid(value)",
@@ -237,6 +283,123 @@ class Playback:
             return ("series", sid, None) if sid else ("series", None, _sname(name))
         return ("movie", int(item) if str(item).isdigit() else None, None)
 
+    # ---------- resume positions (player reports) ----------
+    def report(self, kind, item, sid, pos, dur):
+        """One position report (worker thread). Name from the open source, else kept."""
+        src = self.s.vod.sources.get(f"e{item}" if kind == "episode" else item)
+        name = src.name if src is not None else None
+        with self.st.dblock:
+            self.st.conn.execute(
+                "INSERT INTO resume (kind, item, sid, name, pos, dur, updated) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (kind, item) DO UPDATE SET sid = COALESCE(excluded.sid, sid), "
+                "name = COALESCE(excluded.name, name), pos = excluded.pos, dur = excluded.dur, "
+                "updated = excluded.updated", (kind, item, sid, name, pos, dur, time.time()))
+            self.st.conn.commit()
+        self.st.pieces.pop("res", None)
+        self.body = (0.0, None)
+
+    def resume_of(self, kind, item):
+        """{"pos", "dur"} when the title is in progress, else None (worker thread)."""
+        with self.st.dblock:
+            r = self._q("SELECT pos, dur FROM resume WHERE kind = ? AND item = ?", kind, item)
+        if r and r[0][1] and RES_MIN <= r[0][0] / r[0][1] < RES_MAX:
+            return {"pos": round(r[0][0]), "dur": round(r[0][1])}
+        return None
+
+    def _res(self):
+        now = time.time()
+        with self.st.dblock:
+            q = self._q
+            q("DELETE FROM resume WHERE updated < ?", now - RES_KEEP)
+            rows = q("SELECT kind, item, sid, name, pos, dur, updated FROM resume ORDER BY updated DESC LIMIT 300")
+            out, seen = [], set()
+            for kind, item, sid, name, pos, dur, upd in rows:
+                key = ("series", sid) if kind == "episode" else ("movie", item)
+                if kind == "episode" and not sid:
+                    key = ("episode", item)
+                if key in seen:
+                    continue
+                seen.add(key)  # latest row per title: a finished latest episode drops the series
+                if not dur or not (RES_MIN <= pos / dur < RES_MAX):
+                    continue
+                c = {"kind": kind, "id": item, "pos": round(pos), "dur": round(dur), "updated": upd}
+                if kind == "episode":
+                    c["sid"] = sid
+                    c["name"] = _sname(name) if name else None
+                    c["sub"] = _ep_label(name)
+                elif name:
+                    c["name"] = name
+                out.append(c)
+                if len(out) >= RES_N:
+                    break
+            for c in out:
+                k = ("series", c["sid"]) if c["kind"] == "episode" and c.get("sid") else (c["kind"], c["id"])
+                a = self.art.get(k)
+                if a is None or "overview" not in a:
+                    a = self.art[k] = {**self._resolve(k), **self._text(k)}
+                for f in ("name", "year", "poster", "backdrop", "overview", "genres"):
+                    if a.get(f) and not c.get(f):
+                        c[f] = a[f]
+            self.st.conn.commit()
+        return out
+
+    def _text(self, key):
+        kind, i = key
+        if kind not in ("movie", "series"):
+            return {"overview": ""}
+        r = self._q(f"SELECT tmdb_id, genres FROM {'movies' if kind == 'movie' else 'series'} WHERE id = ?", i)
+        if not r:
+            return {"overview": ""}
+        tid, g = r[0]
+        _, _, _, ov, tg = self._tmdb_text(f"tmdb:{'movie' if kind == 'movie' else 'tv'}:{tid}") if tid else (
+            0, 0, 0, "", [])
+        return {"overview": ov, "genres": (tg or [x for x in (g or "").split("|") if x])[:3]}
+
+    # ---------- popular (billboard + Popular row) ----------
+    def _popular(self):
+        out, warm = [], []
+        with self.st.dblock:
+            for kind, table, cat, tk in (("movie", "movies", self.s.catalog, "movie"),
+                                         ("series", "series", self.s.series, "tv")):
+                order = cat.k.sorts["popular"]
+                rows = self._q(f"SELECT id, name, year, rating, tmdb_id, poster, genres FROM {table} "
+                               f"WHERE pop IS NOT NULL ORDER BY {order} LIMIT ?", POP_N)
+                for i, name, year, rating, tid, poster, genres in rows:
+                    has, bd, tp, ov, tg = self._tmdb_text(f"tmdb:{tk}:{tid}") if tid else (True, None, None, "", [])
+                    if tid and not has:
+                        warm.append((tk, tid))
+                    out.append({"kind": kind, "id": i, "name": name, "year": year,
+                                "rating": round(rating, 1) if rating else None,
+                                "genres": (tg or [x for x in (genres or "").split("|") if x])[:3],
+                                "overview": ov,
+                                "poster": f"/api/vod/poster/{poster}" if poster else _img("poster", tp),
+                                "backdrop": _img("backdrop", bd)})
+        # movies and series alternate
+        mv = [x for x in out if x["kind"] == "movie"]
+        sr = [x for x in out if x["kind"] == "series"]
+        mixed = [x for pair in zip(mv, sr) for x in pair] + mv[len(sr):] + sr[len(mv):]
+        return {"items": mixed, "warm": warm}
+
+    async def _warm(self, keys):
+        """TMDB details for popular titles without a cache row: a few, slow, then a fresh popular pass."""
+        tm = getattr(self.s, "tmdb", None)
+        if not tm or not tm.on:
+            return
+        for tk, tid in keys:
+            await tm.slot(2 if self.s.vod.busy() else 4)
+            try:
+                if tk == "movie":
+                    t = await tm._tmdb(f"tmdb:movie:{tid}", f"/movie/{tid}",
+                                       {"append_to_response": "credits,release_dates", "language": "en-US"},
+                                       tm._trim_movie)
+                    if t and self.s.catalog:
+                        self.s.catalog.note(tid, t)
+                else:
+                    await self.s.shows._tv(tid)
+            except Exception as e:  # never str(e): it can hold the request URL
+                log.debug("warm %s: %s", tid, type(e).__name__)
+        self.st.pieces.pop("hero", None)
+
     # ---------- now playing (in memory, every answer) ----------
     def _channels(self):
         ch = self.s.channels
@@ -303,20 +466,25 @@ class Playback:
             for k in keys:
                 self.art[k] = self._resolve(k)
 
-    async def response_body(self) -> bytes:
+    async def response_body(self, pop=False) -> bytes:
+        """pop: include the popular list (changes slowly; the page asks for it once a minute)."""
         at, body = self.body
         if body is not None and time.time() - at < BODY_TTL:
-            return body
+            return body[1] if pop else body[0]
         st = self.st
         st._kick("pb", self._pb)
+        st._kick("hero", self._popular)
+        st._kick("res", self._res)
         if self.s.channels.data is None:
             st._kick("ch", self.s.channels.get)  # channel names/logos: SQLite cache (or Dispatcharr) once
         playing, missing = self._playing()
         if missing and not (self.art_task and not self.art_task.done()):
             self.art_task = asyncio.create_task(asyncio.to_thread(self._resolve_many, missing))
-        pending = [t for t in (st.tasks.get("pb"), self.art_task) if t and not t.done()]
+        pending = [t for t in (st.tasks.get("pb"), st.tasks.get("hero"), st.tasks.get("res"), self.art_task)
+                   if t and not t.done()]
         if pending:
-            await asyncio.wait(pending, timeout=1.5 if "pb" not in st.pieces else 0.2)
+            first = not all(k in st.pieces for k in ("pb", "hero", "res"))
+            await asyncio.wait(pending, timeout=1.5 if first else 0.2)
             if missing and self.art_task and self.art_task.done():
                 playing, _ = self._playing()
         pb = (st.pieces.get("pb") or (0, None))[1] or {}
@@ -331,11 +499,18 @@ class Playback:
             c["poster"], c["backdrop"], c["year"] = a.get("poster"), a.get("backdrop"), a.get("year")
             if a.get("name"):
                 c["name"] = a["name"]
+        hero = (st.pieces.get("hero") or (0, None))[1] or {}
+        warm = hero.get("warm")
+        if warm and time.time() - self.warm_at > WARM_EVERY and not (self.warm_task and not self.warm_task.done()):
+            self.warm_at = time.time()
+            self.warm_task = asyncio.create_task(self._warm(warm[:2 * POP_N]))
         catalog = dict(pb.get("catalog") or {})
         catalog["channels"] = len(chans) if self.s.channels.data else None
         idx = st._index()
         out = {"now": time.time(), "playing": playing, "ready": bool(pb), "index": idx,
-               **{k: v for k, v in pb.items() if k != "catalog"}, "catalog": catalog}
-        body = json.dumps(out, separators=(",", ":")).encode()
+               **{k: v for k, v in pb.items() if k != "catalog"}, "catalog": catalog,
+               "resume": (st.pieces.get("res") or (0, None))[1] or []}
+        enc = lambda o: json.dumps(o, separators=(",", ":")).encode()  # noqa: E731
+        body = (enc(out), enc({**out, "popular": hero.get("items") or []}))
         self.body = (time.time(), body)
-        return body
+        return body[1] if pop else body[0]

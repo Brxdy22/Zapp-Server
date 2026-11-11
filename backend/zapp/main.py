@@ -40,7 +40,7 @@ async def stats(request):
 
 
 async def playback(request):
-    body = await request.app.state.playback.response_body()
+    body = await request.app.state.playback.response_body(request.query_params.get("pop") == "1")
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
@@ -216,7 +216,37 @@ async def vod_info(request):
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
     except Exception as e:
         return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    ep = isinstance(mid, str)
+    res = await asyncio.to_thread(request.app.state.playback.resume_of, "episode" if ep else "movie",
+                                  int(mid[1:]) if ep else mid)
+    if res:
+        info = {**info, "resume": res}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
+
+
+RESUME_MAX = 512  # bytes
+
+
+async def vod_resume(request):
+    """Player position report: {"kind": "movie"|"episode", "id", "sid"?, "pos", "dur"} (s). 204.
+    Tiny, off the stream path; the player sends one every ~15 s while playing and on pause/close."""
+    raw = await request.body()
+    if len(raw) > RESUME_MAX:
+        return JSONResponse({"error": "too large"}, status_code=413)
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        d = None
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x == x  # noqa: E731
+    pid = lambda x: isinstance(x, int) and not isinstance(x, bool) and 0 < x < 2 ** 53  # noqa: E731
+    if not (isinstance(d, dict) and d.get("kind") in ("movie", "episode") and pid(d.get("id"))
+            and num(d.get("pos")) and num(d.get("dur")) and 0 < d["dur"] <= 2 * 86400
+            and 0 <= d["pos"] <= d["dur"] * 1.05 and (d.get("sid") is None or pid(d.get("sid")))):
+        return JSONResponse({"error": "bad report"}, status_code=400)
+    sid = d.get("sid") if d["kind"] == "episode" else None
+    await asyncio.to_thread(request.app.state.playback.report, d["kind"], d["id"], sid,
+                            float(min(d["pos"], d["dur"])), float(d["dur"]))
+    return Response(status_code=204)
 
 
 # Title/person pages: a short browser cache keeps back/forward instant
@@ -400,8 +430,9 @@ async def lifespan(app):
         app.state.db.close()
 
 
-LAYOUT_KEY = "dashboard.layout"
-LAYOUT_MAX = 8192  # bytes; a layout is a few hundred
+LAYOUT_KEY = "dashboard.layout"  # Server tab (the original key, unchanged)
+LAYOUT_KEYS = {"server": LAYOUT_KEY, "catalog": "dashboard.layout.catalog"}
+LAYOUT_MAX = 8192  # bytes per tab; a layout is a few hundred
 
 
 def _layout(raw):
@@ -428,9 +459,13 @@ def _layout(raw):
 
 
 async def dashboard_layout(request):
-    """Saved dashboard layout, shared by every browser. GET -> {"layout": ... | null}; PUT stores it."""
+    """Saved dashboard layout per tab (?tab=server|catalog, default server), shared by every browser.
+    GET -> {"layout": ... | null}; PUT stores it."""
     conn = request.app.state.db
     h = {"Cache-Control": "no-store"}
+    key = LAYOUT_KEYS.get(request.query_params.get("tab") or "server")
+    if key is None:
+        return JSONResponse({"error": "bad tab"}, status_code=400)
     if request.method == "PUT":
         raw = await request.body()
         if len(raw) > LAYOUT_MAX:
@@ -441,10 +476,10 @@ async def dashboard_layout(request):
             lay = None
         if lay is None:
             return JSONResponse({"error": "bad layout"}, status_code=400)
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (LAYOUT_KEY, json.dumps(lay)))
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(lay)))
         conn.commit()
         return JSONResponse({"layout": lay}, headers=h)
-    row = conn.execute("SELECT value FROM meta WHERE key=?", (LAYOUT_KEY,)).fetchone()
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     try:
         lay = _layout(json.loads(row[0])) if row else None
     except ValueError:
@@ -490,6 +525,7 @@ app = Starlette(
         Route("/api/vod/episodes/{eid:int}/release", vod_release, methods=["POST"]),
         Route("/api/vod/episodes/{eid:int}", vod_release, methods=["DELETE"]),
         Route("/api/vod/src/{key}", vod_src),
+        Route("/api/vod/resume", vod_resume, methods=["POST"]),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,
@@ -517,7 +553,7 @@ class _NoLiveAccess(logging.Filter):
     def filter(self, record):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
-            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback")) or "/hls/" in str(args[2])
+            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume")) or "/hls/" in str(args[2])
         ))
 
 
