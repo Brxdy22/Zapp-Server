@@ -25,14 +25,14 @@ log = logging.getLogger("zapp.stats")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS plays (
-  id INTEGER PRIMARY KEY, kind TEXT, item TEXT, name TEXT, start REAL, stop REAL, secs REAL);
+  id INTEGER PRIMARY KEY, kind TEXT, item TEXT, name TEXT, start REAL, stop REAL, secs REAL, sid INTEGER);
 CREATE INDEX IF NOT EXISTS plays_start ON plays (start);
 """
 
 SAMPLE = 5  # play sampler tick
 MIN_PLAY = 15  # shorter plays (zapping through) are not logged
 BODY_TTL = 2.0
-TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "ch": 60.0}
+TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "ch": 60.0, "pb": 15.0}
 DC_TIMEOUT = 4.0
 GPU_TIMEOUT = 3.0
 GPU_Q = "name,utilization.gpu,utilization.encoder,utilization.decoder,memory.used,memory.total,temperature.gpu"
@@ -60,8 +60,12 @@ class Stats:
         self.conn = sqlite3.connect(data_dir / "zapp.db", check_same_thread=False, timeout=10)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        if "sid" not in {r[1] for r in self.conn.execute("PRAGMA table_info(plays)")}:
+            # 0.4: series id of an episode play (old rows: filled from the series name by playback.py)
+            self.conn.execute("ALTER TABLE plays ADD COLUMN sid INTEGER")
+            self.conn.commit()
         self.dblock = threading.Lock()  # one thread at a time on self.conn
-        self.open: dict[str, list] = {}  # key -> [kind, item, name, start, last]
+        self.open: dict[str, list] = {}  # key -> [kind, item, name, start, last, series id]
         self.uuids: tuple[float, dict] = (-1.0, {})  # channels.fetched -> {uuid: channel id}
         self.pieces: dict[str, tuple[float, object]] = {}
         self.tasks: dict[str, asyncio.Task] = {}
@@ -100,18 +104,23 @@ class Stats:
                 ended.append(self.open.pop(k))
         for k, v in cur.items():
             if k not in self.open:
-                self.open[k] = [v[0], v[1], v[2], min(v[3], now), v[4]]
+                sid = None
+                if v[0] == "episode":  # in-memory lookup: the episode was just opened, its series info is loaded
+                    sid = (getattr(self.s, "shows", None) and self.s.shows.eps.get(int(v[1])) or {}).get("sid")
+                self.open[k] = [v[0], v[1], v[2], min(v[3], now), v[4], sid]
         return ended
 
     def _write(self, rows):
-        rows = [(r[0], r[1], r[2], r[3], r[4], r[4] - r[3]) for r in rows if r[4] - r[3] >= MIN_PLAY]
+        rows = [(r[0], r[1], r[2], r[3], r[4], r[4] - r[3], r[5] if len(r) > 5 else None)
+                for r in rows if r[4] - r[3] >= MIN_PLAY]
         if not rows:
             return
         with self.dblock:
-            self.conn.executemany("INSERT INTO plays (kind, item, name, start, stop, secs) VALUES (?, ?, ?, ?, ?, ?)",
+            self.conn.executemany("INSERT INTO plays (kind, item, name, start, stop, secs, sid) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                   rows)
             self.conn.commit()
         self.pieces.pop("db", None)  # fresh usage numbers on the next poll
+        self.pieces.pop("pb", None)  # and on the Catalog tab
 
     async def _sample_loop(self):
         while True:

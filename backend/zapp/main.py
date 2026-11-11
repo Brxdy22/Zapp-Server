@@ -22,6 +22,7 @@ from .guide import Guide
 from .live import Live
 from .logos import Logos
 from .shows import Shows
+from .playback import Playback
 from .stats import Stats
 from .tmdb import IMG_CC, Tmdb
 from .vod import MODES, Vod
@@ -35,6 +36,11 @@ async def health(request):
 
 async def stats(request):
     body = await request.app.state.stats.response_body()
+    return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+async def playback(request):
+    body = await request.app.state.playback.response_body()
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
@@ -379,6 +385,7 @@ async def lifespan(app):
     app.state.stills = Logos(app.state.dc, cfg.data_dir, "stills", "/api/vod/episodes/{}/image/?kind=movie_image",
                              (300, 169), 75)
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
+    app.state.playback = Playback(app.state.stats)
     try:
         yield
     finally:
@@ -449,6 +456,7 @@ app = Starlette(
     routes=[
         Route("/api/health", health),
         Route("/api/stats", stats),
+        Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT"]),
         Route("/api/channels", channels),
         Route("/api/guide", guide),
@@ -509,7 +517,7 @@ class _NoLiveAccess(logging.Filter):
     def filter(self, record):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
-            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats")) or "/hls/" in str(args[2])
+            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback")) or "/hls/" in str(args[2])
         ))
 
 
