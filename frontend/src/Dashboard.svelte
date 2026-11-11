@@ -61,6 +61,82 @@
   const dc = $derived(s?.dispatcharr);
   const usage = $derived(s?.usage);
   const nowPlaying = $derived(s ? s.playing.live.length + s.playing.vod.length : 0);
+
+  // Panel order: drag a panel by its title bar. Saved per browser in localStorage.
+  // Separate from polled stats, so reorder only moves DOM nodes (keyed each) and never touches polling.
+  const PANEL_IDS = ['live', 'health', 'usage', 'catalog'];
+  const ORDER_KEY = 'zapp.dashboard.order';
+  const normalize = (list) => {
+    const known = Array.isArray(list) ? list.filter((x, i) => PANEL_IDS.includes(x) && list.indexOf(x) === i) : [];
+    return [...known, ...PANEL_IDS.filter((x) => !known.includes(x))];
+  };
+  const loadOrder = () => {
+    try {
+      return normalize(JSON.parse(localStorage.getItem(ORDER_KEY) || 'null'));
+    } catch {
+      return [...PANEL_IDS];
+    }
+  };
+  const saveOrder = (o) => {
+    try {
+      if (o.join() === PANEL_IDS.join()) localStorage.removeItem(ORDER_KEY);
+      else localStorage.setItem(ORDER_KEY, JSON.stringify(o));
+    } catch {}
+  };
+  let order = $state(loadOrder());
+  const isDefault = $derived(order.join() === PANEL_IDS.join());
+  let armId = $state(null); // panel whose title bar got the pointer: only it is draggable
+  let dragId = $state(null);
+  let dropId = $state(null);
+  let dropAfter = $state(false);
+  let dropRow = $state(false); // panels side by side: indicator on left/right edge
+
+  const arm = (e, id) => {
+    // Only the h2 title bar starts a drag; links/buttons in it and the panel body stay normal.
+    armId = e.button === 0 && e.target.closest('h2') && !e.target.closest('a,button,input') ? id : null;
+  };
+  const dragStart = (e, id) => {
+    if (armId !== id) return e.preventDefault();
+    dragId = id;
+    e.dataTransfer.effectAllowed = 'move';
+    try {
+      e.dataTransfer.setData('text/plain', id);
+    } catch {}
+  };
+  const dragOver = (e, id) => {
+    if (!dragId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const el = e.currentTarget;
+    const r = el.getBoundingClientRect();
+    const row = r.width < el.parentElement.clientWidth * 0.75;
+    const after = row ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+    // Only write state on change: dragover fires many times per second.
+    if (dropId !== id) dropId = id;
+    if (dropAfter !== after) dropAfter = after;
+    if (dropRow !== row) dropRow = row;
+  };
+  const drop = (e, id) => {
+    if (!dragId) return;
+    e.preventDefault();
+    const o = order.filter((x) => x !== dragId);
+    if (dragId !== id) {
+      const i = o.indexOf(id);
+      o.splice(dropAfter ? i + 1 : i, 0, dragId);
+    } else o.splice(order.indexOf(dragId), 0, dragId);
+    if (o.join() !== order.join()) {
+      order = o;
+      saveOrder(o);
+    }
+    dragEnd();
+  };
+  const dragEnd = () => {
+    armId = dragId = dropId = null;
+  };
+  const resetLayout = () => {
+    order = [...PANEL_IDS];
+    saveOrder(order);
+  };
 </script>
 
 {#snippet meter(label, value, max, text)}
@@ -75,13 +151,17 @@
     <h1>Dashboard</h1>
     {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
     {#if err}<span class="err">Update failed: {err}</span>{/if}
+    {#if s}
+      <span class="hint">Drag a panel title to reorder</span>
+      <button class="reset" type="button" disabled={isDefault} onclick={resetLayout}>Reset layout</button>
+    {/if}
   </header>
 
   {#if !s}
     <p class="muted">{err ? 'Stats unavailable.' : 'Loading…'}</p>
   {:else}
     <div class="grid">
-      <section>
+      {#snippet pLive()}
         <h2>Live status <span class="pill" class:on={nowPlaying}>{nowPlaying} playing</span></h2>
         {#if nowPlaying}
           <ul class="list">
@@ -133,9 +213,9 @@
         {:else}
           <p class="muted">{dc && !dc.ok ? 'Dispatcharr not reachable.' : 'Loading…'}</p>
         {/if}
-      </section>
+      {/snippet}
 
-      <section>
+      {#snippet pHealth()}
         <h2>Server health</h2>
         {#if sys.cpu != null}
           {@render meter('CPU', sys.cpu, 100, `${sys.cpu}%${sys.cpu_zapp != null ? ` · Zapp ${sys.cpu_zapp}%` : ''}`)}
@@ -166,9 +246,9 @@
             {label}: {ix.building ? 'building index…' : ix.ready ? `indexed ${ago(ix.built_at)}` : 'not indexed yet'}
           </p>
         {/each}
-      </section>
+      {/snippet}
 
-      <section>
+      {#snippet pUsage()}
         <h2>Usage</h2>
         {#if usage}
           <div class="kpis">
@@ -216,9 +296,9 @@
         {:else}
           <p class="muted">Loading…</p>
         {/if}
-      </section>
+      {/snippet}
 
-      <section>
+      {#snippet pCatalog()}
         <h2>Catalog</h2>
         <div class="kpis">
           <div><b>{n(s.catalog.channels)}</b><span>channels</span></div>
@@ -232,7 +312,29 @@
             <p class="muted small">Last index: {ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : 'never'}</p>
           {/if}
         {/each}
-      </section>
+      {/snippet}
+
+      {#each order as id (id)}
+        <!-- svelte-ignore a11y_no_static_element_interactions (mouse drag only; order also resettable) -->
+        <section
+          class:dragging={dragId === id}
+          class:drop-before={dropId === id && !dropAfter}
+          class:drop-after={dropId === id && dropAfter}
+          class:row={dropRow}
+          draggable={armId === id}
+          onpointerdown={(e) => arm(e, id)}
+          onpointerup={() => (armId = null)}
+          ondragstart={(e) => dragStart(e, id)}
+          ondragover={(e) => dragOver(e, id)}
+          ondrop={(e) => drop(e, id)}
+          ondragend={dragEnd}
+        >
+          {#if id === 'live'}{@render pLive()}
+          {:else if id === 'health'}{@render pHealth()}
+          {:else if id === 'usage'}{@render pUsage()}
+          {:else if id === 'catalog'}{@render pCatalog()}{/if}
+        </section>
+      {/each}
     </div>
   {/if}
 </div>
@@ -278,6 +380,75 @@
     border-radius: var(--radius);
     padding: 16px 18px;
     min-width: 0;
+    position: relative;
+  }
+  section > :global(h2:first-child) {
+    cursor: grab;
+    user-select: none;
+  }
+  section > :global(h2:first-child)::before {
+    content: '⠿';
+    color: var(--muted);
+    font-size: 14px;
+    margin-right: -4px;
+    opacity: 0.6;
+  }
+  section > :global(h2:first-child:hover)::before {
+    opacity: 1;
+  }
+  section.dragging {
+    opacity: 0.45;
+  }
+  section.drop-before::after,
+  section.drop-after::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  section.drop-before::after {
+    top: -10px;
+  }
+  section.drop-after::after {
+    bottom: -10px;
+  }
+  section.row.drop-before::after,
+  section.row.drop-after::after {
+    top: 8px;
+    bottom: 8px;
+    left: auto;
+    right: auto;
+    width: 3px;
+    height: auto;
+  }
+  section.row.drop-before::after {
+    left: -10px;
+  }
+  section.row.drop-after::after {
+    right: -10px;
+  }
+  .hint {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .reset {
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--hover);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .reset:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   h2 {
     margin: 0 0 12px;
@@ -457,6 +628,12 @@
   @media (max-width: 500px) {
     .dash {
       padding: 0 0 16px;
+    }
+    .hint {
+      display: none;
+    }
+    .reset {
+      margin-left: auto;
     }
   }
 </style>
