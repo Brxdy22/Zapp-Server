@@ -1,6 +1,7 @@
 """zapp ASGI app: API + built frontend with SPA fallback."""
 import asyncio
 import contextlib
+import json
 import logging
 import mimetypes
 import os
@@ -392,10 +393,62 @@ async def lifespan(app):
         app.state.db.close()
 
 
+LAYOUT_KEY = "dashboard.layout"
+LAYOUT_MAX = 8192  # bytes; a layout is a few hundred
+
+
+def _layout(raw):
+    """Clean a dashboard layout: {"order": [box ids], "sizes": {id: {"w": px, "h": px}}}. None if malformed."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("order"), list):
+        return None
+    ok = lambda x: isinstance(x, str) and 0 < len(x) <= 40  # noqa: E731
+    order = []
+    for x in raw["order"][:100]:
+        if ok(x) and x not in order:
+            order.append(x)
+    sizes = {}
+    rs = raw.get("sizes")
+    if isinstance(rs, dict):
+        for k, v in list(rs.items())[:100]:
+            if ok(k) and isinstance(v, dict):
+                w, h = v.get("w"), v.get("h")
+                w = int(w) if isinstance(w, (int, float)) and 0 < w < 10000 else 0
+                h = int(h) if isinstance(h, (int, float)) and 0 < h < 10000 else 0
+                if w or h:
+                    sizes[k] = {"w": w, "h": h}
+    return {"order": order, "sizes": sizes}
+
+
+async def dashboard_layout(request):
+    """Saved dashboard layout, shared by every browser. GET -> {"layout": ... | null}; PUT stores it."""
+    conn = request.app.state.db
+    h = {"Cache-Control": "no-store"}
+    if request.method == "PUT":
+        raw = await request.body()
+        if len(raw) > LAYOUT_MAX:
+            return JSONResponse({"error": "too large"}, status_code=413)
+        try:
+            lay = _layout(json.loads(raw))
+        except ValueError:
+            lay = None
+        if lay is None:
+            return JSONResponse({"error": "bad layout"}, status_code=400)
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (LAYOUT_KEY, json.dumps(lay)))
+        conn.commit()
+        return JSONResponse({"layout": lay}, headers=h)
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (LAYOUT_KEY,)).fetchone()
+    try:
+        lay = _layout(json.loads(row[0])) if row else None
+    except ValueError:
+        lay = None
+    return JSONResponse({"layout": lay}, headers=h)
+
+
 app = Starlette(
     routes=[
         Route("/api/health", health),
         Route("/api/stats", stats),
+        Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT"]),
         Route("/api/channels", channels),
         Route("/api/guide", guide),
         Route("/api/favourites", favourites),
