@@ -16,7 +16,7 @@
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
   // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>
   const parse = () => {
-    const [page = 'live', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
+    const [page = 'dashboard', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
     if (page === 'guide') {
       history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);
@@ -33,7 +33,7 @@
       return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || (arg === 'movie' && c === 'play') };
     }
     if (page === 'vod') return { page: 'movies', arg: null };
-    return { page: NAV.some((n) => n.id === page) ? page : 'live', arg: arg ? Number(arg) : null };
+    return { page: NAV.some((n) => n.id === page) ? page : 'dashboard', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
   let hash = location.hash;
