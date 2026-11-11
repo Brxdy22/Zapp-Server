@@ -1,19 +1,31 @@
 <script module>
-  // Kept across title page visits: Back lands on the same list/scroll
-  const keep = { key: null, items: [], count: 0, more: false, page: 0, top: 0, idx: true };
-  let genreList = null; // last genre list: instant render on the next visit
-  let catList = null; // same for the category row
-  const SS = 'zapp.movies';
+  // Per kind (movie | series). keep: kept across title page visits, Back lands
+  // on the same list/scroll; genres/cats: last lists, instant render next visit
+  const KINDS = {
+    movie: { api: '/api/vod/movies', q: '', hash: '#/movies', ss: 'zapp.movies', noun: 'movies', page: 'movie' },
+    series: { api: '/api/vod/series', q: '?kind=series', hash: '#/series', ss: 'zapp.series', noun: 'series', page: 'series' },
+  };
+  for (const k of Object.values(KINDS)) {
+    k.keep = { key: null, items: [], count: 0, more: false, page: 0, top: 0, idx: true };
+    k.genres = null;
+    k.cats = null;
+  }
   const DEF = { sort: 'year', q: '', c: '', yf: '', yt: '', r: '', g: [], gm: 'all', t: false };
 </script>
 
 <script>
   import { untrack } from 'svelte';
   import { seed } from './vod.svelte.js';
-  // Movies tab: search, sort + filter bar, poster grid (paged, loads as you
-  // scroll). Filters live in the hash (#/movies?sort=..) so Back keeps them,
-  // and in sessionStorage so the Movies tab link restores them too.
-  // Own lazy chunk. Lists are $state.raw (replaced/appended, never mutated deep).
+  // Movies and Series tabs (kind): search, sort + filter bar, poster grid
+  // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
+  // #/series?..) so Back keeps them, and in sessionStorage so the tab link
+  // restores them too. Own lazy chunk. Lists are $state.raw (replaced/appended,
+  // never mutated deep). App remounts this per kind.
+  let { kind = 'movie' } = $props();
+  // svelte-ignore state_referenced_locally
+  const K = KINDS[kind] || KINDS.movie;
+  const keep = K.keep;
+  const SS = K.ss;
   const SORTS = [
     ['year', 'Year: newest'],
     ['year_asc', 'Year: oldest'],
@@ -54,8 +66,8 @@
   let loading = $state(false);
   let error = $state('');
   let idx = $state(true); // false: index still building, Dispatcharr fallback (search only)
-  let genres = $state.raw(genreList || []);
-  let cats = $state.raw(catList || []);
+  let genres = $state.raw(K.genres || []);
+  let cats = $state.raw(K.cats || []);
   let catRow;
   let instant = false; // a category tap reloads at once (no typing debounce)
   let fill = $state(null);
@@ -107,7 +119,7 @@
     loading = true;
     error = '';
     try {
-      const r = await fetch(`/api/vod/movies?page=${page + 1}${k ? '&' + k : ''}`);
+      const r = await fetch(`${K.api}?page=${page + 1}${k ? '&' + k : ''}`);
       if (!r.ok) throw new Error(r.status);
       const d = await r.json();
       if (my !== gen) return;
@@ -118,7 +130,7 @@
       items = reset ? d.items : [...items, ...d.items];
       keep.key = k;
     } catch {
-      if (my === gen) error = 'Could not load movies.';
+      if (my === gen) error = `Could not load ${K.noun}.`;
     } finally {
       if (my === gen) loading = false;
     }
@@ -130,7 +142,7 @@
   $effect(() => {
     const k = key;
     const h = hashQ();
-    const want = `#/movies${h ? '?' + h : ''}`;
+    const want = `${K.hash}${h ? '?' + h : ''}`;
     if (location.hash !== want) history.replaceState(null, '', want);
     const js = JSON.stringify(f);
     return untrack(() => {
@@ -171,21 +183,21 @@
   $effect(() => {
     let alive = true;
     let tid = 0;
-    fetch('/api/vod/genres') // ETag: usually a 304
+    fetch('/api/vod/genres' + K.q) // ETag: usually a 304
       .then((r) => r.json())
-      .then((d) => alive && (genres = genreList = d.genres || []))
+      .then((d) => alive && (genres = K.genres = d.genres || []))
       .catch(() => {});
-    fetch('/api/vod/categories')
+    fetch('/api/vod/categories' + K.q)
       .then((r) => r.json())
       .then((d) => {
         if (!alive) return;
-        cats = catList = d.categories || [];
+        cats = K.cats = d.categories || [];
         // deep link / Back: the picked chip in view
         queueMicrotask(() => catRow?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
       })
       .catch(() => {});
     const poll = () =>
-      fetch('/api/vod/fill')
+      fetch('/api/vod/fill' + K.q)
         .then((r) => r.json())
         .then((d) => {
           if (!alive) return;
@@ -228,7 +240,7 @@
 <div class="vod" bind:this={box}>
   <header>
     <div class="top">
-      <input type="search" placeholder="Search movies" bind:value={f.q} aria-label="Search movies" />
+      <input type="search" placeholder={`Search ${K.noun}`} bind:value={f.q} aria-label={`Search ${K.noun}`} />
       <select bind:value={f.sort} aria-label="Sort" disabled={!idx}>
         {#each SORTS as [v, l] (v)}<option value={v}>{l}</option>{/each}
       </select>
@@ -279,7 +291,7 @@
       </div>
     {/if}
     <div class="count">
-      {count ? `${count.toLocaleString()} movies` : ''}
+      {count ? `${count.toLocaleString()} ${K.noun}` : ''}
       {#if !idx}<span> · building index, sort and filters soon</span>{/if}
       {#if filling}<span title="Genres and popularity come in slowly in the background"> · {filling}</span>{/if}
     </div>
@@ -287,7 +299,7 @@
 
   <div class="grid">
     {#each items as m (m.id)}
-      <a class="card" href={`#/vod/movie/${m.id}`} title={m.name} onclick={() => seed.set(m.id, m)}>
+      <a class="card" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
         </div>
@@ -298,7 +310,7 @@
   </div>
   {#if error}<p class="msg">{error}</p>{/if}
   {#if loading}<p class="msg">Loading…</p>{/if}
-  {#if !loading && !items.length && !error}<p class="msg">No movies.</p>{/if}
+  {#if !loading && !items.length && !error}<p class="msg">No {K.noun}.</p>{/if}
   <div bind:this={sentinel} class="sentinel"></div>
 </div>
 

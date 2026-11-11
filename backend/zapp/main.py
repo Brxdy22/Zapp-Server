@@ -20,6 +20,7 @@ from .dispatcharr import Dispatcharr
 from .guide import Guide
 from .live import Live
 from .logos import Logos
+from .shows import Shows
 from .tmdb import IMG_CC, Tmdb
 from .vod import MODES, Vod
 
@@ -133,16 +134,30 @@ def _int(v, lo, hi):
     return n if lo <= n <= hi else None
 
 
+def _cat(request, kind=None):
+    """Local index for ?kind= (movie by default)."""
+    kind = kind or request.query_params.get("kind", "movie")
+    return request.app.state.series if kind == "series" else request.app.state.catalog
+
+
 async def vod_movies(request):
-    """Movies grid: local index (sort/filter/search in SQL); straight from
-    Dispatcharr (search + year order only) until the first index build ends."""
+    return await _vod_list(request, "movie")
+
+
+async def vod_series(request):
+    return await _vod_list(request, "series")
+
+
+async def _vod_list(request, kind):
+    """Movies/Series grid: local index (sort/filter/search in SQL); straight
+    from Dispatcharr (search + year order only) until the first index build ends."""
     q = request.query_params
     search = (q.get("q") or q.get("search") or "").strip()[:100]
     try:
         page = max(1, min(100000, int(q.get("page", 1))))
     except ValueError:
         page = 1
-    cat = request.app.state.catalog
+    cat = _cat(request, kind)
     if cat.ready:
         sort = q.get("sort", "year")
         try:
@@ -150,34 +165,42 @@ async def vod_movies(request):
         except ValueError:
             rating = 0
         genres = tuple(sorted({g.strip()[:40] for g in q.get("genre", "").split(",") if g.strip()}))[:10]
-        b = cat.movies(sort=sort if sort in SORTS else "year", q=search,
+        b = cat.list(sort=sort if sort in SORTS else "year", q=search,
                        year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
                        min_rating=rating if 0 < rating <= 10 else None, genres=genres,
                        all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
                        category=(q.get("category") or "").strip()[:200])
         return b.response(request)
     try:
-        return (await request.app.state.vod.movies(search, min(page, 1000))).response(request)
+        return (await request.app.state.vod.movies(search, min(page, 1000), cat.k.path)).response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
 
 
 async def vod_genres(request):
-    return request.app.state.catalog.genres().response(request)
+    return _cat(request).genres().response(request)
 
 
 async def vod_categories(request):
-    return request.app.state.catalog.categories().response(request)
+    return _cat(request).categories().response(request)
 
 
 async def vod_fill(request):
-    return JSONResponse(request.app.state.catalog.fill(), headers={"Cache-Control": "no-cache"})
+    return JSONResponse(_cat(request).fill(), headers={"Cache-Control": "no-cache"})
+
+
+def _key(request):
+    """Player key: movie id (int) or 'e<episode id>'."""
+    pp = request.path_params
+    return pp["mid"] if "mid" in pp else f"e{pp['eid']}"
 
 
 async def vod_info(request):
-    mid = request.path_params["mid"]
+    mid = _key(request)
     try:
         info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1")
+        if isinstance(mid, str):  # episode: series + next/previous (fresh, not part of the probe cache)
+            info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
     except Exception as e:
         return JSONResponse({"error": str(e)[:200]}, status_code=502)
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
@@ -195,6 +218,32 @@ async def vod_details(request):
     if b is None:
         raise HTTPException(404)
     return b.response(request, PAGE_CC)
+
+
+async def series_details(request):
+    try:
+        b = await request.app.state.shows.details(request.path_params["sid"])
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    if b is None:
+        raise HTTPException(404)
+    return b.response(request, PAGE_CC)
+
+
+async def series_season(request):
+    try:
+        b = await request.app.state.shows.season(request.path_params["sid"], request.path_params["n"])
+    except Exception:
+        return JSONResponse({"error": "unavailable"}, status_code=502)
+    return b.response(request, PAGE_CC)
+
+
+async def vod_still(request):
+    """Episode image from Dispatcharr (when TMDB has no still)."""
+    hit = await request.app.state.stills.get(request.path_params["eid"])
+    if hit is None:
+        return Response(status_code=204)
+    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
 
 
 async def vod_person(request):
@@ -220,7 +269,7 @@ async def _byte_proxy(request, mid, viewer):
 
 async def vod_play(request):
     vod = request.app.state.vod
-    mid = request.path_params["mid"]
+    mid = _key(request)
     mode = request.query_params.get("mode", "auto")
     if mode not in MODES and mode != "auto":
         raise HTTPException(400)
@@ -246,7 +295,7 @@ async def vod_segment(request):
     if mode not in ("remux", "transcode"):
         raise HTTPException(404)
     try:
-        f = await request.app.state.vod.segment(request.path_params["mid"], mode, request.path_params["seq"])
+        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"])
     except Exception:
         f = None
     if f is None:
@@ -262,11 +311,16 @@ async def vod_src(request):
     """Local link for ffmpeg/ffprobe (secret key): same single upstream."""
     if request.query_params.get("k") != request.app.state.vod.key:
         raise HTTPException(403)
-    return await _byte_proxy(request, request.path_params["mid"], False)
+    key = request.path_params["key"]
+    if key.isdigit():
+        key = int(key)
+    elif not (key[:1] == "e" and key[1:].isdigit()):
+        raise HTTPException(404)
+    return await _byte_proxy(request, key, False)
 
 
 async def vod_release(request):
-    await request.app.state.vod.release(request.path_params["mid"])
+    await request.app.state.vod.release(_key(request))
     return Response(status_code=204)
 
 
@@ -311,12 +365,19 @@ async def lifespan(app):
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
     app.state.tmdb = Tmdb(app.state.dc, app.state.db, cfg.data_dir)
     app.state.catalog = app.state.tmdb.catalog = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy)
+    app.state.series = app.state.tmdb.series = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy,
+                                                       "series")
+    app.state.shows = Shows(app.state.dc, app.state.db, app.state.tmdb, app.state.series)
+    app.state.vod.episodes = app.state.shows.play_meta
+    app.state.stills = Logos(app.state.dc, cfg.data_dir, "stills", "/api/vod/episodes/{}/image/?kind=movie_image",
+                             (300, 169), 75)
     try:
         yield
     finally:
         await app.state.guide.close()
         await app.state.live.close()
         await app.state.catalog.close()
+        await app.state.series.close()
         await app.state.vod.close()
         await app.state.tmdb.close()
         await app.state.dc.close()
@@ -348,7 +409,16 @@ app = Starlette(
         Route("/api/vod/movies/{mid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
         Route("/api/vod/movies/{mid:int}/release", vod_release, methods=["POST"]),
         Route("/api/vod/movies/{mid:int}", vod_release, methods=["DELETE"]),
-        Route("/api/vod/src/{mid:int}", vod_src),
+        Route("/api/vod/series", vod_series),
+        Route("/api/vod/series/{sid:int}/details", series_details),
+        Route("/api/vod/series/{sid:int}/season/{n:int}", series_season),
+        Route("/api/vod/still/{eid:int}", vod_still),
+        Route("/api/vod/episodes/{eid:int}/info", vod_info),
+        Route("/api/vod/episodes/{eid:int}/play", vod_play),
+        Route("/api/vod/episodes/{eid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
+        Route("/api/vod/episodes/{eid:int}/release", vod_release, methods=["POST"]),
+        Route("/api/vod/episodes/{eid:int}", vod_release, methods=["DELETE"]),
+        Route("/api/vod/src/{key}", vod_src),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,
@@ -362,8 +432,9 @@ _gzip = GZipMiddleware(_inner, minimum_size=1024)
 
 async def app(scope, receive, send):  # noqa: F811
     path = scope.get("path", "") if scope["type"] == "http" else ""
-    if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/src/")) or (
-        path.startswith("/api/vod/movies/") and ("/play" in path or "/hls/" in path)
+    if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/src/",
+                        "/api/vod/still/")) or (
+        path.startswith(("/api/vod/movies/", "/api/vod/episodes/")) and ("/play" in path or "/hls/" in path)
     ):
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)

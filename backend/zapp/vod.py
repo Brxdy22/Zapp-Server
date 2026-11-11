@@ -1,6 +1,9 @@
-"""VOD movies: list, probe, play (direct / remux / transcode).
+"""VOD movies and series episodes: list, probe, play (direct / remux / transcode).
 
-One movie plays at a time and each movie has at most ONE upstream
+Keys: a movie is its Dispatcharr id (int), an episode is "e<id>" (str); the
+same pipeline serves both (episodes resolve through shows.py).
+
+One title plays at a time and each title has at most ONE upstream
 connection: a Source wraps one Dispatcharr VOD session and closes its open
 response before it opens another (a new Range request, a seek, an ffmpeg
 reconnect). ffmpeg/ffprobe never talk to Dispatcharr themselves: they read
@@ -70,13 +73,16 @@ def pick_mode(info: dict) -> str:
 class Source:
     """One Dispatcharr VOD session = at most one open upstream response."""
 
-    def __init__(self, dc, movie: dict, rel: dict):
+    def __init__(self, dc, key, movie: dict, rel: dict):
         self.dc = dc
-        self.mid = movie["id"]
-        self.name = movie.get("name") or str(self.mid)
-        self.ext = rel.get("ext") or "mp4"
-        q = {"m3u_account_id": rel["account"], "stream_id": rel["stream_id"]} if rel.get("account") else {}
-        self.base = f"/proxy/vod/movie/{movie['uuid']}" + (f"?{urlencode(q)}" if q else "")
+        self.mid = key
+        self.name = movie.get("name") or str(key)
+        self.ext = rel.get("ext") or ("" if isinstance(key, str) else "mp4")
+        q = {"m3u_account_id": rel["account"]} if rel.get("account") else {}
+        if q and rel.get("stream_id"):
+            q["stream_id"] = rel["stream_id"]
+        kind = "episode" if isinstance(key, str) else "movie"
+        self.base = f"/proxy/vod/{kind}/{movie['uuid']}" + (f"?{urlencode(q)}" if q else "")
         self.path = None  # session URL after Dispatcharr's 301
         self.sid = None
         self.cur = None
@@ -109,7 +115,7 @@ class Source:
                 await r.aclose()
                 self.path = loc.path + (f"?{loc.query}" if loc.query else "")
                 parts = loc.path.rstrip("/").split("/")
-                # /proxy/vod/movie/<uuid>/<session>[/<profile>]
+                # /proxy/vod/<movie|episode>/<uuid>/<session>[/<profile>]
                 self.sid = parts[5] if len(parts) > 5 else None
                 r = await self.dc.open_stream(self.path, hdr)
             if self.closed:
@@ -302,7 +308,8 @@ class Vod:
         self.sources: dict[int, Source] = {}
         self.jobs: dict[int, HlsJob] = {}
         self.seen: dict[int, float] = {}  # movie -> last client request
-        self.meta: dict[int, tuple[dict, dict]] = {}  # movie -> (movie, chosen relation)
+        self.meta: dict = {}  # key -> (movie/episode, chosen relation)
+        self.episodes = None  # set by main: async eid -> (episode dict, relation)
         self.lists: dict[str, tuple[float, object]] = {}
         self.lock = asyncio.Lock()
         self.probing: dict[int, asyncio.Future] = {}
@@ -310,9 +317,9 @@ class Vod:
         self.reaper = asyncio.create_task(self._reap())
 
     # ---------- catalogue ----------
-    async def movies(self, search: str, page: int):
+    async def movies(self, search: str, page: int, path: str = "/api/vod/movies/"):
         from .body import Body
-        key = f"{search}\0{page}"
+        key = f"{path}\0{search}\0{page}"
         hit = self.lists.get(key)
         if hit and time.time() - hit[0] < LIST_TTL:
             return hit[1]
@@ -321,7 +328,7 @@ class Vod:
             q["name"] = search
         else:
             q["ordering"] = "-year"
-        r = await self.dc.get("/api/vod/movies/", params=q)
+        r = await self.dc.get(path, params=q)
         if r.status_code == 404:  # past the last page
             d = {"count": 0, "results": [], "next": None}
         else:
@@ -344,12 +351,16 @@ class Vod:
         logo = m.get("logo") or {}
         return {"id": m["id"], "uuid": m.get("uuid"), "name": m.get("name"), "year": m.get("year"),
                 "rating": rating, "tmdb_id": m.get("tmdb_id"), "poster": logo.get("id"),
-                "duration": m.get("duration_secs")}
+                "duration": m.get("duration_secs"), "episodes": m.get("episode_count")}
 
-    async def _meta(self, mid: int):
+    async def _meta(self, mid):
         hit = self.meta.get(mid)
         if hit:
             return hit
+        if isinstance(mid, str):  # episode
+            m, rel = await self.episodes(int(mid[1:]))
+            self.meta[mid] = (m, rel)
+            return m, rel
         m = await self.dc.get_json(f"/api/vod/movies/{mid}/")
         rels = await self.dc.get_json(f"/api/vod/movies/{mid}/providers/")
         rel = {}
@@ -365,10 +376,10 @@ class Vod:
         return m, rel
 
     # ---------- sessions ----------
-    def touch(self, mid: int):
+    def touch(self, mid):
         self.seen[mid] = time.time()
 
-    async def source(self, mid: int) -> Source:
+    async def source(self, mid) -> Source:
         async with self.lock:
             src = self.sources.get(mid)
             if src and not src.closed:
@@ -378,11 +389,11 @@ class Vod:
                 if other != mid:
                     await self._stop(other, "another movie started")
             m, rel = await self._meta(mid)
-            src = self.sources[mid] = Source(self.dc, m, rel)
+            src = self.sources[mid] = Source(self.dc, mid, m, rel)
             self.touch(mid)
             return src
 
-    async def _stop(self, mid: int, why: str):
+    async def _stop(self, mid, why: str):
         src = self.sources.pop(mid, None)
         job = self.jobs.pop(mid, None)
         if src or job:
@@ -392,7 +403,7 @@ class Vod:
         if job:
             await job.stop()
 
-    async def release(self, mid: int):
+    async def release(self, mid):
         async with self.lock:
             await self._stop(mid, "released")
 
@@ -410,7 +421,7 @@ class Vod:
         return bool(self.sources or self.jobs)
 
     # ---------- byte proxy (direct play + the local ffmpeg/ffprobe link) ----------
-    async def proxy(self, mid: int, rng: str | None, viewer: bool):
+    async def proxy(self, mid, rng: str | None, viewer: bool):
         """(status, headers, body iterator) through the movie's one upstream.
         viewer=True (browser direct play) counts as client activity."""
         if viewer:
@@ -450,11 +461,11 @@ class Vod:
         return r.status_code, h, body()
 
     # ---------- probe ----------
-    def _cached_info(self, mid: int):
+    def _cached_info(self, mid):
         row = self.db.execute("SELECT value FROM cache WHERE key=?", (f"vodinfo:{mid}",)).fetchone()
         return json.loads(row[0]) if row else None
 
-    async def info(self, mid: int, refresh: bool = False) -> dict:
+    async def info(self, mid, refresh: bool = False) -> dict:
         self.touch(mid)
         if not refresh:
             hit = self._cached_info(mid)
@@ -475,7 +486,7 @@ class Vod:
         finally:
             self.probing.pop(mid, None)
 
-    async def _probe(self, mid: int) -> dict:
+    async def _probe(self, mid) -> dict:
         src = await self.source(mid)
         m, rel = self.meta[mid]
         url = f"http://127.0.0.1:{self.port}/api/vod/src/{mid}?k={self.key}"
@@ -548,7 +559,7 @@ class Vod:
         out.append("#EXT-X-ENDLIST")
         return ("\n".join(out) + "\n").encode()
 
-    async def hls_start(self, mid: int, mode: str, info: dict, k: int = 0) -> HlsJob:
+    async def hls_start(self, mid, mode: str, info: dict, k: int = 0) -> HlsJob:
         """Job for mode at segment k: reuse the running one when k is close."""
         src = await self.source(mid)
         async with self.lock:
@@ -569,7 +580,7 @@ class Vod:
             await job.run()
             return job
 
-    async def segment(self, mid: int, mode: str, k: int) -> Path | None:
+    async def segment(self, mid, mode: str, k: int) -> Path | None:
         self.touch(mid)
         info = await self.info(mid)
         job = await self.hls_start(mid, mode, info, k)

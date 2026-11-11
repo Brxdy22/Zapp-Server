@@ -1,5 +1,6 @@
-"""Local movie index (SQLite) for the Movies grid, plus a slow background
-TMDB fill for genres and popularity.
+"""Local movie and series indexes (SQLite) for the Movies and Series grids,
+plus a slow background TMDB fill for genres and popularity. One Catalog per
+kind (KINDS); both share the TMDB rate limiter (tmdb.slot).
 
 Index: every Dispatcharr movie (DB-only API paging, no provider traffic),
 built in the background at start and rebuilt daily. Dispatcharr's movie list
@@ -49,6 +50,30 @@ CREATE TABLE IF NOT EXISTS tmdb_meta (
   ok INTEGER, fetched REAL);
 """
 
+# Series: same shape; eps = episode count, ryear = last air year (TMDB) or
+# start year, used by the Popular recency tiers. TMDB tv ids are their own
+# namespace: own meta table.
+SCHEMA_SERIES = """
+CREATE TABLE IF NOT EXISTS series (
+  id INTEGER PRIMARY KEY, uuid TEXT, name TEXT, sname TEXT, year INTEGER, ryear INTEGER,
+  drating REAL, rating REAL, tmdb_id INTEGER, poster INTEGER, added REAL,
+  eps INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL);
+CREATE INDEX IF NOT EXISTS series_sname ON series (sname);
+CREATE INDEX IF NOT EXISTS series_year ON series (year, sname);
+CREATE INDEX IF NOT EXISTS series_rating_d ON series (few, rating DESC, sname);
+CREATE INDEX IF NOT EXISTS series_added ON series (added);
+CREATE INDEX IF NOT EXISTS series_pop ON series (pop);
+CREATE INDEX IF NOT EXISTS series_tmdb ON series (tmdb_id);
+CREATE TABLE IF NOT EXISTS series_categories (id INTEGER PRIMARY KEY, name TEXT, enabled INTEGER, ord INTEGER);
+CREATE INDEX IF NOT EXISTS series_categories_name ON series_categories (name);
+CREATE TABLE IF NOT EXISTS series_cats (
+  cat INTEGER, item INTEGER, seen REAL, PRIMARY KEY (cat, item)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS series_cats_item ON series_cats (item);
+CREATE TABLE IF NOT EXISTS tmdb_tv_meta (
+  tmdb_id INTEGER PRIMARY KEY, genres TEXT, pop REAL, vote REAL, votes INTEGER,
+  ok INTEGER, fetched REAL, last INTEGER);
+"""
+
 PAGE_SIZE = 60
 BUILD_TTL = 86400  # index rebuilt daily
 FILL_RATE = 15  # TMDB requests/s (TMDB allows ~40-50)
@@ -57,19 +82,25 @@ FILL_BATCH = 40
 FILL_RETRY = 86400  # failed (non-404) ids retried after a day
 FEW_VOTES = 25  # TMDB votes below this: sorted after real ratings
 GEN_EVERY = 60  # during the fill, cached list bodies are refreshed at most this often
-SORTS = {
-    "name": "sname, id",
-    "year": "year DESC, sname, id",  # SQLite: NULLs last in DESC
-    "year_asc": "year IS NULL, year, sname, id",
-    "rating": "few, rating DESC, sname, id",
-    "rating_asc": "rating IS NULL, few, rating, sname, id",
-    "added": "added DESC, id DESC",
-    # recent titles (this year and 2 back) first by TMDB popularity, then 3-6 years back, then the rest
-    "popular": ("pop IS NULL, (CASE WHEN year BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 2 "
-                "AND CAST(strftime('%Y','now') AS INTEGER) THEN 0 "
-                "WHEN year BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 6 "
-                "AND CAST(strftime('%Y','now') AS INTEGER) THEN 1 ELSE 2 END), pop DESC, id"),
-}
+
+
+def _sorts(yc):
+    return {
+        "name": "sname, id",
+        "year": "year DESC, sname, id",  # SQLite: NULLs last in DESC
+        "year_asc": "year IS NULL, year, sname, id",
+        "rating": "few, rating DESC, sname, id",
+        "rating_asc": "rating IS NULL, few, rating, sname, id",
+        "added": "added DESC, id DESC",
+        # recent titles (this year and 2 back) first by TMDB popularity, then 3-6 years back, then the rest
+        "popular": (f"pop IS NULL, (CASE WHEN {yc} BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 2 "
+                    "AND CAST(strftime('%Y','now') AS INTEGER) THEN 0 "
+                    f"WHEN {yc} BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 6 "
+                    "AND CAST(strftime('%Y','now') AS INTEGER) THEN 1 ELSE 2 END), pop DESC, id"),
+    }
+
+
+SORTS = _sorts("year")
 ARTICLE = re.compile(r"^(the|a|an)\s+", re.I)
 LEAD = re.compile(r"^[\W_]+")
 
@@ -103,31 +134,67 @@ def _gjoin(gs):
     return "|" + "|".join(gs) + "|" if gs else ""
 
 
-# denormalise TMDB data into movies (effective genres / rating / popularity):
+def _year(s):
+    try:
+        return int(str(s)[:4]) or None
+    except (TypeError, ValueError):
+        return None
+
+
+# denormalise TMDB data into the index (effective genres / rating / popularity):
 # TMDB first (same numbers as the title page), Dispatcharr's as the fallback
-_APPLY = """
-UPDATE movies SET
-  pop = (SELECT t.pop FROM tmdb_meta t WHERE t.tmdb_id = movies.tmdb_id AND t.ok = 1),
-  genres = COALESCE(NULLIF((SELECT t.genres FROM tmdb_meta t WHERE t.tmdb_id = movies.tmdb_id AND t.ok = 1), ''), dgenres),
-  rating = COALESCE((SELECT t.vote FROM tmdb_meta t WHERE t.tmdb_id = movies.tmdb_id AND t.ok = 1), drating),
-  few = COALESCE((SELECT t.votes < {few} FROM tmdb_meta t WHERE t.tmdb_id = movies.tmdb_id AND t.ok = 1), 0)
-""".format(few=FEW_VOTES)
+def _apply(t, meta, extra=""):
+    sub = f"(SELECT t.{{}} FROM {meta} t WHERE t.tmdb_id = {t}.tmdb_id AND t.ok = 1)"
+    return (f"UPDATE {t} SET pop = {sub.format('pop')}, "
+            f"genres = COALESCE(NULLIF({sub.format('genres')}, ''), dgenres), "
+            f"rating = COALESCE({sub.format('vote')}, drating), "
+            f"few = COALESCE({sub.format(f'votes < {FEW_VOTES}')}, 0)"
+            + (f", ryear = COALESCE({sub.format('last')}, year)" if extra else ""))
+
+
+def _movie_row(m):
+    return (m.get("year") or None, m.get("duration_secs"), _gjoin((m.get("genre") or "").split(",")))
+
+
+def _series_row(m):
+    cp = m.get("custom_properties") or {}
+    return (m.get("year") or _year(cp.get("releaseDate")), m.get("episode_count"),
+            _gjoin(re.split(r"[,/]", m.get("genre") or "")))
+
+
+class Kind:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+KINDS = {
+    "movie": Kind(kind="movie", table="movies", cats="categories", link="movie_cats", col="movie", meta="tmdb_meta",
+                  built="catalog_built", path="/api/vod/movies/", ctype="movie", tmdb="movie", extra="dur",
+                  out="duration", schema=SCHEMA, row=_movie_row, sorts=SORTS, ryear=False, delay=15, noun="movie"),
+    "series": Kind(kind="series", table="series", cats="series_categories", link="series_cats", col="item",
+                   meta="tmdb_tv_meta", built="series_built", path="/api/vod/series/", ctype="series", tmdb="tv",
+                   extra="eps", out="episodes", schema=SCHEMA_SERIES, row=_series_row, sorts=_sorts("ryear"),
+                   ryear=True, delay=60, noun="series"),
+}
 
 
 class Catalog:
-    def __init__(self, dc, db, tmdb, busy=lambda: False):
+    def __init__(self, dc, db, tmdb, busy=lambda: False, kind="movie"):
+        self.k = k = KINDS[kind]
         self.dc = dc
         self.db = db
         self.tmdb = tmdb
         self.busy = busy
-        db.executescript(SCHEMA)
-        # old index format / spike test rows: gone
-        db.execute("DELETE FROM cache WHERE key IN ('vodindex', 'vodspike') OR key LIKE 'vodfail:%'")
+        db.executescript(k.schema)
+        if kind == "movie":
+            # old index format / spike test rows: gone
+            db.execute("DELETE FROM cache WHERE key IN ('vodindex', 'vodspike') OR key LIKE 'vodfail:%'")
         db.commit()
-        row = db.execute("SELECT value FROM meta WHERE key='catalog_built'").fetchone()
+        row = db.execute("SELECT value FROM meta WHERE key=?", (k.built,)).fetchone()
         self.built_at = float(row[0]) if row else 0.0
         # index from before categories: one early rebuild (old index stays served meanwhile)
-        self.recat = self.ready and not db.execute("SELECT 1 FROM movie_cats LIMIT 1").fetchone()
+        self.recat = self.ready and not db.execute(f"SELECT 1 FROM {k.link} LIMIT 1").fetchone()
+        self.apply = _apply(k.table, k.meta, k.ryear)
         self.gen = 0
         self.gen_at = 0.0
         self.bodies: dict[str, Body] = {}
@@ -136,8 +203,6 @@ class Catalog:
         self.fill_task = None
         self.fill_fail = 0.0  # TMDB unreachable: next fill run after 10 min
         self.fill_state = {"running": False, "rate": 0.0, "started": None, "fetched": 0}
-        self._next = 0.0  # rate limiter: earliest next request start
-        self._pause = 0.0  # 429 backoff until
         self._fill_stat = (0.0, None)
         self.loop = asyncio.create_task(self._loop())
 
@@ -151,7 +216,7 @@ class Catalog:
                 t.cancel()
 
     async def _loop(self):
-        await asyncio.sleep(15)  # let the live guide load first
+        await asyncio.sleep(self.k.delay)  # let the live guide (and the movie index) load first
         while True:
             self.ensure()
             await asyncio.sleep(1800)
@@ -178,10 +243,11 @@ class Catalog:
 
     # ---------- index build ----------
     async def _dcats(self):
-        """Dispatcharr's movie categories as [(id, name, enabled)], or None.
+        """Dispatcharr's categories of this kind as [(id, name, enabled)], or None.
         Enabled: on for at least one M3U account (or tied to none)."""
+        ct = self.k.ctype
         try:
-            r = await self.dc.get("/api/vod/categories/", params={"category_type": "movie"})
+            r = await self.dc.get("/api/vod/categories/", params={"category_type": ct})
             if r.status_code != 200:
                 return None
             d = r.json()
@@ -190,22 +256,23 @@ class Catalog:
             return None
         out = []
         for c in d if isinstance(d, list) else d.get("results") or []:
-            if c.get("category_type", "movie") != "movie" or not c.get("id") or not (c.get("name") or "").strip():
+            if c.get("category_type", ct) != ct or not c.get("id") or not (c.get("name") or "").strip():
                 continue
             accts = c.get("m3u_accounts") or []
             out.append((int(c["id"]), c["name"].strip(), 1 if not accts or any(a.get("enabled") for a in accts) else 0))
         return out
 
     async def _build(self):
-        """Pages Dispatcharr's movie list (DB only) per VOD category, 4 pages
-        at a time; a plain list paging only when that misses movies."""
+        """Pages Dispatcharr's list (DB only) per VOD category, 4 pages at a
+        time; a plain list paging only when that misses titles."""
+        k = self.k
         t0 = time.time()
         stamp = t0
         try:
             async def fetch(n, extra=None, size=100):
                 params = {"page": n, "page_size": size, "ordering": "id", **(extra or {})}
                 for attempt in range(3):
-                    r = await self.dc.get("/api/vod/movies/", params=params)
+                    r = await self.dc.get(k.path, params=params)
                     if r.status_code == 404:
                         return {}
                     if r.status_code == 200:
@@ -215,26 +282,27 @@ class Catalog:
 
             seen = set()
             calls = 0
+            ins = (f"INSERT INTO {k.table} (id, uuid, name, sname, year, drating, tmdb_id, poster, added, {k.extra}, "
+                   f"dgenres, seen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET uuid=excluded.uuid, "
+                   "name=excluded.name, sname=excluded.sname, year=excluded.year, drating=excluded.drating, "
+                   "tmdb_id=excluded.tmdb_id, poster=excluded.poster, added=excluded.added, "
+                   f"{k.extra}=excluded.{k.extra}, dgenres=excluded.dgenres, seen=excluded.seen")
+            lnk = (f"INSERT INTO {k.link} (cat, {k.col}, seen) VALUES (?,?,?) "
+                   f"ON CONFLICT(cat, {k.col}) DO UPDATE SET seen=excluded.seen")
 
             def store(d, cid):
                 rows, links = [], []
                 for m in (d or {}).get("results") or []:
-                    dg = _gjoin((m.get("genre") or "").split(","))
-                    rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name")), m.get("year") or None,
+                    year, extra, dg = k.row(m)
+                    rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name")), year,
                                  _num(m.get("rating")), _tid(m.get("tmdb_id")), (m.get("logo") or {}).get("id"),
-                                 _ts(m.get("created_at")), m.get("duration_secs"), dg, stamp))
+                                 _ts(m.get("created_at")), extra, dg, stamp))
                     if cid:
                         links.append((cid, m["id"], stamp))
                     seen.add(m["id"])
-                self.db.executemany(
-                    "INSERT INTO movies (id, uuid, name, sname, year, drating, tmdb_id, poster, added, dur, dgenres, seen) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET uuid=excluded.uuid, name=excluded.name, "
-                    "sname=excluded.sname, year=excluded.year, drating=excluded.drating, tmdb_id=excluded.tmdb_id, "
-                    "poster=excluded.poster, added=excluded.added, dur=excluded.dur, dgenres=excluded.dgenres, seen=excluded.seen",
-                    rows)
+                self.db.executemany(ins, rows)
                 if links:
-                    self.db.executemany("INSERT INTO movie_cats (cat, movie, seen) VALUES (?,?,?) "
-                                        "ON CONFLICT(cat, movie) DO UPDATE SET seen=excluded.seen", links)
+                    self.db.executemany(lnk, links)
 
             async def run(jobs):
                 """jobs: [(page, extra params, category id)], 4 in flight; returns the answers."""
@@ -254,83 +322,79 @@ class Catalog:
             total = int((await fetch(1, size=1)).get("count") or 0)
             cats = await self._dcats() if total else None
             if cats:
-                q = lambda name: {"category": f"{name}|movie"}  # noqa: E731
+                q = lambda name: {"category": f"{name}|{k.ctype}"}  # noqa: E731
                 firsts = await run([(1, q(name), cid) for cid, name, _ in cats])
-                rest = [(k, q(name), cid) for (cid, name, _), d in zip(cats, firsts)
-                        for k in range(2, -(-int((d or {}).get("count") or 0) // 100) + 1)]
+                rest = [(p, q(name), cid) for (cid, name, _), d in zip(cats, firsts)
+                        for p in range(2, -(-int((d or {}).get("count") or 0) // 100) + 1)]
                 await run(rest)
-            if total and len(seen) < total:  # no categories, or movies in none of them
-                log.info("movie index: %d of %d movies in categories, paging the full list", len(seen), total)
-                await run([(k, None, None) for k in range(1, -(-total // 100) + 1)])
+            if total and len(seen) < total:  # no categories, or titles in none of them
+                log.info("%s index: %d of %d in categories, paging the full list", k.noun, len(seen), total)
+                await run([(p, None, None) for p in range(1, -(-total // 100) + 1)])
             n = len(seen)
             if n:
-                self.db.execute("DELETE FROM movies WHERE seen < ?", (stamp,))
+                self.db.execute(f"DELETE FROM {k.table} WHERE seen < ?", (stamp,))
                 if cats:
                     order = sorted(cats, key=lambda c: (c[1].casefold() == "uncategorized", c[1].casefold(), c[0]))
-                    self.db.execute("DELETE FROM categories")
-                    self.db.executemany("INSERT INTO categories (id, name, enabled, ord) VALUES (?,?,?,?)",
+                    self.db.execute(f"DELETE FROM {k.cats}")
+                    self.db.executemany(f"INSERT INTO {k.cats} (id, name, enabled, ord) VALUES (?,?,?,?)",
                                         [(c[0], c[1], c[2], i) for i, c in enumerate(order)])
-                    self.db.execute("DELETE FROM movie_cats WHERE seen < ?", (stamp,))
-                self.db.execute(_APPLY)
+                    self.db.execute(f"DELETE FROM {k.link} WHERE seen < ?", (stamp,))
+                self.db.execute(self.apply)
                 self.built_at = time.time()
-                self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('catalog_built', ?)", (str(self.built_at),))
+                self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (k.built, str(self.built_at)))
                 self.db.commit()
                 self._bump(True)
                 self.recat = False
-            log.info("movie index: %d movies, %d categories, %d calls in %.1f s",
-                     n, len(cats or ()), calls, time.time() - t0)
+            log.info("%s index: %d titles, %d categories, %d calls in %.1f s",
+                     k.noun, n, len(cats or ()), calls, time.time() - t0)
             if self.tmdb.on and (self.fill_task is None or self.fill_task.done()):
                 self.fill_task = asyncio.create_task(self._fill())
         except asyncio.CancelledError:
             raise
         except Exception as e:
             self.build_fail = time.time()
-            log.warning("movie index build failed: %s (retry in 60 s)", type(e).__name__)
+            log.warning("%s index build failed: %s (retry in 60 s)", k.noun, type(e).__name__)
 
     # ---------- TMDB fill ----------
+    def _meta_row(self, tid, genres, pop, vote, votes, ok, last=None):
+        row = (tid, _gjoin(genres), pop, vote, votes or 0, ok, time.time())
+        return row + (last,) if self.k.ryear else row
+
     def note(self, tid: int, t: dict):
-        """A TMDB movie answer from the title page (trimmed, has 'pop')."""
+        """A trimmed TMDB answer from the title page (has 'pop')."""
         if not tid or not isinstance(t, dict) or "pop" not in t:
             return
-        self._store([(tid, _gjoin(t.get("genres") or []), t.get("pop"), t.get("vote"), t.get("votes") or 0, 1, time.time())])
+        self._store([self._meta_row(tid, t.get("genres") or [], t.get("pop"), t.get("vote"), t.get("votes"), 1,
+                                    _year(t.get("last")))])
 
     def _store(self, rows):
-        self.db.executemany("INSERT OR REPLACE INTO tmdb_meta (tmdb_id, genres, pop, vote, votes, ok, fetched) "
-                            "VALUES (?,?,?,?,?,?,?)", rows)
+        k = self.k
+        cols = "tmdb_id, genres, pop, vote, votes, ok, fetched" + (", last" if k.ryear else "")
+        self.db.executemany(f"INSERT OR REPLACE INTO {k.meta} ({cols}) VALUES ({','.join('?' * len(rows[0]))})", rows)
         ids = [r[0] for r in rows if r[5] == 1]
         if ids:
-            self.db.execute(_APPLY + f" WHERE tmdb_id IN ({','.join('?' * len(ids))})", ids)
+            self.db.execute(self.apply + f" WHERE tmdb_id IN ({','.join('?' * len(ids))})", ids)
         self.db.commit()
         self._bump()
 
     def _todo(self, n):
+        k = self.k
         return [r[0] for r in self.db.execute(
-            "SELECT m.tmdb_id FROM movies m LEFT JOIN tmdb_meta t ON t.tmdb_id = m.tmdb_id "
+            f"SELECT m.tmdb_id FROM {k.table} m LEFT JOIN {k.meta} t ON t.tmdb_id = m.tmdb_id "
             "WHERE m.tmdb_id IS NOT NULL AND (t.tmdb_id IS NULL OR (t.ok < 0 AND t.fetched < ?)) "
             "GROUP BY m.tmdb_id ORDER BY MAX(m.year) DESC LIMIT ?",  # newest first: Popular needs them
             (time.time() - FILL_RETRY, n)).fetchall()]
 
-    async def _slot(self):
-        while True:
-            now = time.time()
-            if now < self._pause:
-                await asyncio.sleep(self._pause - now)
-                continue
-            gap = 1 / (FILL_RATE_BUSY if self.busy() else FILL_RATE)
-            if now >= self._next:
-                self._next = now + gap
-                return
-            await asyncio.sleep(self._next - now)
-
     async def _one(self, tid):
-        """tmdb_meta row, or None to retry later in this run."""
-        hit = self.tmdb._cached(f"tmdb:movie:{tid}")  # opened before: no request
+        """meta row (ok -1: retried after FILL_RETRY)."""
+        hit = self.tmdb._cached(f"tmdb:{self.k.tmdb}:{tid}")  # opened before: no request
         if isinstance(hit, dict) and "pop" in hit:
-            return (tid, _gjoin(hit.get("genres") or []), hit.get("pop"), hit.get("vote"), hit.get("votes") or 0, 1, time.time())
+            return self._meta_row(tid, hit.get("genres") or [], hit.get("pop"), hit.get("vote"), hit.get("votes"), 1,
+                                  _year(hit.get("last")))
         for attempt in range(5):
-            await self._slot()
+            await self.tmdb.slot(FILL_RATE_BUSY if self.busy() else FILL_RATE)
             try:
-                r = await self.tmdb.api.get(f"/movie/{tid}", params={"language": "en-US"})
+                r = await self.tmdb.api.get(f"/{self.k.tmdb}/{tid}", params={"language": "en-US"})
             except Exception as e:  # never str(e): it can hold the request URL
                 log.debug("fill %s: %s", tid, type(e).__name__)
                 await asyncio.sleep(2 + attempt * 3)
@@ -338,22 +402,23 @@ class Catalog:
             if r.status_code == 200:
                 d = r.json()
                 self.fill_state["fetched"] += 1
-                return (tid, _gjoin(g.get("name") for g in d.get("genres") or []), round(d.get("popularity") or 0, 3),
-                        _num(d.get("vote_average")), d.get("vote_count") or 0, 1, time.time())
+                return self._meta_row(tid, (g.get("name") for g in d.get("genres") or []),
+                                      round(d.get("popularity") or 0, 3), _num(d.get("vote_average")),
+                                      d.get("vote_count"), 1, _year(d.get("last_air_date")))
             if r.status_code == 404:
-                return (tid, "", None, None, 0, 0, time.time())
+                return self._meta_row(tid, [], None, None, 0, 0)
             if r.status_code == 429:
                 try:
                     wait = float(r.headers.get("retry-after") or 0)
                 except ValueError:
                     wait = 0
                 wait = max(wait, 2) * (2 ** attempt)
-                self._pause = max(self._pause, time.time() + wait)
+                self.tmdb.backoff(wait)
                 log.info("fill: TMDB 429, pausing %.0f s", wait)
                 continue
             log.info("fill %s: HTTP %s", tid, r.status_code)
-            return (tid, "", None, None, 0, -1, time.time())  # retried after FILL_RETRY
-        return (tid, "", None, None, 0, -1, time.time())
+            return self._meta_row(tid, [], None, None, 0, -1)
+        return self._meta_row(tid, [], None, None, 0, -1)
 
     async def _fill(self):
         st = self.fill_state
@@ -364,18 +429,19 @@ class Catalog:
                 ids = self._todo(FILL_BATCH)
                 if not ids:
                     break
-                # FILL_BATCH requests in flight at most; the limiter spaces them
+                # FILL_BATCH requests in flight at most; the shared limiter spaces them
                 rows = await asyncio.gather(*(self._one(t) for t in ids))
                 if all(r[5] < 0 for r in rows):  # TMDB down: keep them unfilled, try later
                     self.fill_fail = time.time()
-                    log.warning("tmdb fill: batch failed, retry in 10 min")
+                    log.warning("tmdb fill (%s): batch failed, retry in 10 min", self.k.noun)
                     break
                 self._store(rows)
                 n0 += len(rows)
                 st["rate"] = round(n0 / max(time.time() - t0, 1), 1)
                 await asyncio.sleep(0.05)  # yield
             if n0:
-                log.info("tmdb fill: %d titles in %.0f s (%d requests)", n0, time.time() - t0, st["fetched"])
+                log.info("tmdb fill (%s): %d titles in %.0f s (%d requests)", self.k.noun, n0, time.time() - t0,
+                         st["fetched"])
                 self._bump(True)
         except asyncio.CancelledError:
             raise
@@ -388,9 +454,10 @@ class Catalog:
         at, hit = self._fill_stat
         if hit and time.time() - at < 5:
             return hit
-        total = self.db.execute("SELECT COUNT(DISTINCT tmdb_id) FROM movies WHERE tmdb_id IS NOT NULL").fetchone()[0]
-        done = self.db.execute("SELECT COUNT(*) FROM tmdb_meta WHERE ok >= 0 AND tmdb_id IN "
-                               "(SELECT tmdb_id FROM movies WHERE tmdb_id IS NOT NULL)").fetchone()[0]
+        t, m = self.k.table, self.k.meta
+        total = self.db.execute(f"SELECT COUNT(DISTINCT tmdb_id) FROM {t} WHERE tmdb_id IS NOT NULL").fetchone()[0]
+        done = self.db.execute(f"SELECT COUNT(*) FROM {m} WHERE ok >= 0 AND tmdb_id IN "
+                               f"(SELECT tmdb_id FROM {t} WHERE tmdb_id IS NOT NULL)").fetchone()[0]
         out = {"on": self.tmdb.on, "ready": self.ready, "total": total, "done": done,
                "pct": round(100 * done / total, 1) if total else (100.0 if self.ready else 0.0),
                "running": self.fill_state["running"], "rate": self.fill_state["rate"]}
@@ -402,15 +469,16 @@ class Catalog:
     def _like(s):
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
-    def movies(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-               tmdb=False, page=1, category="") -> Body:
+    def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
+             tmdb=False, page=1, category="") -> Body:
+        k = self.k
         key = f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}"
         hit = self.bodies.get(key)
         if hit:
             return hit
         where, args = [], []
         if category:
-            where.append("id IN (SELECT movie FROM movie_cats WHERE cat IN (SELECT id FROM categories WHERE name = ?))")
+            where.append(f"id IN (SELECT {k.col} FROM {k.link} WHERE cat IN (SELECT id FROM {k.cats} WHERE name = ?))")
             args.append(category)
         if q:
             where.append("name LIKE ? ESCAPE '\\'")
@@ -425,58 +493,63 @@ class Catalog:
             where.append("rating >= ?")
             args.append(min_rating)
         if genres:
-            g = [f"instr(genres, ?) > 0" for _ in genres]
+            g = ["instr(genres, ?) > 0" for _ in genres]
             where.append("(" + (" AND " if all_genres else " OR ").join(g) + ")")
             args += [f"|{x}|" for x in genres]
         if tmdb:
             where.append("tmdb_id IS NOT NULL")
         w = (" WHERE " + " AND ".join(where)) if where else ""
-        count = self.db.execute(f"SELECT COUNT(*) FROM movies{w}", args).fetchone()[0]
+        count = self.db.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
         rows = self.db.execute(
-            f"SELECT id, uuid, name, year, rating, tmdb_id, poster, dur FROM movies{w} ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?",
+            f"SELECT id, uuid, name, year, rating, tmdb_id, poster, {k.extra} FROM {k.table}{w} "
+            f"ORDER BY {k.sorts.get(sort) or k.sorts['year']} LIMIT ? OFFSET ?",
             args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
         items = [{"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
-                  "poster": r[6], "duration": r[7]} for r in rows]
+                  "poster": r[6], k.out: r[7]} for r in rows]
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
         if len(self.bodies) > 400:
             self.bodies.clear()
         self.bodies[key] = b
         return b
 
+    movies = list  # old name
+
     def genres(self) -> Body:
         hit = self.bodies.get("\0genres")
         if hit:
             return hit
         c = Counter()
-        for (g,) in self.db.execute("SELECT genres FROM movies WHERE genres != ''"):
+        for (g,) in self.db.execute(f"SELECT genres FROM {self.k.table} WHERE genres != ''"):
             c.update(x for x in g.split("|") if x)
         out = {"genres": [{"name": k, "count": v} for k, v in c.most_common() if v >= 3], "ready": self.ready}
         b = self.bodies["\0genres"] = Body(out)
         return b
 
     def categories(self) -> Body:
-        """Enabled categories with movies, in Dispatcharr's order (name), Uncategorized last."""
+        """Enabled categories with titles, in Dispatcharr's order (name), Uncategorized last."""
         hit = self.bodies.get("\0cats")
         if hit:
             return hit
+        k = self.k
         rows = self.db.execute(
-            "SELECT c.name, COUNT(*) FROM categories c JOIN movie_cats mc ON mc.cat = c.id "
-            "JOIN movies m ON m.id = mc.movie WHERE c.enabled = 1 GROUP BY c.id ORDER BY MIN(c.ord)").fetchall()
+            f"SELECT c.name, COUNT(*) FROM {k.cats} c JOIN {k.link} mc ON mc.cat = c.id "
+            f"JOIN {k.table} m ON m.id = mc.{k.col} WHERE c.enabled = 1 GROUP BY c.id ORDER BY MIN(c.ord)").fetchall()
         b = self.bodies["\0cats"] = Body({"categories": [{"name": r[0], "count": r[1]} for r in rows], "ready": self.ready})
         return b
 
     def cats_of(self, mid: int) -> list:
+        k = self.k
         return [r[0] for r in self.db.execute(
-            "SELECT c.name FROM movie_cats mc JOIN categories c ON c.id = mc.cat "
-            "WHERE mc.movie = ? AND c.enabled = 1 ORDER BY c.ord", (mid,))]
+            f"SELECT c.name FROM {k.link} mc JOIN {k.cats} c ON c.id = mc.cat "
+            f"WHERE mc.{k.col} = ? AND c.enabled = 1 ORDER BY c.ord", (mid,))]
 
     def by_tmdb(self, tids) -> dict:
         """tmdb id -> first catalogue row [id, name, year, poster, rating]."""
         out = {}
-        tids = list(tids)
+        tids = [t for t in tids]
         for i in range(0, len(tids), 500):
             part = tids[i:i + 500]
-            for r in self.db.execute(f"SELECT tmdb_id, id, name, year, poster, rating FROM movies "
+            for r in self.db.execute(f"SELECT tmdb_id, id, name, year, poster, rating FROM {self.k.table} "
                                      f"WHERE tmdb_id IN ({','.join('?' * len(part))}) ORDER BY id", part):
-                out.setdefault(r[0], list(r[1:]))
+                out.setdefault(r[0], [x for x in r[1:]])
         return out

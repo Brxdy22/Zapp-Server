@@ -3,8 +3,8 @@
 </script>
 
 <script>
-  // Cast page (own lazy chunk): photo, bio, and the person's movies that are
-  // in the user's catalogue (matched server-side by tmdb id).
+  // Cast page (own lazy chunk): photo, bio, and the person's movies and series
+  // that are in the user's catalogue (matched server-side by tmdb id).
   import { seed, back } from './vod.svelte.js';
 
   let { id } = $props();
@@ -69,16 +69,10 @@
     </div>
   </header>
 
-  {#if d && !d.error}
-    <h2>
-      In your library
-      <span class="count">
-        {#if d.ready}{d.items.length} of {d.credits} movies{:else}matching your catalogue…{/if}
-      </span>
-    </h2>
+  {#snippet grid(list, kind)}
     <div class="grid">
-      {#each d.items as m (m.id)}
-        <a class="card" href={`#/vod/movie/${m.id}`} title={m.name} onclick={() => seed.set(m.id, m)}>
+      {#each list as m (m.id)}
+        <a class="card" href={`#/vod/${kind}/${m.id}`} title={m.name} onclick={() => seed.set(`${kind}:${m.id}`, m)}>
           <div class="poster">
             {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
           </div>
@@ -87,7 +81,25 @@
         </a>
       {/each}
     </div>
+  {/snippet}
+
+  {#if d && !d.error}
+    <h2>
+      Movies in your library
+      <span class="count">
+        {#if d.ready}{d.items.length} of {d.credits} movies{:else}matching your catalogue…{/if}
+      </span>
+    </h2>
+    {@render grid(d.items, 'movie')}
     {#if d.ready && !d.items.length}<p class="meta">None of their movies are in your catalogue.</p>{/if}
+    {#if d.series?.length || (d.ready && d.tv_credits)}
+      <h2 class="second">
+        Series in your library
+        <span class="count">{d.series.length} of {d.tv_credits} series</span>
+      </h2>
+      {@render grid(d.series, 'series')}
+      {#if !d.series.length}<p class="meta">None of their series are in your catalogue.</p>{/if}
+    {/if}
   {/if}
 </div>
 
@@ -177,6 +189,9 @@
   h2 {
     font-size: 1.05rem;
     margin: 0 0 12px;
+  }
+  h2.second {
+    margin-top: 28px;
   }
   .grid {
     display: grid;

@@ -4,7 +4,7 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 
 ## Status
 
-Early (0.3-dev). Live TV works. Movies (VOD) playback is a rough first version.
+Early (0.3-dev). Live TV works. Movies and Series (VOD) playback is a rough first version.
 
 **Working**
 - **Live tab:** TV guide grid (12 h window, 12-hour clock, now line) with channel groups, search, and a details panel for the selected program.
@@ -17,8 +17,9 @@ Early (0.3-dev). Live TV works. Movies (VOD) playback is a rough first version.
 - **Streaming:** one Dispatcharr connection per channel, shared by every tile and viewer of that channel. Video is copied as is; audio is converted to AAC because browsers cannot play AC3. A dropped upstream is reconnected without restarting the player.
 
 - **Movies (rough):** poster grid with a row of Dispatcharr VOD categories on top (All first, counts, horizontally scrollable; whatever categories Dispatcharr has, for example ones a sorting plugin creates), search, sort (name, year, rating, recently added, popular) and filters (year range, minimum rating, genres with match all/any, has TMDB data). Sort, filter and paging run on a local movie index in SQLite, so the grid stays fast with tens of thousands of titles; filters are kept in the address (`#/movies?...`) so Back and reload keep them. On phones the filters fold behind a Filters button. Clicking a poster opens a title page (backdrop, poster, year, runtime, rating, its categories as links, genres, tagline, plot, cast with photos); a cast member opens their page (photo, bio, and their movies that are in your catalogue). Details come from TMDB when `TMDB_KEY` is set, else from Dispatcharr. Play opens the full player; **Collapse** shrinks it to a floating mini player (drag, resize, seek on hover, Exit) that keeps playing while you browse. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
+- **Series (rough):** same grid as Movies (categories row, search, sort, filters, `#/series?...`), built on a local series index. A series page shows backdrop, poster, years, seasons, rating, genres, plot, cast (clickable), its categories, and a season picker with the episode list (number, name, runtime, air date, still and plot from TMDB when available, else Dispatcharr's). Play starts the first episode, or the one after the last you finished on that browser; any episode plays on click. Episodes use the same player (direct / remux / transcode, mini player, one connection) with a **Next** button and an "auto next" option that starts the next episode after a short countdown (`Shift`+`N` in the full player). Cast pages list the person's series in your catalogue under their movies.
 
-**Not yet:** Series, Netflix-style movie rows, Settings page, favourites sync with other apps, non-H.264 live video.
+**Not yet:** resume points, Netflix-style rows, Settings page, favourites sync with other apps, non-H.264 live video.
 
 ## Good to know
 
@@ -44,7 +45,7 @@ All config comes from environment variables.
 | `VOD_GPU` | `off` = never try NVENC for movie transcodes (`auto` uses it when the GPU works, else libx264) | `auto` |
 | `VOD_MAXRATE` | Max video bitrate of movie transcodes | `8M` |
 | `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
-| `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read access token) for movie title and cast pages. Without it those pages show Dispatcharr data only | none |
+| `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read access token) for movie, series and cast pages. Without it those pages show Dispatcharr data only | none |
 
 **TMDB (optional):** get a free key at themoviedb.org (Settings, API) and pass it in. Keep it out of the compose file itself, for example in an env file:
 
@@ -55,6 +56,8 @@ All config comes from environment variables.
 Answers are cached in SQLite for 30 days and images (backdrops, cast photos) are resized to WebP and cached under `DATA_DIR/tmdb`.
 
 **Movie index:** Zapp copies the movie list from Dispatcharr into SQLite in the background (at start, then daily; Dispatcharr's own database only, no provider traffic). Dispatcharr's movie list carries no category, so the build pages it once per movie category (empty ones are near-instant) and stores each movie's categories (a movie can be in several, one per provider). The category row shows enabled categories that have movies, in Dispatcharr's order (by name) with Uncategorized last. Until the first build ends, the grid falls back to Dispatcharr search with year order. With `TMDB_KEY` set, a slow background job then fetches genres and popularity once for every movie with a `tmdb_id` (about 15 requests per second, 4 while a movie plays, pauses on TMDB rate limits, resumes after a restart; new titles are filled after the next daily build). The grid shows a small "TMDB data filling x%" note meanwhile. Until a movie is filled it keeps Dispatcharr's genres and rating and sorts last under Popular. Cast pages use the same index to match TMDB credits to your catalogue.
+
+**Series index:** built the same way from Dispatcharr's series list and series categories (one minute after start, then daily), with its own TMDB fill (`/tv/<id>`; the shared limit stays 15 requests per second for both). Popular for series ranks by the last air year, so running shows count as recent. Episodes are read when you open a series: Dispatcharr's series info for the best provider (its own database when it fetched the episodes before; a series it never opened is fetched from the provider once, like in Dispatcharr's UI). TMDB show and season data is cached for 7 days.
 
 **Segments in RAM (recommended):** live segments are rewritten every 2 seconds. Keep them off your disk with a tmpfs on the default segment folder:
 

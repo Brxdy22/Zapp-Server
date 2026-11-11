@@ -1,6 +1,6 @@
 """Movie pages: TMDB details/cast/person (optional, TMDB_KEY) merged with
-Dispatcharr data. Person pages look titles up in the local movie index
-(catalog.py).
+Dispatcharr data. Person pages look titles up in the local movie and series
+indexes (catalog.py). Series pages live in shows.py (same cache + images).
 
 TMDB answers are trimmed and cached in SQLite for 30 days; images go through
 the backend (resized WebP, disk + memory cache, see logos.py). Without
@@ -22,6 +22,7 @@ from .logos import Logos
 log = logging.getLogger("zapp.tmdb")
 
 TTL = 30 * 86400
+TV_TTL = 7 * 86400  # running shows change (new seasons / episodes)
 MISS_TTL = 86400  # TMDB 404 cached this long
 DMOV_TTL = 3600
 IMG_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}\.(jpg|jpeg|png)$")
@@ -30,6 +31,7 @@ IMG = {
     "backdrop": ("w1280", (1280, 720), 70, 60),
     "profile": ("w185", (185, 278), 78, 600),
     "poster": ("w342", (342, 513), 78, 300),
+    "still": ("w300", (300, 169), 75, 300),
 }
 CAST_MAX = 20
 IMG_CC = "public, max-age=2592000, immutable"  # TMDB file names are content-addressed
@@ -74,6 +76,9 @@ class Tmdb:
         self.dmov: dict[int, tuple[float, dict]] = {}
         self.bodies: dict[str, tuple[float, Body]] = {}
         self.catalog = None  # set by main (local movie index)
+        self.series = None  # set by main (local series index)
+        self._next = 0.0  # bulk fill rate limiter (shared by both indexes): earliest next request
+        self._pause = 0.0  # 429 backoff until
         if not self.on:
             log.info("TMDB_KEY not set: movie pages use Dispatcharr data only")
 
@@ -81,21 +86,36 @@ class Tmdb:
         await self.api.aclose()
         await self.cdn.aclose()
 
+    # ---------- bulk fill limiter ----------
+    async def slot(self, rate: float):
+        while True:
+            now = time.time()
+            if now < self._pause:
+                await asyncio.sleep(self._pause - now)
+                continue
+            if now >= self._next:
+                self._next = now + 1 / rate
+                return
+            await asyncio.sleep(self._next - now)
+
+    def backoff(self, wait: float):
+        self._pause = max(self._pause, time.time() + wait)
+
     # ---------- TMDB JSON (SQLite cache, one request per key at a time) ----------
-    def _cached(self, key):
+    def _cached(self, key, ttl=TTL):
         row = self.db.execute("SELECT value, fetched FROM cache WHERE key=?", (key,)).fetchone()
         if not row:
             return None
         val = json.loads(row[0])
-        if time.time() - row[1] > (MISS_TTL if val is False else TTL):
+        if time.time() - row[1] > (MISS_TTL if val is False else ttl):
             return None
         return val
 
-    async def _tmdb(self, key, path, params, trim):
+    async def _tmdb(self, key, path, params, trim, ttl=TTL):
         """Trimmed TMDB object, False when TMDB has none, None on errors/no key."""
         if not self.on:
             return None
-        hit = self._cached(key)
+        hit = self._cached(key, ttl)
         if hit is not None:
             return hit
         fut = self.inflight.get(key)
@@ -143,8 +163,7 @@ class Tmdb:
         }
 
     @staticmethod
-    def _trim_person(d):
-        credits = d.get("movie_credits") or {}
+    def _credits(credits, date):
         seen, out = set(), []
         for c in (credits.get("cast") or []) + (credits.get("crew") or []):
             mid = c.get("id")
@@ -152,12 +171,18 @@ class Tmdb:
                 continue
             seen.add(mid)
             out.append({"id": mid, "role": c.get("character") or c.get("job") or "",
-                        "pop": round(c.get("popularity") or 0, 2), "year": _year(c.get("release_date"))})
+                        "pop": round(c.get("popularity") or 0, 2), "year": _year(c.get(date)),
+                        "eps": c.get("episode_count") or 0})  # tv: guest spots after real roles
+        return out
+
+    @classmethod
+    def _trim_person(cls, d):
         return {
             "name": d.get("name"), "bio": d.get("biography") or "", "photo": d.get("profile_path"),
             "birthday": d.get("birthday") or "", "deathday": d.get("deathday") or "",
             "place": d.get("place_of_birth") or "", "dept": d.get("known_for_department") or "",
-            "credits": out,
+            "credits": cls._credits(d.get("movie_credits") or {}, "release_date"),
+            "tv": cls._credits(d.get("tv_credits") or {}, "first_air_date"),
         }
 
     # ---------- Dispatcharr movie ----------
@@ -225,25 +250,32 @@ class Tmdb:
         if not self.on:
             return Body({"id": tid, "error": "no TMDB_KEY", "items": []})
         ready = await self.catalog.wait_ready(2)  # still building: page polls (ready=false)
+        ready = await self.series.wait_ready(0.5) and ready
         key = f"p{tid}"
         hit = self._hit(key)
         if hit and ready:
             return hit
-        p = await self._tmdb(f"tmdb:person:{tid}", f"/person/{tid}",
-                             {"append_to_response": "movie_credits", "language": "en-US"}, self._trim_person)
+        # person2: with tv_credits (older person entries had movies only)
+        p = await self._tmdb(f"tmdb:person2:{tid}", f"/person/{tid}",
+                             {"append_to_response": "movie_credits,tv_credits", "language": "en-US"}, self._trim_person)
         if p is False or (p is None and self.on):
             return None if p is False else Body({"id": tid, "error": "tmdb unavailable", "items": []})
-        items, seen = [], set()
-        if ready:
-            rows = self.catalog.by_tmdb(c["id"] for c in p["credits"])  # duplicates: first one
-            for c in sorted(p["credits"], key=lambda c: -c["pop"]):
-                row = rows.get(c["id"])
-                if row and row[0] not in seen:
-                    seen.add(row[0])
-                    items.append({"id": row[0], "name": row[1], "year": row[2] or c["year"], "poster": row[3],
-                                  "rating": row[4], "role": c["role"]})
+
+        def match(cat, credits):
+            items, seen = [], set()
+            if cat.ready:
+                rows = cat.by_tmdb(c["id"] for c in credits)  # duplicates: first one
+                for c in sorted(credits, key=lambda c: (-c.get("eps", 0), -c["pop"])):
+                    row = rows.get(c["id"])
+                    if row and row[0] not in seen:
+                        seen.add(row[0])
+                        items.append({"id": row[0], "name": row[1], "year": row[2] or c["year"], "poster": row[3],
+                                      "rating": row[4], "role": c["role"]})
+            return items
+
         out = {"id": tid, **{k: p[k] for k in ("name", "bio", "photo", "birthday", "deathday", "place", "dept")},
-               "credits": len(p["credits"]), "items": items, "ready": ready}
+               "credits": len(p["credits"]), "items": match(self.catalog, p["credits"]),
+               "tv_credits": len(p.get("tv") or ()), "series": match(self.series, p.get("tv") or []), "ready": ready}
         b = Body(out)
         if ready:
             self.bodies[key] = (time.time() + 3600, b)

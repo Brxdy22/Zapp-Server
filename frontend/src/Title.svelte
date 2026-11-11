@@ -1,36 +1,60 @@
 <script module>
-  // Title page details by movie id (this session): revisits render at once
+  // Title page details by '<kind>:<id>' (this session): revisits render at once
   const cache = new Map();
 </script>
 
 <script>
-  // Movie title page (own lazy chunk): backdrop, poster, facts, plot, Play,
-  // cast row. Renders the grid card data first (seed), details fill in.
-  import { V, seed, play, back } from './vod.svelte.js';
+  // Movie / series title page (own lazy chunk): backdrop, poster, facts, plot,
+  // Play, cast row; series add seasons + episodes (own lazy chunk). Renders
+  // the grid card data first (seed), details fill in.
+  import { V, seed, play, back, lastEp } from './vod.svelte.js';
 
-  let { id } = $props();
-
+  let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
-  let d = $state.raw(cache.get(id) ?? null);
+  const series = kind === 'series';
+  // svelte-ignore state_referenced_locally
+  const ck = `${kind}:${id}`;
+
+  let d = $state.raw(cache.get(ck) ?? null);
   let error = $state('');
   let bgOn = $state(false);
-  // svelte-ignore state_referenced_locally (App remounts this page per id)
-  const s = seed.get(id);
+  const s = seed.get(ck);
 
   $effect(() => {
-    if (cache.has(id)) return;
+    if (cache.has(ck)) return;
     let alive = true;
-    fetch(`/api/vod/movies/${id}/details`)
+    fetch(`/api/vod/${series ? 'series' : 'movies'}/${id}/details`)
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((x) => {
         if (!alive) return;
-        cache.set(id, x);
-        if (!seed.has(id)) seed.set(id, { id, name: x.name, year: x.year, poster: x.poster });
+        cache.set(ck, x);
+        if (!seed.has(ck)) seed.set(ck, { id, name: x.name, year: x.year, poster: x.poster });
         d = x;
       })
-      .catch((e) => alive && (error = e === 404 ? 'Movie not found.' : 'Could not load details.'));
+      .catch((e) => alive && (error = e === 404 ? `${series ? 'Series' : 'Movie'} not found.` : 'Could not load details.'));
     return () => (alive = false);
   });
+
+  // Series: Play picks up after the last episode started here (no resume point)
+  const eps = $derived(d?.seasons ? d.seasons.flatMap((x) => x.eps.map((e) => ({ ...e, s: x.n }))) : []);
+  let last = $state(series ? lastEp(id) : null);
+  $effect(() => {
+    V.id; // the player saves the last episode: re-read when it changes
+    if (series) last = lastEp(id);
+  });
+  const next = $derived.by(() => {
+    if (!eps.length) return null;
+    const i = last ? eps.findIndex((e) => e.id === last.e) : -1;
+    if (i < 0) return eps[0];
+    return last.done && i + 1 < eps.length ? eps[i + 1] : eps[i];
+  });
+  const epLabel = (e) => (e.s ? `S${e.s} E${e.n}` : `Special ${e.n}`);
+  const epPlaying = $derived(series && V.kind === 'episode' && eps.some((e) => e.id === V.id));
+  function playMain() {
+    if (!series) return play('movie', id);
+    if (epPlaying) return play('episode', V.id);
+    if (next) play('episode', next.id);
+  }
 
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
   const name = $derived(d?.name ?? s?.name ?? '');
@@ -39,8 +63,19 @@
   const posterId = $derived(d?.poster ?? s?.poster);
   const poster = $derived(posterId ? `/api/vod/poster/${posterId}` : d?.poster_tmdb ? img('poster', d.poster_tmdb) : '');
   const runtime = (m) => (!m ? '' : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m` : ''}`.trim() : `${m}m`);
-  const facts = $derived([year, runtime(d?.runtime), d?.cert].filter(Boolean));
-  const playing = $derived(V.id === id);
+  const years = $derived(
+    series && year ? `${year}${d?.year_end ? `–${d.year_end}` : d?.status === 'Returning Series' ? '–' : ''}` : year,
+  );
+  const nSeasons = $derived(d?.seasons?.filter((x) => x.n > 0).length || 0);
+  const facts = $derived(
+    series
+      ? [years, nSeasons && `${nSeasons} season${nSeasons > 1 ? 's' : ''}`, d?.cert, ...(d?.networks || [])].filter(Boolean)
+      : [year, runtime(d?.runtime), d?.cert].filter(Boolean),
+  );
+  const playing = $derived(series ? epPlaying : V.kind === 'movie' && V.id === id);
+  const playText = $derived(
+    playing ? 'Resume' : series && next && (last || next !== eps[0]) ? `Play ${epLabel(next)}` : 'Play',
+  );
 </script>
 
 <div class="page">
@@ -49,7 +84,7 @@
       <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
     {/if}
     <div class="shade"></div>
-    <button class="back" onclick={() => back()} aria-label="Back">
+    <button class="back" onclick={() => back(series ? '#/series' : '#/movies')} aria-label="Back">
       <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg> Back
     </button>
     <div class="inner">
@@ -62,7 +97,7 @@
         </div>
         {#if d?.genres?.length || d?.categories?.length}
           <div class="genres">
-            {#each d.categories || [] as c}<a class="cat" href={`#/movies?c=${encodeURIComponent(c)}`}>{c}</a>{/each}
+            {#each d.categories || [] as c}<a class="cat" href={`#/${series ? 'series' : 'movies'}?c=${encodeURIComponent(c)}`}>{c}</a>{/each}
             {#each d.genres || [] as g}<span>{g}</span>{/each}
           </div>
         {/if}
@@ -70,20 +105,27 @@
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">Loading…</p>{/if}
         {#if error}<p class="plot muted">{error}</p>{/if}
         <div class="actions">
-          <button class="play" onclick={() => play(id)}>
+          <button class="play" onclick={playMain} disabled={series && !eps.length}>
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
-            {playing ? 'Resume' : 'Play'}
+            {playText}
           </button>
+          {#if series && d && !eps.length}<span class="muted">No episodes yet.</span>{/if}
         </div>
         {#if d?.directors?.length}
           <p class="crew">
-            Director{d.directors.length > 1 ? 's' : ''}:
+            {series ? 'Created by' : `Director${d.directors.length > 1 ? 's' : ''}`}:
             {#each d.directors as p, i}{#if i},&nbsp;{/if}<a href={`#/vod/person/${p.id}`}>{p.name}</a>{/each}
           </p>
         {/if}
       </div>
     </div>
   </section>
+
+  {#if series && d?.seasons?.length}
+    {#await import('./Episodes.svelte') then M}
+      <M.default sid={id} seasons={d.seasons} pick={next} playing={V.kind === 'episode' ? V.id : null} />
+    {/await}
+  {/if}
 
   {#if d?.cast?.length}
     <section class="cast">
@@ -260,6 +302,14 @@
   }
   .play:hover {
     filter: brightness(1.1);
+  }
+  .play:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .actions .muted {
+    margin-left: 12px;
+    font-size: 0.85rem;
   }
   .play svg {
     fill: currentColor;

@@ -1,17 +1,22 @@
 <script>
-  // Movie player (own lazy chunk), mounted by App while a movie is on.
+  // Movie / episode player (own lazy chunk), mounted by App while one is on.
   // full: page-size overlay on the play route; else a floating mini player
   // (drag, resize, seek on hover) that keeps playing on every other page.
   // The <video> is never remounted between the two. Closing the tab releases
   // the stream (pagehide). Modes: direct = <video src> on the byte proxy
   // (Range), remux/transcode = HLS VOD via hls.js. Volume/mute shared with
-  // the live player (zapp.volume).
+  // the live player (zapp.volume). Episodes: Next episode button, auto-advance
+  // (zapp.autoNext) with a short countdown at the end, last episode per series.
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { P, save, exit as exitLive } from './player.svelte.js';
-  import { V, seed, play as expandTo } from './vod.svelte.js';
+  import { V, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
 
-  let { id, full = true } = $props();
+  let { id, kind = 'movie', full = true } = $props();
+  // svelte-ignore state_referenced_locally (App remounts the player per title)
+  const ep = kind === 'episode';
+  // svelte-ignore state_referenced_locally
+  const base = `/api/vod/${ep ? 'episodes' : 'movies'}/${id}`;
 
   const STEPS = [10, 15, 20, 30];
   let step = $state(loadStep());
@@ -40,9 +45,50 @@
   let hls = null;
   let t0 = 0;
   let token = 0;
+  let ended = $state(false);
+  let cd = $state(0); // auto-advance countdown (s)
+  let cdT = 0;
+  let auto = $state(loadAuto());
+  function loadAuto() {
+    try {
+      return localStorage.getItem('zapp.autoNext') !== '0';
+    } catch {
+      return true;
+    }
+  }
+  function toggleAuto() {
+    auto = !auto;
+    save('zapp.autoNext', auto ? 1 : 0);
+    if (!auto) stopCd();
+  }
+  function stopCd() {
+    clearInterval(cdT);
+    cd = 0;
+  }
+  function onEnded() {
+    ended = true;
+    if (!ep || !info?.series) return;
+    setLastEp(info.series, id, true);
+    if (info.next && auto) {
+      cd = 8;
+      cdT = setInterval(() => --cd <= 0 && goNext(), 1000);
+    }
+  }
+  // Next episode: same player spot (full page or mini), old stream released by the remount
+  function goNext() {
+    stopCd();
+    const n = info?.next;
+    if (!n) return;
+    if (info.series) setLastEp(info.series, id, true);
+    if (full) location.replace(playHash('episode', n.id));
+    else {
+      V.kind = 'episode';
+      V.id = n.id;
+    }
+  }
 
   const release = (beacon) => {
-    const url = `/api/vod/movies/${id}/release`;
+    const url = `${base}/release`;
     if (beacon && navigator.sendBeacon?.(url)) return Promise.resolve();
     return fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
   };
@@ -67,19 +113,20 @@
     t0 = performance.now();
     try {
       if (!info) {
-        const r = await fetch(`/api/vod/movies/${id}/info`);
+        const r = await fetch(`${base}/info`);
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
+        if (ep && d.series) setLastEp(d.series, id, false);
       }
       const use = m === 'auto' ? info.auto : m;
       used = use;
       status = 'Starting…';
       video.volume = P.volume;
       video.muted = P.muted;
-      const src = `/api/vod/movies/${id}/play?mode=${use}`;
+      const src = `${base}/play?mode=${use}`;
       if (use === 'direct') {
         video.src = src;
       } else {
@@ -172,9 +219,9 @@
     if (V.back) {
       V.back = false;
       history.back();
-    } else location.replace(`#/vod/movie/${id}`);
+    } else location.replace(ep ? (info?.series ? `#/vod/series/${info.series}` : '#/series') : `#/vod/movie/${id}`);
   }
-  const expand = () => expandTo(id);
+  const expand = () => expandTo(kind, id);
   // Exit: stop the movie (unmount tears down + releases the stream)
   function leave() {
     collapse();
@@ -233,6 +280,7 @@
     else if (k === 'f') fullscreen();
     else if (k === 'm') video.muted = !video.muted;
     else if (k === 'Escape' && !document.fullscreenElement) collapse();
+    else if (k === 'N' && info?.next) goNext();
     else return;
     e.preventDefault();
     wake();
@@ -251,6 +299,7 @@
       removeEventListener('pagehide', hide);
       removeEventListener('keydown', key);
       clearTimeout(idleT);
+      clearInterval(cdT);
       teardown();
       release(false);
     };
@@ -263,7 +312,8 @@
 
   const pct = $derived(dur ? ((drag ?? cur) / dur) * 100 : 0);
   const shortFmt = $derived((info?.format || '').split(',')[0]);
-  const name = $derived(info?.name ?? seed.get(id)?.name ?? '');
+  const name = $derived(info?.name ?? seed.get(`movie:${id}`)?.name ?? '');
+  const nextText = $derived(info?.next ? `${info.next.label}${info.next.title ? ` · ${info.next.title}` : ''}` : '');
 
   // ---------- mini player geometry (same box and saved spot as the live one) ----------
   const HEAD = 36;
@@ -358,7 +408,7 @@
       onkeydown={headKey}
       role="toolbar"
       tabindex="0"
-      aria-label="Movie mini player (arrows move, shift+arrows resize)"
+      aria-label="Mini player (arrows move, shift+arrows resize)"
     >
       <span class="title">{name}</span>
       <button onpointerdown={stop} onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>
@@ -384,7 +434,7 @@
       <button onpointerdown={stop} onclick={expand} aria-label="Expand" title="Expand">
         <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
       </button>
-      <button onpointerdown={stop} onclick={leave} aria-label="Exit: stop the movie" title="Exit (stop the movie)">
+      <button onpointerdown={stop} onclick={leave} aria-label="Exit: stop playback" title="Exit (stop playback)">
         <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
       </button>
     </div>
@@ -397,7 +447,7 @@
       playsinline
       onclick={toggle}
       ondblclick={full ? fullscreen : expand}
-      onplay={() => ((paused = false), wake())}
+      onplay={() => ((paused = false), (ended = false), stopCd(), wake())}
       onpause={() => ((paused = true), (idle = false))}
       onplaying={() => {
         buffering = false;
@@ -409,10 +459,20 @@
       ondurationchange={() => isFinite(video.duration) && video.duration > 0 && (dur = video.duration)}
       onvolumechange={onVolume}
       onerror={onError}
+      onended={onEnded}
     ></video>
 
     {#if status || buffering}
       <div class="center">{status || 'Buffering…'}</div>
+    {/if}
+    {#if ended && info?.next && !error}
+      <div class="err nextup">
+        <p>Up next: {nextText}</p>
+        <div>
+          <button onclick={goNext}>{cd ? `Play now (${cd})` : 'Next episode'}</button>
+          {#if cd}<button onclick={stopCd}>Cancel</button>{/if}
+        </div>
+      </div>
     {/if}
     {#if error}
       <div class="err">
@@ -435,7 +495,7 @@
         <button class="exit" onclick={collapse} title="Collapse to mini player (Esc)" aria-label="Collapse to mini player">
           <svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg> Collapse
         </button>
-        <span class="title">{name}{info?.year ? ` (${info.year})` : ''}</span>
+        <span class="title">{name}{info?.year && !ep ? ` (${info.year})` : ''}</span>
         <button class="exit" onclick={leave} title="Exit (stop the movie)">✕ Exit</button>
         <span class="chip" title="Playback debug">
           <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
@@ -471,6 +531,14 @@
           <button onclick={() => skip(step)} title="Forward {step} s (→)">{step} ⟳</button>
           <button class="step" onclick={nextStep} title="Skip step">step {step}s</button>
           <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
+          {#if info?.next}
+            <button onclick={goNext} title={`Next episode: ${nextText} (Shift+N)`}>Next ⏭</button>
+          {/if}
+          {#if ep}
+            <button class="step" class:off={!auto} onclick={toggleAuto} title="Play the next episode at the end">
+              auto next {auto ? 'on' : 'off'}
+            </button>
+          {/if}
           <span class="grow"></span>
           <button onclick={() => (video.muted = !video.muted)} aria-label="Mute">{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
           <input
@@ -492,6 +560,7 @@
           <button onclick={() => skip(-step)} title="Back {step} s">⟲ {step}</button>
           <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
           <button onclick={() => skip(step)} title="Forward {step} s">{step} ⟳</button>
+          {#if info?.next}<button onclick={goNext} title={`Next episode: ${nextText}`}>⏭</button>{/if}
         </div>
       {/if}
     </div>
@@ -707,6 +776,12 @@
   .step {
     font-size: 0.72rem;
     opacity: 0.8;
+  }
+  .step.off {
+    opacity: 0.5;
+  }
+  .nextup {
+    background: rgba(0, 0, 0, 0.55);
   }
   .ctl input[type='range'] {
     width: 90px;

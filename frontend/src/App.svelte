@@ -12,7 +12,8 @@
     { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
-  // Routes: #/live[/<ch>], #/movies[?filters], #/vod/movie/<id>[/play], #/vod/person/<tmdb id>
+  // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>
   const parse = () => {
     const [page = 'live', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
@@ -25,8 +26,10 @@
       history.replaceState(null, '', `#/vod/movie/${Number(arg)}/play`);
       return { page: 'vod', kind: 'movie', arg: Number(arg), play: true };
     }
-    if (page === 'vod' && Number(b) > 0 && (arg === 'movie' || arg === 'person')) {
-      return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'movie' && c === 'play' };
+    if (page === 'vod' && Number(b) > 0 && ['movie', 'person', 'series', 'episode'].includes(arg)) {
+      // an episode has no page of its own: its link plays it
+      if (arg === 'episode' && c !== 'play') history.replaceState(null, '', `#/vod/episode/${Number(b)}/play`);
+      return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || (arg === 'movie' && c === 'play') };
     }
     if (page === 'vod') return { page: 'movies', arg: null };
     return { page: NAV.some((n) => n.id === page) ? page : 'live', arg: arg ? Number(arg) : null };
@@ -48,17 +51,23 @@
   // movie playing in the mini player
   $effect(() => {
     const r = route;
-    if (r.play) untrack(() => (V.id = r.arg));
+    if (r.play)
+      untrack(() => {
+        V.kind = r.kind;
+        V.id = r.arg;
+      });
   });
-  const vodFull = $derived(!!route.play && V.id === route.arg);
-  const isOn = (id) => route.page === id || (id === 'movies' && route.page === 'vod');
+  const vodFull = $derived(!!route.play && V.id === route.arg && V.kind === route.kind);
+  const isSeries = $derived(route.kind === 'series' || route.kind === 'episode');
+  const isOn = (id) =>
+    route.page === id || (route.page === 'vod' && (id === 'series' ? isSeries : id === 'movies' && !isSeries));
 </script>
 
 <div class="app">
   <nav>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={n.id !== 'live' && n.id !== 'movies'}>
+      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -67,15 +76,17 @@
   <main>
     {#if route.page === 'live'}
       <Guide channelId={route.arg} />
-    {:else if route.page === 'movies'}
+    {:else if route.page === 'movies' || route.page === 'series'}
       <!-- lazy chunks: the Live tab never loads VOD code -->
-      {#await import('./Movies.svelte') then M}<M.default />{/await}
+      {#key route.page}
+        {#await import('./Movies.svelte') then M}<M.default kind={route.page === 'series' ? 'series' : 'movie'} />{/await}
+      {/key}
     {:else if route.page === 'vod'}
       {#key route.kind + route.arg}
         {#if route.kind === 'person'}
           {#await import('./Person.svelte') then M}<M.default id={route.arg} />{/await}
-        {:else}
-          {#await import('./Title.svelte') then M}<M.default id={route.arg} />{/await}
+        {:else if route.kind !== 'episode'}
+          {#await import('./Title.svelte') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
       {/key}
     {:else}
@@ -88,9 +99,9 @@
 </div>
 <Player />
 {#if V.id}
-  <!-- one movie at a time: a new id remounts (old one stops + releases first) -->
+  <!-- one title at a time: a new id remounts (old one stops + releases first) -->
   {#await import('./VodPlayer.svelte') then M}
-    {#key V.id}<M.default id={V.id} full={vodFull} />{/key}
+    {#key V.kind + V.id}<M.default id={V.id} kind={V.kind} full={vodFull} />{/key}
   {/await}
 {/if}
 
