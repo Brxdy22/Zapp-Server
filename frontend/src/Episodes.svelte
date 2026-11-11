@@ -5,8 +5,8 @@
 <script>
   // Seasons + episodes of the series page (own lazy chunk). Dispatcharr's list
   // renders at once; TMDB names, stills, plots and runtimes of the picked
-  // season fill in. An episode click plays it.
-  import { play, PL } from './vod.svelte.js';
+  // season fill in. An episode click plays it (an in-progress one resumes at its saved spot).
+  import { play, PL, clock } from './vod.svelte.js';
 
   let { sid, seasons, pick = null, playing = null } = $props();
 
@@ -74,7 +74,7 @@
     {#each rows as e (e.id)}
       {@const pm = PL.d.e[e.id]}
       <li>
-        <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={`Play ${e.title}`}>
+        <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={pm?.[3] ? `Resume ${e.title} at ${clock(pm[3])}` : `Play ${e.title}`}>
           <div class="still">
             {#if e.still}<img src={e.still} alt="" loading="lazy" decoding="async" />{/if}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
@@ -82,7 +82,7 @@
           </div>
           <div class="txt">
             <div class="t"><span class="n">{e.n}.</span> {e.title}</div>
-            <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ' · playing' : pm?.[0] >= 1 ? ' · watched' : ''}</div>
+            <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ' · playing' : pm?.[0] >= 1 ? ' · watched' : pm?.[3] ? ` · resume ${clock(pm[3])}` : ''}</div>
             {#if e.text}<p>{e.text}</p>{/if}
           </div>
         </button>

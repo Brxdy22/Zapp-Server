@@ -13,8 +13,17 @@ export const seed = new Map();
 // when it stays inside the VOD pages.
 export const nav = { prev: '' };
 
+// "Play from start" request: the player started for (or already playing) key '<kind>:<id>' skips
+// its saved spot (no resume / seeks to 0). n bumps per request so a mounted player sees repeats.
+export const FS = $state({ key: '', n: 0 });
+
 export const playHash = (kind, id) => `#/vod/${kind}/${id}/play`;
-export function play(kind, id) {
+// Plain play resumes an in-progress title (the player reads /info resume); fromStart starts at 0
+export function play(kind, id, fromStart = false) {
+  if (fromStart) {
+    FS.key = `${kind}:${id}`;
+    FS.n++;
+  }
   V.back = true;
   location.hash = playHash(kind, id);
 }
@@ -24,7 +33,8 @@ export function back(fallback = '#/movies') {
 }
 
 // Played marks (GET /api/vod/played: Zapp positions + AerioTV progress, read-only):
-// m / e: id -> [share watched (1 = finished), updated unix s, series id (episodes)].
+// m: id -> [share watched (1 = finished), updated unix s, resume spot s (0 = none)];
+// e: id -> [share, updated, series id, resume spot].
 // One small cached answer, replaced whole ($state.raw): cards read a plain property.
 class Played {
   d = $state.raw({ m: {}, e: {} });
@@ -46,7 +56,8 @@ const playedEp = (sid) => {
   let best = null;
   for (const id in PL.d.e) {
     const v = PL.d.e[id];
-    if (v[2] === sid && (!best || v[1] > best.t)) best = { e: +id, done: v[0] >= 1, t: v[1] };
+    // no resume spot: finished or past the near-end mark (counts as done, Play moves on)
+    if (v[2] === sid && (!best || v[1] > best.t)) best = { e: +id, done: v[0] >= 1 || !v[3], t: v[1], at: v[3] || 0 };
   }
   return best;
 };
@@ -65,4 +76,15 @@ export function setLastEp(sid, e, done = false) {
   try {
     localStorage.setItem(`zapp.lastep.${sid}`, JSON.stringify({ e, done, t: Math.floor(Date.now() / 1000) }));
   } catch {}
+}
+
+// Resume spot (s) of an in-progress movie / episode from the played marks, else 0
+export const resumeAt = (kind, id) => (kind === 'movie' ? PL.d.m[id]?.[2] : PL.d.e[id]?.[3]) || 0;
+// 41:20 / 1:02:05
+export function clock(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const x = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`;
 }

@@ -3,7 +3,7 @@
   // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
   // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
   // the popular list (changes slowly) is asked for on the first poll and then once a minute.
-  import { V, play, playHash, lastEp, loadPlayed } from './vod.svelte.js';
+  import { V, play, playHash, lastEp, loadPlayed, resumeAt, clock as hms } from './vod.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
@@ -178,6 +178,12 @@
   const kindName = (k) => (k === 'movie' ? 'Movie' : k === 'series' ? 'Series' : 'Episode');
   const resumeProg = (r) => ({ f: Math.min(1, r.pos / r.dur), left: `${dur(r.dur - r.pos)} left` });
   const resumeOf = (r) => (r.kind === 'episode' ? { kind: 'episode', id: r.id } : { kind: 'movie', id: r.id });
+  // "Resume S3E18 12:05" / "Resume 41:20" (episode code from the row's "S3E18 · Title" label)
+  const resumeLabel = (r) => {
+    const code = r.kind === 'episode' ? /^S\d+E\d+$/.exec((r.sub || '').split(' · ')[0])?.[0] : '';
+    return `Resume ${code ? code + ' ' : ''}${hms(r.pos)}`;
+  };
+  const fromStart = (kind, id) => ({ label: 'Play from start', kind, id, start: true, href: playHash(kind, id) });
   const infoOf = (c) =>
     c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
   const metaOf = (c) => [c.year, c.rating ? `★ ${c.rating}` : '', (c.genres || []).join(', ')].filter(Boolean).join(' · ');
@@ -202,7 +208,8 @@
         backdrop: r.backdrop,
         poster: r.poster,
         prog: resumeProg(r),
-        primary: { label: 'Resume', ...resumeOf(r), href: playHash(r.kind, r.id) },
+        primary: { label: resumeLabel(r), ...resumeOf(r), href: playHash(r.kind, r.id) },
+        alt: fromStart(r.kind, r.id),
         info: infoOf(r),
       });
     }
@@ -210,13 +217,19 @@
     const pop = popular.filter((c) => !seen.has(`${c.kind}:${c.id}`));
     for (const c of [...pop.filter((c) => c.backdrop), ...pop.filter((c) => !c.backdrop)]) {
       if (out.length >= SLIDES_MAX) break;
-      let primary;
-      if (c.kind === 'movie') primary = { label: 'Play', kind: 'movie', id: c.id, href: playHash('movie', c.id) };
-      else {
+      let primary,
+        alt = null;
+      if (c.kind === 'movie') {
+        const at = resumeAt('movie', c.id);
+        primary = { label: at ? `Resume ${hms(at)}` : 'Play', kind: 'movie', id: c.id, href: playHash('movie', c.id) };
+        if (at) alt = fromStart('movie', c.id);
+      } else {
         const le = lastEp(c.id);
+        const at = le?.e && !le.done ? resumeAt('episode', le.e) : 0;
         primary = le?.e && !le.done
-          ? { label: 'Resume', kind: 'episode', id: le.e, href: playHash('episode', le.e) }
+          ? { label: at ? `Resume ${hms(at)}` : 'Resume', kind: 'episode', id: le.e, href: playHash('episode', le.e) }
           : { label: 'Episodes', href: `#/vod/series/${c.id}` };
+        if (at) alt = fromStart('episode', le.e);
       }
       out.push({
         key: `p:${c.kind}:${c.id}`,
@@ -228,6 +241,7 @@
         poster: c.poster,
         prog: null,
         primary,
+        alt,
         info: infoOf(c),
       });
     }

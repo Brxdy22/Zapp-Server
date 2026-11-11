@@ -7,7 +7,7 @@
   // Movie / series title page (own lazy chunk): backdrop, poster, facts, plot,
   // Play, cast row; series add seasons + episodes (own lazy chunk). Renders
   // the grid card data first (seed), details fill in.
-  import { V, seed, play, back, lastEp, PL, loadPlayed } from './vod.svelte.js';
+  import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock } from './vod.svelte.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -58,10 +58,12 @@
   });
   const epLabel = (e) => (e.s ? `S${e.s} E${e.n}` : `Special ${e.n}`);
   const epPlaying = $derived(series && V.kind === 'episode' && eps.some((e) => e.id === V.id));
-  function playMain() {
-    if (!series) return play('movie', id);
-    if (epPlaying) return play('episode', V.id);
-    if (next) play('episode', next.id);
+  // what Play / Resume / Play from start act on: the movie, the episode on in the player, else next
+  const target = $derived(!series ? { kind: 'movie', id } : epPlaying ? { kind: 'episode', id: V.id } : next && { kind: 'episode', id: next.id });
+  // in progress (played marks: Zapp + AerioTV): Resume at the saved spot, Play from start beside it
+  const at = $derived(target && !playing ? resumeAt(target.kind, target.id) : 0);
+  function playMain(fromStart = false) {
+    if (target) play(target.kind, target.id, fromStart);
   }
 
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
@@ -82,7 +84,13 @@
   );
   const playing = $derived(series ? epPlaying : V.kind === 'movie' && V.id === id);
   const playText = $derived(
-    playing ? 'Resume' : series && next && (last || next !== eps[0]) ? `Play ${epLabel(next)}` : 'Play',
+    playing
+      ? 'Resume'
+      : at
+        ? `Resume ${series ? `${next.s ? `S${next.s}E${next.n}` : `Special ${next.n}`} ` : ''}${clock(at)}`
+        : series && next && (last || next !== eps[0])
+          ? `Play ${epLabel(next)}`
+          : 'Play',
   );
 </script>
 
@@ -114,10 +122,16 @@
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">Loading…</p>{/if}
         {#if error}<p class="plot muted">{error}</p>{/if}
         <div class="actions">
-          <button class="play" onclick={playMain} disabled={series && !eps.length}>
+          <button class="play" onclick={() => playMain()} disabled={series && !eps.length}>
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
             {playText}
           </button>
+          {#if at || playing}
+            <button class="play ghost" onclick={() => playMain(true)} title="Play from the beginning">
+              <svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>
+              Play from start
+            </button>
+          {/if}
           {#if series && d && !eps.length}<span class="muted">No episodes yet.</span>{/if}
         </div>
         {#if d?.directors?.length}
@@ -314,6 +328,11 @@
   }
   .play:hover {
     filter: brightness(1.1);
+  }
+  .play.ghost {
+    margin-left: 10px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 14%, transparent);
   }
   .play:disabled {
     opacity: 0.5;

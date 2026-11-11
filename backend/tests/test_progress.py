@@ -99,7 +99,9 @@ class Store(unittest.TestCase):
         d = json.loads(self.pb.played())
         self.assertEqual(d["m"]["101"][0], 0.3)
         self.assertEqual(d["m"]["102"][0], 1)
-        self.assertEqual(d["e"]["201"], [round(1000 / 2400, 3), NOW - 30, 9])
+        self.assertEqual(d["e"]["201"], [round(1000 / 2400, 3), NOW - 30, 9, 1000])
+        self.assertEqual(d["m"]["101"][2], 1800)  # resume spot (Resume buttons)
+        self.assertEqual(d["m"]["102"][2], 0)  # finished: no Resume
         self.assertEqual(d["e"]["200"][0], 1)
         self.assertEqual(d["e"]["300"][0], 1)
         self.assertNotIn("202", d["e"])
@@ -111,6 +113,7 @@ class Store(unittest.TestCase):
         self.pb.report("movie", 102, None, 600.0, 6000.0)
         d = json.loads(self.pb.played())
         self.assertEqual(d["m"]["102"][0], 0.1)
+        self.assertEqual(d["m"]["102"][2], 600)
         self.assertEqual(self.pb.resume_of("movie", 102), {"pos": 600, "dur": 6000})
 
     def test_resume_of(self):

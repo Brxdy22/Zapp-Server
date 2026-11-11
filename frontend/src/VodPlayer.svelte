@@ -9,11 +9,12 @@
   // (zapp.autoNext) with a short countdown at the end, last episode per series.
   // Resume: the position goes to POST /api/vod/resume every REPORT ms while playing and on pause, end
   // and close (one tiny request, never on the stream path); an in-progress title (info.resume from
-  // /info) starts at its saved spot (hls.js startPosition, or one seek for direct play).
+  // /info) starts at its saved spot (hls.js startPosition, or one seek for direct play), unless the
+  // title page asked "Play from start" (FS); a mode switch keeps the current spot.
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { P, save, exit as exitLive } from './player.svelte.js';
-  import { V, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
+  import { V, FS, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -56,10 +57,15 @@
   let resumeAt = 0; // seconds; applied once on the first start
   let resumed = $state(0); // > 0: started from a saved spot (Start over shown for a while)
   let resumedT = 0;
+  let quiet = false; // resumeAt is a mode switch's spot: no Start over prompt
   let lastRep = 0;
   let lastSent = -1;
   // svelte-ignore state_referenced_locally
   const rkind = ep ? 'episode' : 'movie';
+  // svelte-ignore state_referenced_locally
+  const fsKey = `${rkind}:${id}`;
+  // "Play from start" asked for this title (FS, set by the title pages): consumed once
+  const fromStart = () => FS.key === fsKey && ((FS.key = ''), true);
   function report(beacon = false, end = false) {
     if (!video || !startMs) return; // nothing played yet (or a resume seek still pending)
     const d = total();
@@ -78,8 +84,10 @@
   function onMeta() {
     if (!resumeAt) return;
     if (Math.abs(video.currentTime - resumeAt) > 5) video.currentTime = resumeAt; // direct play / native HLS
-    resumed = resumeAt;
+    if (!quiet) resumed = resumeAt;
     resumeAt = 0;
+    quiet = false;
+    if (!resumed) return;
     clearTimeout(resumedT);
     resumedT = setTimeout(() => (resumed = 0), 12000);
   }
@@ -159,7 +167,7 @@
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
-        if (d.resume?.pos > 0) resumeAt = Math.max(0, d.resume.pos - 3);
+        if (d.resume?.pos > 0 && !fromStart()) resumeAt = Math.max(0, d.resume.pos - 3);
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
       }
@@ -273,6 +281,8 @@
 
   async function pickMode(m) {
     mode = m;
+    // keep the spot across a mode switch (else a saved spot not applied yet stays pending)
+    if (video && video.currentTime > 5) (resumeAt = video.currentTime), (quiet = true);
     teardown();
     await release(false); // new mode = fresh upstream, old one gone first
     start(m);
@@ -351,6 +361,21 @@
       teardown();
       release(false);
     };
+  });
+
+  // "Play from start" while this title is already on (mini player expanded): back to 0
+  $effect(() => {
+    FS.n;
+    untrack(() => {
+      if (!info || !fromStart()) return; // not loaded yet: start() reads the request
+      const pending = resumeAt > 0 && hls; // hls.js still heading for the saved spot: restart at 0
+      resumeAt = 0;
+      resumed = 0;
+      clearTimeout(resumedT);
+      if (pending) return start(mode);
+      seek(0);
+      video?.play().catch(() => {});
+    });
   });
 
   // A live channel started elsewhere: one stream at a time, the movie stops

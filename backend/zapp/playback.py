@@ -355,15 +355,18 @@ class Playback:
                       q(f"SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress {where}", *a))
 
     def played(self) -> bytes:
-        """{"m": {id: [f, updated]}, "e": {id: [f, updated, sid]}}; f = 1 when finished,
-        else the watched share (from RES_MIN). Worker thread, cached until a change."""
+        """{"m": {id: [f, updated, pos]}, "e": {id: [f, updated, sid, pos]}}; f = 1 when finished,
+        else the watched share (from RES_MIN); pos = resume spot (s) when in progress, else 0
+        (what /info resume would start at, for the Resume buttons). Worker thread, cached until a change."""
         b = self.played_body
         if b is not None:
             return b
         out = {"m": {}, "e": {}}
         with self.st.dblock:
             rows = self._merged()
-        for kind, item, sid, _n, pos, dur, upd, done, _s, _e in rows:
+        for r in rows:
+            kind, item, sid, _n, pos, dur, upd, done, _s, _e = r
+            at = round(pos) if in_progress(r) else 0
             if done:
                 f = 1
             elif dur and pos / dur >= RES_MIN:
@@ -371,9 +374,9 @@ class Playback:
             else:
                 continue
             if kind == "movie":
-                out["m"][item] = [f, int(upd)]
+                out["m"][item] = [f, int(upd), at]
             else:
-                out["e"][item] = [f, int(upd), sid]
+                out["e"][item] = [f, int(upd), sid, at]
         b = self.played_body = json.dumps(out, separators=(",", ":")).encode()
         return b
 

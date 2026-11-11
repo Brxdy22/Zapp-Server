@@ -1,6 +1,7 @@
 <script>
   // Netflix-style billboard for the Dashboard Catalog tab. slides: [{key, eyebrow, name, sub, meta, overview,
-  // backdrop, poster, prog: {f, left} | null, primary: {label, kind, id} | {label, href}, info}] (built by
+  // backdrop, poster, prog: {f, left} | null, primary: {label, kind, id} | {label, href}, alt: {label, kind, id,
+  // start} | null (Play from start beside Resume), info}] (built by
   // DashCatalog, same array while the data is unchanged). Auto-advances every ADVANCE ms in an endless loop:
   // the current dot fills (CSS animation on transform) and its animationend moves on, so pausing is just
   // animation-play-state (mouse hover, keyboard focus inside, hidden tab, pause button) and resumes where
@@ -109,7 +110,7 @@
   const onPlay = (e, p) => {
     if (!p.kind || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
-    play(p.kind, p.id);
+    play(p.kind, p.id, !!p.start);
   };
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
   function reg(el, k) {
@@ -172,6 +173,11 @@
               {#if s.primary}
                 <a class="cta" href={s.primary.href} onclick={(e) => onPlay(e, s.primary)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>{s.primary.label}
+                </a>
+              {/if}
+              {#if s.alt}
+                <a class="cta ghost" href={s.alt.href} onclick={(e) => onPlay(e, s.alt)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>{s.alt.label}
                 </a>
               {/if}
               {#if s.info}<a class="cta ghost" href={s.info}>More info</a>{/if}
