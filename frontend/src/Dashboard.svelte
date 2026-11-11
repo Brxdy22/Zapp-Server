@@ -62,28 +62,62 @@
   const usage = $derived(s?.usage);
   const nowPlaying = $derived(s ? s.playing.live.length + s.playing.vod.length : 0);
 
-  // Panel order: drag a panel by its title bar. Saved per browser in localStorage.
-  // Separate from polled stats, so reorder only moves DOM nodes (keyed each) and never touches polling.
-  const PANEL_IDS = ['live', 'health', 'usage', 'catalog'];
-  const ORDER_KEY = 'zapp.dashboard.order';
-  const normalize = (list) => {
-    const known = Array.isArray(list) ? list.filter((x, i) => PANEL_IDS.includes(x) && list.indexOf(x) === i) : [];
-    return [...known, ...PANEL_IDS.filter((x) => !known.includes(x))];
+  // Box catalogue. The first four are the original panels and the default view; the rest can be added.
+  // small: lower default height and narrower flex basis.
+  const BOXES = {
+    live: { title: 'Live status', desc: 'What plays now plus provider connections' },
+    health: { title: 'Server health', desc: 'CPU, RAM, disk, GPU and index state' },
+    usage: { title: 'Usage', desc: 'Watch time, top channels and titles, recent plays' },
+    catalog: { title: 'Catalog', desc: 'Library counts and TMDB match rates' },
+    playing: { title: 'Now playing', desc: 'Live channels and VOD playing in Zapp' },
+    providers: { title: 'Provider connections', desc: 'Used and free slots per provider' },
+    cpuram: { title: 'CPU and RAM', desc: 'Host CPU and memory, Zapp share, load', small: true },
+    gpu: { title: 'GPU', desc: 'Utilisation, encoder, decoder, memory, temperature', small: true },
+    disk: { title: 'Segment disk', desc: 'Space used by the segment tmp folder', small: true },
+    index: { title: 'Index and TMDB fill', desc: 'Index build state and TMDB fill progress', small: true },
+    library: { title: 'Library', desc: 'Channel, movie and series counts', small: true },
+    watch: { title: 'Watch time', desc: 'Hours and plays today, 7 days, all time', small: true },
+    topch: { title: 'Top channels', desc: 'Most watched live channels, 30 days' },
+    toptitles: { title: 'Top titles', desc: 'Most watched movies and episodes, 30 days' },
+    recent: { title: 'Recent plays', desc: 'Last plays longer than 15 s' },
+    link: { title: 'Dispatcharr link', desc: 'Reachability, response time, live and VOD load', small: true },
+    about: { title: 'Zapp', desc: 'Version, uptime and start time', small: true },
   };
-  const loadOrder = () => {
+  const ALL_IDS = Object.keys(BOXES);
+  const PANEL_IDS = ['live', 'health', 'usage', 'catalog'];
+
+  // Visible boxes in display order. Drag a box by its title bar to reorder; x removes it, Add box brings it back.
+  // Separate from polled stats, so layout changes only move DOM nodes (keyed each) and never touch polling.
+  const ORDER_KEY = 'zapp.dashboard.order';
+  const BOXES_KEY = 'zapp.dashboard.boxes';
+  const read = (k) => {
     try {
-      return normalize(JSON.parse(localStorage.getItem(ORDER_KEY) || 'null'));
+      return JSON.parse(localStorage.getItem(k) || 'null');
     } catch {
-      return [...PANEL_IDS];
+      return null;
     }
   };
-  const saveOrder = (o) => {
+  const store = (k, v, isDef) => {
     try {
-      if (o.join() === PANEL_IDS.join()) localStorage.removeItem(ORDER_KEY);
-      else localStorage.setItem(ORDER_KEY, JSON.stringify(o));
+      if (isDef) localStorage.removeItem(k);
+      else localStorage.setItem(k, JSON.stringify(v));
     } catch {}
   };
+  const uniq = (list, allowed) =>
+    Array.isArray(list) ? list.filter((x, i) => allowed.includes(x) && list.indexOf(x) === i) : null;
+  const loadOrder = () => {
+    const shown = uniq(read(BOXES_KEY), ALL_IDS) ?? PANEL_IDS;
+    const known = uniq(read(ORDER_KEY), shown) ?? [];
+    return [...known, ...shown.filter((x) => !known.includes(x))];
+  };
+  const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+  const saveOrder = (o) => {
+    store(ORDER_KEY, o, o.join() === PANEL_IDS.join());
+    store(BOXES_KEY, o, sameSet(o, PANEL_IDS));
+  };
   let order = $state(loadOrder());
+  const hidden = $derived(ALL_IDS.filter((x) => !order.includes(x)));
+  let picker = $state(false);
   // Panel sizes: fixed default (CSS), user-resizable by the corner grip. {id: {w, h}} in px, saved on resize end only.
   const SIZES_KEY = 'zapp.dashboard.sizes';
   const MIN_W = 280;
@@ -94,7 +128,7 @@
       const raw = JSON.parse(localStorage.getItem(SIZES_KEY) || 'null');
       const out = {};
       if (raw && typeof raw === 'object')
-        for (const id of PANEL_IDS) {
+        for (const id of ALL_IDS) {
           const v = raw[id];
           const w = Number(v?.w) >= MIN_W ? Math.round(v.w) : 0;
           const h = Number(v?.h) >= MIN_H ? Math.min(Math.round(v.h), MAX_H) : 0;
@@ -166,6 +200,16 @@
     saveOrder(order);
     sizes = {};
     saveSizes(sizes);
+  };
+  const addBox = (id) => {
+    if (order.includes(id)) return;
+    order = [...order, id];
+    saveOrder(order);
+  };
+  const removeBox = (id) => {
+    order = order.filter((x) => x !== id);
+    saveOrder(order);
+    if (sizes[id]) resizeReset(id); // re-added box starts at its default size
   };
 
   // Resize: pointer drag on the corner grip. Moves write el.style directly (one per animation frame),
@@ -246,171 +290,221 @@
     {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
     {#if err}<span class="err">Update failed: {err}</span>{/if}
     {#if s}
-      <span class="hint">Drag a panel title to reorder, its corner to resize</span>
+      <span class="hint">Drag a box title to reorder, its corner to resize</span>
+      <button class="reset" type="button" aria-expanded={picker} onclick={() => (picker = !picker)}>
+        {picker ? 'Done' : 'Add box'}
+      </button>
       <button class="reset" type="button" disabled={isDefault} onclick={resetLayout}>Reset layout</button>
     {/if}
   </header>
 
+  {#if s && picker}
+    <div class="picker">
+      {#if hidden.length}
+        <ul>
+          {#each hidden as id (id)}
+            <li>
+              <button type="button" onclick={() => addBox(id)}>
+                <b>+ {BOXES[id].title}</b><span>{BOXES[id].desc}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="muted small">All boxes are shown. Remove one with its × to get it back here.</p>
+      {/if}
+    </div>
+  {/if}
+
   {#if !s}
     <p class="muted">{err ? 'Stats unavailable.' : 'Loading…'}</p>
   {:else}
-    <div class="grid">
-      {#snippet pLive()}
-        <h2>Live status <span class="pill" class:on={nowPlaying}>{nowPlaying} playing</span></h2>
-        {#if nowPlaying}
-          <ul class="list">
-            {#each s.playing.live as j (j.id ?? j.name)}
-              <li>
-                <span class="tag live">Live</span>
-                {#if j.id != null}<a href={`#/live/${j.id}`}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
-                <span class="meta">
-                  {since(j.since)} · {j.viewers} viewer{j.viewers === 1 ? '' : 's'}
-                  {#if j.fail}· <span class="bad">{j.fail}</span>{:else if !j.ready}· starting{:else if j.idle > 6}· stalled{/if}
+    {#snippet loading()}<p class="muted">Loading…</p>{/snippet}
+
+    {#snippet bPlaying()}
+      {#if nowPlaying}
+        <ul class="list">
+          {#each s.playing.live as j (j.id ?? j.name)}
+            <li>
+              <span class="tag live">Live</span>
+              {#if j.id != null}<a href={`#/live/${j.id}`}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
+              <span class="meta">
+                {since(j.since)} · {j.viewers} viewer{j.viewers === 1 ? '' : 's'}
+                {#if j.fail}· <span class="bad">{j.fail}</span>{:else if !j.ready}· starting{:else if j.idle > 6}· stalled{/if}
+              </span>
+            </li>
+          {/each}
+          {#each s.playing.vod as j (j.kind + j.id)}
+            <li>
+              <span class="tag">{j.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+              {#if href(j)}<a href={href(j)}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
+              <span class="meta">
+                {since(j.since)} · {j.mode}{j.enc ? ` (${j.enc})` : ''}{j.paused ? ' · buffered ahead' : ''}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="muted">Nothing playing in Zapp.</p>
+      {/if}
+    {/snippet}
+
+    {#snippet bProviders()}
+      {#if dc?.providers?.length}
+        <ul class="list prov">
+          {#each dc.providers as p (p.name)}
+            <li class:off={!p.active}>
+              <span class="pname">{p.name}</span>
+              {#if p.limit}
+                <span class="slots">
+                  {#each Array(Math.max(p.limit, p.used)) as _, i}<i class:used={i < p.used} class:over={i >= p.limit}></i>{/each}
                 </span>
-              </li>
-            {/each}
-            {#each s.playing.vod as j (j.kind + j.id)}
-              <li>
-                <span class="tag">{j.kind === 'episode' ? 'Episode' : 'Movie'}</span>
-                {#if href(j)}<a href={href(j)}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
-                <span class="meta">
-                  {since(j.since)} · {j.mode}{j.enc ? ` (${j.enc})` : ''}{j.paused ? ' · buffered ahead' : ''}
-                </span>
-              </li>
-            {/each}
-          </ul>
-        {:else}
-          <p class="muted">Nothing playing in Zapp.</p>
-        {/if}
+                <span class="meta">{p.used} / {p.limit}</span>
+              {:else}
+                <span class="meta">{p.used} in use</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        <p class="muted small">
+          Dispatcharr: {n(dc.live_channels)} live channel{dc.live_channels === 1 ? '' : 's'} ({n(dc.live_clients)} clients),
+          {n(dc.vod_connections)} VOD connection{dc.vod_connections === 1 ? '' : 's'}
+        </p>
+      {:else}
+        <p class="muted">{dc && !dc.ok ? 'Dispatcharr not reachable.' : 'Loading…'}</p>
+      {/if}
+    {/snippet}
 
-        <h3>Provider connections</h3>
-        {#if dc?.providers?.length}
-          <ul class="list prov">
-            {#each dc.providers as p (p.name)}
-              <li class:off={!p.active}>
-                <span class="pname">{p.name}</span>
-                {#if p.limit}
-                  <span class="slots">
-                    {#each Array(Math.max(p.limit, p.used)) as _, i}<i class:used={i < p.used} class:over={i >= p.limit}></i>{/each}
-                  </span>
-                  <span class="meta">{p.used} / {p.limit}</span>
-                {:else}
-                  <span class="meta">{p.used} in use</span>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-          <p class="muted small">
-            Dispatcharr: {n(dc.live_channels)} live channel{dc.live_channels === 1 ? '' : 's'} ({n(dc.live_clients)} clients),
-            {n(dc.vod_connections)} VOD connection{dc.vod_connections === 1 ? '' : 's'}
-          </p>
-        {:else}
-          <p class="muted">{dc && !dc.ok ? 'Dispatcharr not reachable.' : 'Loading…'}</p>
-        {/if}
-      {/snippet}
+    {#snippet bCpuRam()}
+      {#if sys.cpu != null}
+        {@render meter('CPU', sys.cpu, 100, `${sys.cpu}%${sys.cpu_zapp != null ? ` · Zapp ${sys.cpu_zapp}%` : ''}`)}
+      {/if}
+      {#if sys.ram}
+        {@render meter('RAM', sys.ram.used, sys.ram.total,
+          `${bytes(sys.ram.used)} / ${bytes(sys.ram.total)}${sys.ram_zapp != null ? ` · Zapp ${bytes(sys.ram_zapp)}` : ''}`)}
+      {/if}
+    {/snippet}
 
-      {#snippet pHealth()}
-        <h2>Server health</h2>
-        {#if sys.cpu != null}
-          {@render meter('CPU', sys.cpu, 100, `${sys.cpu}%${sys.cpu_zapp != null ? ` · Zapp ${sys.cpu_zapp}%` : ''}`)}
-        {/if}
-        {#if sys.ram}
-          {@render meter('RAM', sys.ram.used, sys.ram.total,
-            `${bytes(sys.ram.used)} / ${bytes(sys.ram.total)}${sys.ram_zapp != null ? ` · Zapp ${bytes(sys.ram_zapp)}` : ''}`)}
-        {/if}
-        {#if sys.tmp}
-          {@render meter('Segments tmp', sys.tmp.used, sys.tmp.total, `${bytes(sys.tmp.used)} / ${bytes(sys.tmp.total)}`)}
-        {/if}
-        {#each sys.gpu || [] as g, i (i)}
-          {@render meter(`GPU ${g.name}`, g.util, 100,
-            `${g.util ?? '–'}% · enc ${g.enc ?? '–'}% · dec ${g.dec ?? '–'}% · ${g.temp ?? '–'}°C`)}
-          {@render meter('GPU memory', g.mem_used, g.mem_total, `${n(g.mem_used)} / ${n(g.mem_total)} MiB`)}
-        {:else}
-          <p class="muted small">No GPU found.</p>
-        {/each}
-        {#if sys.load}<p class="muted small">Load {sys.load.join(' · ')} on {sys.cores} cores</p>{/if}
+    {#snippet bLoad()}
+      {#if sys.load}<p class="muted small">Load {sys.load.join(' · ')} on {sys.cores} cores</p>{/if}
+    {/snippet}
 
-        <h3>Index</h3>
-        {#each [['Movies', s.index.movies, s.catalog.movies], ['Series', s.index.series, s.catalog.series]] as [label, ix, c] (label)}
-          {#if c && c.tmdb_ids}
-            {@render meter(`${label} TMDB fill`, c.filled, c.tmdb_ids,
-              `${pct(c.filled, c.tmdb_ids)}% (${n(c.filled)} / ${n(c.tmdb_ids)})${ix.filling ? ` · ${ix.rate || 0}/s` : ''}`)}
-          {/if}
-          <p class="muted small">
-            {label}: {ix.building ? 'building index…' : ix.ready ? `indexed ${ago(ix.built_at)}` : 'not indexed yet'}
-          </p>
-        {/each}
-      {/snippet}
+    {#snippet bDisk()}
+      {#if sys.tmp}
+        {@render meter('Segments tmp', sys.tmp.used, sys.tmp.total, `${bytes(sys.tmp.used)} / ${bytes(sys.tmp.total)}`)}
+      {:else}
+        <p class="muted small">No disk info.</p>
+      {/if}
+    {/snippet}
 
-      {#snippet pUsage()}
-        <h2>Usage</h2>
-        {#if usage}
-          <div class="kpis">
-            <div><b>{dur(usage.today.secs)}</b><span>today · {usage.today.plays} plays</span></div>
-            <div><b>{dur(usage.week.secs)}</b><span>7 days · {usage.week.plays} plays</span></div>
-            <div><b>{dur(usage.all.secs)}</b><span>all time · {usage.all.plays} plays</span></div>
-          </div>
-          <div class="cols">
-            <div>
-              <h3>Top channels <span class="muted small">30 days</span></h3>
-              {#if usage.top_channels.length}
-                <ol class="top">
-                  {#each usage.top_channels as c (c.id)}
-                    <li><a href={`#/live/${c.id}`}>{c.name}</a><span class="meta">{dur(c.secs)}</span></li>
-                  {/each}
-                </ol>
-              {:else}<p class="muted small">No plays yet.</p>{/if}
-            </div>
-            <div>
-              <h3>Top titles <span class="muted small">30 days</span></h3>
-              {#if usage.top_titles.length}
-                <ol class="top">
-                  {#each usage.top_titles as t (t.kind + t.id)}
-                    <li>
-                      {#if href(t)}<a href={href(t)}>{t.name}</a>{:else}<span>{t.name}</span>{/if}
-                      <span class="meta">{dur(t.secs)}</span>
-                    </li>
-                  {/each}
-                </ol>
-              {:else}<p class="muted small">No plays yet.</p>{/if}
-            </div>
-          </div>
-          <h3>Recent</h3>
-          {#if usage.recent.length}
-            <ul class="list">
-              {#each usage.recent as r, i (i)}
-                <li>
-                  <span class="tag" class:live={r.kind === 'live'}>{r.kind === 'live' ? 'Live' : r.kind === 'episode' ? 'Episode' : 'Movie'}</span>
-                  {#if href(r)}<a href={href(r)}>{r.name}</a>{:else}<span>{r.name}</span>{/if}
-                  <span class="meta">{ago(r.start)} · {dur(r.secs)}</span>
-                </li>
-              {/each}
-            </ul>
-          {:else}<p class="muted small">Plays longer than 15 s show up here.</p>{/if}
-        {:else}
-          <p class="muted">Loading…</p>
+    {#snippet bGpu()}
+      {#each sys.gpu || [] as g, i (i)}
+        {@render meter(`GPU ${g.name}`, g.util, 100,
+          `${g.util ?? '–'}% · enc ${g.enc ?? '–'}% · dec ${g.dec ?? '–'}% · ${g.temp ?? '–'}°C`)}
+        {@render meter('GPU memory', g.mem_used, g.mem_total, `${n(g.mem_used)} / ${n(g.mem_total)} MiB`)}
+      {:else}
+        <p class="muted small">No GPU found.</p>
+      {/each}
+    {/snippet}
+
+    {#snippet bIndex()}
+      {#each [['Movies', s.index.movies, s.catalog.movies], ['Series', s.index.series, s.catalog.series]] as [label, ix, c] (label)}
+        {#if c && c.tmdb_ids}
+          {@render meter(`${label} TMDB fill`, c.filled, c.tmdb_ids,
+            `${pct(c.filled, c.tmdb_ids)}% (${n(c.filled)} / ${n(c.tmdb_ids)})${ix.filling ? ` · ${ix.rate || 0}/s` : ''}`)}
         {/if}
-      {/snippet}
+        <p class="muted small">
+          {label}: {ix.building ? 'building index…' : ix.ready ? `indexed ${ago(ix.built_at)}` : 'not indexed yet'}
+        </p>
+      {/each}
+    {/snippet}
 
-      {#snippet pCatalog()}
-        <h2>Catalog</h2>
+    {#snippet bLibrary()}
+      <div class="kpis">
+        <div><b>{n(s.catalog.channels)}</b><span>channels</span></div>
+        <div><b>{n(s.catalog.movies?.count)}</b><span>movies</span></div>
+        <div><b>{n(s.catalog.series?.count)}</b><span>series</span></div>
+      </div>
+    {/snippet}
+
+    {#snippet bWatch()}
+      {#if usage}
         <div class="kpis">
-          <div><b>{n(s.catalog.channels)}</b><span>channels</span></div>
-          <div><b>{n(s.catalog.movies?.count)}</b><span>movies</span></div>
-          <div><b>{n(s.catalog.series?.count)}</b><span>series</span></div>
+          <div><b>{dur(usage.today.secs)}</b><span>today · {usage.today.plays} plays</span></div>
+          <div><b>{dur(usage.week.secs)}</b><span>7 days · {usage.week.plays} plays</span></div>
+          <div><b>{dur(usage.all.secs)}</b><span>all time · {usage.all.plays} plays</span></div>
         </div>
-        {#each [['Movies', s.catalog.movies, s.index.movies], ['Series', s.catalog.series, s.index.series]] as [label, c, ix] (label)}
-          {#if c}
-            {@render meter(`${label} with TMDB id`, c.with_tmdb, c.count, `${pct(c.with_tmdb, c.count)}% (${n(c.with_tmdb)})`)}
-            {@render meter(`${label} TMDB details`, c.matched, c.tmdb_ids, `${pct(c.matched, c.tmdb_ids)}% (${n(c.matched)})`)}
-            <p class="muted small">Last index: {ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : 'never'}</p>
-          {/if}
-        {/each}
-      {/snippet}
+      {:else}{@render loading()}{/if}
+    {/snippet}
 
+    {#snippet bTopCh()}
+      {#if !usage}{@render loading()}
+      {:else if usage.top_channels.length}
+        <ol class="top">
+          {#each usage.top_channels as c (c.id)}
+            <li><a href={`#/live/${c.id}`}>{c.name}</a><span class="meta">{dur(c.secs)}</span></li>
+          {/each}
+        </ol>
+      {:else}<p class="muted small">No plays yet.</p>{/if}
+    {/snippet}
+
+    {#snippet bTopTitles()}
+      {#if !usage}{@render loading()}
+      {:else if usage.top_titles.length}
+        <ol class="top">
+          {#each usage.top_titles as t (t.kind + t.id)}
+            <li>
+              {#if href(t)}<a href={href(t)}>{t.name}</a>{:else}<span>{t.name}</span>{/if}
+              <span class="meta">{dur(t.secs)}</span>
+            </li>
+          {/each}
+        </ol>
+      {:else}<p class="muted small">No plays yet.</p>{/if}
+    {/snippet}
+
+    {#snippet bRecent()}
+      {#if !usage}{@render loading()}
+      {:else if usage.recent.length}
+        <ul class="list">
+          {#each usage.recent as r, i (i)}
+            <li>
+              <span class="tag" class:live={r.kind === 'live'}>{r.kind === 'live' ? 'Live' : r.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+              {#if href(r)}<a href={href(r)}>{r.name}</a>{:else}<span>{r.name}</span>{/if}
+              <span class="meta">{ago(r.start)} · {dur(r.secs)}</span>
+            </li>
+          {/each}
+        </ul>
+      {:else}<p class="muted small">Plays longer than 15 s show up here.</p>{/if}
+    {/snippet}
+
+    {#snippet bLink()}
+      {#if dc}
+        <p><span class="pill" class:on={dc.ok} class:down={!dc.ok}>{dc.ok ? 'Connected' : 'Not reachable'}</span></p>
+        <p class="muted small">
+          Checked {ago(dc.checked)}{dc.ms != null ? ` · ${dc.ms} ms` : ''}
+        </p>
+        {#if dc.ok}
+          <p class="muted small">
+            {n(dc.live_channels)} live channel{dc.live_channels === 1 ? '' : 's'} · {n(dc.live_clients)} clients ·
+            {n(dc.vod_connections)} VOD
+          </p>
+        {/if}
+      {:else}{@render loading()}{/if}
+    {/snippet}
+
+    {#snippet bAbout()}
+      <div class="kpis two">
+        <div><b>{s.version}</b><span>version</span></div>
+        <div><b>{dur(s.uptime)}</b><span>uptime</span></div>
+      </div>
+      <p class="muted small">Started {new Date((s.now - s.uptime) * 1000).toLocaleString()}</p>
+    {/snippet}
+
+    <div class="grid">
       {#each order as id (id)}
         <!-- svelte-ignore a11y_no_static_element_interactions (mouse drag only; order also resettable) -->
         <section
+          class:small={BOXES[id].small}
           class:dragging={dragId === id}
           class:drop-before={dropId === id && !dropAfter}
           class:drop-after={dropId === id && dropAfter}
@@ -427,10 +521,60 @@
           style:height={sizes[id]?.h ? `${sizes[id].h}px` : null}
         >
           <div class="pbody">
-            {#if id === 'live'}{@render pLive()}
-            {:else if id === 'health'}{@render pHealth()}
-            {:else if id === 'usage'}{@render pUsage()}
-            {:else if id === 'catalog'}{@render pCatalog()}{/if}
+            <h2>
+              <span class="ttl">{BOXES[id].title}</span>
+              {#if id === 'live' || id === 'playing'}<span class="pill" class:on={nowPlaying}>{nowPlaying} playing</span>{/if}
+              <button class="x" type="button" title="Remove box" aria-label={`Remove ${BOXES[id].title}`} onclick={() => removeBox(id)}>×</button>
+            </h2>
+            {#if id === 'live'}
+              {@render bPlaying()}
+              <h3>Provider connections</h3>
+              {@render bProviders()}
+            {:else if id === 'health'}
+              {@render bCpuRam()}
+              {#if sys.tmp}{@render bDisk()}{/if}
+              {@render bGpu()}
+              {@render bLoad()}
+              <h3>Index</h3>
+              {@render bIndex()}
+            {:else if id === 'usage'}
+              {@render bWatch()}
+              {#if usage}
+                <div class="cols">
+                  <div>
+                    <h3>Top channels <span class="muted small">30 days</span></h3>
+                    {@render bTopCh()}
+                  </div>
+                  <div>
+                    <h3>Top titles <span class="muted small">30 days</span></h3>
+                    {@render bTopTitles()}
+                  </div>
+                </div>
+                <h3>Recent</h3>
+                {@render bRecent()}
+              {/if}
+            {:else if id === 'catalog'}
+              {@render bLibrary()}
+              {#each [['Movies', s.catalog.movies, s.index.movies], ['Series', s.catalog.series, s.index.series]] as [label, c, ix] (label)}
+                {#if c}
+                  {@render meter(`${label} with TMDB id`, c.with_tmdb, c.count, `${pct(c.with_tmdb, c.count)}% (${n(c.with_tmdb)})`)}
+                  {@render meter(`${label} TMDB details`, c.matched, c.tmdb_ids, `${pct(c.matched, c.tmdb_ids)}% (${n(c.matched)})`)}
+                  <p class="muted small">Last index: {ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : 'never'}</p>
+                {/if}
+              {/each}
+            {:else if id === 'playing'}{@render bPlaying()}
+            {:else if id === 'providers'}{@render bProviders()}
+            {:else if id === 'cpuram'}{@render bCpuRam()}{@render bLoad()}
+            {:else if id === 'gpu'}{@render bGpu()}
+            {:else if id === 'disk'}{@render bDisk()}
+            {:else if id === 'index'}{@render bIndex()}
+            {:else if id === 'library'}{@render bLibrary()}
+            {:else if id === 'watch'}{@render bWatch()}
+            {:else if id === 'topch'}{@render bTopCh()}
+            {:else if id === 'toptitles'}{@render bTopTitles()}
+            {:else if id === 'recent'}{@render bRecent()}
+            {:else if id === 'link'}{@render bLink()}
+            {:else if id === 'about'}{@render bAbout()}{/if}
           </div>
           <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
           <div
@@ -440,6 +584,8 @@
             ondblclick={() => resizeReset(id)}
           ></div>
         </section>
+      {:else}
+        <p class="muted">No boxes shown. Use Add box to bring some back.</p>
       {/each}
     </div>
   {/if}
@@ -495,6 +641,10 @@
     position: relative;
     display: flex;
     flex-direction: column;
+  }
+  section.small {
+    flex-basis: 300px;
+    height: 220px;
   }
   .pbody {
     flex: 1 1 auto;
@@ -634,6 +784,75 @@
   .pill.on {
     background: var(--accent-soft);
     color: var(--accent);
+  }
+  .pill.down {
+    color: #ff7a7a;
+  }
+  .ttl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .x {
+    margin-left: auto;
+    flex: none;
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .x:hover,
+  .x:focus-visible {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .picker {
+    margin: -6px 0 16px;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .picker ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+    gap: 6px;
+  }
+  .picker button {
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .picker button:hover,
+  .picker button:focus-visible {
+    background: var(--hover);
+  }
+  .picker b {
+    font-size: 13px;
+  }
+  .picker span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .kpis.two {
+    grid-template-columns: repeat(2, 1fr);
   }
   p {
     margin: 6px 0;
@@ -785,7 +1004,7 @@
     .hint {
       display: none;
     }
-    .reset {
+    .reset:first-of-type {
       margin-left: auto;
     }
   }

@@ -211,9 +211,11 @@ class Stats:
             except Exception:
                 return None
 
+        t0 = time.monotonic()
         accts, ts, vs = await asyncio.gather(get("/api/m3u/accounts/"), get("/proxy/ts/status"),
                                              get("/proxy/vod/stats/"))
-        out = {"ok": accts is not None}
+        # checked/ms: when this cached sample was taken and how long Dispatcharr took (no extra requests)
+        out = {"ok": accts is not None, "checked": time.time(), "ms": round((time.monotonic() - t0) * 1000)}
         if isinstance(accts, list):
             prov = []
             for a in accts:
