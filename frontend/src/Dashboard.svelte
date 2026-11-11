@@ -1,0 +1,462 @@
+<script>
+  // Dashboard: polls /api/stats only while this tab is mounted and the page is visible.
+  const POLL = 3000;
+  let s = $state(null);
+  let err = $state('');
+
+  $effect(() => {
+    let timer = null;
+    let ctl = null;
+    let dead = false;
+    const tick = async () => {
+      timer = null;
+      if (dead || document.hidden) return;
+      ctl = new AbortController();
+      try {
+        const r = await fetch('/api/stats', { signal: ctl.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        s = await r.json();
+        err = '';
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+        err = String(e.message || e);
+      }
+      if (!dead && !document.hidden) timer = setTimeout(tick, POLL);
+    };
+    const vis = () => {
+      if (document.hidden) {
+        clearTimeout(timer);
+        timer = null;
+        ctl?.abort();
+      } else if (!timer) tick();
+    };
+    tick();
+    document.addEventListener('visibilitychange', vis);
+    return () => {
+      dead = true;
+      clearTimeout(timer);
+      ctl?.abort();
+      document.removeEventListener('visibilitychange', vis);
+    };
+  });
+
+  const GB = 1024 ** 3;
+  const bytes = (n) =>
+    n == null ? '–' : n >= GB ? `${(n / GB).toFixed(1)} GB` : `${Math.round(n / 1024 ** 2)} MB`;
+  const dur = (sec) => {
+    if (sec == null) return '–';
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600),
+      m = Math.floor((sec % 3600) / 60);
+    return h ? `${h}h ${m}m` : m ? `${m}m` : `${sec}s`;
+  };
+  const since = (t) => (s && t ? dur(s.now - t) : '–');
+  const ago = (t) => (s && t ? `${dur(s.now - t)} ago` : 'never');
+  const pct = (a, b) => (b ? Math.min(100, Math.round((100 * a) / b)) : 0);
+  const n = (x) => (x == null ? '–' : x.toLocaleString());
+  const href = (p) =>
+    p.kind === 'live' ? `#/live/${p.id}` : p.kind === 'movie' ? `#/vod/movie/${p.id}` : null;
+
+  const sys = $derived(s?.system || {});
+  const dc = $derived(s?.dispatcharr);
+  const usage = $derived(s?.usage);
+  const nowPlaying = $derived(s ? s.playing.live.length + s.playing.vod.length : 0);
+</script>
+
+{#snippet meter(label, value, max, text)}
+  <div class="meter">
+    <div class="ml"><span>{label}</span><span class="mv">{text}</span></div>
+    <div class="bar"><div class:hot={pct(value, max) >= 85} style:width={`${pct(value, max)}%`}></div></div>
+  </div>
+{/snippet}
+
+<div class="dash">
+  <header>
+    <h1>Dashboard</h1>
+    {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
+    {#if err}<span class="err">Update failed: {err}</span>{/if}
+  </header>
+
+  {#if !s}
+    <p class="muted">{err ? 'Stats unavailable.' : 'Loading…'}</p>
+  {:else}
+    <div class="grid">
+      <section>
+        <h2>Live status <span class="pill" class:on={nowPlaying}>{nowPlaying} playing</span></h2>
+        {#if nowPlaying}
+          <ul class="list">
+            {#each s.playing.live as j (j.id ?? j.name)}
+              <li>
+                <span class="tag live">Live</span>
+                {#if j.id != null}<a href={`#/live/${j.id}`}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
+                <span class="meta">
+                  {since(j.since)} · {j.viewers} viewer{j.viewers === 1 ? '' : 's'}
+                  {#if j.fail}· <span class="bad">{j.fail}</span>{:else if !j.ready}· starting{:else if j.idle > 6}· stalled{/if}
+                </span>
+              </li>
+            {/each}
+            {#each s.playing.vod as j (j.kind + j.id)}
+              <li>
+                <span class="tag">{j.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+                {#if href(j)}<a href={href(j)}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
+                <span class="meta">
+                  {since(j.since)} · {j.mode}{j.enc ? ` (${j.enc})` : ''}{j.paused ? ' · buffered ahead' : ''}
+                </span>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="muted">Nothing playing in Zapp.</p>
+        {/if}
+
+        <h3>Provider connections</h3>
+        {#if dc?.providers?.length}
+          <ul class="list prov">
+            {#each dc.providers as p (p.name)}
+              <li class:off={!p.active}>
+                <span class="pname">{p.name}</span>
+                {#if p.limit}
+                  <span class="slots">
+                    {#each Array(Math.max(p.limit, p.used)) as _, i}<i class:used={i < p.used} class:over={i >= p.limit}></i>{/each}
+                  </span>
+                  <span class="meta">{p.used} / {p.limit}</span>
+                {:else}
+                  <span class="meta">{p.used} in use</span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          <p class="muted small">
+            Dispatcharr: {n(dc.live_channels)} live channel{dc.live_channels === 1 ? '' : 's'} ({n(dc.live_clients)} clients),
+            {n(dc.vod_connections)} VOD connection{dc.vod_connections === 1 ? '' : 's'}
+          </p>
+        {:else}
+          <p class="muted">{dc && !dc.ok ? 'Dispatcharr not reachable.' : 'Loading…'}</p>
+        {/if}
+      </section>
+
+      <section>
+        <h2>Server health</h2>
+        {#if sys.cpu != null}
+          {@render meter('CPU', sys.cpu, 100, `${sys.cpu}%${sys.cpu_zapp != null ? ` · Zapp ${sys.cpu_zapp}%` : ''}`)}
+        {/if}
+        {#if sys.ram}
+          {@render meter('RAM', sys.ram.used, sys.ram.total,
+            `${bytes(sys.ram.used)} / ${bytes(sys.ram.total)}${sys.ram_zapp != null ? ` · Zapp ${bytes(sys.ram_zapp)}` : ''}`)}
+        {/if}
+        {#if sys.tmp}
+          {@render meter('Segments tmp', sys.tmp.used, sys.tmp.total, `${bytes(sys.tmp.used)} / ${bytes(sys.tmp.total)}`)}
+        {/if}
+        {#each sys.gpu || [] as g, i (i)}
+          {@render meter(`GPU ${g.name}`, g.util, 100,
+            `${g.util ?? '–'}% · enc ${g.enc ?? '–'}% · dec ${g.dec ?? '–'}% · ${g.temp ?? '–'}°C`)}
+          {@render meter('GPU memory', g.mem_used, g.mem_total, `${n(g.mem_used)} / ${n(g.mem_total)} MiB`)}
+        {:else}
+          <p class="muted small">No GPU found.</p>
+        {/each}
+        {#if sys.load}<p class="muted small">Load {sys.load.join(' · ')} on {sys.cores} cores</p>{/if}
+
+        <h3>Index</h3>
+        {#each [['Movies', s.index.movies, s.catalog.movies], ['Series', s.index.series, s.catalog.series]] as [label, ix, c] (label)}
+          {#if c && c.tmdb_ids}
+            {@render meter(`${label} TMDB fill`, c.filled, c.tmdb_ids,
+              `${pct(c.filled, c.tmdb_ids)}% (${n(c.filled)} / ${n(c.tmdb_ids)})${ix.filling ? ` · ${ix.rate || 0}/s` : ''}`)}
+          {/if}
+          <p class="muted small">
+            {label}: {ix.building ? 'building index…' : ix.ready ? `indexed ${ago(ix.built_at)}` : 'not indexed yet'}
+          </p>
+        {/each}
+      </section>
+
+      <section>
+        <h2>Usage</h2>
+        {#if usage}
+          <div class="kpis">
+            <div><b>{dur(usage.today.secs)}</b><span>today · {usage.today.plays} plays</span></div>
+            <div><b>{dur(usage.week.secs)}</b><span>7 days · {usage.week.plays} plays</span></div>
+            <div><b>{dur(usage.all.secs)}</b><span>all time · {usage.all.plays} plays</span></div>
+          </div>
+          <div class="cols">
+            <div>
+              <h3>Top channels <span class="muted small">30 days</span></h3>
+              {#if usage.top_channels.length}
+                <ol class="top">
+                  {#each usage.top_channels as c (c.id)}
+                    <li><a href={`#/live/${c.id}`}>{c.name}</a><span class="meta">{dur(c.secs)}</span></li>
+                  {/each}
+                </ol>
+              {:else}<p class="muted small">No plays yet.</p>{/if}
+            </div>
+            <div>
+              <h3>Top titles <span class="muted small">30 days</span></h3>
+              {#if usage.top_titles.length}
+                <ol class="top">
+                  {#each usage.top_titles as t (t.kind + t.id)}
+                    <li>
+                      {#if href(t)}<a href={href(t)}>{t.name}</a>{:else}<span>{t.name}</span>{/if}
+                      <span class="meta">{dur(t.secs)}</span>
+                    </li>
+                  {/each}
+                </ol>
+              {:else}<p class="muted small">No plays yet.</p>{/if}
+            </div>
+          </div>
+          <h3>Recent</h3>
+          {#if usage.recent.length}
+            <ul class="list">
+              {#each usage.recent as r, i (i)}
+                <li>
+                  <span class="tag" class:live={r.kind === 'live'}>{r.kind === 'live' ? 'Live' : r.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+                  {#if href(r)}<a href={href(r)}>{r.name}</a>{:else}<span>{r.name}</span>{/if}
+                  <span class="meta">{ago(r.start)} · {dur(r.secs)}</span>
+                </li>
+              {/each}
+            </ul>
+          {:else}<p class="muted small">Plays longer than 15 s show up here.</p>{/if}
+        {:else}
+          <p class="muted">Loading…</p>
+        {/if}
+      </section>
+
+      <section>
+        <h2>Catalog</h2>
+        <div class="kpis">
+          <div><b>{n(s.catalog.channels)}</b><span>channels</span></div>
+          <div><b>{n(s.catalog.movies?.count)}</b><span>movies</span></div>
+          <div><b>{n(s.catalog.series?.count)}</b><span>series</span></div>
+        </div>
+        {#each [['Movies', s.catalog.movies, s.index.movies], ['Series', s.catalog.series, s.index.series]] as [label, c, ix] (label)}
+          {#if c}
+            {@render meter(`${label} with TMDB id`, c.with_tmdb, c.count, `${pct(c.with_tmdb, c.count)}% (${n(c.with_tmdb)})`)}
+            {@render meter(`${label} TMDB details`, c.matched, c.tmdb_ids, `${pct(c.matched, c.tmdb_ids)}% (${n(c.matched)})`)}
+            <p class="muted small">Last index: {ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : 'never'}</p>
+          {/if}
+        {/each}
+      </section>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .dash {
+    height: 100%;
+    overflow-y: auto;
+    padding: 4px 8px 24px;
+    box-sizing: border-box;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 14px;
+    margin-bottom: 16px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 22px;
+  }
+  .sub,
+  .muted {
+    color: var(--muted);
+  }
+  .err,
+  .bad {
+    color: #ff7a7a;
+  }
+  .small {
+    font-size: 13px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  section {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    min-width: 0;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  h3 {
+    margin: 18px 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+  h3 .small {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+  }
+  .pill {
+    font-size: 12px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: var(--hover);
+    color: var(--muted);
+  }
+  .pill.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  p {
+    margin: 6px 0;
+  }
+  ul,
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .list li,
+  .top li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--divider);
+    min-width: 0;
+  }
+  .list li:last-child,
+  .top li:last-child {
+    border-bottom: 0;
+  }
+  .list a,
+  .list span:not(.tag):not(.meta),
+  .top a,
+  .top span:not(.meta) {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  a {
+    color: var(--text);
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--accent);
+  }
+  .meta {
+    color: var(--muted);
+    font-size: 13px;
+    white-space: nowrap;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .tag {
+    flex: none;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--hover);
+    color: var(--muted);
+  }
+  .tag.live {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .prov li.off {
+    opacity: 0.5;
+  }
+  .pname {
+    flex: 1;
+  }
+  .slots {
+    display: flex;
+    gap: 3px;
+    flex: none;
+  }
+  .slots i {
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    background: var(--hover);
+    border: 1px solid var(--border);
+  }
+  .slots i.used {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .slots i.over {
+    background: #ff7a7a;
+    border-color: #ff7a7a;
+  }
+  .meter {
+    margin: 10px 0;
+  }
+  .ml {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    margin-bottom: 4px;
+  }
+  .mv {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--hover);
+    overflow: hidden;
+  }
+  .bar div {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 3px;
+    transition: width 0.4s ease;
+  }
+  .bar div.hot {
+    background: #ffb347;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin-bottom: 6px;
+  }
+  .kpis div {
+    background: var(--panel);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .kpis b {
+    font-size: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kpis span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0 18px;
+  }
+  @media (max-width: 500px) {
+    .dash {
+      padding: 0 0 16px;
+    }
+  }
+</style>

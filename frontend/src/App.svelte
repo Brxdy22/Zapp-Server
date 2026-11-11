@@ -9,6 +9,7 @@
     { id: 'movies', label: 'Movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
     { id: 'series', label: 'Series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
     { id: 'favourites', label: 'Favourites', d: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z' },
+    { id: 'dashboard', label: 'Dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
     { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
@@ -67,7 +68,7 @@
   <nav>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series'].includes(n.id)}>
+      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'dashboard'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -89,6 +90,8 @@
           {#await import('./Title.svelte') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
       {/key}
+    {:else if route.page === 'dashboard'}
+      {#await import('./Dashboard.svelte') then M}<M.default />{/await}
     {:else}
       <div class="soon-page">
         <h1>{NAV.find((n) => n.id === route.page).label}</h1>
