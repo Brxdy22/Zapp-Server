@@ -182,6 +182,9 @@
   const metaOf = (c) => [c.year, c.rating ? `★ ${c.rating}` : '', (c.genres || []).join(', ')].filter(Boolean).join(' · ');
   const resume = $derived(d?.resume || []);
   const popular = $derived(d?.popular || []);
+  // same list on a poll with unchanged data -> same array, so the billboard keeps its slide and timer
+  let slidesPrev = [],
+    slidesSig = '';
   const slides = $derived.by(() => {
     const out = [];
     const seen = new Set();
@@ -227,7 +230,10 @@
         info: infoOf(c),
       });
     }
-    return out;
+    const sig = JSON.stringify(out);
+    if (sig === slidesSig) return slidesPrev;
+    slidesSig = sig;
+    return (slidesPrev = out);
   });
   // Continue watching: in progress first (with progress), then recently watched titles not in that list
   const cont = $derived.by(() => {

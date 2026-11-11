@@ -1,13 +1,17 @@
 <script>
   // Netflix-style billboard for the Dashboard Catalog tab. slides: [{key, eyebrow, name, sub, meta, overview,
   // backdrop, poster, prog: {f, left} | null, primary: {label, kind, id} | {label, href}, info}] (built by
-  // DashCatalog). Crossfade by opacity only. Auto-advance every ADVANCE ms, paused on hover, keyboard focus,
-  // the pause button, a hidden tab and prefers-reduced-motion. Only the current slide and the next one get
-  // an <img> (the next one preloads while the current shows); the others render text only until reached.
+  // DashCatalog, same array while the data is unchanged). Auto-advances every ADVANCE ms in an endless loop:
+  // the current dot fills (CSS animation on transform) and its animationend moves on, so pausing is just
+  // animation-play-state (mouse hover, keyboard focus inside, hidden tab, pause button) and resumes where
+  // it stopped. Slides move sideways with the Web Animations API (transform only, ~600 ms); with
+  // prefers-reduced-motion they swap instantly but still rotate (the pause button stops them).
+  // Images: only the current slide and its two neighbours get an <img>; seen ones stay (cached).
   import { play } from './vod.svelte.js';
 
   let { slides = [] } = $props();
-  const ADVANCE = 8000;
+  const ADVANCE = 7000;
+  const SLIDE_MS = 600;
 
   let curKey = $state(null);
   const n = $derived(slides.length);
@@ -16,24 +20,47 @@
   let focus = $state(false);
   let stopped = $state(false); // pause button
   let hidden = $state(typeof document !== 'undefined' && document.hidden);
-  let reduced = $state(false);
-  const auto = $derived(n > 1 && !reduced && !stopped);
-  const running = $derived(auto && !hover && !focus && !hidden);
-  // slides whose image may load: seen ones stay (cached, no refetch), plus the next one
+  let reduced = false; // read at move time only
+  let cycle = $state(0); // restarts the dot fill on every move
+  const running = $derived(n > 1 && !stopped && !hover && !focus && !hidden);
   let warm = $state(new Set());
+  const els = {}; // slide key -> element (not reactive)
+  let anims = [];
 
-  const go = (k) => {
-    if (!n) return;
-    curKey = slides[((k % n) + n) % n].key;
-  };
-  const next = () => go(i + 1);
-  const prev = () => go(i - 1);
+  function go(k, dir) {
+    if (n < 2) return;
+    const from = slides[i];
+    const to = slides[((k % n) + n) % n];
+    cycle++;
+    if (!to || to === from) return;
+    curKey = to.key;
+    for (const a of anims) a.cancel();
+    anims = [];
+    const ein = els[to.key];
+    const eout = from && els[from.key];
+    if (reduced || !ein || !eout || !ein.animate) return;
+    const o = { duration: SLIDE_MS, easing: 'cubic-bezier(.4,0,.2,1)' };
+    anims = [
+      ein.animate([{ transform: `translate3d(${dir * 100}%,0,0)` }, { transform: 'translate3d(0,0,0)' }], o),
+      eout.animate(
+        [
+          { transform: 'translate3d(0,0,0)', visibility: 'visible' },
+          { transform: `translate3d(${-dir * 100}%,0,0)`, visibility: 'visible' },
+        ],
+        o,
+      ),
+    ];
+  }
+  const next = () => go(i + 1, 1);
+  const prev = () => go(i - 1, -1);
+  const jump = (k) => go(k, k >= i ? 1 : -1);
 
+  // current and both neighbours may load their image
   $effect(() => {
     if (!n) return;
-    const a = slides[i]?.key;
-    const b = slides[(i + 1) % n]?.key;
-    if (!warm.has(a) || !warm.has(b)) warm = new Set([...warm, a, b]);
+    const ks = [slides[i]?.key, slides[(i + 1) % n]?.key, slides[(i - 1 + n) % n]?.key];
+    const w = warm;
+    if (ks.some((x) => !w.has(x))) warm = new Set([...w, ...ks]);
   });
 
   $effect(() => {
@@ -46,15 +73,8 @@
     return () => {
       mq.removeEventListener('change', upd);
       document.removeEventListener('visibilitychange', vis);
+      for (const a of anims) a.cancel();
     };
-  });
-
-  // one timer per shown slide; restarts after any manual move
-  $effect(() => {
-    if (!running) return;
-    void i;
-    const t = setTimeout(next, ADVANCE);
-    return () => clearTimeout(t);
   });
 
   function key(e) {
@@ -64,12 +84,38 @@
     else return;
     e.preventDefault();
   }
+  // keyboard focus pauses; a mouse click on a dot or arrow does not
+  const focusIn = (e) => {
+    focus = !!e.target.matches?.(':focus-visible');
+  };
+  const focusOut = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) focus = false;
+  };
+  // touch swipe
+  let sx = null,
+    sy = 0;
+  const down = (e) => {
+    if (e.pointerType === 'mouse') return;
+    sx = e.clientX;
+    sy = e.clientY;
+  };
+  const up = (e) => {
+    if (sx == null) return;
+    const dx = e.clientX - sx,
+      dy = e.clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) dx < 0 ? next() : prev();
+  };
   const onPlay = (e, p) => {
     if (!p.kind || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     play(p.kind, p.id);
   };
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
+  function reg(el, k) {
+    els[k] = el;
+    return { destroy: () => els[k] === el && delete els[k] };
+  }
 </script>
 
 {#if n}
@@ -80,17 +126,21 @@
     aria-roledescription="carousel"
     aria-label="Spotlight"
     tabindex="-1"
-    onpointerenter={() => (hover = true)}
+    onpointerenter={(e) => e.pointerType === 'mouse' && (hover = true)}
     onpointerleave={() => (hover = false)}
-    onfocusin={() => (focus = true)}
-    onfocusout={(e) => !e.currentTarget.contains(e.relatedTarget) && (focus = false)}
+    onfocusin={focusIn}
+    onfocusout={focusOut}
     onkeydown={key}
+    onpointerdown={down}
+    onpointerup={up}
+    onpointercancel={() => (sx = null)}
   >
     <div class="slides" aria-live={running ? 'off' : 'polite'}>
       {#each slides as s, k (s.key)}
         {@const on = k === i}
         <div
           class="slide"
+          use:reg={s.key}
           class:on
           role="group"
           aria-roledescription="slide"
@@ -144,12 +194,17 @@
               class:on={k === i}
               aria-label={`Slide ${k + 1}: ${s.name}`}
               aria-current={k === i ? 'true' : undefined}
-              onclick={() => go(k)}
-            ></button>
+              onclick={() => jump(k)}
+            >
+              {#if k === i}
+                {#key cycle}
+                  <span class="fillbar" class:run={running} style:animation-duration={`${ADVANCE}ms`} onanimationend={(e) => e.target === e.currentTarget && next()}></span>
+                {/key}
+              {/if}
+            </button>
           {/each}
         </div>
-        {#if !reduced}
-          <button
+        <button
             type="button"
             class="arrow"
             aria-label={stopped ? 'Start rotation' : 'Pause rotation'}
@@ -157,8 +212,7 @@
             onclick={() => (stopped = !stopped)}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={stopped ? 'M8 5l11 7-11 7z' : 'M8 5h3v14H8zM13 5h3v14h-3z'} class="fill" /></svg>
-          </button>
-        {/if}
+        </button>
         <button type="button" class="arrow" aria-label="Next slide" onclick={next}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
         </button>
@@ -182,22 +236,18 @@
     overflow: hidden;
     background: var(--surface);
     contain: layout paint;
+    touch-action: pan-y;
   }
   .slide {
     position: absolute;
     inset: 0;
-    opacity: 0;
-    transition: opacity 0.6s ease;
+    visibility: hidden;
     pointer-events: none;
+    backface-visibility: hidden;
   }
   .slide.on {
-    opacity: 1;
+    visibility: visible;
     pointer-events: auto;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .slide {
-      transition: none;
-    }
   }
   .bd {
     position: absolute;
@@ -376,11 +426,38 @@
     height: 8px;
     border-radius: 50%;
     background: color-mix(in srgb, var(--text) 35%, transparent);
-    transition: transform 0.2s ease, background-color 0.2s ease;
+    transition: background-color 0.2s ease;
+  }
+  .dot.on {
+    width: 30px;
   }
   .dot.on::after {
+    width: 20px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--text) 35%, transparent);
+  }
+  /* time to the next slide: fills the current dot, its end moves on */
+  .fillbar {
+    position: absolute;
+    left: 5px;
+    top: 5px;
+    width: 20px;
+    height: 8px;
+    border-radius: 4px;
     background: var(--accent);
-    transform: scale(1.3);
+    transform: scaleX(0);
+    transform-origin: left;
+    z-index: 1;
+    animation: fill 7s linear forwards;
+    animation-play-state: paused;
+  }
+  .fillbar.run {
+    animation-play-state: running;
+  }
+  @keyframes fill {
+    to {
+      transform: scaleX(1);
+    }
   }
   @media (max-width: 560px) {
     .slides {
