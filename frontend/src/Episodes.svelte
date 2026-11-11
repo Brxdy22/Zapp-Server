@@ -6,7 +6,7 @@
   // Seasons + episodes of the series page (own lazy chunk). Dispatcharr's list
   // renders at once; TMDB names, stills, plots and runtimes of the picked
   // season fill in. An episode click plays it.
-  import { play } from './vod.svelte.js';
+  import { play, PL } from './vod.svelte.js';
 
   let { sid, seasons, pick = null, playing = null } = $props();
 
@@ -72,15 +72,17 @@
   </div>
   <ol>
     {#each rows as e (e.id)}
+      {@const pm = PL.d.e[e.id]}
       <li>
         <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={`Play ${e.title}`}>
           <div class="still">
             {#if e.still}<img src={e.still} alt="" loading="lazy" decoding="async" />{/if}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
+            {#if pm}{#if pm[0] >= 1}<span class="pl" title="Watched">✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
           </div>
           <div class="txt">
             <div class="t"><span class="n">{e.n}.</span> {e.title}</div>
-            <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ' · playing' : ''}</div>
+            <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ' · playing' : pm?.[0] >= 1 ? ' · watched' : ''}</div>
             {#if e.text}<p>{e.text}</p>{/if}
           </div>
         </button>
@@ -179,6 +181,33 @@
     border-radius: 6px;
     overflow: hidden;
     background: var(--block);
+  }
+  .pl {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 12px;
+    line-height: 20px;
+    text-align: center;
+    box-shadow: 0 1px 3px #0008;
+  }
+  .bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: #0009;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
   }
   .still img {
     width: 100%;

@@ -15,7 +15,7 @@
 
 <script>
   import { untrack } from 'svelte';
-  import { seed } from './vod.svelte.js';
+  import { seed, PL, loadPlayed } from './vod.svelte.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -25,6 +25,9 @@
   // svelte-ignore state_referenced_locally
   const K = KINDS[kind] || KINDS.movie;
   const keep = K.keep;
+  // played marks on movie cards (Zapp + AerioTV progress): one small request per visit
+  const movies = K.page === 'movie';
+  if (movies) loadPlayed();
   const SS = K.ss;
   const SORTS = [
     ['year', 'Year: newest'],
@@ -299,9 +302,11 @@
 
   <div class="grid">
     {#each items as m (m.id)}
+      {@const pm = movies ? PL.d.m[m.id] : null}
       <a class="card" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
+          {#if pm}{#if pm[0] >= 1}<span class="pl" title="Watched">✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
         </div>
         <div class="name">{m.name}</div>
         <div class="meta">{m.year ?? ''}{m.rating ? ` · ★ ${m.rating}` : ''}</div>
@@ -503,10 +508,38 @@
     contain-intrinsic-size: 132px 240px;
   }
   .poster {
+    position: relative;
     aspect-ratio: 2 / 3;
     border-radius: 8px;
     overflow: hidden;
     background: var(--block);
+  }
+  .pl {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 12px;
+    line-height: 20px;
+    text-align: center;
+    box-shadow: 0 1px 3px #0008;
+  }
+  .bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 3px;
+    background: #0009;
+  }
+  .bar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
   }
   .poster img {
     width: 100%;

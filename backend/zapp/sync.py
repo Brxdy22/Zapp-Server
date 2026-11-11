@@ -1,5 +1,7 @@
 """Two-way favourites sync with AerioTV through Dispatcharr App Data
-(AerioTV docs/DispatcharrSyncSchema.md, schema v3, favourites only).
+(AerioTV docs/DispatcharrSyncSchema.md, schema v3). Favourites two-way;
+watch progress (categories.progress) read-only: every pull hands its rows to
+on_progress (playback.Playback.set_aerio), Zapp never writes progress back.
 
 One JSON value per user at users/me/app-data/<user>.aeriotv/. PUT replaces the
 whole value, so every write GETs it fresh, swaps only categories.favorites and
@@ -15,6 +17,7 @@ Everything runs in background tasks with short timeouts; the star toggle only
 touches SQLite and marks the list dirty."""
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -31,6 +34,7 @@ log = logging.getLogger("zapp.sync")
 
 KNOWN_VERSION = 3
 CAP = 1000
+PROG_CAP = 1000  # spec cap is 300; a little slack, never unbounded
 DEBOUNCE = 5.0
 BACKOFF = (30, 120, 600)
 TIMEOUT = httpx.Timeout(10, connect=5)
@@ -103,6 +107,51 @@ def favs_of(value: dict) -> list[int]:
     return _ids(sub["data"].get("ids"))
 
 
+def _int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) < 1e12
+
+
+def progress_of(value):
+    """(stamp, rows) from categories.progress (spec 4.3), or None when the
+    sub-object is malformed (spec reader rule 1: ignore it alone, keep local).
+    No key / no category = empty. Row out: (kind 'movie'|'episode', vod id,
+    series id or None, season, episode, pos s, dur s, updated unix s, done 0|1).
+    Bad rows are skipped; titles (row 9) are not used."""
+    if value is None:
+        return "", []
+    sub = (value.get("categories") or {}).get("progress")
+    if sub is None:
+        return "", []
+    if not isinstance(sub, dict) or not isinstance(sub.get("updatedAt"), str) or not isinstance(sub.get("data"), dict):
+        return None
+    rows = sub["data"].get("rows")
+    if not isinstance(rows, list):
+        return None
+    out, seen = [], set()
+    for r in rows:
+        if len(out) >= PROG_CAP:
+            break
+        if not isinstance(r, list) or len(r) < 6:
+            continue
+        vid, t, pos, dur, upd, fin = r[:6]
+        if not (_int(vid) and 0 < vid < 2 ** 53 and t in ("m", "e") and _num(pos) and _num(dur) and _num(upd)):
+            continue
+        kind = "movie" if t == "m" else "episode"
+        if (kind, vid) in seen:
+            continue
+        seen.add((kind, vid))
+        sid = r[6] if kind == "episode" and len(r) > 6 and _int(r[6]) and r[6] > 0 else None
+        season = r[7] if len(r) > 7 and _int(r[7]) and r[7] >= 0 else 0
+        ep = r[8] if len(r) > 8 and _int(r[8]) and r[8] >= 0 else 0
+        out.append((kind, vid, sid, season, ep, float(max(0, pos)), float(max(0, dur)), float(upd),
+                    1 if fin == 1 or fin is True else 0))
+    return sub["updatedAt"], out
+
+
 def check(value) -> str | None:
     """None if the value may be read and written, else why not (spec 3, reader rules)."""
     if not isinstance(value, dict):
@@ -157,6 +206,8 @@ class FavSync:
         self._timer = None
         self._due = 0.0
         self._retry = None
+        self.on_progress = None  # async (rows) -> None; set by main (Playback.set_aerio in a thread)
+        self.prog_rev = 0  # bumps when pulled progress changed (frontend refetches played marks)
         self.device_id = self._meta("aerio.deviceId")
         if not self.device_id:
             self.device_id = str(uuid.uuid4()).upper()
@@ -208,7 +259,7 @@ class FavSync:
 
     def status(self) -> dict:
         return {"state": self.state, "error": self.error, "lastOk": self.last_ok, "rev": self.rev,
-                "pending": self.dirty, "mode": self.mode}
+                "pending": self.dirty, "mode": self.mode, "prog": self.prog_rev}
 
     # --- remote ---
     async def _key(self):
@@ -247,6 +298,7 @@ class FavSync:
             log.warning("[DSYNC] skip %s: %s", self.key, why)
             self.state, self.error = "skipped", why
             return
+        await self._progress(value)
         remote = favs_of(value) if value is not None else []
         was_dirty = self.dirty
         self.dirty = False  # local edits from here on are caught by the next push
@@ -275,6 +327,27 @@ class FavSync:
             log.info("[DSYNC] PUT %s %d bytes, %d favourites", self.key, len(body), len(result))
             self._set_base(result)
         self.state, self.error, self.last_ok, self.fails = "ok", "", time.time(), 0
+
+    async def _progress(self, value):
+        """Read-only progress pull: hand the rows on when they changed since the last pull."""
+        if self.on_progress is None:
+            return
+        p = progress_of(value)
+        if p is None:
+            log.warning("[DSYNC] malformed %s progress, ignored", self.key)
+            return
+        stamp, rows = p
+        sig = stamp + ":" + hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:16]
+        if sig == self._meta("aerio.progSig"):
+            return
+        try:
+            await self.on_progress(rows)
+        except Exception as e:  # never fails the favourites sync
+            log.warning("[DSYNC] progress apply failed: %s", type(e).__name__)
+            return
+        self._set_meta("aerio.progSig", sig)
+        self.prog_rev += 1
+        log.info("[DSYNC] progress in rows=%d", len(rows))
 
     async def run(self, push: bool = False):
         """One sync, errors become status (never raised)."""

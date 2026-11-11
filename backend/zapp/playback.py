@@ -16,6 +16,11 @@ background, a few per WARM_EVERY (TMDB only, never Dispatcharr).
 ~15 s while playing, on pause/close), one row per movie / episode;
 in progress = RES_MIN..RES_MAX of the duration, episodes grouped per series
 (latest episode wins), TTL["res"], dropped on each report.
+AerioTV watch progress (sync.py pull, read-only) sits in its own table
+(aerio_progress, replaced whole on each changed pull); per movie / episode the
+newer of the two rows wins, so a title watched on a TV shows here too. Its
+"finished" flag and Zapp's own near-end positions make the played marks
+(GET /api/vod/played).
 """
 import asyncio
 import json
@@ -46,7 +51,37 @@ CREATE TABLE IF NOT EXISTS resume (
   kind TEXT, item INTEGER, sid INTEGER, name TEXT, pos REAL, dur REAL, updated REAL,
   PRIMARY KEY (kind, item)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS resume_updated ON resume (updated);
+CREATE TABLE IF NOT EXISTS aerio_progress (
+  kind TEXT, item INTEGER, sid INTEGER, season INTEGER, ep INTEGER, pos REAL, dur REAL, updated REAL,
+  done INTEGER, PRIMARY KEY (kind, item)) WITHOUT ROWID;
 """
+
+
+def merged(local, aerio):
+    """Newest row per (kind, item) from Zapp's resume rows (kind, item, sid, name,
+    pos, dur, updated) and AerioTV rows (kind, item, sid, season, ep, pos, dur,
+    updated, done). Out: (kind, item, sid, name, pos, dur, updated, done, season,
+    ep), newest first. An AerioTV row with no position and not finished (its
+    "next episode" placeholder) carries nothing and is left out."""
+    best = {}
+    for kind, item, sid, name, pos, dur, upd in local:
+        done = 1 if dur and pos / dur >= RES_MAX else 0
+        best[(kind, item)] = (kind, item, sid, name, pos, dur, upd, done, None, None)
+    for kind, item, sid, season, ep, pos, dur, upd, done in aerio:
+        if not done and (not pos or not dur):
+            continue
+        k = (kind, item)
+        old = best.get(k)
+        if old is None or upd > old[6]:
+            best[k] = (kind, item, sid or (old and old[2]), old and old[3], pos, dur, upd, done, season, ep)
+    return sorted(best.values(), key=lambda r: -r[6])
+
+
+def in_progress(r):
+    """A merged() row is in progress: not finished, between RES_MIN and RES_MAX."""
+    return bool(not r[7] and r[5] and RES_MIN <= r[4] / r[5] < RES_MAX)
+
+
 PATH_RE = re.compile(r"^/?[A-Za-z0-9_-]{4,64}\.(jpg|jpeg|png)$")
 
 
@@ -84,6 +119,7 @@ class Playback:
         self.chans: tuple[float, dict] = (-1.0, {})
         self.warm_task = None
         self.warm_at = 0.0
+        self.played_body = None  # GET /api/vod/played answer, dropped on any progress change
         with stats.dblock:
             stats.conn.executescript(RESUME_SCHEMA)
             stats.conn.commit()
@@ -295,15 +331,58 @@ class Playback:
                 "name = COALESCE(excluded.name, name), pos = excluded.pos, dur = excluded.dur, "
                 "updated = excluded.updated", (kind, item, sid, name, pos, dur, time.time()))
             self.st.conn.commit()
+        self._changed()
+
+    def _changed(self):
         self.st.pieces.pop("res", None)
         self.body = (0.0, None)
+        self.played_body = None
+
+    def set_aerio(self, rows):
+        """Replace the AerioTV progress rows (worker thread; sync.progress_of rows)."""
+        with self.st.dblock:
+            c = self.st.conn
+            c.execute("DELETE FROM aerio_progress")
+            c.executemany("INSERT OR REPLACE INTO aerio_progress (kind, item, sid, season, ep, pos, dur, updated, done) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+            c.commit()
+        self._changed()
+
+    def _merged(self, where="", *a):
+        q = self._q
+        return merged(q(f"SELECT kind, item, sid, name, pos, dur, updated FROM resume {where} "
+                        "ORDER BY updated DESC LIMIT 1000", *a),
+                      q(f"SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress {where}", *a))
+
+    def played(self) -> bytes:
+        """{"m": {id: [f, updated]}, "e": {id: [f, updated, sid]}}; f = 1 when finished,
+        else the watched share (from RES_MIN). Worker thread, cached until a change."""
+        b = self.played_body
+        if b is not None:
+            return b
+        out = {"m": {}, "e": {}}
+        with self.st.dblock:
+            rows = self._merged()
+        for kind, item, sid, _n, pos, dur, upd, done, _s, _e in rows:
+            if done:
+                f = 1
+            elif dur and pos / dur >= RES_MIN:
+                f = round(pos / dur, 3)
+            else:
+                continue
+            if kind == "movie":
+                out["m"][item] = [f, int(upd)]
+            else:
+                out["e"][item] = [f, int(upd), sid]
+        b = self.played_body = json.dumps(out, separators=(",", ":")).encode()
+        return b
 
     def resume_of(self, kind, item):
         """{"pos", "dur"} when the title is in progress, else None (worker thread)."""
         with self.st.dblock:
-            r = self._q("SELECT pos, dur FROM resume WHERE kind = ? AND item = ?", kind, item)
-        if r and r[0][1] and RES_MIN <= r[0][0] / r[0][1] < RES_MAX:
-            return {"pos": round(r[0][0]), "dur": round(r[0][1])}
+            r = self._merged("WHERE kind = ? AND item = ?", kind, item)
+        if r and in_progress(r[0]):
+            return {"pos": round(r[0][4]), "dur": round(r[0][5])}
         return None
 
     def _res(self):
@@ -311,22 +390,30 @@ class Playback:
         with self.st.dblock:
             q = self._q
             q("DELETE FROM resume WHERE updated < ?", now - RES_KEEP)
-            rows = q("SELECT kind, item, sid, name, pos, dur, updated FROM resume ORDER BY updated DESC LIMIT 300")
+            rows = self._merged()
+            shows = getattr(self.s, "shows", None)
             out, seen = [], set()
-            for kind, item, sid, name, pos, dur, upd in rows:
+            for r in rows:
+                kind, item, sid, name, pos, dur, upd, done, season, ep = r
                 key = ("series", sid) if kind == "episode" else ("movie", item)
                 if kind == "episode" and not sid:
                     key = ("episode", item)
                 if key in seen:
                     continue
                 seen.add(key)  # latest row per title: a finished latest episode drops the series
-                if not dur or not (RES_MIN <= pos / dur < RES_MAX):
+                if not in_progress(r):
                     continue
                 c = {"kind": kind, "id": item, "pos": round(pos), "dur": round(dur), "updated": upd}
                 if kind == "episode":
                     c["sid"] = sid
                     c["name"] = _sname(name) if name else None
                     c["sub"] = _ep_label(name)
+                    if not c["sub"]:  # AerioTV row: label from the episode list, else its season/episode
+                        e = shows.eps.get(item) if shows else None
+                        if e:
+                            c["sub"] = f"S{e['s']}E{e['n']}" + (f" · {e['name']}" if e.get("name") else "")
+                        elif season or ep:
+                            c["sub"] = f"S{season}E{ep}"
                 elif name:
                     c["name"] = name
                 out.append(c)

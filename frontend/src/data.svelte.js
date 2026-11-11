@@ -1,3 +1,5 @@
+import { loadPlayed } from './vod.svelte.js';
+
 // Shared channel list + favourites, loaded once per page load, plus AerioTV sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
 // proxies (every read of 300+ channel objects stays a plain property read).
@@ -51,6 +53,7 @@ class Sync {
 }
 export const S = new Sync();
 let rev = -1;
+let prog = -1;
 let lastPull = 0;
 let checkTimer;
 let busy = false;
@@ -73,6 +76,9 @@ async function syncNow(method = 'POST') {
       if (f.ok) D.favs = await f.json();
     }
     rev = st.rev;
+    // AerioTV watch progress changed (read-only pull): fresh played marks
+    if (st.prog !== prog && (prog !== -1 || st.prog > 0)) loadPlayed(true);
+    prog = st.prog;
     // a push still waiting (debounce, retry): look again shortly
     if (st.pending && (st.state === 'ok' || st.state === 'syncing') && method === 'GET') {
       clearTimeout(checkTimer);

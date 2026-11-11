@@ -3,9 +3,10 @@
   // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
   // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
   // the popular list (changes slowly) is asked for on the first poll and then once a minute.
-  import { V, play, playHash, lastEp } from './vod.svelte.js';
+  import { V, play, playHash, lastEp, loadPlayed } from './vod.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
+  loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
   const POLL = 5000;

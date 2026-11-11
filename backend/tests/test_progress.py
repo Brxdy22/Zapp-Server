@@ -1,0 +1,207 @@
+"""AerioTV watch progress, read-only: parse, merge with Zapp positions, played
+marks, Continue watching rows, FavSync hand-off. No network."""
+import asyncio
+import json
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from zapp import db, sync
+from zapp.playback import Playback, merged
+from zapp.sync import FavSync, progress_of
+
+from test_sync import FakeDC, PATH, value
+
+NOW = int(time.time())
+
+
+def prog_value(rows, favs=(1,), stamp="2026-11-10T00:00:00Z"):
+    v = value(list(favs))
+    v["categories"]["progress"] = {"updatedAt": stamp, "deviceId": "TV-2", "data": {"rows": rows}}
+    return v
+
+
+ROWS = [
+    [101, "m", 1800, 6000, NOW - 10, 0, None, 0, 0, "A movie"],  # in progress
+    [102, "m", 5990, 6000, NOW - 20, 1, None, 0, 0, "Done movie"],  # finished
+    [201, "e", 1000, 2400, NOW - 30, 0, 9, 3, 18, "Show S3E18", "future"],  # in progress, extra position
+    [200, "e", 2390, 2400, NOW - 40, 1, 9, 3, 17, "Show S3E17"],  # finished, older
+    [202, "e", 0, 0, NOW - 50, 0, 9, 3, 19, "placeholder"],  # next-episode placeholder
+    [300, "e", 0, 0, NOW - 60, 1, 8, 1, 1, "done, no position"],
+    ["x", "m", 1, 2, 3, 0],  # bad id
+    [103, "s", 1, 2, 3, 0],  # bad type
+    [104, "m", 1],  # short
+    [101, "m", 1, 2, 3, 0],  # duplicate
+]
+
+
+class Parse(unittest.TestCase):
+    def test_rows(self):
+        stamp, rows = progress_of(prog_value(ROWS))
+        self.assertEqual(stamp, "2026-11-10T00:00:00Z")
+        self.assertEqual([(r[0], r[1]) for r in rows],
+                         [("movie", 101), ("movie", 102), ("episode", 201), ("episode", 200),
+                          ("episode", 202), ("episode", 300)])
+        self.assertEqual(rows[0], ("movie", 101, None, 0, 0, 1800.0, 6000.0, float(NOW - 10), 0))
+        self.assertEqual(rows[2][2:5], (9, 3, 18))
+        self.assertEqual(rows[1][8], 1)
+
+    def test_absent_and_malformed(self):
+        self.assertEqual(progress_of(None), ("", []))
+        v = value([1])
+        del v["categories"]["progress"]
+        self.assertEqual(progress_of(v), ("", []))
+        v["categories"]["progress"] = {"data": {"rows": []}}  # no updatedAt
+        self.assertIsNone(progress_of(v))
+        v["categories"]["progress"] = {"updatedAt": "x", "data": {"rows": "nope"}}
+        self.assertIsNone(progress_of(v))
+
+    def test_merge_newer_wins(self):
+        local = [("movie", 101, None, "Zapp name", 100.0, 6000.0, float(NOW))]  # newer than AerioTV
+        _, rows = progress_of(prog_value(ROWS))
+        m = {(r[0], r[1]): r for r in merged(local, rows)}
+        self.assertEqual(m[("movie", 101)][4], 100.0)
+        self.assertEqual(m[("movie", 101)][3], "Zapp name")
+        self.assertNotIn(("episode", 202), m)  # placeholder left out
+        self.assertEqual(m[("episode", 300)][7], 1)
+        local = [("movie", 101, None, "Zapp name", 100.0, 6000.0, float(NOW - 999))]  # older
+        m = {(r[0], r[1]): r for r in merged(local, rows)}
+        self.assertEqual(m[("movie", 101)][4], 1800.0)
+        self.assertEqual(m[("movie", 101)][3], "Zapp name")  # name kept from the local row
+
+
+class FakeStats:
+    def __init__(self, path):
+        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.dblock = threading.Lock()
+        self.pieces = {}
+        eps = {201: {"s": 3, "n": 18, "name": "Title"}}
+        self.s = SimpleNamespace(shows=SimpleNamespace(eps=eps, infos={}),
+                                 vod=SimpleNamespace(sources={}))
+
+
+class Store(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.st = FakeStats(Path(self.tmp.name) / "z.db")
+        self.pb = Playback(self.st)
+        self.pb.set_aerio(progress_of(prog_value(ROWS))[1])
+
+    def tearDown(self):
+        self.st.conn.close()
+        self.tmp.cleanup()
+
+    def test_played(self):
+        d = json.loads(self.pb.played())
+        self.assertEqual(d["m"]["101"][0], 0.3)
+        self.assertEqual(d["m"]["102"][0], 1)
+        self.assertEqual(d["e"]["201"], [round(1000 / 2400, 3), NOW - 30, 9])
+        self.assertEqual(d["e"]["200"][0], 1)
+        self.assertEqual(d["e"]["300"][0], 1)
+        self.assertNotIn("202", d["e"])
+        self.assertIs(self.pb.played(), self.pb.played())  # cached
+        self.pb.report("movie", 102, None, 60.0, 6000.0)  # restarted here (newer), under RES_MIN
+        self.assertNotIn("102", json.loads(self.pb.played())["m"])
+
+    def test_report_overrides(self):
+        self.pb.report("movie", 102, None, 600.0, 6000.0)
+        d = json.loads(self.pb.played())
+        self.assertEqual(d["m"]["102"][0], 0.1)
+        self.assertEqual(self.pb.resume_of("movie", 102), {"pos": 600, "dur": 6000})
+
+    def test_resume_of(self):
+        self.assertEqual(self.pb.resume_of("movie", 101), {"pos": 1800, "dur": 6000})
+        self.assertIsNone(self.pb.resume_of("movie", 102))  # finished
+        self.assertEqual(self.pb.resume_of("episode", 201), {"pos": 1000, "dur": 2400})
+        self.assertIsNone(self.pb.resume_of("movie", 999))
+
+    def test_continue_rows(self):
+        rows = self.pb._res()
+        self.assertEqual([(c["kind"], c["id"]) for c in rows], [("movie", 101), ("episode", 201)])
+        ep = rows[1]
+        self.assertEqual((ep["sid"], ep["sub"]), (9, "S3E18 · Title"))
+
+    def test_replace_whole(self):
+        self.pb.set_aerio([])
+        self.assertEqual(json.loads(self.pb.played()), {"m": {}, "e": {}})
+        self.assertEqual(self.pb._res(), [])
+
+
+class Hand(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = db.connect(Path(self.tmp.name))
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def test_pull_hands_rows_once_never_puts(self):
+        got = []
+
+        async def on(rows):
+            got.append(rows)
+
+        self.conn.execute("INSERT INTO favourites (channel_id, pos) VALUES (1, 0)")
+        self.conn.commit()
+        dc = FakeDC({PATH: prog_value(ROWS)})
+        s = FavSync(dc, self.conn, "on")
+        s.on_progress = on
+        st = asyncio.run(s.run())
+        self.assertEqual(len(got), 1)
+        self.assertEqual(len(got[0]), 6)
+        self.assertEqual(st["prog"], 1)
+        self.assertEqual(dc.puts, [])  # progress is read-only; favourites agree
+        asyncio.run(s.run())
+        self.assertEqual(len(got), 1)  # unchanged: not handed again
+        dc.store[PATH] = prog_value(ROWS[:1], stamp="2026-11-11T00:00:00Z")
+        st = asyncio.run(s.run())
+        self.assertEqual((len(got), len(got[1]), st["prog"]), (2, 1, 2))
+
+    def test_malformed_progress_keeps_local_and_favs_sync(self):
+        got = []
+
+        async def on(rows):
+            got.append(rows)
+
+        v = value([5])
+        v["categories"]["progress"] = {"data": {}}
+        dc = FakeDC({PATH: v})
+        s = FavSync(dc, self.conn, "on")
+        s.on_progress = on
+        st = asyncio.run(s.run())
+        self.assertEqual(got, [])
+        self.assertEqual(st["state"], "ok")
+        self.assertEqual(s.local(), [5])
+
+    def test_apply_error_does_not_break_sync(self):
+        async def on(rows):
+            raise RuntimeError("boom")
+
+        dc = FakeDC({PATH: prog_value(ROWS, favs=(7,))})
+        s = FavSync(dc, self.conn, "on")
+        s.on_progress = on
+        st = asyncio.run(s.run())
+        self.assertEqual((st["state"], st["prog"]), ("ok", 0))
+        self.assertEqual(s.local(), [7])
+
+    def test_newer_schema_skips_progress(self):
+        got = []
+
+        async def on(rows):
+            got.append(rows)
+
+        v = prog_value(ROWS)
+        v["schemaVersion"] = 4
+        s = FavSync(FakeDC({PATH: v}), self.conn, "on")
+        s.on_progress = on
+        asyncio.run(s.run())
+        self.assertEqual(got, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

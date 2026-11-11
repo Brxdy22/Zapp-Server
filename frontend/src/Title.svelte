@@ -7,7 +7,7 @@
   // Movie / series title page (own lazy chunk): backdrop, poster, facts, plot,
   // Play, cast row; series add seasons + episodes (own lazy chunk). Renders
   // the grid card data first (seed), details fill in.
-  import { V, seed, play, back, lastEp } from './vod.svelte.js';
+  import { V, seed, play, back, lastEp, PL, loadPlayed } from './vod.svelte.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -35,13 +35,21 @@
     return () => (alive = false);
   });
 
-  // Series: Play picks up after the last episode started here (no resume point)
+  // Series: Play picks up after the last episode started (here or, via the played marks, on AerioTV)
   const eps = $derived(d?.seasons ? d.seasons.flatMap((x) => x.eps.map((e) => ({ ...e, s: x.n }))) : []);
-  let last = $state(series ? lastEp(id) : null);
-  $effect(() => {
+  const last = $derived.by(() => {
     V.id; // the player saves the last episode: re-read when it changes
-    if (series) last = lastEp(id);
+    PL.d;
+    return series ? lastEp(id) : null;
   });
+  // played marks: on open and after the player closes (its last report lands a moment later)
+  $effect(() => {
+    V.id;
+    loadPlayed();
+    const t = setTimeout(() => loadPlayed(true), 2000);
+    return () => clearTimeout(t);
+  });
+  const pm = $derived(series ? null : PL.d.m[id]);
   const next = $derived.by(() => {
     if (!eps.length) return null;
     const i = last ? eps.findIndex((e) => e.id === last.e) : -1;
@@ -94,6 +102,7 @@
         <div class="facts">
           {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
+          {#if pm}<span class="dot">·</span><span class="seen">{pm[0] >= 1 ? '✓ Watched' : `${Math.round(pm[0] * 100)}% watched`}</span>{/if}
         </div>
         {#if d?.genres?.length || d?.categories?.length}
           <div class="genres">
@@ -248,6 +257,9 @@
   }
   .star {
     color: #f5c518;
+  }
+  .seen {
+    color: var(--accent);
   }
   .genres {
     display: flex;

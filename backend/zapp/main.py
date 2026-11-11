@@ -235,6 +235,13 @@ async def vod_info(request):
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
 
+async def vod_played(request):
+    """Played marks for cards and episode lists (Zapp positions + AerioTV progress), cached until a change."""
+    pb = request.app.state.playback
+    body = pb.played_body or await asyncio.to_thread(pb.played)
+    return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
 RESUME_MAX = 512  # bytes
 
 
@@ -428,6 +435,8 @@ async def lifespan(app):
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
+    pbk = app.state.playback
+    app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
     try:
         yield
     finally:
@@ -540,6 +549,7 @@ app = Starlette(
         Route("/api/vod/episodes/{eid:int}", vod_release, methods=["DELETE"]),
         Route("/api/vod/src/{key}", vod_src),
         Route("/api/vod/resume", vod_resume, methods=["POST"]),
+        Route("/api/vod/played", vod_played),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,
@@ -568,7 +578,7 @@ class _NoLiveAccess(logging.Filter):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/sync")) or "/hls/" in str(args[2])
+                                     "/api/vod/played", "/api/sync")) or "/hls/" in str(args[2])
         ))
 
 
