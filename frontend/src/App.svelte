@@ -5,11 +5,11 @@
   import { V, nav } from './vod.svelte.js';
 
   const NAV = [
+    { id: 'dashboard', label: 'Dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
     { id: 'live', label: 'Live', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
     { id: 'movies', label: 'Movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
     { id: 'series', label: 'Series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
     { id: 'favourites', label: 'Favourites', d: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z' },
-    { id: 'dashboard', label: 'Dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
     { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
