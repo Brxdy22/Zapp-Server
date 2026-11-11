@@ -153,7 +153,8 @@ async def vod_movies(request):
         b = cat.movies(sort=sort if sort in SORTS else "year", q=search,
                        year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
                        min_rating=rating if 0 < rating <= 10 else None, genres=genres,
-                       all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page)
+                       all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
+                       category=(q.get("category") or "").strip()[:200])
         return b.response(request)
     try:
         return (await request.app.state.vod.movies(search, min(page, 1000))).response(request)
@@ -163,6 +164,10 @@ async def vod_movies(request):
 
 async def vod_genres(request):
     return request.app.state.catalog.genres().response(request)
+
+
+async def vod_categories(request):
+    return request.app.state.catalog.categories().response(request)
 
 
 async def vod_fill(request):
@@ -332,6 +337,7 @@ app = Starlette(
         Route("/api/logo/{lid:int}", logo),
         Route("/api/vod/movies", vod_movies),
         Route("/api/vod/genres", vod_genres),
+        Route("/api/vod/categories", vod_categories),
         Route("/api/vod/fill", vod_fill),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),

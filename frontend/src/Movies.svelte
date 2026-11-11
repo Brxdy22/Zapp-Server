@@ -2,8 +2,9 @@
   // Kept across title page visits: Back lands on the same list/scroll
   const keep = { key: null, items: [], count: 0, more: false, page: 0, top: 0, idx: true };
   let genreList = null; // last genre list: instant render on the next visit
+  let catList = null; // same for the category row
   const SS = 'zapp.movies';
-  const DEF = { sort: 'year', q: '', yf: '', yt: '', r: '', g: [], gm: 'all', t: false };
+  const DEF = { sort: 'year', q: '', c: '', yf: '', yt: '', r: '', g: [], gm: 'all', t: false };
 </script>
 
 <script>
@@ -36,6 +37,7 @@
     return {
       sort: p.get('sort') || DEF.sort,
       q: p.get('q') || '',
+      c: p.get('c') || '',
       yf: p.get('yf') || '',
       yt: p.get('yt') || '',
       r: p.get('r') || '',
@@ -53,6 +55,9 @@
   let error = $state('');
   let idx = $state(true); // false: index still building, Dispatcharr fallback (search only)
   let genres = $state.raw(genreList || []);
+  let cats = $state.raw(catList || []);
+  let catRow;
+  let instant = false; // a category tap reloads at once (no typing debounce)
   let fill = $state(null);
   let open = $state(false); // filter panel on phones
   let gOpen = $state(false); // genre popover
@@ -67,6 +72,7 @@
     const p = new URLSearchParams();
     if (f.sort !== 'year') p.set('sort', f.sort);
     if (f.q.trim()) p.set('q', f.q.trim());
+    if (f.c) p.set('category', f.c);
     if (yr(f.yf)) p.set('year_from', yr(f.yf));
     if (yr(f.yt)) p.set('year_to', yr(f.yt));
     if (f.r) p.set('min_rating', f.r);
@@ -79,6 +85,7 @@
     const p = new URLSearchParams();
     if (f.sort !== DEF.sort) p.set('sort', f.sort);
     if (f.q.trim()) p.set('q', f.q.trim());
+    if (f.c) p.set('c', f.c);
     if (yr(f.yf)) p.set('yf', yr(f.yf));
     if (yr(f.yt)) p.set('yt', yr(f.yt));
     if (f.r) p.set('r', f.r);
@@ -139,10 +146,14 @@
         return;
       }
       clearTimeout(t);
-      t = setTimeout(() => {
-        box.scrollTop = 0;
-        load(true);
-      }, 220);
+      t = setTimeout(
+        () => {
+          box.scrollTop = 0;
+          load(true);
+        },
+        instant ? 0 : 220,
+      );
+      instant = false;
       return () => clearTimeout(t);
     });
   });
@@ -163,6 +174,15 @@
     fetch('/api/vod/genres') // ETag: usually a 304
       .then((r) => r.json())
       .then((d) => alive && (genres = genreList = d.genres || []))
+      .catch(() => {});
+    fetch('/api/vod/categories')
+      .then((r) => r.json())
+      .then((d) => {
+        if (!alive) return;
+        cats = catList = d.categories || [];
+        // deep link / Back: the picked chip in view
+        queueMicrotask(() => catRow?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+      })
       .catch(() => {});
     const poll = () =>
       fetch('/api/vod/fill')
@@ -193,7 +213,12 @@
     f.g = f.g.includes(name) ? f.g.filter((x) => x !== name) : [...f.g, name];
   }
   function reset() {
-    Object.assign(f, { ...DEF, q: f.q, sort: f.sort });
+    Object.assign(f, { ...DEF, q: f.q, sort: f.sort, c: f.c });
+  }
+  function pick(c) {
+    if (f.c === c) return;
+    instant = true;
+    f.c = c;
   }
   const filling = $derived(fill && fill.on && fill.pct < 100 ? `TMDB data filling ${Math.floor(fill.pct)}%` : '');
 </script>
@@ -243,6 +268,16 @@
       <label class="check"><input type="checkbox" bind:checked={f.t} disabled={!idx} /> Has TMDB</label>
       {#if active}<button class="link" onclick={reset}>Reset</button>{/if}
     </div>
+    {#if cats.length && idx}
+      <div class="cats" bind:this={catRow} role="toolbar" aria-label="Categories">
+        <button class="chip" class:on={!f.c} onclick={() => pick('')}>All</button>
+        {#each cats as c (c.name)}
+          <button class="chip" class:on={f.c === c.name} onclick={() => pick(c.name)}
+            >{c.name}<small>{c.count.toLocaleString()}</small></button
+          >
+        {/each}
+      </div>
+    {/if}
     <div class="count">
       {count ? `${count.toLocaleString()} movies` : ''}
       {#if !idx}<span> · building index, sort and filters soon</span>{/if}
@@ -418,6 +453,30 @@
   }
   .count {
     flex-basis: 100%;
+  }
+  .cats {
+    flex-basis: 100%;
+    min-width: 0;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+  }
+  .cats::-webkit-scrollbar {
+    display: none;
+  }
+  .cats .chip {
+    flex: none;
+    white-space: nowrap;
+    padding: 5px 12px;
+  }
+  .cats small {
+    margin-left: 6px;
+    font-size: 0.7rem;
+    opacity: 0.65;
   }
   .grid {
     display: grid;

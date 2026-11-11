@@ -215,7 +215,7 @@ class Tmdb:
             "plot": t.get("overview") or m.get("description") or "",
             "poster": (m.get("logo") or {}).get("id"), "poster_tmdb": t.get("poster"),
             "backdrop": t.get("backdrop"), "cast": t.get("cast") or [], "directors": t.get("directors") or [],
-            "tmdb": bool(t),
+            "tmdb": bool(t), "categories": self.catalog.cats_of(mid) if self.catalog else [],
         }
         # an error/no-key answer is kept briefly so a working TMDB fills it soon
         return self._body(key, out, 3600 if t or not self.on else 60)

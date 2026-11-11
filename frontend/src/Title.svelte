@@ -60,8 +60,11 @@
           {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
         </div>
-        {#if d?.genres?.length}
-          <div class="genres">{#each d.genres as g}<span>{g}</span>{/each}</div>
+        {#if d?.genres?.length || d?.categories?.length}
+          <div class="genres">
+            {#each d.categories || [] as c}<a class="cat" href={`#/movies?c=${encodeURIComponent(c)}`}>{c}</a>{/each}
+            {#each d.genres || [] as g}<span>{g}</span>{/each}
+          </div>
         {/if}
         {#if d?.tagline}<p class="tagline">{d.tagline}</p>{/if}
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">Loading…</p>{/if}
@@ -209,6 +212,15 @@
     flex-wrap: wrap;
     gap: 6px;
     margin-top: 10px;
+  }
+  .genres .cat {
+    font-size: 0.78rem;
+    padding: 3px 10px;
+    border-radius: 999px;
+    text-decoration: none;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent);
   }
   .genres span {
     font-size: 0.78rem;
