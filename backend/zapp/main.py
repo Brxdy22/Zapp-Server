@@ -211,7 +211,7 @@ async def vod_categories(request):
 
 
 async def vod_shelf(request):
-    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|because|later, &page= (from 0), &seed= (because, 0-2)."""
+    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|because|later|liked, &page= (from 0), &seed= (because, 0-2)."""
     q = request.query_params
     page = _int(q.get("page") or 0, 0, 50)
     seed = _int(q.get("seed") or 0, 0, 2)
@@ -238,6 +238,24 @@ async def vod_later_one(request):
     """PUT adds, DELETE removes. 204; 404 for an unknown kind or title."""
     pp = request.path_params
     if not request.app.state.shelves.later_set(pp["kind"], pp["id"], request.method == "PUT"):
+        return JSONResponse({"error": "unknown title"}, status_code=404)
+    return Response(status_code=204)
+
+
+async def vod_liked(request):
+    """Liked titles (local only, never synced): lean cards, newest first."""
+    return JSONResponse({"items": request.app.state.shelves.liked_cards()}, headers={"Cache-Control": "no-store"})
+
+
+async def vod_liked_ids(request):
+    """Liked title ids per kind, for the thumbs-up buttons (one small cached body)."""
+    return request.app.state.shelves.liked_ids().response(request)
+
+
+async def vod_liked_one(request):
+    """PUT likes, DELETE unlikes. 204; 404 for an unknown kind or title."""
+    pp = request.path_params
+    if not request.app.state.shelves.liked_set(pp["kind"], pp["id"], request.method == "PUT"):
         return JSONResponse({"error": "unknown title"}, status_code=404)
     return Response(status_code=204)
 
@@ -567,6 +585,9 @@ app = Starlette(
         Route("/api/vod/watchlater", vod_later),
         Route("/api/vod/watchlater/ids", vod_later_ids),
         Route("/api/vod/watchlater/{kind}/{id:int}", vod_later_one, methods=["PUT", "DELETE"]),
+        Route("/api/vod/liked", vod_liked),
+        Route("/api/vod/liked/ids", vod_liked_ids),
+        Route("/api/vod/liked/{kind}/{id:int}", vod_liked_one, methods=["PUT", "DELETE"]),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
         Route("/api/vod/movies/{mid:int}/details", vod_details),

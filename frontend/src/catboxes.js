@@ -6,7 +6,6 @@ export const CAT_BOXES = {
   hero: { title: 'Spotlight', desc: 'Rotating billboard: titles in progress, then popular movies and series', flush: true, plain: true, nohead: true },
   nowplaying: { title: 'Now playing', desc: 'What plays in Zapp right now, with progress', flush: true },
   tiles: { title: 'Watch time', desc: 'Today, week, 30 days, all time, streak, busiest day' },
-  continue: { title: 'Continue watching', desc: 'Titles in progress (with progress bar), then recently watched', plain: true },
   popular: { title: 'Top 10 popular now', desc: 'The 10 most popular movies and series in the library, ranked (Popular sort order)', plain: true },
   'recent-channels': { title: 'Recent channels', desc: 'Live channels watched lately', plain: true },
   'top-titles': { title: 'Top titles', sub: '30 days', desc: 'Most watched movies and series, 30 days' },
@@ -14,8 +13,6 @@ export const CAT_BOXES = {
   charts: { title: 'Watch time per day', sub: '30 days', desc: 'Bar chart of daily watch time, with a table' },
   heatmap: { title: 'When you watch', sub: '30 days', desc: 'Weekday by hour heatmap' },
   split: { title: 'What you watch', sub: '30 days', desc: 'Live TV, movies and episodes share' },
-  later: { title: 'Watch later', desc: 'Movies and series you saved for later, newest first (hidden when empty)', plain: true },
-  'continue-compact': { title: 'Continue watching', sub: 'compact', desc: 'Titles in progress as small tiles, one row', plain: true },
   because: { title: 'Because you watched', desc: 'Up to 3 rows of picks like your latest watched titles', plain: true, nohead: true },
   new: { title: 'New releases', desc: 'Newest movies and series in the library, by release year', plain: true },
   added: { title: 'Recently added', desc: 'Movies and series added to the library lately', plain: true },
@@ -28,8 +25,9 @@ const TV_GENRES = ['Action & Adventure', 'Kids', 'News', 'Reality', 'Sci-Fi & Fa
 for (const g of MOVIE_GENRES) CAT_BOXES[`g:${g}`] = { title: g, desc: `Genre row: ${g} movies and series`, plain: true };
 for (const g of TV_GENRES) CAT_BOXES[`g:${g}`] = { title: g, desc: `Genre row: ${g} series (TV genre)`, plain: true };
 
-const OLD = ['hero', 'nowplaying', 'tiles', 'continue', 'popular', 'recent-channels', 'top-titles', 'top-channels',
+const OLD = ['hero', 'nowplaying', 'tiles', 'popular', 'recent-channels', 'top-titles', 'top-channels',
   'charts', 'heatmap', 'split', 'library'];
 const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', 'Animation'].map((g) => `g:${g}`);
-// Default view: old order, Watch later after Continue watching, the new rows after Popular. continue-compact and the other genres via Add box.
-export const CAT_DEFAULTS = [...OLD.slice(0, 4), 'later', OLD[4], 'because', 'new', 'added', ...GENRES_ON, ...OLD.slice(5)];
+// Default view: old order, the new rows after Popular, other genres via Add box. Continue watching and
+// Watch later live on the My Zapp page.
+export const CAT_DEFAULTS = [...OLD.slice(0, 4), 'because', 'new', 'added', ...GENRES_ON, ...OLD.slice(5)];

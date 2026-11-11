@@ -5,6 +5,7 @@
   import { PV, keep, leave, close } from './preview.svelte.js';
   import { play, lastEp } from './vod.svelte.js';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
+  import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
 
   const KIND = { movie: 'Movie', series: 'Series', episode: 'Episode' };
   const cur = $derived(PV.cur);
@@ -14,8 +15,11 @@
   // Watch later button: movies / series only; the saved set loads on the first preview opened
   const canLater = $derived(!!c && (c.kind === 'movie' || c.kind === 'series') && Number.isInteger(c.id));
   const later = $derived(canLater && LT.has(c.kind, c.id));
+  const liked = $derived(canLater && LK.has(c.kind, c.id));
   $effect(() => {
-    if (canLater) loadLater();
+    if (!canLater) return;
+    loadLater();
+    loadLiked();
   });
   const geo = $derived.by(() => {
     if (!cur) return null;
@@ -109,6 +113,10 @@
                 {:else}
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                 {/if}
+              </button>
+              <button class="rb like" class:on={liked} onclick={() => toggleLiked(c.kind, c.id)} aria-pressed={liked}
+                aria-label={`Like: ${c.name}`} title={liked ? 'Remove from Liked' : 'I like this'}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
               </button>
             {/if}
             {#if info}
@@ -263,8 +271,15 @@
     background: none;
     cursor: pointer;
   }
-  .rb.add.on {
+  .rb.add.on,
+  .rb.like.on {
     border-color: var(--text);
+  }
+  .rb.like svg {
+    stroke-width: 2;
+  }
+  .rb.like.on svg {
+    fill: currentColor;
   }
   .rb.more {
     margin-left: auto;

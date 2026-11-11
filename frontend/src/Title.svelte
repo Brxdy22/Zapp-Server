@@ -9,6 +9,7 @@
   // the grid card data first (seed), details fill in.
   import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock } from './vod.svelte.js';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
+  import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -39,8 +40,10 @@
   // Watch later: saved set fetched once per session (tiny, alongside details), toggle is optimistic
   $effect(() => {
     loadLater();
+    loadLiked();
   });
   const later = $derived(LT.has(kind, id));
+  const liked = $derived(LK.has(kind, id)); // thumbs up: local Liked list, same design
 
   // Series: Play picks up after the last episode started (here or, via the played marks, on AerioTV)
   const eps = $derived(d?.seasons ? d.seasons.flatMap((x) => x.eps.map((e) => ({ ...e, s: x.n }))) : []);
@@ -143,6 +146,10 @@
             aria-label="Watch later" title={later ? 'Remove from Watch later' : 'Save to Watch later'}>
             <span class="lt" class:off={later}>+ Watch later</span>
             <span class="lt" class:off={!later}>✓ In watch later</span>
+          </button>
+          <button class="play ghost like" class:on={liked} onclick={() => toggleLiked(kind, id)} aria-pressed={liked}
+            aria-label="Like" title={liked ? 'Remove from Liked' : 'I like this'}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
           </button>
           {#if series && d && !eps.length}<span class="muted">No episodes yet.</span>{/if}
         </div>
@@ -361,6 +368,21 @@
   }
   .later .lt.off {
     visibility: hidden;
+  }
+  .like {
+    padding: 10px;
+    border-radius: 50%;
+  }
+  .play.like svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+  .play.like.on svg {
+    fill: currentColor;
   }
   .actions .muted {
     margin-left: 12px;

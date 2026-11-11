@@ -18,6 +18,7 @@ Watched and in-progress titles are left out. Never on the /api/playback poll.
 
 later: the local Watch later list (watchlater table, main DB, newest first, never
 synced). Its rows and the id set body are dropped on every change (later_gen).
+liked: Liked titles (thumbs up), same design on the liked table (liked_gen).
 """
 import asyncio
 import logging
@@ -38,7 +39,7 @@ MIN_SECS = 300  # watched seconds before a title counts as watched / seed
 HALF_LIFE = 14 * 86400  # seed recency weight
 RETRY = 600  # s before a failed TMDB recommendations fetch is tried again
 BODIES_MAX = 400
-LATER_MAX = 500  # titles kept in Watch later
+LATER_MAX = 500  # titles kept in Watch later / Liked
 KINDS = ("movie", "series")
 CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
 
@@ -109,6 +110,8 @@ class Shelves:
         self.task = None
         self.later_gen = 0
         self.later_body = None  # GET /api/vod/watchlater/ids answer, dropped on change
+        self.liked_gen = 0
+        self.liked_body = None  # GET /api/vod/liked/ids answer, dropped on change
 
     def _cat(self, kind):
         return self.s.series if kind == "series" else self.s.catalog
@@ -162,11 +165,11 @@ class Shelves:
         if got:
             self.recs_gen += 1
 
-    # ---------- Watch later (main connection, tiny PK queries) ----------
-    def later_cards(self) -> list:
-        """Watch later cards, newest first; titles gone from the library left out."""
+    # ---------- Watch later / Liked (main connection, tiny PK queries) ----------
+    # table: "watchlater" or "liked" (fixed names, never user input)
+    def _cards(self, table) -> list:
         db = self.s.catalog.db
-        rows = db.execute("SELECT kind, id FROM watchlater ORDER BY added DESC, id DESC LIMIT ?",
+        rows = db.execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC LIMIT ?",
                           (LATER_MAX,)).fetchall()
         by = {}
         for kind in KINDS:
@@ -179,33 +182,60 @@ class Shelves:
             by.update({(kind, c["id"]): c for c in cat.cards(got)})
         return [by[k] for k in rows if k in by]
 
-    def later_ids(self) -> Body:
-        """{"movie": [ids], "series": [ids]}: what the title page / preview buttons need."""
-        b = self.later_body
-        if b is None:
-            out = {k: [] for k in KINDS}
-            for k, i in self.s.catalog.db.execute("SELECT kind, id FROM watchlater ORDER BY added DESC, id DESC"):
-                if k in out:
-                    out[k].append(i)
-            b = self.later_body = Body(out)
-        return b
+    def _ids(self, table) -> Body:
+        out = {k: [] for k in KINDS}
+        for k, i in self.s.catalog.db.execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC"):
+            if k in out:
+                out[k].append(i)
+        return Body(out)
 
-    def later_set(self, kind, i, on) -> bool:
-        """Add / remove one title. False: unknown kind, or a title the (built) index does not have."""
+    def _set(self, table, kind, i, on) -> bool:
         if kind not in KINDS:
             return False
         db, cat = self.s.catalog.db, self._cat(kind)
         if on:
             if cat.ready and not db.execute(f"SELECT 1 FROM {cat.k.table} WHERE id = ?", (i,)).fetchone():
                 return False
-            db.execute("INSERT OR IGNORE INTO watchlater (kind, id, added) VALUES (?, ?, ?)", (kind, i, time.time()))
-            db.execute("DELETE FROM watchlater WHERE (kind, id) NOT IN "
-                       "(SELECT kind, id FROM watchlater ORDER BY added DESC, id DESC LIMIT ?)", (LATER_MAX,))
+            db.execute(f"INSERT OR IGNORE INTO {table} (kind, id, added) VALUES (?, ?, ?)", (kind, i, time.time()))
+            db.execute(f"DELETE FROM {table} WHERE (kind, id) NOT IN "
+                       f"(SELECT kind, id FROM {table} ORDER BY added DESC, id DESC LIMIT ?)", (LATER_MAX,))
         else:
-            db.execute("DELETE FROM watchlater WHERE kind = ? AND id = ?", (kind, i))
+            db.execute(f"DELETE FROM {table} WHERE kind = ? AND id = ?", (kind, i))
         db.commit()
+        return True
+
+    def later_cards(self) -> list:
+        """Watch later cards, newest first; titles gone from the library left out."""
+        return self._cards("watchlater")
+
+    def later_ids(self) -> Body:
+        """{"movie": [ids], "series": [ids]}: what the title page / preview buttons need."""
+        if self.later_body is None:
+            self.later_body = self._ids("watchlater")
+        return self.later_body
+
+    def later_set(self, kind, i, on) -> bool:
+        """Add / remove one title. False: unknown kind, or a title the (built) index does not have."""
+        if not self._set("watchlater", kind, i, on):
+            return False
         self.later_gen += 1
         self.later_body = None
+        return True
+
+    def liked_cards(self) -> list:
+        """Liked cards, newest first; titles gone from the library left out."""
+        return self._cards("liked")
+
+    def liked_ids(self) -> Body:
+        if self.liked_body is None:
+            self.liked_body = self._ids("liked")
+        return self.liked_body
+
+    def liked_set(self, kind, i, on) -> bool:
+        if not self._set("liked", kind, i, on):
+            return False
+        self.liked_gen += 1
+        self.liked_body = None
         return True
 
     # ---------- shelves (event loop thread, main connection: indexed SQL, cached) ----------
@@ -213,6 +243,8 @@ class Shelves:
         m, s = self.s.catalog, self.s.series
         if sid == "later":
             return self.later_cards(), None
+        if sid == "liked":
+            return self.liked_cards(), None
         if sid in ("new", "added", "popular"):
             return mix(m.shelf(sid, n=PER_KIND), s.shelf(sid, n=PER_KIND))[:CAP], None
         if sid.startswith("g:"):
@@ -242,7 +274,7 @@ class Shelves:
 
     async def body(self, sid, page=0, seed_i=0):
         """Body for one shelf page, None for an unknown id."""
-        if not (sid in ("new", "added", "popular", "because", "later") or (sid.startswith("g:") and len(sid) > 2)):
+        if not (sid in ("new", "added", "popular", "because", "later", "liked") or (sid.startswith("g:") and len(sid) > 2)):
             return None
         stamp = (self.s.catalog.gen, self.s.series.gen, self.recs_gen)
         seeds, seen = (), frozenset()
@@ -252,6 +284,9 @@ class Shelves:
         elif sid == "later":
             seed_i = 0
             stamp += (self.later_gen,)
+        elif sid == "liked":
+            seed_i = 0
+            stamp += (self.liked_gen,)
         else:
             seed_i = 0
         bk = (sid, page, seed_i)

@@ -1,0 +1,307 @@
+<script>
+  // My Zapp (like Netflix "My List"): Continue watching (in progress, then recently watched), Watch
+  // later, Liked titles and Favourite channels, as Netflix-style rows. Empty rows hide; a friendly note
+  // shows when all are empty. Data: one /api/playback read on open (server-cached, local tables; again
+  // when the player closes or the tab comes back), the shared Shelf cache for the later / liked rows,
+  // the shared channel list + favourites (data.svelte.js). Nothing polls while the page sits still.
+  import { V, play, playHash } from './vod.svelte.js';
+  import { D, loadData } from './data.svelte.js';
+  import Shelf from './Shelf.svelte';
+  import Preview from './Preview.svelte';
+  loadData();
+
+  let d = $state.raw(null);
+  let err = $state(false);
+  let laterN = $state(null);
+  let likedN = $state(null);
+
+  $effect(() => {
+    let dead = false;
+    let timer = null;
+    let tries = 0;
+    let ctl = null;
+    const load = async () => {
+      timer = null;
+      if (dead || document.hidden) return;
+      ctl?.abort();
+      ctl = new AbortController();
+      try {
+        const r = await fetch('/api/playback', { signal: ctl.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = await r.json();
+        if (dead) return;
+        d = j;
+        err = false;
+        // first read after a restart: the server is still building its pieces
+        if (!j.ready && ++tries < 5) timer = setTimeout(load, 1500);
+      } catch (e) {
+        if (e.name !== 'AbortError' && !dead) err = true;
+      }
+    };
+    const vis = () => !document.hidden && !timer && load();
+    load();
+    document.addEventListener('visibilitychange', vis);
+    return () => {
+      dead = true;
+      clearTimeout(timer);
+      ctl?.abort();
+      document.removeEventListener('visibilitychange', vis);
+    };
+  });
+  // the player closed: its last position report lands a moment later, read again then
+  let hadPlayer = false;
+  $effect(() => {
+    const on = !!V.id;
+    if (on) return void (hadPlayer = true);
+    if (!hadPlayer) return;
+    hadPlayer = false;
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch('/api/playback');
+        if (r.ok) d = await r.json();
+      } catch {}
+    }, 1500);
+    return () => clearTimeout(t);
+  });
+
+  const dur = (s) => {
+    s = Math.max(0, Math.round(s || 0));
+    const h = Math.floor(s / 3600),
+      m = Math.floor((s % 3600) / 60);
+    return h ? `${h}h ${m}m` : m ? `${m}m` : `${s}s`;
+  };
+  const ago = (t) => {
+    if (!t || !d) return '';
+    const s = d.now - t;
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    const n = Math.round(s / 86400);
+    return n === 1 ? 'yesterday' : `${n} days ago`;
+  };
+  const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
+  const infoOf = (c) =>
+    c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
+  const onPlay = (e, kind, id) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    play(kind, id);
+  };
+
+  // Continue watching: in progress first (opens the player), then recently watched (opens the title)
+  const cont = $derived.by(() => {
+    if (!d) return [];
+    const resume = d.resume || [];
+    const seen = new Set(resume.map((r) => (r.kind === 'episode' ? `series:${r.sid}` : `movie:${r.id}`)));
+    const out = resume.map((r) => ({
+      key: `r:${r.kind}:${r.id}`,
+      kind: r.kind,
+      id: r.id,
+      name: r.name,
+      sub: r.kind === 'episode' ? (r.sub || '').split(' · ')[0] : '',
+      year: r.year,
+      genres: r.genres,
+      href: playHash(r.kind, r.id),
+      onclick: (e) => onPlay(e, r.kind, r.id),
+      play: () => play(r.kind, r.id),
+      info: infoOf(r),
+      poster: r.poster,
+      backdrop: thumbOf(r.backdrop),
+      prog: r.dur ? Math.min(1, Math.max(0, r.pos / r.dur)) : null,
+      meta: [r.kind === 'episode' && r.sub ? r.sub : '', r.dur ? `${dur(r.dur - r.pos)} left` : ''].filter(Boolean).join(' · ') || 'Movie',
+    }));
+    for (const c of d.recent_titles || []) {
+      if (c.id == null || seen.has(`${c.kind}:${c.id}`)) continue;
+      const h = infoOf(c) || undefined;
+      out.push({
+        key: `w:${c.kind}:${c.id}`,
+        kind: c.kind,
+        id: c.id,
+        name: c.name,
+        year: c.year,
+        href: h,
+        info: h,
+        poster: c.poster,
+        backdrop: thumbOf(c.backdrop),
+        meta: [c.kind === 'series' && c.sub ? c.sub : '', ago(c.last)].filter(Boolean).join(' · '),
+      });
+    }
+    return out;
+  });
+
+  // Favourite channels, in their saved (AerioTV synced) order; opens the channel in Live
+  const byId = $derived(new Map(D.channels.map((c) => [c.id, c])));
+  const favs = $derived(D.favs.map((i) => byId.get(i)).filter(Boolean));
+  const chNum = (n) => (n == null ? '' : String(Number.isInteger(n) ? n : +n.toFixed(1)));
+  const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
+
+  const contDone = $derived(!!d || err);
+  const favDone = $derived(D.loaded || !!D.error);
+  const allEmpty = $derived(contDone && favDone && !cont.length && laterN === 0 && likedN === 0 && !favs.length);
+</script>
+
+<div class="my">
+  <Preview />
+  <h1>My Zapp</h1>
+
+  {#if cont.length}
+    <section><Shelf items={cont} title="Continue watching" /></section>
+  {/if}
+  <section><Shelf id="later" title="Watch later" hideEmpty oncount={(n) => (laterN = n)} /></section>
+  <section><Shelf id="liked" title="Liked titles" hideEmpty oncount={(n) => (likedN = n)} /></section>
+
+  {#if favs.length}
+    <section class="chs">
+      <h3>Favourite channels</h3>
+      <div class="scroller">
+        {#each favs as c (c.id)}
+          <a class="ccard" href={`#/live/${c.id}`}>
+            <div class="logo">
+              <span class="ph" aria-hidden="true">{(c.name || '?').slice(0, 2)}</span>
+              {#if c.logo_id}<img src={`/api/logo/${c.logo_id}`} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
+            </div>
+            <span class="pn">{#if c.number != null}<span class="chn">{chNum(c.number)}</span>{/if}{c.name}</span>
+          </a>
+        {/each}
+      </div>
+    </section>
+  {/if}
+
+  {#if allEmpty}
+    <div class="empty">
+      <p class="big">Your Zapp is empty for now.</p>
+      <p class="muted">
+        Start a movie or series to see it under Continue watching. Use <b>+ Watch later</b> or the thumbs up on a title
+        to save it here, and star channels in <a href="#/live">Live</a> to keep them close.
+      </p>
+      <p><a class="go" href="#/movies">Browse movies</a> <a class="go" href="#/series">Browse series</a></p>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .my {
+    padding: 20px 24px 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    min-width: 0;
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+  section {
+    min-width: 0;
+  }
+  section:has(:global(.gone)) {
+    display: none;
+  }
+  h3 {
+    margin: 0 0 8px;
+    font-size: clamp(16px, 1.5vw, 20px);
+    font-weight: 700;
+  }
+  .scroller {
+    display: flex;
+    gap: 14px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    padding: 2px 2px 10px;
+    scrollbar-width: thin;
+  }
+  .ccard {
+    flex: none;
+    width: 180px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: inherit;
+    text-decoration: none;
+    scroll-snap-align: start;
+  }
+  .logo {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    margin-bottom: 5px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--panel, var(--hover));
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  a.ccard:hover .logo,
+  a.ccard:focus-visible .logo {
+    transform: translateY(-3px);
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .logo img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: 12%;
+    box-sizing: border-box;
+  }
+  .ph {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--muted);
+    opacity: 0.5;
+    text-transform: uppercase;
+  }
+  .pn {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .chn {
+    margin-right: 6px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .empty {
+    max-width: 560px;
+    margin: 40px auto;
+    text-align: center;
+  }
+  .empty .big {
+    font-size: 1.2rem;
+    font-weight: 700;
+    margin: 0 0 8px;
+  }
+  .muted {
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .empty a {
+    color: var(--accent);
+  }
+  .go {
+    display: inline-block;
+    margin: 6px;
+    padding: 8px 18px;
+    border-radius: 999px;
+    color: var(--text) !important;
+    background: color-mix(in srgb, var(--text) 14%, transparent);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  @media (max-width: 600px) {
+    .my {
+      padding: 14px 16px 30px;
+    }
+    .ccard {
+      width: 150px;
+    }
+  }
+</style>

@@ -10,18 +10,23 @@
     { id: 'live', label: 'Live', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
     { id: 'movies', label: 'Movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
     { id: 'series', label: 'Series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
-    { id: 'favourites', label: 'Favourites', d: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z' },
+    { id: 'myzapp', label: 'My Zapp', d: 'M4 6h11M4 12h11M4 18h7M18 13v8M14 17h8' },
     { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server]
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server], #/myzapp
   const parse = () => {
     const [page = 'dashboard', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
     if (page === 'guide') {
       history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);
       return { page: 'live', arg: arg ? Number(arg) : null };
+    }
+    // Old Favourites stub: #/favourites -> #/myzapp
+    if (page === 'favourites') {
+      history.replaceState(null, '', '#/myzapp');
+      return { page: 'myzapp', arg: null };
     }
     // Old player links: #/movies/<id> -> #/vod/movie/<id>/play
     if (page === 'movies' && Number(arg)) {
@@ -94,6 +99,8 @@
           {#await import('./Title.svelte') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
       {/key}
+    {:else if route.page === 'myzapp'}
+      {#await import('./MyZapp.svelte') then M}<M.default />{/await}
     {:else if route.page === 'dashboard'}
       {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} />{/await}
     {:else}

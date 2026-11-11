@@ -3,7 +3,7 @@
   // requests shared (two boxes or a remount never ask twice), failures dropped so a retry refetches.
   const TTL = 300000;
   const cache = new Map();
-  // later: the key carries the Watch later generation, so a change there misses the cache
+  // later / liked: the key carries the list generation, so a change there misses the cache
   function getPage(id, seed, page, gen = 0) {
     const k = `${id}|${seed ?? ''}|${page}|${gen}`;
     const c = cache.get(k);
@@ -33,6 +33,7 @@
   import { tick } from 'svelte';
   import { want, leave, canHover } from './preview.svelte.js';
   import { LT } from './later.svelte.js';
+  import { LK } from './liked.svelte.js';
 
   let {
     id = '',
@@ -66,9 +67,10 @@
   let raf = 0;
   const seen = new Set();
 
-  const isLater = $derived(id === 'later' && !items);
-  // Watch later: a removal leaves the row at once (the refetch after the server answer follows)
-  const tiles = $derived(items ?? (isLater && LT.ready ? list.filter((c) => LT.has(c.kind, c.id)) : list));
+  // Watch later / Liked rows: a removal leaves the row at once (the refetch after the server answer follows)
+  const lst = $derived(items ? null : id === 'later' ? LT : id === 'liked' ? LK : null);
+  const isLater = $derived(!!lst);
+  const tiles = $derived(items ?? (isLater && lst.ready ? list.filter((c) => lst.has(c.kind, c.id)) : list));
   const head = $derived(title || (id === 'because' && seedName ? `Because you watched ${seedName}` : ''));
   const hasHead = $derived(!!title || id === 'because');
   const isVoid = $derived((status === 'ok' || status === 'err') && !tiles.length);
@@ -116,11 +118,11 @@
     }
   }
 
-  // Watch later changed: page 0 again in place (old tiles stay until it lands, no skeleton flash)
+  // list changed: page 0 again in place (old tiles stay until it lands, no skeleton flash)
   let laterGen = 0;
   $effect(() => {
     if (!isLater) return;
-    const g = LT.gen;
+    const g = lst.gen;
     if (g === laterGen) return;
     laterGen = g;
     if (status === 'idle') return; // not fetched yet: the first fetch reads the new list

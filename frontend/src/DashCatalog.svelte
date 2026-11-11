@@ -3,7 +3,7 @@
   // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
   // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
   // the popular list (changes slowly) is asked for on the first poll and then once a minute.
-  import { V, play, playHash, lastEp, loadPlayed, resumeAt, clock as hms } from './vod.svelte.js';
+  import { V, playHash, lastEp, loadPlayed, resumeAt, clock as hms } from './vod.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
@@ -282,55 +282,7 @@
     slidesSig = sig;
     return (slidesPrev = out);
   });
-  // Continue watching: in progress first (with progress), then recently watched titles not in that list
-  const cont = $derived.by(() => {
-    const seen = new Set(resume.map((r) => (r.kind === 'episode' ? `series:${r.sid}` : `movie:${r.id}`)));
-    const rest = (d?.recent_titles || []).filter((c) => !seen.has(`${c.kind}:${c.id}`));
-    return [...resume.map((r) => ({ ...r, res: true })), ...rest];
-  });
-  // Continue rows (Shelf static mode): in progress opens the player, recently watched the title page
-  const resTile = (r) => ({
-    key: `r:${r.kind}:${r.id}`,
-    kind: r.kind,
-    id: r.id,
-    name: r.name,
-    sub: r.kind === 'episode' ? (r.sub || '').split(' · ')[0] : '',
-    year: r.year,
-    genres: r.genres,
-    href: playHash(r.kind, r.id),
-    onclick: (e) => onPlay(e, r.kind, r.id),
-    play: () => play(r.kind, r.id),
-    info: infoOf(r),
-    poster: r.poster,
-    backdrop: thumbOf(r.backdrop),
-    prog: r.dur ? Math.min(1, Math.max(0, r.pos / r.dur)) : null,
-    meta: [r.kind === 'episode' && r.sub ? r.sub : '', r.dur ? `${dur(r.dur - r.pos)} left` : ''].filter(Boolean).join(' · ') || 'Movie',
-  });
-  const contTiles = $derived(
-    cont.map((c) =>
-      c.res
-        ? resTile(c)
-        : {
-            key: `w:${c.kind}:${c.id ?? c.name}`,
-            kind: c.kind,
-            id: c.id,
-            name: c.name,
-            year: c.year,
-            href: href(c) || undefined,
-            info: href(c) || undefined,
-            poster: c.poster,
-            backdrop: thumbOf(c.backdrop),
-            meta: [c.kind === 'series' && c.sub ? c.sub : '', ago(c.last)].filter(Boolean).join(' · '),
-          },
-    ),
-  );
-  const contSmall = $derived(resume.map(resTile));
   let becN = $state([null, null, null]); // tiles per "because" row, null until loaded
-  const onPlay = (e, kind, id) => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    play(kind, id);
-  };
 
   // chart geometry (viewBox units; the SVG scales to its box)
   const CW = 600,
@@ -458,12 +410,6 @@
         </div>
       </div>
     {:else}{@render wait()}{/if}
-  {:else if id === 'continue'}
-    {#if contTiles.length}<Shelf items={contTiles} {top} />{:else}{@render none('Nothing watched yet.')}{/if}
-  {:else if id === 'later'}
-    <Shelf id="later" {top} empty="Nothing saved yet. Use + Watch later on a title page." />
-  {:else if id === 'continue-compact'}
-    {#if contSmall.length}<Shelf items={contSmall} compact {top} />{:else}<p class="muted small shelf-void">Nothing in progress.</p>{/if}
   {:else if id === 'because'}
     {#each [0, 1, 2] as s (s)}
       <Shelf id="because" seed={s} {top} hideEmpty oncount={(n) => (becN[s] = n)} />
