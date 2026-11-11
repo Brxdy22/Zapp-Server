@@ -1,0 +1,320 @@
+<script>
+  // Box grid for a Layout (boxes.svelte.js): Add box picker, boxes in order with a draggable title bar,
+  // remove ×, corner resize grip and "auto" size reset. Box bodies come from the parent: body(id) snippet,
+  // optional head(id) snippet for extras in the title bar (after the title). Box flags: small (lower
+  // default size), sub (muted note after the title), flush (no body padding: full-bleed content).
+  let { L, body, head = null, empty = 'No boxes shown. Use Add box to bring some back.' } = $props();
+</script>
+
+{#if L.picker && !L.locked}
+  <div class="picker">
+    {#if L.hidden.length}
+      <ul>
+        {#each L.hidden as id (id)}
+          <li>
+            <button type="button" onclick={() => L.addBox(id)}>
+              <b>+ {L.boxes[id].title}</b><span>{L.boxes[id].desc}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="muted small">All boxes are shown. Remove one with its × to get it back here.</p>
+    {/if}
+  </div>
+{/if}
+
+<div class="grid" class:locked={L.locked}>
+  {#each L.order as id (id)}
+    {@const B = L.boxes[id]}
+    {@const sz = L.sizes[id]}
+    <!-- svelte-ignore a11y_no_static_element_interactions (mouse drag only; order also resettable) -->
+    <section
+      class:small={B.small}
+      class:flush={B.flush}
+      class:dragging={L.dragId === id}
+      class:drop-before={L.dropId === id && !L.dropAfter}
+      class:drop-after={L.dropId === id && L.dropAfter}
+      class:row={L.dropRow}
+      draggable={!L.locked && L.armId === id}
+      onpointerdown={(e) => L.arm(e, id)}
+      onpointerup={() => (L.armId = null)}
+      ondragstart={(e) => L.dragStart(e, id)}
+      ondragover={(e) => L.dragOver(e, id)}
+      ondrop={(e) => L.drop(e, id)}
+      ondragend={() => L.dragEnd()}
+      style:width={sz?.w ? `${sz.w}px` : null}
+      style:flex={sz?.w ? '0 1 auto' : null}
+      style:height={sz?.h ? `${sz.h}px` : null}
+    >
+      <div class="pbody">
+        <h2>
+          <span class="ttl">{B.title}</span>
+          {#if B.sub}<small class="bsub">{B.sub}</small>{/if}
+          {#if head}{@render head(id)}{/if}
+          {#if !L.locked}<button class="x" type="button" title="Remove box" aria-label={`Remove ${B.title}`} onclick={() => L.removeBox(id)}>×</button>{/if}
+        </h2>
+        {@render body(id)}
+      </div>
+      {#if !L.locked}
+        <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
+        <div
+          class="grip"
+          title={sz ? 'Drag to resize · double-click for auto size' : 'Auto size · drag to resize · double-click for auto size'}
+          onpointerdown={(e) => L.resizeStart(e, id)}
+          ondblclick={() => L.resizeReset(id)}
+        ></div>
+        {#if sz}
+          <button class="auto" type="button" title="Back to auto size (fit content)" onclick={() => L.resizeReset(id)}>auto</button>
+        {/if}
+      {/if}
+    </section>
+  {:else}
+    <p class="muted">{empty}</p>
+  {/each}
+</div>
+
+<style>
+  .muted {
+    color: var(--muted);
+  }
+  .small {
+    font-size: 13px;
+  }
+  p {
+    margin: 6px 0;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  /* Flex-wrap instead of grid so a user-set width is honoured; default boxes share rows evenly. */
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: flex-start;
+  }
+  /* Auto size by default: height fits content (no inner scroll), also when locked. A manual size from the grip
+     sets inline width/height; then .pbody scrolls if content overflows. align-items:flex-start on .grid keeps
+     a tall box from stretching its row siblings. */
+  section {
+    flex: 1 1 100%;
+    min-width: min(100%, 280px);
+    max-width: 100%;
+    min-height: 120px;
+    box-sizing: border-box;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  section.small {
+    flex-basis: 100%;
+  }
+  .pbody {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 16px 18px;
+    border-radius: inherit;
+    contain: content;
+  }
+  section.flush {
+    min-height: 0;
+  }
+  section.flush .pbody {
+    padding: 0;
+  }
+  .grip {
+    position: absolute;
+    right: 1px;
+    bottom: 1px;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    touch-action: none;
+    z-index: 2;
+    border-bottom-right-radius: var(--radius);
+    background: linear-gradient(
+      135deg,
+      transparent 0 45%,
+      var(--muted) 45% 52%,
+      transparent 52% 64%,
+      var(--muted) 64% 71%,
+      transparent 71%
+    );
+    opacity: 0.55;
+  }
+  .grip:hover {
+    opacity: 1;
+  }
+  .auto {
+    position: absolute;
+    right: 18px;
+    bottom: 2px;
+    z-index: 2;
+    padding: 0 4px;
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    cursor: pointer;
+    opacity: 0.6;
+  }
+  .auto:hover {
+    opacity: 1;
+    color: var(--text);
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .pbody > h2:first-child {
+    cursor: grab;
+    user-select: none;
+    position: sticky;
+    top: -16px;
+    margin-top: -16px;
+    padding: 16px 0 8px;
+    margin-bottom: 4px;
+    background: var(--surface);
+    z-index: 1;
+  }
+  /* flush boxes: the bar keeps its own padding, content below runs edge to edge */
+  section.flush .pbody > h2:first-child {
+    top: 0;
+    margin: 0;
+    padding: 8px 14px;
+  }
+  .pbody > h2:first-child::before {
+    content: '⠿';
+    color: var(--muted);
+    font-size: 14px;
+    margin-right: -4px;
+    opacity: 0.6;
+  }
+  .pbody > h2:first-child:hover::before {
+    opacity: 1;
+  }
+  .grid.locked .pbody > h2:first-child {
+    cursor: auto;
+    user-select: text;
+  }
+  .grid.locked .pbody > h2:first-child::before {
+    content: none;
+  }
+  .ttl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bsub {
+    font-weight: 400;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .x {
+    margin-left: auto;
+    flex: none;
+    font: inherit;
+    font-size: 16px;
+    line-height: 1;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .x:hover,
+  .x:focus-visible {
+    background: var(--hover);
+    color: var(--text);
+  }
+  section.dragging {
+    opacity: 0.45;
+  }
+  section.drop-before::after,
+  section.drop-after::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+    pointer-events: none;
+  }
+  section.drop-before::after {
+    top: -10px;
+  }
+  section.drop-after::after {
+    bottom: -10px;
+  }
+  section.row.drop-before::after,
+  section.row.drop-after::after {
+    top: 8px;
+    bottom: 8px;
+    left: auto;
+    right: auto;
+    width: 3px;
+    height: auto;
+  }
+  section.row.drop-before::after {
+    left: -10px;
+  }
+  section.row.drop-after::after {
+    right: -10px;
+  }
+  .picker {
+    margin: -6px 0 16px;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .picker ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+    gap: 6px;
+  }
+  .picker button {
+    width: 100%;
+    text-align: left;
+    font: inherit;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .picker button:hover,
+  .picker button:focus-visible {
+    background: var(--hover);
+  }
+  .picker b {
+    font-size: 13px;
+  }
+  .picker span {
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>

@@ -1,9 +1,15 @@
 <script>
-  // Dashboard Catalog tab: what plays now, what was watched, watch time. Fixed layout.
-  // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible.
-  import { V } from './vod.svelte.js';
+  // Dashboard Catalog tab: billboard, what plays now, what was watched, watch time. Boxes in the shared
+  // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
+  // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
+  // the popular list (changes slowly) is asked for on the first poll and then once a minute.
+  import { V, play, playHash, lastEp } from './vod.svelte.js';
+  import BoxGrid from './BoxGrid.svelte';
+  import Billboard from './Billboard.svelte';
 
+  let { L } = $props();
   const POLL = 5000;
+  const POP_EVERY = 60000;
   let d = $state(null);
   let err = $state('');
   let clock = $state(Date.now() / 1000); // 1 s tick for the hero progress between polls
@@ -13,15 +19,19 @@
     let ctl = null;
     let dead = false;
     let skew = 0;
+    let popAt = 0;
     const tick = async () => {
       timer = null;
       if (dead || document.hidden) return;
       ctl = new AbortController();
       try {
-        const r = await fetch('/api/playback', { signal: ctl.signal });
+        const pop = !d?.popular || Date.now() - popAt > POP_EVERY;
+        const r = await fetch(pop ? '/api/playback?pop=1' : '/api/playback', { signal: ctl.signal });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const j = await r.json();
         skew = j.now - Date.now() / 1000;
+        if (j.popular) popAt = Date.now();
+        else j.popular = d?.popular;
         d = j;
         clock = j.now;
         err = '';
@@ -161,6 +171,76 @@
   const pctOf = (a, b) => (b ? Math.round((100 * a) / b) : 0);
   const built = $derived(d?.index?.movies?.built_at);
 
+  // ---------- billboard + continue / popular rows ----------
+  const SLIDES_RES = 5;
+  const SLIDES_MAX = 12;
+  const kindName = (k) => (k === 'movie' ? 'Movie' : k === 'series' ? 'Series' : 'Episode');
+  const resumeProg = (r) => ({ f: Math.min(1, r.pos / r.dur), left: `${dur(r.dur - r.pos)} left` });
+  const resumeOf = (r) => (r.kind === 'episode' ? { kind: 'episode', id: r.id } : { kind: 'movie', id: r.id });
+  const infoOf = (c) =>
+    c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
+  const metaOf = (c) => [c.year, c.rating ? `★ ${c.rating}` : '', (c.genres || []).join(', ')].filter(Boolean).join(' · ');
+  const resume = $derived(d?.resume || []);
+  const popular = $derived(d?.popular || []);
+  const slides = $derived.by(() => {
+    const out = [];
+    const seen = new Set();
+    for (const r of resume.slice(0, SLIDES_RES)) {
+      const t = r.kind === 'episode' ? `series:${r.sid ?? 'e' + r.id}` : `movie:${r.id}`;
+      seen.add(t);
+      out.push({
+        key: `r:${r.kind}:${r.id}`,
+        eyebrow: `Continue watching · ${kindName(r.kind === 'episode' ? 'series' : 'movie')}`,
+        name: r.name || 'Untitled',
+        sub: r.kind === 'episode' ? r.sub : '',
+        meta: metaOf(r),
+        overview: r.overview,
+        backdrop: r.backdrop,
+        poster: r.poster,
+        prog: resumeProg(r),
+        primary: { label: 'Resume', ...resumeOf(r), href: playHash(r.kind, r.id) },
+        info: infoOf(r),
+      });
+    }
+    // popular: titles with a backdrop first (they make the better billboard), order kept otherwise
+    const pop = popular.filter((c) => !seen.has(`${c.kind}:${c.id}`));
+    for (const c of [...pop.filter((c) => c.backdrop), ...pop.filter((c) => !c.backdrop)]) {
+      if (out.length >= SLIDES_MAX) break;
+      let primary;
+      if (c.kind === 'movie') primary = { label: 'Play', kind: 'movie', id: c.id, href: playHash('movie', c.id) };
+      else {
+        const le = lastEp(c.id);
+        primary = le?.e && !le.done
+          ? { label: 'Resume', kind: 'episode', id: le.e, href: playHash('episode', le.e) }
+          : { label: 'Episodes', href: `#/vod/series/${c.id}` };
+      }
+      out.push({
+        key: `p:${c.kind}:${c.id}`,
+        eyebrow: `Popular · ${kindName(c.kind)}`,
+        name: c.name,
+        meta: metaOf(c),
+        overview: c.overview,
+        backdrop: c.backdrop,
+        poster: c.poster,
+        prog: null,
+        primary,
+        info: infoOf(c),
+      });
+    }
+    return out;
+  });
+  // Continue watching: in progress first (with progress), then recently watched titles not in that list
+  const cont = $derived.by(() => {
+    const seen = new Set(resume.map((r) => (r.kind === 'episode' ? `series:${r.sid}` : `movie:${r.id}`)));
+    const rest = (d?.recent_titles || []).filter((c) => !seen.has(`${c.kind}:${c.id}`));
+    return [...resume.map((r) => ({ ...r, res: true })), ...rest];
+  });
+  const onPlay = (e, kind, id) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    play(kind, id);
+  };
+
   // chart geometry (viewBox units; the SVG scales to its box)
   const CW = 600,
     CH = 150,
@@ -201,11 +281,22 @@
 <div class="cat">
   {#if err && !d}<p class="muted">Playback stats unavailable: {err}</p>{/if}
   {#if !d}
-    {#if !err}<div class="hero skel" aria-busy="true"></div>{/if}
+    {#if !err}<div class="skel" aria-busy="true"></div>{/if}
   {:else}
-    <!-- ---------- now playing ---------- -->
+    <BoxGrid {L} body={box} />
+  {/if}
+</div>
+
+{#snippet box(id)}
+  {#if id === 'hero'}
+    {#if slides.length}
+      <Billboard {slides} />
+    {:else}
+      <p class="pad muted">{d.index?.movies?.built_at ? 'Popular titles show up here once the TMDB fill has run.' : 'The library index is still building.'}</p>
+    {/if}
+  {:else if id === 'nowplaying'}
     {#if hero}
-      <section class="hero" aria-label="Now playing">
+      <div class="hero" role="group" aria-label="Now playing">
         {#if hero.backdrop}<img class="bd" src={hero.backdrop} alt="" decoding="async" onerror={hide} />{/if}
         <div class="shade"></div>
         <div class="hin">
@@ -218,10 +309,10 @@
             <div class="eyebrow">
               <span class="pulse" aria-hidden="true"></span>Now playing · {hero.kind === 'live' ? 'Live TV' : hero.kind === 'movie' ? 'Movie' : 'Episode'}
             </div>
-            <h2>
+            <p class="htitle">
               {#if hero.kind === 'live' && hero.number != null}<span class="chn">{chNum(hero.number)}</span>{/if}
               {hero.kind === 'episode' ? hero.series : hero.name}
-            </h2>
+            </p>
             {#if hero.kind === 'episode' && hero.sub}<p class="hsub">{hero.sub}</p>{/if}
             {#if hero.kind === 'live' && hero.programme}<p class="hsub">{hero.programme.title}</p>{/if}
             {#if hero.kind === 'movie' && hero.year}<p class="hsub">{hero.year}</p>{/if}
@@ -242,7 +333,7 @@
             {#if heroHref(hero)}<a class="cta" href={heroHref(hero)}>{hero.kind === 'live' ? 'Open channel' : V.id === hero.id && V.kind === hero.kind ? 'Open player' : 'Open title'}</a>{/if}
           </div>
         </div>
-      </section>
+      </div>
       {#if more.length}
         <div class="also">
           {#each more as p (p.kind + p.id)}
@@ -251,27 +342,9 @@
         </div>
       {/if}
     {:else}
-      {@const last = d.recent_titles?.[0] || d.recent_channels?.[0]}
-      <section class="hero calm" aria-label="Now playing">
-        {#if last?.backdrop}<img class="bd dim" src={last.backdrop} alt="" decoding="async" onerror={hide} />{/if}
-        <div class="shade"></div>
-        <div class="hin">
-          <div class="htext">
-            <div class="eyebrow">Nothing playing</div>
-            <h2>{last ? 'Pick up where you left off' : 'Ready when you are'}</h2>
-            {#if last}
-              <p class="hsub">{last.name}{last.sub ? ` · ${last.sub}` : ''} · {ago(last.last)}</p>
-              {#if href(last)}<a class="cta" href={href(last)}>{last.kind === 'live' ? 'Watch' : 'Open title'}</a>{/if}
-            {:else}
-              <p class="hsub">Plays show up here once something has run for a little while.</p>
-              <a class="cta" href="#/live">Browse live TV</a>
-            {/if}
-          </div>
-        </div>
-      </section>
+      <p class="pad idle"><span class="muted">Nothing playing right now.</span> <a href="#/live">Live TV</a> · <a href="#/movies">Movies</a> · <a href="#/series">Series</a></p>
     {/if}
-
-    <!-- ---------- watch time tiles ---------- -->
+  {:else if id === 'tiles'}
     {#if totals}
       <div class="tiles">
         {#each [['Today', totals.today], ['This week', totals.week], ['30 days', totals.month], ['All time', totals.all]] as [l, t] (l)}
@@ -292,134 +365,123 @@
           <span class="ts">{d.best_day ? dayName(d.best_day.d) : 'no plays yet'}</span>
         </div>
       </div>
-    {/if}
-
-    <!-- ---------- rows ---------- -->
-    {#if d.recent_titles?.length}
-      <section class="row" aria-label="Continue watching">
-        <h3>Continue watching</h3>
-        <div class="scroller">
-          {#each d.recent_titles as c (c.kind + (c.id ?? c.name))}
+    {:else}{@render wait()}{/if}
+  {:else if id === 'continue'}
+    {#if cont.length}
+      <div class="scroller">
+        {#each cont as c (c.kind + (c.id ?? c.name) + (c.res ? 'r' : ''))}
+          {#if c.res}
+            <a class="pcard" href={playHash(c.kind, c.id)} onclick={(e) => onPlay(e, c.kind, c.id)} title={`Resume ${c.name || ''}${c.sub ? ' · ' + c.sub : ''}`}>
+              {@render pcardBody(c)}
+            </a>
+          {:else}
             {@render link(href(c), 'pcard', pcardBody, c)}
-          {/each}
-        </div>
-      </section>
-    {/if}
-
+          {/if}
+        {/each}
+      </div>
+    {:else}{@render none('Nothing watched yet.')}{/if}
+  {:else if id === 'popular'}
+    {#if popular.length}
+      <div class="scroller">
+        {#each popular as c (c.kind + c.id)}
+          {@render link(infoOf(c), 'pcard', popBody, c)}
+        {/each}
+      </div>
+    {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
+  {:else if id === 'recent-channels'}
     {#if d.recent_channels?.length}
-      <section class="row" aria-label="Recent channels">
-        <h3>Recent channels</h3>
-        <div class="scroller">
-          {#each d.recent_channels as c (c.id ?? c.name)}
-            {@render link(href(c), 'ccard', ccardBody, c)}
-          {/each}
-        </div>
-      </section>
-    {/if}
-
-    {#if d.top_titles?.length || d.top_channels?.length}
-      <div class="tops">
-        {#if d.top_titles?.length}
-          <section aria-label="Top titles, last 30 days">
-            <h3>Top titles <small>30 days</small></h3>
-            <ol class="rank">
-              {#each d.top_titles as c, i (c.kind + (c.id ?? c.name))}
-                <li>{@render link(href(c), 'ritem', rankBody, { c, i, isCh: false })}</li>
-              {/each}
-            </ol>
-          </section>
-        {/if}
-        {#if d.top_channels?.length}
-          <section aria-label="Top channels, last 30 days">
-            <h3>Top channels <small>30 days</small></h3>
-            <ol class="rank">
-              {#each d.top_channels as c, i (c.id ?? c.name)}
-                <li>{@render link(href(c), 'ritem', rankBody, { c, i, isCh: true })}</li>
-              {/each}
-            </ol>
-          </section>
-        {/if}
+      <div class="scroller">
+        {#each d.recent_channels as c (c.id ?? c.name)}
+          {@render link(href(c), 'ccard', ccardBody, c)}
+        {/each}
       </div>
-    {/if}
-
-    <!-- ---------- charts ---------- -->
+    {:else}{@render none('No live channels watched yet.')}{/if}
+  {:else if id === 'top-titles'}
+    {#if d.top_titles?.length}
+      <ol class="rank">
+        {#each d.top_titles as c, i (c.kind + (c.id ?? c.name))}
+          <li>{@render link(href(c), 'ritem', rankBody, { c, i, isCh: false })}</li>
+        {/each}
+      </ol>
+    {:else}{@render none('No titles watched in the last 30 days.')}{/if}
+  {:else if id === 'top-channels'}
+    {#if d.top_channels?.length}
+      <ol class="rank">
+        {#each d.top_channels as c, i (c.id ?? c.name)}
+          <li>{@render link(href(c), 'ritem', rankBody, { c, i, isCh: true })}</li>
+        {/each}
+      </ol>
+    {:else}{@render none('No channels watched in the last 30 days.')}{/if}
+  {:else if id === 'charts'}
     {#if d.ready}
-      <div class="charts">
-        <section class="chart wide" aria-label="Watch time per day">
-          <h3>Watch time per day <small>last {days.length} days</small></h3>
-          <p class="readout" aria-live="polite">
-            {#if dayHover != null}<b>{dur(days[dayHover].secs)}</b> {dayName(days[dayHover].d, true)}{:else}<b>{dur(totals?.month.secs)}</b> in total{/if}
-          </p>
-          <svg viewBox={`0 0 ${CW} ${CH}`} role="img" aria-label={`Watch time per day, last ${days.length} days, peak ${dur(dayMax)}`} onpointerleave={() => (dayHover = null)}>
-            {#each ticks as t (t)}
-              <line class="grid" x1={PL} x2={CW} y1={by(t)} y2={by(t)} />
-              <text class="ax" x={PL - 6} y={by(t) + 3} text-anchor="end">{t >= 3600 ? `${t / 3600}h` : `${t / 60}m`}</text>
-            {/each}
-            <line class="base" x1={PL} x2={CW} y1={CH - PB} y2={CH - PB} />
-            {#each days as x, i (x.d)}
-              <path class="bar" class:hl={dayHover === i} d={barPath(i, x.secs)} />
-              {#if i % 7 === (days.length - 1) % 7}
-                <text class="ax" x={PL + i * bw + bw / 2} y={CH - 4} text-anchor="middle">{i === days.length - 1 ? 'Today' : dayName(x.d)}</text>
-              {/if}
-              <rect class="hit" x={PL + i * bw} y={PT} width={bw} height={CH - PB - PT} onpointerenter={() => (dayHover = i)} role="presentation" />
-            {/each}
-          </svg>
-          <details>
-            <summary>Show as table</summary>
-            <table>
-              <thead><tr><th>Day</th><th>Watch time</th></tr></thead>
-              <tbody>
-                {#each days.slice().reverse() as x (x.d)}<tr><td>{dayName(x.d, true)}</td><td>{dur(x.secs)}</td></tr>{/each}
-              </tbody>
-            </table>
-          </details>
-        </section>
-
-        <section class="chart" aria-label="When you watch">
-          <h3>When you watch <small>30 days</small></h3>
-          <p class="readout" aria-live="polite">
-            {#if heatHover}<b>{dur(heat[heatHover.w][heatHover.h])}</b> {WD[heatHover.w]} {hourLabel(heatHover.h)}{:else if peak}Most often <b>{WD[peak.w]} {hourLabel(peak.h)}</b>{:else}No plays yet{/if}
-          </p>
-          <svg viewBox="0 0 296 110" role="img" aria-label={peak ? `Watch time by weekday and hour, peak ${WD[peak.w]} ${hourLabel(peak.h)}` : 'Watch time by weekday and hour'} onpointerleave={() => (heatHover = null)}>
-            {#each heat as row, w (w)}
-              <text class="ax" x="22" y={w * 13 + 10} text-anchor="end">{WD[w]}</text>
-              {#each row as v, h (h)}
-                <rect
-                  class="cell"
-                  class:hl={heatHover?.w === w && heatHover?.h === h}
-                  x={26 + h * 11 + 1}
-                  y={w * 13 + 1}
-                  width="9"
-                  height="11"
-                  rx="2"
-                  style:fill-opacity={v > 0 ? 0.18 + 0.82 * Math.sqrt(v / heatMax) : null}
-                  class:empty={v <= 0}
-                  onpointerenter={() => (heatHover = { w, h })}
-                  role="presentation"
-                />
-              {/each}
-            {/each}
-            {#each [0, 6, 12, 18] as h (h)}
-              <text class="ax" x={26 + h * 11 + 1} y="104">{hourLabel(h)}</text>
-            {/each}
-          </svg>
-        </section>
-
-        <section class="chart" aria-label="What you watch">
-          <h3>What you watch <small>30 days</small></h3>
-          <ul class="split">
-            {#each split.rows as r (r.k)}
-              <li>
-                <div class="sl"><span>{r.l}</span><span class="muted">{dur(r.v)} · {pctOf(r.v, split.t)}%</span></div>
-                <div class="sbar"><div style:width={`${pctOf(r.v, split.t)}%`}></div></div>
-              </li>
-            {/each}
-          </ul>
-        </section>
-      </div>
-    {/if}
-
-    <!-- ---------- catalog strip ---------- -->
+      <p class="readout" aria-live="polite">
+        {#if dayHover != null}<b>{dur(days[dayHover].secs)}</b> {dayName(days[dayHover].d, true)}{:else}<b>{dur(totals?.month.secs)}</b> in total{/if}
+      </p>
+      <svg viewBox={`0 0 ${CW} ${CH}`} role="img" aria-label={`Watch time per day, last ${days.length} days, peak ${dur(dayMax)}`} onpointerleave={() => (dayHover = null)}>
+        {#each ticks as t (t)}
+          <line class="gl" x1={PL} x2={CW} y1={by(t)} y2={by(t)} />
+          <text class="ax" x={PL - 6} y={by(t) + 3} text-anchor="end">{t >= 3600 ? `${t / 3600}h` : `${t / 60}m`}</text>
+        {/each}
+        <line class="base" x1={PL} x2={CW} y1={CH - PB} y2={CH - PB} />
+        {#each days as x, i (x.d)}
+          <path class="bar" class:hl={dayHover === i} d={barPath(i, x.secs)} />
+          {#if i % 7 === (days.length - 1) % 7}
+            <text class="ax" x={PL + i * bw + bw / 2} y={CH - 4} text-anchor="middle">{i === days.length - 1 ? 'Today' : dayName(x.d)}</text>
+          {/if}
+          <rect class="hit" x={PL + i * bw} y={PT} width={bw} height={CH - PB - PT} onpointerenter={() => (dayHover = i)} role="presentation" />
+        {/each}
+      </svg>
+      <details>
+        <summary>Show as table</summary>
+        <table>
+          <thead><tr><th>Day</th><th>Watch time</th></tr></thead>
+          <tbody>
+            {#each days.slice().reverse() as x (x.d)}<tr><td>{dayName(x.d, true)}</td><td>{dur(x.secs)}</td></tr>{/each}
+          </tbody>
+        </table>
+      </details>
+    {:else}{@render wait()}{/if}
+  {:else if id === 'heatmap'}
+    {#if d.ready}
+      <p class="readout" aria-live="polite">
+        {#if heatHover}<b>{dur(heat[heatHover.w][heatHover.h])}</b> {WD[heatHover.w]} {hourLabel(heatHover.h)}{:else if peak}Most often <b>{WD[peak.w]} {hourLabel(peak.h)}</b>{:else}No plays yet{/if}
+      </p>
+      <svg class="heat" viewBox="0 0 296 110" role="img" aria-label={peak ? `Watch time by weekday and hour, peak ${WD[peak.w]} ${hourLabel(peak.h)}` : 'Watch time by weekday and hour'} onpointerleave={() => (heatHover = null)}>
+        {#each heat as row, w (w)}
+          <text class="ax" x="22" y={w * 13 + 10} text-anchor="end">{WD[w]}</text>
+          {#each row as v, h (h)}
+            <rect
+              class="cell"
+              class:hl={heatHover?.w === w && heatHover?.h === h}
+              x={26 + h * 11 + 1}
+              y={w * 13 + 1}
+              width="9"
+              height="11"
+              rx="2"
+              style:fill-opacity={v > 0 ? 0.18 + 0.82 * Math.sqrt(v / heatMax) : null}
+              class:empty={v <= 0}
+              onpointerenter={() => (heatHover = { w, h })}
+              role="presentation"
+            />
+          {/each}
+        {/each}
+        {#each [0, 6, 12, 18] as h (h)}
+          <text class="ax" x={26 + h * 11 + 1} y="104">{hourLabel(h)}</text>
+        {/each}
+      </svg>
+    {:else}{@render wait()}{/if}
+  {:else if id === 'split'}
+    {#if d.ready}
+      <ul class="split">
+        {#each split.rows as r (r.k)}
+          <li>
+            <div class="sl"><span>{r.l}</span><span class="muted">{dur(r.v)} · {pctOf(r.v, split.t)}%</span></div>
+            <div class="sbar"><div style:width={`${pctOf(r.v, split.t)}%`}></div></div>
+          </li>
+        {/each}
+      </ul>
+    {:else}{@render wait()}{/if}
+  {:else if id === 'library'}
     <div class="strip" aria-label="Library">
       <span><b>{num(cat.channels)}</b> channels</span>
       <span><b>{num(cat.movies?.count)}</b> movies{#if cat.movies?.count}<i> · {pctOf(cat.movies.tmdb, cat.movies.count)}% TMDB</i>{/if}</span>
@@ -428,7 +490,10 @@
       {#if err}<span class="bad">Update failed: {err}</span>{/if}
     </div>
   {/if}
-</div>
+{/snippet}
+
+{#snippet wait()}<p class="muted small">Loading…</p>{/snippet}
+{#snippet none(t)}<p class="muted small">{t}</p>{/snippet}
 
 {#snippet miniBody(p)}
   {#if p.kind === 'live'}{@render logo(p.logo, p.name)}{:else}{@render poster(p.poster, p.series || p.name)}{/if}
@@ -436,10 +501,24 @@
 {/snippet}
 
 {#snippet pcardBody(c)}
+  <div class="pw">
+    {@render poster(c.poster, c.name)}
+    {#if c.res}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${Math.min(1, c.pos / c.dur)})`}></div></div>{/if}
+  </div>
+  <span class="pn">{c.name || 'Untitled'}</span>
+  {#if c.res}
+    <span class="pm">{c.kind === 'episode' && c.sub ? c.sub : c.year || 'Movie'}</span>
+    <span class="pm">{dur(c.dur - c.pos)} left</span>
+  {:else}
+    <span class="pm">{c.kind === 'series' && c.sub ? c.sub : c.year || 'Movie'}</span>
+    <span class="pm">{ago(c.last)}</span>
+  {/if}
+{/snippet}
+
+{#snippet popBody(c)}
   {@render poster(c.poster, c.name)}
   <span class="pn">{c.name}</span>
-  <span class="pm">{c.kind === 'series' && c.sub ? c.sub : c.year || 'Movie'}</span>
-  <span class="pm">{ago(c.last)}</span>
+  <span class="pm">{[c.year, c.rating ? `★ ${c.rating}` : ''].filter(Boolean).join(' · ') || (c.kind === 'series' ? 'Series' : 'Movie')}</span>
 {/snippet}
 
 {#snippet ccardBody(c)}
@@ -456,10 +535,22 @@
 
 <style>
   .cat {
-    display: flex;
-    flex-direction: column;
-    gap: 22px;
     max-width: 1500px;
+  }
+  .skel {
+    height: 300px;
+    border-radius: var(--radius);
+    background: linear-gradient(90deg, var(--surface), var(--hover), var(--surface));
+  }
+  .small {
+    font-size: 13px;
+  }
+  .pad {
+    margin: 0;
+    padding: 4px 14px 14px;
+  }
+  .idle a {
+    color: var(--accent);
   }
   .muted {
     color: var(--muted);
@@ -467,34 +558,14 @@
   .bad {
     color: #ff7a7a;
   }
-  h3 {
-    margin: 0 0 10px;
-    font-size: 16px;
-    font-weight: 650;
-  }
-  h3 small {
-    font-weight: 400;
-    font-size: 12px;
-    color: var(--muted);
-    margin-left: 6px;
-  }
 
   /* ---------- hero ---------- */
   .hero {
     position: relative;
     overflow: hidden;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
     background: var(--surface);
-    min-height: 240px;
+    min-height: 220px;
     contain: layout paint;
-  }
-  .hero.skel {
-    min-height: 260px;
-    background: linear-gradient(90deg, var(--surface), var(--hover), var(--surface));
-  }
-  .hero.calm {
-    min-height: 180px;
   }
   .bd {
     position: absolute;
@@ -504,9 +575,6 @@
     max-width: none;
     object-fit: cover;
     object-position: center 25%;
-  }
-  .bd.dim {
-    opacity: 0.45;
   }
   .shade {
     position: absolute;
@@ -565,7 +633,8 @@
       animation: none;
     }
   }
-  .hero h2 {
+  .htitle {
+    font-weight: 700;
     margin: 6px 0 4px;
     font-size: clamp(22px, 3.4vw, 36px);
     line-height: 1.12;
@@ -637,7 +706,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
-    margin-top: -10px;
+    padding: 0 14px 14px;
   }
   .mini {
     display: flex;
@@ -727,7 +796,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 12px 14px;
-    background: var(--surface);
+    background: var(--panel, var(--hover));
     border: 1px solid var(--border);
     border-radius: var(--radius);
   }
@@ -797,12 +866,26 @@
     text-overflow: ellipsis;
   }
 
-  /* ---------- rankings ---------- */
-  .tops {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-    gap: 22px;
+  .pw {
+    position: relative;
   }
+  .pbar {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: 11px;
+    height: 4px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--surface) 70%, transparent);
+    overflow: hidden;
+  }
+  .pbar > div {
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left;
+  }
+
+  /* ---------- rankings ---------- */
   .rank {
     list-style: none;
     margin: 0;
@@ -863,24 +946,6 @@
   }
 
   /* ---------- charts ---------- */
-  .charts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
-    gap: 14px;
-  }
-  .chart {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 14px 16px;
-    min-width: 0;
-  }
-  .chart.wide {
-    grid-column: 1 / -1;
-  }
-  .chart h3 {
-    margin-bottom: 2px;
-  }
   .readout {
     margin: 0 0 8px;
     font-size: 13px;
@@ -897,7 +962,10 @@
     height: auto;
     overflow: visible;
   }
-  .grid {
+  svg.heat {
+    max-width: 720px;
+  }
+  .gl {
     stroke: var(--divider, var(--border));
     stroke-width: 1;
   }
@@ -984,8 +1052,6 @@
     gap: 6px 22px;
     font-size: 13px;
     color: var(--muted);
-    padding: 12px 2px 0;
-    border-top: 1px solid var(--border);
   }
   .strip b {
     color: var(--text);
