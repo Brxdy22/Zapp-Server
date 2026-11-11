@@ -171,6 +171,7 @@
           if (!alive) return;
           fill = d;
           if (d.on && d.pct < 100) tid = setTimeout(poll, 20000);
+          if (d.ready && !idx) load(true); // index finished: sort + filters now work
         })
         .catch(() => {});
     poll();

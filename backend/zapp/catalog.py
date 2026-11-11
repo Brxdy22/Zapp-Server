@@ -317,7 +317,7 @@ class Catalog:
         done = self.db.execute("SELECT COUNT(*) FROM tmdb_meta WHERE ok >= 0 AND tmdb_id IN "
                                "(SELECT tmdb_id FROM movies WHERE tmdb_id IS NOT NULL)").fetchone()[0]
         out = {"on": self.tmdb.on, "ready": self.ready, "total": total, "done": done,
-               "pct": round(100 * done / total, 1) if total else 100.0,
+               "pct": round(100 * done / total, 1) if total else (100.0 if self.ready else 0.0),
                "running": self.fill_state["running"], "rate": self.fill_state["rate"]}
         self._fill_stat = (time.time(), out)
         return out
