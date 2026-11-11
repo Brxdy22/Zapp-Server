@@ -1,10 +1,18 @@
 <script>
-  // Dashboard: polls /api/stats only while this tab is mounted and the page is visible.
+  // Dashboard page with two tabs: Catalog (default, #/dashboard; lazy DashCatalog chunk with its own poll)
+  // and Server (#/dashboard/server; the box system). Server polls /api/stats only while its tab is shown
+  // and the page is visible.
+  let { tab = 'catalog' } = $props();
+  const TABS = [
+    { id: 'catalog', label: 'Catalog', href: '#/dashboard' },
+    { id: 'server', label: 'Server', href: '#/dashboard/server' },
+  ];
   const POLL = 3000;
   let s = $state(null);
   let err = $state('');
 
   $effect(() => {
+    if (tab !== 'server') return;
     let timer = null;
     let ctl = null;
     let dead = false;
@@ -185,11 +193,14 @@
     saveSizes(sizes);
     setLocked(l.locked);
   };
+  let layoutDone = false; // server copy fetched once per mount, when the Server tab is first shown
   $effect(() => {
+    if (tab !== 'server' || layoutDone) return;
     const ctl = new AbortController();
     fetch('/api/dashboard/layout', { signal: ctl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        layoutDone = true;
         if (!d) return;
         const l = cleanLayout(d.layout);
         const prev = saved ? canon(saved.order, saved.sizes, saved.locked) : null;
@@ -368,6 +379,12 @@
 <div class="dash">
   <header>
     <h1>Dashboard</h1>
+    <nav class="tabs" aria-label="Dashboard sections">
+      {#each TABS as t (t.id)}
+        <a href={t.href} class:on={tab === t.id} aria-current={tab === t.id ? 'page' : undefined}>{t.label}</a>
+      {/each}
+    </nav>
+    {#if tab === 'server'}
     {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
     {#if err}<span class="err">Update failed: {err}</span>{/if}
     {#if s}
@@ -409,7 +426,12 @@
       </button>
       {#if saveErr}<span class="err small">Save failed: {saveErr}</span>{/if}
     {/if}
+    {/if}
   </header>
+
+  {#if tab === 'catalog'}
+    {#await import('./DashCatalog.svelte') then M}<M.default />{/await}
+  {:else}
 
   {#if s && picker && !locked}
     <div class="picker">
@@ -736,6 +758,7 @@
       {/each}
     </div>
   {/if}
+  {/if}
 </div>
 
 <style>
@@ -755,6 +778,34 @@
   h1 {
     margin: 0;
     font-size: 22px;
+  }
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--hover);
+    align-self: center;
+  }
+  .tabs a {
+    padding: 4px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .tabs a:hover {
+    color: var(--text);
+  }
+  .tabs a.on {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+  .tabs a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .sub,
   .muted {

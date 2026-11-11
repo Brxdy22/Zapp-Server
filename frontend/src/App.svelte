@@ -14,7 +14,7 @@
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server]
   const parse = () => {
     const [page = 'dashboard', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
@@ -33,6 +33,8 @@
       return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || (arg === 'movie' && c === 'play') };
     }
     if (page === 'vod') return { page: 'movies', arg: null };
+    // #/dashboard = Catalog tab, #/dashboard/server = Server tab
+    if (page === 'dashboard') return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog' };
     return { page: NAV.some((n) => n.id === page) ? page : 'dashboard', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
@@ -91,7 +93,7 @@
         {/if}
       {/key}
     {:else if route.page === 'dashboard'}
-      {#await import('./Dashboard.svelte') then M}<M.default />{/await}
+      {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} />{/await}
     {:else}
       <div class="soon-page">
         <h1>{NAV.find((n) => n.id === route.page).label}</h1>
