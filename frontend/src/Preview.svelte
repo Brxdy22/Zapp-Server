@@ -1,7 +1,12 @@
 <script>
   // The one floating hover preview for the Catalog rows (state in preview.svelte.js). Grows out of the
   // hovered tile (compositor-only scale/opacity animation), art + title, Play / More info, meta, genres.
-  // Closes on scroll, resize, Escape and route change. Mounted once, moved to <body> so no box clips it.
+  // Closes on scroll, resize, Escape and route change. Mounted once, outside the boxes so none clips it.
+  // Scroll fix: the card used to be position:fixed in <body>. The app scrolls an inner page element
+  // (.dash), not the document, and a fixed box chains wheel/touch scroll to the (unscrollable) viewport,
+  // so with the card open over a hovered tile the page would not scroll and the card never closed.
+  // Now the card is position:absolute in a zero-height host inside the page scroller: the browser chains
+  // the wheel natively to that scroller (compositor scroll, no JS), and the scroll then closes the card.
   import { PV, keep, leave, close } from './preview.svelte.js';
   import { play, lastEp } from './vod.svelte.js';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
@@ -21,15 +26,28 @@
     loadLater();
     loadLiked();
   });
+  let host; // zero-height positioned box the card is placed in (host-relative px)
+  let sc; // its scroll container, looked up once
+  function scrollParent(el) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const o = getComputedStyle(p).overflowY;
+      if (o === 'auto' || o === 'scroll') return p;
+    }
+    return document.documentElement;
+  }
+  // two rect reads per open, nothing per frame; kept inside the host width so the scroller never
+  // gains horizontal overflow
   const geo = $derived.by(() => {
-    if (!cur) return null;
+    if (!cur || !host) return null;
     const { x, y, w, h } = cur.r;
-    const vw = window.innerWidth;
-    const W = Math.min(vw - 16, Math.max(300, Math.min(420, w * 1.5)));
+    const o = host.getBoundingClientRect();
+    const vt = (sc ??= scrollParent(host)).getBoundingClientRect().top;
+    const W = Math.min(o.width, Math.max(300, Math.min(420, w * 1.5)));
     const AH = (W * 9) / 16;
-    const left = Math.max(8, Math.min(vw - W - 8, x + w / 2 - W / 2));
-    const top = Math.max(8, y + h / 2 - AH / 2);
-    return { W, left, top, s: Math.min(1, w / W), ox: x + w / 2 - left };
+    const cx = x - o.left + w / 2;
+    const left = Math.max(0, Math.min(o.width - W, cx - W / 2));
+    const top = Math.max(Math.max(vt, 0) + 8, y + h / 2 - AH / 2) - o.top;
+    return { W, left, top, s: Math.min(1, w / W), ox: cx - left };
   });
   const meta = $derived(
     c ? [c.sub || KIND[c.kind] || '', c.rating ? `★ ${c.rating}` : '', c.year || ''].filter(Boolean) : [],
@@ -47,11 +65,6 @@
       if (le?.e && !le.done) return play('episode', le.e);
     }
     if (info) location.hash = info;
-  }
-
-  function portal(node) {
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
   }
 
   $effect(() => {
@@ -73,7 +86,7 @@
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 </script>
 
-<div use:portal>
+<div class="pvh" bind:this={host}>
   {#if c && geo}
     {#key cur}
       <div
@@ -134,9 +147,14 @@
 </div>
 
 <style>
-  .pv {
-    position: fixed;
+  /* in-flow, zero height: containing block for the card, above the boxes painted after it */
+  .pvh {
+    position: relative;
     z-index: 60;
+    height: 0;
+  }
+  .pv {
+    position: absolute;
     box-sizing: border-box;
     border-radius: 8px;
     overflow: hidden;

@@ -40,6 +40,7 @@
       class:drop-before={L.dropId === id && !L.dropAfter}
       class:drop-after={L.dropId === id && L.dropAfter}
       class:row={L.dropRow}
+      class:sized={!!sz?.h}
       draggable={!L.locked && L.armId === id}
       onpointerdown={(e) => L.arm(e, id)}
       onpointerup={() => (L.armId = null)}
@@ -123,10 +124,15 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
-    overscroll-behavior: contain;
     padding: 16px 18px;
     border-radius: inherit;
     contain: content;
+  }
+  /* Keep wheel inside only a box the user sized (it really scrolls). On auto-size boxes, contain stopped
+     page scroll whenever the body had any stray overflow (1px rounding, a wide child): contain blocks
+     chaining on both axes, so the wheel over the box went nowhere. */
+  section.sized .pbody {
+    overscroll-behavior: contain;
   }
   section.flush {
     min-height: 0;
