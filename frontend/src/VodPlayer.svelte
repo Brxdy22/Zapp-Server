@@ -7,6 +7,9 @@
   // (Range), remux/transcode = HLS VOD via hls.js. Volume/mute shared with
   // the live player (zapp.volume). Episodes: Next episode button, auto-advance
   // (zapp.autoNext) with a short countdown at the end, last episode per series.
+  // Resume: the position goes to POST /api/vod/resume every REPORT ms while playing and on pause, end
+  // and close (one tiny request, never on the stream path); an in-progress title (info.resume from
+  // /info) starts at its saved spot (hls.js startPosition, or one seek for direct play).
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { P, save, exit as exitLive } from './player.svelte.js';
@@ -49,6 +52,42 @@
   let cd = $state(0); // auto-advance countdown (s)
   let cdT = 0;
   let auto = $state(loadAuto());
+  const REPORT = 15000;
+  let resumeAt = 0; // seconds; applied once on the first start
+  let resumed = $state(0); // > 0: started from a saved spot (Start over shown for a while)
+  let resumedT = 0;
+  let lastRep = 0;
+  let lastSent = -1;
+  // svelte-ignore state_referenced_locally
+  const rkind = ep ? 'episode' : 'movie';
+  function report(beacon = false, end = false) {
+    if (!video || !startMs) return; // nothing played yet (or a resume seek still pending)
+    const d = total();
+    const p = end ? d : video.currentTime;
+    if (!(d > 0) || !(p > 0) || Math.abs(p - lastSent) < 1) return;
+    lastSent = p;
+    lastRep = performance.now();
+    const body = JSON.stringify({ kind: rkind, id: +id, sid: info?.series ?? null, pos: Math.round(p), dur: Math.round(d) });
+    if (beacon && navigator.sendBeacon?.('/api/vod/resume', body)) return;
+    fetch('/api/vod/resume', { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
+  }
+  function onTime() {
+    cur = video.currentTime;
+    if (!video.paused && performance.now() - lastRep > REPORT) report();
+  }
+  function onMeta() {
+    if (!resumeAt) return;
+    if (Math.abs(video.currentTime - resumeAt) > 5) video.currentTime = resumeAt; // direct play / native HLS
+    resumed = resumeAt;
+    resumeAt = 0;
+    clearTimeout(resumedT);
+    resumedT = setTimeout(() => (resumed = 0), 12000);
+  }
+  function startOver() {
+    resumed = 0;
+    clearTimeout(resumedT);
+    seek(0);
+  }
   function loadAuto() {
     try {
       return localStorage.getItem('zapp.autoNext') !== '0';
@@ -67,6 +106,7 @@
   }
   function onEnded() {
     ended = true;
+    report(false, true);
     if (!ep || !info?.series) return;
     setLastEp(info.series, id, true);
     if (info.next && auto) {
@@ -119,6 +159,8 @@
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
+        if (d.resume?.pos > 0) resumeAt = Math.max(0, d.resume.pos - 3);
+        lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
       }
       const use = m === 'auto' ? info.auto : m;
@@ -134,6 +176,7 @@
         if (my !== token) return;
         if (Hls.isSupported()) {
           const h = (hls = new Hls({
+            startPosition: resumeAt > 0 ? resumeAt : -1,
             maxBufferLength: 60,
             maxMaxBufferLength: 120,
             backBufferLength: 60,
@@ -292,14 +335,19 @@
       start('auto');
     });
     // keeps playing in a background tab; closing the tab frees the stream
-    const hide = () => release(true);
+    const hide = () => {
+      report(true);
+      release(true);
+    };
     addEventListener('pagehide', hide);
     addEventListener('keydown', key);
     return () => {
       removeEventListener('pagehide', hide);
       removeEventListener('keydown', key);
       clearTimeout(idleT);
+      clearTimeout(resumedT);
       clearInterval(cdT);
+      if (!ended) report();
       teardown();
       release(false);
     };
@@ -448,14 +496,15 @@
       onclick={toggle}
       ondblclick={full ? fullscreen : expand}
       onplay={() => ((paused = false), (ended = false), stopCd(), wake())}
-      onpause={() => ((paused = true), (idle = false))}
+      onpause={() => ((paused = true), (idle = false), video.ended || report())}
       onplaying={() => {
         buffering = false;
         status = '';
         if (!startMs) startMs = Math.round(performance.now() - t0);
       }}
       onwaiting={() => (buffering = true)}
-      ontimeupdate={() => (cur = video.currentTime)}
+      ontimeupdate={onTime}
+      onloadedmetadata={onMeta}
       ondurationchange={() => isFinite(video.duration) && video.duration > 0 && (dur = video.duration)}
       onvolumechange={onVolume}
       onerror={onError}
@@ -496,6 +545,7 @@
           <svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg> Collapse
         </button>
         <span class="title">{name}{info?.year && !ep ? ` (${info.year})` : ''}</span>
+        {#if resumed}<button class="exit" onclick={startOver} title={`Resumed at ${fmt(resumed)}`}>⟲ Start over</button>{/if}
         <button class="exit" onclick={leave} title="Exit (stop the movie)">✕ Exit</button>
         <span class="chip" title="Playback debug">
           <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
