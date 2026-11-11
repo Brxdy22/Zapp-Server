@@ -403,11 +403,8 @@
         const ch = byId(savedTiles.ids?.[i]);
         if (i !== P.active && ch && !T[i].ch) T[i].ch = ch;
       }
-      if (channelId == null && !P.ch) {
-        const ch = byId(savedTiles.ids?.[P.active]);
-        if (ch) location.hash = `#/live/${ch.id}`;
-      }
-      if (P.dockEl && !P.floating) resumeOthers();
+      // Fresh open: no autoplay, guide only
+      if ((channelId != null || P.ch) && P.dockEl && !P.floating) resumeOthers();
     });
   });
   const LAYOUTS = [1, 2, 4].filter((n) => n <= MAX_TILES);
