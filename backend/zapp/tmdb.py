@@ -76,6 +76,7 @@ class Tmdb:
         self.idx = None  # tmdb id (str) -> [[movie id, name, year, poster, rating], ...]
         self.idx_at = 0.0
         self.idx_task = None
+        self.idx_fail = 0.0  # last failed build: retry after 60 s
         if not self.on:
             log.info("TMDB_KEY not set: movie pages use Dispatcharr data only")
 
@@ -262,7 +263,7 @@ class Tmdb:
                 except ValueError:
                     pass
         stale = self.idx is None or time.time() - self.idx_at > IDX_TTL
-        if stale and (self.idx_task is None or self.idx_task.done()):
+        if stale and (self.idx_task is None or self.idx_task.done()) and time.time() - self.idx_fail > 60:
             self.idx_task = asyncio.create_task(self._build())
         return self.idx
 
@@ -278,12 +279,7 @@ class Tmdb:
         t0 = time.time()
         idx: dict[str, list] = {}
         try:
-            first = await self.dc.get_json("/api/vod/movies/", params={"page": 1, "page_size": 100, "ordering": "id"})
-            pages = -(-int(first.get("count") or 0) // 100)
-
-            async def page(n):
-                if n == 1:
-                    return first
+            async def fetch(n):
                 for attempt in range(3):
                     r = await self.dc.get("/api/vod/movies/", params={"page": n, "page_size": 100, "ordering": "id"})
                     if r.status_code == 404:
@@ -292,6 +288,10 @@ class Tmdb:
                         return r.json()
                     await asyncio.sleep(1 + attempt)
                 r.raise_for_status()
+
+            first = await fetch(1)
+            pages = -(-int(first.get("count") or 0) // 100)
+            page = lambda n: asyncio.sleep(0, first) if n == 1 else fetch(n)
 
             for i in range(1, pages + 1, 4):
                 for d in await asyncio.gather(*(page(n) for n in range(i, min(i + 4, pages + 1)))):
@@ -307,7 +307,8 @@ class Tmdb:
             self.db.commit()
             log.info("catalogue index: %d tmdb ids from %d pages in %.1f s", len(idx), pages, time.time() - t0)
         except Exception as e:
-            log.warning("catalogue index build failed: %s", type(e).__name__)
+            self.idx_fail = time.time()
+            log.warning("catalogue index build failed: %s (retry in 60 s)", type(e).__name__)
 
     # ---------- images ----------
     def _img_fetch(self, kind):
