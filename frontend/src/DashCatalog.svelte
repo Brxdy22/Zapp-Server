@@ -6,6 +6,8 @@
   import { V, play, playHash, lastEp, loadPlayed, resumeAt, clock as hms } from './vod.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
+  import Shelf from './Shelf.svelte';
+  import Preview from './Preview.svelte';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -186,9 +188,37 @@
   const fromStart = (kind, id) => ({ label: 'Play from start', kind, id, start: true, href: playHash(kind, id) });
   const infoOf = (c) =>
     c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
-  const metaOf = (c) => [c.year, c.rating ? `★ ${c.rating}` : '', (c.genres || []).join(', ')].filter(Boolean).join(' · ');
+  // billboard meta line: Movie • Drama • Comedy • 2024 • ★ 7.4
+  const metaOf = (c) =>
+    [kindName(c.kind === 'episode' ? 'series' : c.kind), ...(c.genres || []).slice(0, 2), c.year, c.rating ? `★ ${c.rating}` : ''].filter(Boolean);
+  // tile-size backdrop (512 px, disk-cached) instead of the 1280 px billboard file
+  const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
   const resume = $derived(d?.resume || []);
   const popular = $derived(d?.popular || []);
+  // Top 10: first 10 popular titles; the Map feeds the small TOP 10 badge on every row
+  const top10 = $derived(popular.slice(0, 10));
+  let topPrev = new Map(),
+    topSig = '';
+  const top = $derived.by(() => {
+    const sig = top10.map((c) => `${c.kind}:${c.id}`).join(',');
+    if (sig === topSig) return topPrev;
+    topSig = sig;
+    return (topPrev = new Map(top10.map((c, k) => [`${c.kind}:${c.id}`, k + 1])));
+  });
+  const tileOf = (c) => ({
+    key: `${c.kind}:${c.id}`,
+    kind: c.kind,
+    id: c.id,
+    name: c.name,
+    year: c.year,
+    rating: c.rating,
+    genres: c.genres,
+    tag: c.tag,
+    poster: c.poster,
+    backdrop: thumbOf(c.backdrop),
+    href: infoOf(c),
+  });
+  const topTiles = $derived(top10.map(tileOf));
   // same list on a poll with unchanged data -> same array, so the billboard keeps its slide and timer
   let slidesPrev = [],
     slidesSig = '';
@@ -208,6 +238,7 @@
         backdrop: r.backdrop,
         poster: r.poster,
         prog: resumeProg(r),
+        chips: ['Continue watching'],
         primary: { label: resumeLabel(r), ...resumeOf(r), href: playHash(r.kind, r.id) },
         alt: fromStart(r.kind, r.id),
         info: infoOf(r),
@@ -240,6 +271,7 @@
         backdrop: c.backdrop,
         poster: c.poster,
         prog: null,
+        chips: [c.tag, top.has(`${c.kind}:${c.id}`) ? `#${top.get(`${c.kind}:${c.id}`)} in Top 10` : ''].filter(Boolean),
         primary,
         alt,
         info: infoOf(c),
@@ -256,6 +288,44 @@
     const rest = (d?.recent_titles || []).filter((c) => !seen.has(`${c.kind}:${c.id}`));
     return [...resume.map((r) => ({ ...r, res: true })), ...rest];
   });
+  // Continue rows (Shelf static mode): in progress opens the player, recently watched the title page
+  const resTile = (r) => ({
+    key: `r:${r.kind}:${r.id}`,
+    kind: r.kind,
+    id: r.id,
+    name: r.name,
+    sub: r.kind === 'episode' ? (r.sub || '').split(' · ')[0] : '',
+    year: r.year,
+    genres: r.genres,
+    href: playHash(r.kind, r.id),
+    onclick: (e) => onPlay(e, r.kind, r.id),
+    play: () => play(r.kind, r.id),
+    info: infoOf(r),
+    poster: r.poster,
+    backdrop: thumbOf(r.backdrop),
+    prog: r.dur ? Math.min(1, Math.max(0, r.pos / r.dur)) : null,
+    meta: [r.kind === 'episode' && r.sub ? r.sub : '', r.dur ? `${dur(r.dur - r.pos)} left` : ''].filter(Boolean).join(' · ') || 'Movie',
+  });
+  const contTiles = $derived(
+    cont.map((c) =>
+      c.res
+        ? resTile(c)
+        : {
+            key: `w:${c.kind}:${c.id ?? c.name}`,
+            kind: c.kind,
+            id: c.id,
+            name: c.name,
+            year: c.year,
+            href: href(c) || undefined,
+            info: href(c) || undefined,
+            poster: c.poster,
+            backdrop: thumbOf(c.backdrop),
+            meta: [c.kind === 'series' && c.sub ? c.sub : '', ago(c.last)].filter(Boolean).join(' · '),
+          },
+    ),
+  );
+  const contSmall = $derived(resume.map(resTile));
+  let becN = $state([null, null, null]); // tiles per "because" row, null until loaded
   const onPlay = (e, kind, id) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
@@ -300,6 +370,7 @@
 {/snippet}
 
 <div class="cat">
+  <Preview />
   {#if err && !d}<p class="muted">Playback stats unavailable: {err}</p>{/if}
   {#if !d}
     {#if !err}<div class="skel" aria-busy="true"></div>{/if}
@@ -388,26 +459,21 @@
       </div>
     {:else}{@render wait()}{/if}
   {:else if id === 'continue'}
-    {#if cont.length}
-      <div class="scroller">
-        {#each cont as c (c.kind + (c.id ?? c.name) + (c.res ? 'r' : ''))}
-          {#if c.res}
-            <a class="pcard" href={playHash(c.kind, c.id)} onclick={(e) => onPlay(e, c.kind, c.id)} title={`Resume ${c.name || ''}${c.sub ? ' · ' + c.sub : ''}`}>
-              {@render pcardBody(c)}
-            </a>
-          {:else}
-            {@render link(href(c), 'pcard', pcardBody, c)}
-          {/if}
-        {/each}
-      </div>
-    {:else}{@render none('Nothing watched yet.')}{/if}
+    {#if contTiles.length}<Shelf items={contTiles} {top} />{:else}{@render none('Nothing watched yet.')}{/if}
+  {:else if id === 'later'}
+    <Shelf id="later" {top} empty="Nothing saved yet. Use + Watch later on a title page." />
+  {:else if id === 'continue-compact'}
+    {#if contSmall.length}<Shelf items={contSmall} compact {top} />{:else}<p class="muted small shelf-void">Nothing in progress.</p>{/if}
+  {:else if id === 'because'}
+    {#each [0, 1, 2] as s (s)}
+      <Shelf id="because" seed={s} {top} hideEmpty oncount={(n) => (becN[s] = n)} />
+    {/each}
+    {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">Watch a movie or series to get picks here.</p>{/if}
+  {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
+    <Shelf {id} {top} />
   {:else if id === 'popular'}
-    {#if popular.length}
-      <div class="scroller">
-        {#each popular as c (c.kind + c.id)}
-          {@render link(infoOf(c), 'pcard', popBody, c)}
-        {/each}
-      </div>
+    {#if topTiles.length}
+      <Shelf items={topTiles} rank />
     {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
   {:else if id === 'recent-channels'}
     {#if d.recent_channels?.length}
@@ -519,27 +585,6 @@
 {#snippet miniBody(p)}
   {#if p.kind === 'live'}{@render logo(p.logo, p.name)}{:else}{@render poster(p.poster, p.series || p.name)}{/if}
   <span class="mt"><b>{p.kind === 'episode' ? p.series : p.name}</b><small>{p.kind === 'episode' ? p.sub : p.kind === 'live' ? p.programme?.title || 'Live TV' : 'Movie'} · {dur(clock - p.since)}</small></span>
-{/snippet}
-
-{#snippet pcardBody(c)}
-  <div class="pw">
-    {@render poster(c.poster, c.name)}
-    {#if c.res}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${Math.min(1, c.pos / c.dur)})`}></div></div>{/if}
-  </div>
-  <span class="pn">{c.name || 'Untitled'}</span>
-  {#if c.res}
-    <span class="pm">{c.kind === 'episode' && c.sub ? c.sub : c.year || 'Movie'}</span>
-    <span class="pm">{dur(c.dur - c.pos)} left</span>
-  {:else}
-    <span class="pm">{c.kind === 'series' && c.sub ? c.sub : c.year || 'Movie'}</span>
-    <span class="pm">{ago(c.last)}</span>
-  {/if}
-{/snippet}
-
-{#snippet popBody(c)}
-  {@render poster(c.poster, c.name)}
-  <span class="pn">{c.name}</span>
-  <span class="pm">{[c.year, c.rating ? `★ ${c.rating}` : ''].filter(Boolean).join(' · ') || (c.kind === 'series' ? 'Series' : 'Movie')}</span>
 {/snippet}
 
 {#snippet ccardBody(c)}
@@ -841,7 +886,6 @@
     padding: 2px 2px 10px;
     scrollbar-width: thin;
   }
-  .pcard,
   .ccard {
     flex: none;
     display: flex;
@@ -851,20 +895,14 @@
     text-decoration: none;
     scroll-snap-align: start;
   }
-  .pcard {
-    width: 138px;
-  }
   .ccard {
     width: 180px;
   }
-  .pcard :global(.art),
   .ccard :global(.logo) {
     margin-bottom: 5px;
     transition: transform 0.15s ease, box-shadow 0.15s ease;
   }
-  a.pcard:hover :global(.art),
   a.ccard:hover :global(.logo),
-  a.pcard:focus-visible :global(.art),
   a.ccard:focus-visible :global(.logo) {
     transform: translateY(-3px);
     box-shadow: 0 0 0 2px var(--accent);
@@ -885,25 +923,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-
-  .pw {
-    position: relative;
-  }
-  .pbar {
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    bottom: 11px;
-    height: 4px;
-    border-radius: 2px;
-    background: color-mix(in srgb, var(--surface) 70%, transparent);
-    overflow: hidden;
-  }
-  .pbar > div {
-    height: 100%;
-    background: var(--accent);
-    transform-origin: left;
   }
 
   /* ---------- rankings ---------- */
@@ -1092,9 +1111,6 @@
     }
     .hlogo {
       width: 110px;
-    }
-    .pcard {
-      width: 112px;
     }
     .ccard {
       width: 150px;

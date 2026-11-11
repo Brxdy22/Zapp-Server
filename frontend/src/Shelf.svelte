@@ -1,0 +1,612 @@
+<script module>
+  // Shared page cache for /api/vod/shelf: key id|seed|page -> {t, p: Promise}. 5 min TTL, in-flight
+  // requests shared (two boxes or a remount never ask twice), failures dropped so a retry refetches.
+  const TTL = 300000;
+  const cache = new Map();
+  // later: the key carries the Watch later generation, so a change there misses the cache
+  function getPage(id, seed, page, gen = 0) {
+    const k = `${id}|${seed ?? ''}|${page}|${gen}`;
+    const c = cache.get(k);
+    if (c && Date.now() - c.t < TTL) return c.p;
+    const q = new URLSearchParams({ id, page: String(page) });
+    if (seed != null) q.set('seed', String(seed));
+    const p = fetch(`/api/vod/shelf?${q}`).then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    });
+    p.catch(() => cache.delete(k));
+    cache.delete(k);
+    cache.set(k, { t: Date.now(), p });
+    while (cache.size > 200) cache.delete(cache.keys().next().value);
+    return p;
+  }
+</script>
+
+<script>
+  // One Netflix-style row. Server mode (id): fetched lazily when within ~800px of the viewport, next
+  // page when the end is within ~2 tiles, capped at MAX tiles. Static mode (items): renders the given
+  // tiles ({key, href, onclick?, play?, info?, name, kind, id, backdrop?, poster, meta?, prog?, tag?}), no
+  // fetch. Landscape 16:9 tiles (backdrop art, else the poster cropped, else the name); rank: big
+  // outlined numbers beside poster tiles (Top 10). Tile width comes from the row width (container
+  // query), fixed aspect and skeleton tiles, so nothing shifts when data lands. One shared hover
+  // preview (preview.svelte.js) via delegated listeners: no per-tile handlers or state.
+  import { tick } from 'svelte';
+  import { want, leave, canHover } from './preview.svelte.js';
+  import { LT } from './later.svelte.js';
+
+  let {
+    id = '',
+    seed = null,
+    items = null,
+    compact = false,
+    rank = false,
+    top = null, // Map 'kind:id' -> popularity rank (1-10): small TOP 10 badge
+    title = '',
+    hideEmpty = false,
+    empty = 'None in library',
+    oncount = null,
+  } = $props();
+
+  const MAX = 60;
+  const SKEL = [0, 1, 2, 3, 4, 5, 6];
+  let list = $state.raw([]);
+  let status = $state(items ? 'ok' : 'idle'); // idle | load | ok | err
+  let seedName = $state('');
+  let root = $state(null);
+  let scroller = $state(null);
+  let end = $state(null);
+  let canL = $state(false);
+  let canR = $state(false);
+  let page = -1;
+  let more = true;
+  let busy = false;
+  let dead = false;
+  let endIo = null;
+  let hovEl = null;
+  let raf = 0;
+  const seen = new Set();
+
+  const isLater = $derived(id === 'later' && !items);
+  // Watch later: a removal leaves the row at once (the refetch after the server answer follows)
+  const tiles = $derived(items ?? (isLater && LT.ready ? list.filter((c) => LT.has(c.kind, c.id)) : list));
+  const head = $derived(title || (id === 'because' && seedName ? `Because you watched ${seedName}` : ''));
+  const hasHead = $derived(!!title || id === 'because');
+  const isVoid = $derived((status === 'ok' || status === 'err') && !tiles.length);
+  const keyOf = (c) => c.key ?? `${c.kind}:${c.id}`;
+  const hrefOf = (c) => c.href ?? `#/vod/${c.kind === 'series' ? 'series' : 'movie'}/${c.id}`;
+  const rankOf = (c, k) => (rank ? k + 1 : (top?.get(`${c.kind}:${c.id}`) ?? 0));
+  const hide = (e) => {
+    e.currentTarget.style.visibility = 'hidden';
+    e.currentTarget.parentElement?.classList.add('noart');
+  };
+
+  async function next() {
+    if (busy || !more || dead || items) return;
+    busy = true;
+    const pg = page + 1;
+    try {
+      const g = laterGen;
+      const j = await getPage(id, seed, pg, g);
+      if (dead || g !== laterGen) return;
+      const add = [];
+      for (const c of j.items || []) {
+        const k = keyOf(c);
+        if (c.id == null || seen.has(k)) continue;
+        seen.add(k);
+        add.push(c);
+      }
+      list = add.length ? [...list, ...add].slice(0, MAX) : list;
+      page = pg;
+      more = !!j.more && list.length < MAX;
+      if (pg === 0) seedName = j.seed?.name || '';
+      status = 'ok';
+    } catch {
+      if (dead) return;
+      more = false;
+      if (pg === 0) status = 'err';
+    } finally {
+      busy = false;
+    }
+    // the end sentinel may still be in range (wide screen, short page): re-observe fires a fresh check
+    if (more && endIo && end) {
+      await tick();
+      if (dead || !endIo || !end) return;
+      endIo.unobserve(end);
+      endIo.observe(end);
+    }
+  }
+
+  // Watch later changed: page 0 again in place (old tiles stay until it lands, no skeleton flash)
+  let laterGen = 0;
+  $effect(() => {
+    if (!isLater) return;
+    const g = LT.gen;
+    if (g === laterGen) return;
+    laterGen = g;
+    if (status === 'idle') return; // not fetched yet: the first fetch reads the new list
+    getPage(id, seed, 0, g)
+      .then((j) => {
+        if (dead || g !== laterGen) return;
+        seen.clear();
+        const add = [];
+        for (const c of j.items || []) {
+          const k = keyOf(c);
+          if (c.id == null || seen.has(k)) continue;
+          seen.add(k);
+          add.push(c);
+        }
+        list = add.slice(0, MAX);
+        page = 0;
+        more = !!j.more && list.length < MAX;
+        status = 'ok';
+      })
+      .catch(() => {});
+  });
+
+  // first page: only once the row comes near the viewport
+  $effect(() => {
+    if (items || !root) return;
+    dead = false;
+    const io = new IntersectionObserver(
+      (es) => {
+        if (!es.some((e) => e.isIntersecting)) return;
+        io.disconnect();
+        if (status === 'idle') status = 'load';
+        next();
+      },
+      { rootMargin: '800px' },
+    );
+    io.observe(root);
+    return () => {
+      io.disconnect();
+      dead = true;
+    };
+  });
+
+  // next pages: sentinel after the last tile, watched inside the row with ~2 tiles of margin
+  $effect(() => {
+    if (items || !scroller || !end) return;
+    const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && next(), {
+      root: scroller,
+      rootMargin: `0px ${compact ? 220 : 480}px 0px 0px`,
+    });
+    io.observe(end);
+    endIo = io;
+    return () => {
+      io.disconnect();
+      if (endIo === io) endIo = null;
+    };
+  });
+
+  $effect(() => {
+    if (oncount && (status === 'ok' || status === 'err')) oncount(tiles.length);
+  });
+  $effect(() => () => cancelAnimationFrame(raf));
+
+  // ---------- row arrows (state read on hover / scroll only, one rAF per frame) ----------
+  function edges() {
+    raf = 0;
+    const s = scroller;
+    if (!s) return;
+    const l = s.scrollLeft > 4,
+      r = s.scrollLeft + s.clientWidth < s.scrollWidth - 4;
+    if (l !== canL) canL = l;
+    if (r !== canR) canR = r;
+  }
+  const onScroll = () => raf || (raf = requestAnimationFrame(edges));
+  function page1(dir) {
+    const s = scroller;
+    const t = s?.querySelector('.t');
+    if (!t) return;
+    const step = t.offsetWidth + parseFloat(getComputedStyle(s).columnGap || '0');
+    s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: 'smooth' });
+  }
+
+  // ---------- hover preview (delegated) ----------
+  function tileAt(e) {
+    const t = e.target.closest?.('a.t');
+    return t && scroller?.contains(t) ? t : null;
+  }
+  function cardFor(t) {
+    const k = +t.dataset.i;
+    const c = tiles[k];
+    if (!c) return null;
+    const r = rankOf(c, k);
+    return r && r <= 10 ? { ...c, rank: r } : c;
+  }
+  function over(e) {
+    if (e.pointerType !== 'mouse' || !canHover()) return;
+    const t = tileAt(e);
+    if (!t || t === hovEl) return;
+    hovEl = t;
+    const c = cardFor(t);
+    if (c) want(c, t);
+  }
+  function out() {
+    hovEl = null;
+    leave();
+  }
+  function focusIn(e) {
+    const t = tileAt(e);
+    if (!t || !canHover() || !t.matches(':focus-visible')) return;
+    const c = cardFor(t);
+    if (c) want(c, t);
+  }
+</script>
+
+{#snippet badges(c, k)}
+  {@const r = rankOf(c, k)}
+  {#if r && r <= 10 && !rank}<span class="top" aria-label={`Top 10, number ${r}`}>TOP<b>10</b></span>{/if}
+  {#if c.tag}<span class="tag">{c.tag}</span>{/if}
+  {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
+{/snippet}
+
+<div class="shelf" class:compact class:rank class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
+  {#if isVoid}
+    {#if !hideEmpty}<p class="none">{status === 'err' ? 'Could not load this row.' : empty}</p>{/if}
+  {:else}
+    {#if hasHead}<h3>{head || ' '}</h3>{/if}
+    <!-- svelte-ignore a11y_no_static_element_interactions (arrow state refresh on hover) -->
+    <div class="wrap" onpointerenter={edges}>
+      <!-- svelte-ignore a11y_no_static_element_interactions (hover preview only; tiles are links) -->
+      <div
+        class="scroller"
+        bind:this={scroller}
+        onscroll={onScroll}
+        onpointerover={over}
+        onpointerleave={out}
+        onfocusin={focusIn}
+        onfocusout={() => leave()}
+      >
+        {#if status === 'ok'}
+          {#each tiles as c, k (keyOf(c))}
+            {#if rank}
+              <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={`${k + 1}. ${c.name || 'Untitled'}`}>
+                <span class="num" aria-hidden="true">{k + 1}</span>
+                <div class="art post">
+                  <span class="ph" aria-hidden="true">{c.name || '?'}</span>
+                  {#if c.poster}<img src={c.poster} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
+                  {@render badges(c, k)}
+                </div>
+              </a>
+            {:else}
+              {@const src = c.backdrop || c.poster}
+              <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
+                <div class="art" class:noart={!src} class:poster={!c.backdrop}>
+                  <span class="ph" aria-hidden="true">{c.name || 'Untitled'}</span>
+                  {#if src}
+                    <img {src} alt="" loading="lazy" decoding="async" onerror={hide} />
+                    <span class="nm" aria-hidden="true">{c.name || ''}</span>
+                  {/if}
+                  {@render badges(c, k)}
+                </div>
+                {#if c.meta}<span class="cap" aria-hidden="true">{c.meta}</span>{/if}
+              </a>
+            {/if}
+          {/each}
+          <span class="end" bind:this={end} aria-hidden="true"></span>
+        {:else}
+          {#each SKEL as i (i)}
+            <div class="t sk" aria-hidden="true">{#if rank}<span class="num"></span>{/if}<div class="art" class:post={rank}></div></div>
+          {/each}
+        {/if}
+      </div>
+      {#if status === 'ok'}
+        <button type="button" class="nav l" class:on={canL} tabindex="-1" aria-label="Scroll row left" onclick={() => page1(-1)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
+        </button>
+        <button type="button" class="nav r" class:on={canR} tabindex="-1" aria-label="Scroll row right" onclick={() => page1(1)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+        </button>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* Netflix-style row: tile width from the row width (container query), page ground shows through */
+  .shelf {
+    min-width: 0;
+    container-type: inline-size;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 220px;
+    --gap: 8px;
+    --n: 2.3;
+    --badge: #e50914;
+  }
+  @container (min-width: 520px) {
+    .scroller {
+      --n: 3.3;
+    }
+  }
+  @container (min-width: 780px) {
+    .scroller {
+      --n: 4.25;
+    }
+  }
+  @container (min-width: 1040px) {
+    .scroller {
+      --n: 5.2;
+    }
+  }
+  @container (min-width: 1400px) {
+    .scroller {
+      --n: 6.2;
+    }
+  }
+  .gone {
+    display: none;
+  }
+  :global(.shelf) + .shelf {
+    margin-top: 18px;
+  }
+  h3 {
+    margin: 0 0 8px;
+    font-size: clamp(16px, 1.5vw, 20px);
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .none {
+    margin: 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .wrap {
+    position: relative;
+  }
+  .scroller {
+    display: flex;
+    gap: var(--gap);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+    padding: 2px 0;
+  }
+  .scroller::-webkit-scrollbar {
+    display: none;
+  }
+  .compact .scroller {
+    --k: 1.45;
+  }
+  .t {
+    --m: calc(var(--n) * var(--k, 1));
+    flex: none;
+    width: calc((100cqw - var(--gap) * (var(--m) - 1)) / var(--m));
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: inherit;
+    text-decoration: none;
+    scroll-snap-align: start;
+    outline: none;
+  }
+  .end {
+    flex: none;
+    width: 1px;
+  }
+  .art {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--hover);
+    color: #fff;
+  }
+  a.t:focus-visible .art {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .art img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .art.poster img {
+    object-position: center 22%;
+  }
+  .art::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 0;
+    background: linear-gradient(0deg, rgb(0 0 0 / 0.65), transparent);
+    pointer-events: none;
+  }
+  .art.noart::after,
+  .art.post::after,
+  .sk .art::after {
+    content: none;
+  }
+  .ph {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 8px;
+    text-align: center;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--muted);
+    overflow: hidden;
+  }
+  .nm {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    z-index: 1;
+    font-size: clamp(13px, 1.25cqw, 17px);
+    font-weight: 800;
+    line-height: 1.15;
+    text-shadow: 0 1px 3px rgb(0 0 0 / 0.7);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .noart .nm {
+    display: none;
+  }
+  .art:has(.tag) .nm {
+    bottom: 26px;
+  }
+  .tag {
+    position: absolute;
+    left: 10px;
+    bottom: 6px;
+    z-index: 1;
+    padding: 1px 6px;
+    border-radius: 3px 3px 0 0;
+    background: var(--badge);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .post .tag {
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+  }
+  .top {
+    position: absolute;
+    top: 0;
+    right: 6px;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2px 3px 3px;
+    border-radius: 0 0 3px 3px;
+    background: var(--badge);
+    color: #fff;
+    font-size: 7px;
+    font-weight: 800;
+    line-height: 1;
+  }
+  .top b {
+    font-size: 12px;
+  }
+  .cap {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sk .art {
+    opacity: 0.6;
+  }
+  .pbar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    height: 4px;
+    background: rgb(255 255 255 / 0.3);
+    overflow: hidden;
+  }
+  .pbar > div {
+    height: 100%;
+    background: var(--badge);
+    transform-origin: left;
+  }
+
+  /* Top 10: big outlined rank number, poster tile overlapping its right side */
+  .rank .t {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 0;
+  }
+  .num {
+    flex: 0 0 46%;
+    margin-right: -6%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    font-size: calc((100cqw - var(--gap) * (var(--m) - 1)) / var(--m) * 0.8);
+    font-weight: 900;
+    line-height: 0.82;
+    letter-spacing: -0.08em;
+    color: var(--bg);
+    -webkit-text-stroke: 3px color-mix(in srgb, var(--text) 45%, transparent);
+    paint-order: stroke fill;
+    user-select: none;
+  }
+  .art.post {
+    flex: 1;
+    aspect-ratio: 2 / 3;
+  }
+
+  /* row arrows: over the row edges, shown while hovering the row (never on touch) */
+  .nav {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    width: 40px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    color: #fff;
+    background: rgb(0 0 0 / 0.45);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+  .nav.l {
+    left: 0;
+    border-radius: 6px 0 0 6px;
+  }
+  .nav.r {
+    right: 0;
+    border-radius: 0 6px 6px 0;
+  }
+  .wrap:hover .nav.on {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .nav:hover {
+    background: rgb(0 0 0 / 0.65);
+  }
+  .nav svg {
+    width: 26px;
+    height: 26px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform 0.15s ease;
+  }
+  .nav:hover svg {
+    transform: scale(1.2);
+  }
+  .wrap:has(.cap) .nav {
+    bottom: 22px;
+  }
+  @media (hover: none) {
+    .nav {
+      display: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scroller {
+      scroll-behavior: auto;
+    }
+    .nav,
+    .nav svg {
+      transition: none;
+    }
+  }
+</style>

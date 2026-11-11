@@ -2,7 +2,9 @@
   // Box grid for a Layout (boxes.svelte.js): Add box picker, boxes in order with a draggable title bar,
   // remove ×, corner resize grip and "auto" size reset. Box bodies come from the parent: body(id) snippet,
   // optional head(id) snippet for extras in the title bar (after the title). Box flags: small (lower
-  // default size), sub (muted note after the title), flush (no body padding: full-bleed content).
+  // default size), sub (muted note after the title), flush (no body padding: full-bleed content),
+  // plain (locked layout: no box frame, the title becomes a bold row heading; edit mode keeps the frame),
+  // nohead (locked layout: no title bar at all, the content brings its own).
   let { L, body, head = null, empty = 'No boxes shown. Use Add box to bring some back.' } = $props();
 </script>
 
@@ -32,6 +34,8 @@
     <section
       class:small={B.small}
       class:flush={B.flush}
+      class:plain={B.plain}
+      class:nohead={B.nohead}
       class:dragging={L.dragId === id}
       class:drop-before={L.dropId === id && !L.dropAfter}
       class:drop-after={L.dropId === id && L.dropAfter}
@@ -212,6 +216,32 @@
   }
   .grid.locked .pbody > h2:first-child::before {
     content: none;
+  }
+  /* locked layout: a row box with nothing to show (empty genre etc., marked .shelf-void) hides */
+  .grid.locked > section:has(> .pbody > :global(.shelf-void)) {
+    display: none;
+  }
+  /* locked layout, plain boxes (Catalog rows): no frame on the page ground, Netflix-style row heading */
+  .grid.locked > section.plain {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    min-height: 0;
+  }
+  .grid.locked > section.plain > .pbody {
+    padding: 0;
+    border-radius: 0;
+  }
+  .grid.locked > section.plain > .pbody > h2:first-child {
+    position: static;
+    margin: 0 0 8px;
+    padding: 0;
+    background: none;
+    font-size: clamp(16px, 1.5vw, 20px);
+    font-weight: 700;
+  }
+  .grid.locked > section.nohead > .pbody > h2:first-child {
+    display: none;
   }
   .ttl {
     min-width: 0;

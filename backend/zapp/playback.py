@@ -89,6 +89,31 @@ def _img(kind, p):
     return f"/api/vod/image/{kind}/{p.lstrip('/')}" if isinstance(p, str) and PATH_RE.match(p) else None
 
 
+RECENT_DAYS = 14  # "Recently Added" tag window
+BULK_DAYS = 2  # titles added within this of the oldest add date count as the first import, never "recent"
+
+
+def recent_cutoff(oldest, now=None):
+    """Added time after which a title counts as recently added (None: no add dates)."""
+    if oldest is None:
+        return None
+    return max((now or time.time()) - RECENT_DAYS * 86400, oldest + BULK_DAYS * 86400)
+
+
+def card_tag(kind, year, ryear, added, cutoff, cur=None):
+    """Tile badge from index data only: series still airing this year after an earlier start ->
+    "New Episodes", added lately (not the first import) -> "Recently Added", released this year
+    -> "New". None when nothing supports one."""
+    cur = cur or time.localtime().tm_year
+    if kind == "series" and ryear == cur and year and year < cur:
+        return "New Episodes"
+    if added and cutoff is not None and added >= cutoff:
+        return "Recently Added"
+    if year == cur:
+        return "New"
+    return None
+
+
 def _day(t):
     return time.strftime("%Y-%m-%d", time.localtime(t))
 
@@ -452,9 +477,11 @@ class Playback:
             for kind, table, cat, tk in (("movie", "movies", self.s.catalog, "movie"),
                                          ("series", "series", self.s.series, "tv")):
                 order = cat.k.sorts["popular"]
-                rows = self._q(f"SELECT id, name, year, rating, tmdb_id, poster, genres FROM {table} "
+                ry = "ryear" if kind == "series" else "NULL"
+                cut = recent_cutoff(self._q(f"SELECT MIN(added) FROM {table}")[0][0])
+                rows = self._q(f"SELECT id, name, year, rating, tmdb_id, poster, genres, added, {ry} FROM {table} "
                                f"WHERE pop IS NOT NULL ORDER BY {order} LIMIT ?", POP_N)
-                for i, name, year, rating, tid, poster, genres in rows:
+                for i, name, year, rating, tid, poster, genres, added, ryear in rows:
                     has, bd, tp, ov, tg = self._tmdb_text(f"tmdb:{tk}:{tid}") if tid else (True, None, None, "", [])
                     if tid and not has:
                         warm.append((tk, tid))
@@ -463,7 +490,8 @@ class Playback:
                                 "genres": (tg or [x for x in (genres or "").split("|") if x])[:3],
                                 "overview": ov,
                                 "poster": f"/api/vod/poster/{poster}" if poster else _img("poster", tp),
-                                "backdrop": _img("backdrop", bd)})
+                                "backdrop": _img("backdrop", bd),
+                                "tag": card_tag(kind, year, ryear, added, cut)})
         # movies and series alternate
         mv = [x for x in out if x["kind"] == "movie"]
         sr = [x for x in out if x["kind"] == "series"]

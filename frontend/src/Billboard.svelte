@@ -161,7 +161,7 @@
             <div class="eyebrow">{s.eyebrow}</div>
             <h3>{s.name}</h3>
             {#if s.sub}<p class="sub">{s.sub}</p>{/if}
-            {#if s.meta}<p class="meta">{s.meta}</p>{/if}
+            {#if s.meta?.length}<p class="meta">{#each s.meta as m, j (j)}<span>{m}</span>{/each}</p>{/if}
             {#if s.overview}<p class="ov">{s.overview}</p>{/if}
             {#if s.prog}
               <div class="prog" role="progressbar" aria-label="Watched" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(s.prog.f * 100)}>
@@ -180,9 +180,16 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>{s.alt.label}
                 </a>
               {/if}
-              {#if s.info}<a class="cta ghost" href={s.info}>More info</a>{/if}
+              {#if s.info}
+                <a class="cta ghost" href={s.info}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2zm0-8h-2V7h2z" /></svg>More info
+                </a>
+              {/if}
             </div>
           </div>
+          {#if s.chips?.length}
+            <div class="chips">{#each s.chips as t (t)}<span class="chip">{t}</span>{/each}</div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -235,11 +242,12 @@
   /* fixed aspect box: no layout shift while images arrive or slides change */
   .slides {
     position: relative;
-    aspect-ratio: 21 / 8;
-    min-height: 300px;
-    max-height: 520px;
+    aspect-ratio: 16 / 7;
+    min-height: 320px;
+    max-height: 620px;
     width: 100%;
     overflow: hidden;
+    border-radius: 14px;
     background: var(--surface);
     contain: layout paint;
     touch-action: pan-y;
@@ -268,32 +276,35 @@
     object-position: center 30%;
     opacity: 0.35;
   }
+  /* readable text in both themes: the page surface fades in from the left and the bottom */
   .shade {
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 85%, transparent) 34%, color-mix(in srgb, var(--surface) 25%, transparent) 70%, transparent 100%),
-      linear-gradient(0deg, var(--surface) 0%, transparent 50%);
+      linear-gradient(90deg, color-mix(in srgb, var(--surface) 92%, transparent) 0%, color-mix(in srgb, var(--surface) 60%, transparent) 30%, transparent 62%),
+      linear-gradient(0deg, color-mix(in srgb, var(--surface) 80%, transparent) 0%, transparent 38%);
   }
   .txt {
     position: absolute;
     left: 0;
     bottom: 0;
-    width: min(100%, 620px);
+    width: min(100%, 640px);
     box-sizing: border-box;
-    padding: 24px 28px 52px;
+    padding: 24px clamp(18px, 3vw, 40px) clamp(48px, 7%, 64px);
   }
   .eyebrow {
     font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--accent);
+    color: var(--muted);
   }
   h3 {
-    margin: 6px 0 4px;
-    font-size: clamp(24px, 3.6vw, 40px);
-    line-height: 1.1;
+    margin: 6px 0 10px;
+    font-size: clamp(28px, 4.4vw, 60px);
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    line-height: 1.02;
     overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -305,6 +316,15 @@
   .meta {
     margin: 0 0 4px;
     font-size: 14px;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    font-weight: 600;
+  }
+  .meta span + span::before {
+    content: '•';
+    margin: 0 7px;
     color: var(--muted);
   }
   .sub {
@@ -312,14 +332,44 @@
     font-weight: 600;
   }
   .ov {
-    margin: 8px 0 0;
-    font-size: 14px;
-    line-height: 1.45;
+    margin: 10px 0 0;
+    font-size: clamp(14px, 1.2vw, 17px);
+    line-height: 1.4;
     display: -webkit-box;
     -webkit-line-clamp: 3;
     line-clamp: 3;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  .chips {
+    position: absolute;
+    right: 14px;
+    bottom: 52px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+    max-width: 45%;
+    z-index: 1;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #fff;
+    background: rgb(0 0 0 / 0.55);
+    white-space: nowrap;
+  }
+  .chip::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    background: #e50914;
   }
   .prog {
     height: 4px;
@@ -348,21 +398,22 @@
   .cta {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 18px;
-    border-radius: 8px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 650;
+    gap: 8px;
+    padding: 9px 22px;
+    border-radius: 6px;
+    background: var(--text);
+    color: var(--surface);
+    font-size: 16px;
+    font-weight: 700;
     text-decoration: none;
   }
   .cta svg {
-    width: 16px;
-    height: 16px;
+    width: 20px;
+    height: 20px;
     fill: currentColor;
   }
   .cta.ghost {
-    background: color-mix(in srgb, var(--text) 14%, transparent);
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
     color: var(--text);
   }
   .cta:hover {
@@ -470,6 +521,9 @@
       aspect-ratio: auto;
       height: 420px;
       min-height: 0;
+    }
+    .chips {
+      display: none;
     }
     .txt {
       padding: 16px 16px 56px;

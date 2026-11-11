@@ -32,8 +32,10 @@ IMG = {
     "profile": ("w185", (185, 278), 78, 600),
     "poster": ("w342", (342, 513), 78, 300),
     "still": ("w300", (300, 169), 75, 300),
+    "card": ("w780", (512, 288), 72, 400),  # Catalog row tiles + hover preview (backdrop art, tile size)
 }
 CAST_MAX = 20
+RECS_N = 40  # recommendation ids kept per title
 IMG_CC = "public, max-age=2592000, immutable"  # TMDB file names are content-addressed
 
 
@@ -141,6 +143,30 @@ class Tmdb:
             fut.set_result(val)
             self.inflight.pop(key, None)
         return val
+
+    # ---------- recommendations (Catalog shelves: "Because you watched") ----------
+    @staticmethod
+    def _recs_key(kind, tid):
+        return f"tmdb:recs:{'tv' if kind == 'series' else 'movie'}:{tid}"
+
+    @staticmethod
+    def _trim_recs(d):
+        return [x["id"] for x in d.get("results") or []
+                if isinstance(x, dict) and isinstance(x.get("id"), int) and not isinstance(x.get("id"), bool)][:RECS_N]
+
+    def recs_cached(self, kind, tid):
+        """Cached TMDB recommendation ids (list), False when TMDB has none, None when not cached / no key."""
+        if not self.on or not tid:
+            return None
+        return self._cached(self._recs_key(kind, tid))
+
+    async def recs(self, kind, tid):
+        """TMDB recommendation ids for a movie / series tmdb id (one call, cached 30 days, trimmed to ids)."""
+        if not tid:
+            return None
+        tk = "tv" if kind == "series" else "movie"
+        return await self._tmdb(self._recs_key(kind, tid), f"/{tk}/{tid}/recommendations",
+                                {"language": "en-US", "page": 1}, self._trim_recs)
 
     @staticmethod
     def _trim_movie(d):

@@ -8,6 +8,7 @@
   // Play, cast row; series add seasons + episodes (own lazy chunk). Renders
   // the grid card data first (seed), details fill in.
   import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock } from './vod.svelte.js';
+  import { LT, loadLater, toggleLater } from './later.svelte.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -34,6 +35,12 @@
       .catch((e) => alive && (error = e === 404 ? `${series ? 'Series' : 'Movie'} not found.` : 'Could not load details.'));
     return () => (alive = false);
   });
+
+  // Watch later: saved set fetched once per session (tiny, alongside details), toggle is optimistic
+  $effect(() => {
+    loadLater();
+  });
+  const later = $derived(LT.has(kind, id));
 
   // Series: Play picks up after the last episode started (here or, via the played marks, on AerioTV)
   const eps = $derived(d?.seasons ? d.seasons.flatMap((x) => x.eps.map((e) => ({ ...e, s: x.n }))) : []);
@@ -132,6 +139,11 @@
               Play from start
             </button>
           {/if}
+          <button class="play ghost later" onclick={() => toggleLater(kind, id)} aria-pressed={later}
+            aria-label="Watch later" title={later ? 'Remove from Watch later' : 'Save to Watch later'}>
+            <span class="lt" class:off={later}>+ Watch later</span>
+            <span class="lt" class:off={!later}>✓ In watch later</span>
+          </button>
           {#if series && d && !eps.length}<span class="muted">No episodes yet.</span>{/if}
         </div>
         {#if d?.directors?.length}
@@ -337,6 +349,18 @@
   .play:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  /* both labels share one grid cell: the width never changes when it flips */
+  .later {
+    display: inline-grid;
+    padding: 10px 22px;
+  }
+  .later .lt {
+    grid-area: 1 / 1;
+    text-align: center;
+  }
+  .later .lt.off {
+    visibility: hidden;
   }
   .actions .muted {
     margin-left: 12px;

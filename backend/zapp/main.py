@@ -21,6 +21,7 @@ from .dispatcharr import Dispatcharr
 from .guide import Guide
 from .live import Live
 from .logos import Logos
+from .shelves import Shelves
 from .shows import Shows
 from .playback import Playback
 from .stats import Stats
@@ -207,6 +208,38 @@ async def vod_genres(request):
 
 async def vod_categories(request):
     return _cat(request).categories().response(request)
+
+
+async def vod_shelf(request):
+    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|because|later, &page= (from 0), &seed= (because, 0-2)."""
+    q = request.query_params
+    page = _int(q.get("page") or 0, 0, 50)
+    seed = _int(q.get("seed") or 0, 0, 2)
+    sid = (q.get("id") or "").strip()[:60]
+    if page is None or seed is None:
+        return JSONResponse({"error": "bad page"}, status_code=400)
+    b = await request.app.state.shelves.body(sid, page, seed)
+    if b is None:
+        return JSONResponse({"error": "unknown shelf"}, status_code=404)
+    return b.response(request)
+
+
+async def vod_later(request):
+    """Watch later list (local only): lean cards, newest first."""
+    return JSONResponse({"items": request.app.state.shelves.later_cards()}, headers={"Cache-Control": "no-store"})
+
+
+async def vod_later_ids(request):
+    """Saved title ids per kind, for the Watch later buttons (one small cached body)."""
+    return request.app.state.shelves.later_ids().response(request)
+
+
+async def vod_later_one(request):
+    """PUT adds, DELETE removes. 204; 404 for an unknown kind or title."""
+    pp = request.path_params
+    if not request.app.state.shelves.later_set(pp["kind"], pp["id"], request.method == "PUT"):
+        return JSONResponse({"error": "unknown title"}, status_code=404)
+    return Response(status_code=204)
 
 
 async def vod_fill(request):
@@ -434,6 +467,7 @@ async def lifespan(app):
                              (300, 169), 75)
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
+    app.state.shelves = Shelves(app.state)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -529,6 +563,10 @@ app = Starlette(
         Route("/api/vod/genres", vod_genres),
         Route("/api/vod/categories", vod_categories),
         Route("/api/vod/fill", vod_fill),
+        Route("/api/vod/shelf", vod_shelf),
+        Route("/api/vod/watchlater", vod_later),
+        Route("/api/vod/watchlater/ids", vod_later_ids),
+        Route("/api/vod/watchlater/{kind}/{id:int}", vod_later_one, methods=["PUT", "DELETE"]),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
         Route("/api/vod/movies/{mid:int}/details", vod_details),
@@ -578,7 +616,7 @@ class _NoLiveAccess(logging.Filter):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/vod/played", "/api/sync")) or "/hls/" in str(args[2])
+                                     "/api/vod/played", "/api/vod/shelf", "/api/sync")) or "/hls/" in str(args[2])
         ))
 
 

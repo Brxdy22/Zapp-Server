@@ -23,6 +23,7 @@ from collections import Counter
 from datetime import datetime
 
 from .body import Body
+from .playback import _img, card_tag, recent_cutoff
 
 log = logging.getLogger("zapp.catalog")
 
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS series (
   eps INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL);
 CREATE INDEX IF NOT EXISTS series_sname ON series (sname);
 CREATE INDEX IF NOT EXISTS series_year ON series (year, sname);
+CREATE INDEX IF NOT EXISTS series_ryear ON series (ryear);
 CREATE INDEX IF NOT EXISTS series_rating_d ON series (few, rating DESC, sname);
 CREATE INDEX IF NOT EXISTS series_added ON series (added);
 CREATE INDEX IF NOT EXISTS series_pop ON series (pop);
@@ -81,6 +83,7 @@ FILL_RATE_BUSY = 4  # while a movie plays
 FILL_BATCH = 40
 FILL_RETRY = 86400  # failed (non-404) ids retried after a day
 FEW_VOTES = 25  # TMDB votes below this: sorted after real ratings
+OVERLAP_POOL = 2000  # most popular titles scored for the genre-overlap fallback
 GEN_EVERY = 60  # during the fill, cached list bodies are refreshed at most this often
 
 
@@ -542,6 +545,102 @@ class Catalog:
         return [r[0] for r in self.db.execute(
             f"SELECT c.name FROM {k.link} mc JOIN {k.cats} c ON c.id = mc.cat "
             f"WHERE mc.{k.col} = ? AND c.enabled = 1 ORDER BY c.ord", (mid,))]
+
+    # Catalog tab shelves (shelves.py): lean cards, index-backed orders, no COUNT
+    def _shelf_order(self, sort):
+        yc = "ryear" if self.k.ryear else "year"
+        return {
+            "new": (f"{yc} IS NOT NULL AND {yc} <= CAST(strftime('%Y','now') AS INTEGER)",
+                    f"{yc} DESC, added DESC, id DESC"),
+            "added": ("added IS NOT NULL", "added DESC, id DESC"),
+            "popular": ("pop IS NOT NULL", self.k.sorts["popular"]),
+            "genre": ("", "pop DESC, id DESC"),  # movies_pop / series_pop index, NULL pop last
+        }.get(sort)
+
+    def _ccols(self):
+        """Columns cards() reads, in order (ryear NULL for movies)."""
+        return "id, name, year, rating, poster, tmdb_id, genres, added, " + ("ryear" if self.k.ryear else "NULL")
+
+    def cards(self, rows) -> list:
+        """_ccols() rows -> shelf cards. poster = zapp URL (Dispatcharr logo, else the TMDB poster),
+        backdrop = TMDB backdrop at tile size (/api/vod/image/card/..., both from the cache rows, one batched query), genres (up to 3),
+        tag = tile badge (playback.card_tag) or None."""
+        tk = self.k.tmdb
+        need = list(dict.fromkeys(f"tmdb:{tk}:{r[5]}" for r in rows if r[5]))
+        art = {}
+        for i in range(0, len(need), 500):
+            part = need[i:i + 500]
+            for key, po, bd in self.db.execute(
+                    f"SELECT key, json_extract(value, '$.poster'), json_extract(value, '$.backdrop') FROM cache "
+                    f"WHERE key IN ({','.join('?' * len(part))}) AND json_valid(value)", part):
+                art[key] = (po, bd)
+        cut = recent_cutoff(self.db.execute(f"SELECT MIN(added) FROM {self.k.table}").fetchone()[0]) if rows else None
+        cur = time.localtime().tm_year
+        out = []
+        for r in rows:
+            po, bd = art.get(f"tmdb:{tk}:{r[5]}", (None, None))
+            out.append({"kind": self.k.kind, "id": r[0], "name": r[1], "year": r[2],
+                        "rating": round(r[3], 1) if r[3] else None,
+                        "poster": f"/api/vod/poster/{r[4]}" if r[4] else _img("poster", po),
+                        "backdrop": _img("card", bd),
+                        "genres": [g for g in (r[6] or "").split("|") if g][:3],
+                        "tag": card_tag(self.k.kind, r[2], r[8], r[7], cut, cur)})
+        return out
+
+    def shelf(self, sort, genres=(), page=0, n=20) -> list:
+        """One shelf page of this kind as lean cards. sort: new|added|popular|genre
+        (genre: any of `genres`)."""
+        o = self._shelf_order(sort)
+        if o is None:
+            return []
+        where, args = ([o[0]] if o[0] else []), []
+        if genres:
+            where.append("(" + " OR ".join("instr(genres, ?) > 0" for _ in genres) + ")")
+            args += [f"|{g}|" for g in genres]
+        elif sort == "genre":
+            return []
+        sel = f"SELECT {self._ccols()} FROM {self.k.table}"
+        if sort == "popular":
+            # the Popular sort's year buckets, one index-backed query each (no sort of every row)
+            yc = "ryear" if self.k.ryear else "year"
+            y = time.localtime().tm_year
+            rows, want = [], (page + 1) * n
+            for cond, a in ((f"{yc} BETWEEN ? AND ?", [y - 2, y]), (f"{yc} BETWEEN ? AND ?", [y - 6, y - 3]),
+                            (f"({yc} IS NULL OR {yc} < ? OR {yc} > ?)", [y - 6, y])):
+                rows += self.db.execute(f"{sel} WHERE pop IS NOT NULL AND {cond} ORDER BY pop DESC, id LIMIT ?",
+                                        a + [want - len(rows)]).fetchall()
+                if len(rows) >= want:
+                    break
+            return self.cards(rows[page * n:want])
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        rows = self.db.execute(f"{sel}{w} ORDER BY {o[1]} LIMIT ? OFFSET ?", args + [n, page * n]).fetchall()
+        return self.cards(rows)
+
+    def overlap(self, genres, n, skip=()) -> list:
+        """Genre-overlap fallback for recommendations: titles sharing most of `genres`,
+        then most popular (among the OVERLAP_POOL most popular). `skip`: ids left out."""
+        genres = [g for g in genres if g][:6]
+        if not genres:
+            return []
+        score = " + ".join("(instr(genres, ?) > 0)" for _ in genres)
+        args = [f"|{g}|" for g in genres]
+        rows = self.db.execute(
+            f"SELECT {self._ccols()} FROM (SELECT *, ({score}) AS sc FROM "
+            f"(SELECT * FROM {self.k.table} ORDER BY pop DESC, id DESC LIMIT ?)) "
+            f"WHERE sc > 0 ORDER BY sc DESC, pop DESC, id DESC LIMIT ?",
+            args + [OVERLAP_POOL, n + len(skip)]).fetchall()
+        return self.cards([r for r in rows if r[0] not in skip][:n])
+
+    def tmdb_cards(self, tids, skip=()) -> list:
+        """Cards for TMDB ids in the library, in the given order (first row per id), `skip` ids left out."""
+        tids = [t for t in dict.fromkeys(tids) if isinstance(t, int)][:500]
+        if not tids:
+            return []
+        rows = {}
+        for r in self.db.execute(f"SELECT {self._ccols()} FROM {self.k.table} "
+                                 f"WHERE tmdb_id IN ({','.join('?' * len(tids))}) ORDER BY id", tids):
+            rows.setdefault(r[5], r)
+        return self.cards([r for t in tids if (r := rows.get(t)) and r[0] not in skip])
 
     def by_tmdb(self, tids) -> dict:
         """tmdb id -> first catalogue row [id, name, year, poster, rating]."""

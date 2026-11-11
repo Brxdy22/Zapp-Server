@@ -1,0 +1,275 @@
+"""Catalog tab shelves (Netflix-style rows): GET /api/vod/shelf?id=&page=&seed=.
+
+ids: new (release year), added (newest in the index), popular (Popular sort),
+g:<Genre> (one genre, most popular first), because (recommendations for a
+recent watch; &seed=0..2 picks the 1st..3rd seed). Rows mix movies and series
+(alternating). Each shelf is built once (indexed SQL on the local indexes,
+up to PER_KIND titles per kind), kept as a list, and served as cached Bodies
+per page; everything is dropped when either index bumps its generation
+(catalog._bump), when new recommendations arrive, or when the seeds change.
+
+Seeds: the last distinct movies / series from the play log and the merged
+resume rows (Zapp + AerioTV), weighted by watched seconds and recency.
+Recommendations: TMDB /recommendations ids (tmdb.recs, cached 30 days) mapped
+to the library, filled up with a genre-overlap query. A missing TMDB answer
+never blocks a request: the row answers from the genre overlap at once and a
+background task fetches the ids through the shared rate limiter (tmdb.slot).
+Watched and in-progress titles are left out. Never on the /api/playback poll.
+
+later: the local Watch later list (watchlater table, main DB, newest first, never
+synced). Its rows and the id set body are dropped on every change (later_gen).
+"""
+import asyncio
+import logging
+import time
+
+from .body import Body
+from .playback import RES_MIN
+
+log = logging.getLogger("zapp.shelves")
+
+PAGE_N = 20
+PER_KIND = 60  # titles per kind per shelf (the frontend caps a row at ~60 tiles)
+CAP = 120
+SEEDS = 3
+SEED_TTL = 60.0  # s: seeds re-read at most this often
+SEED_POOL = 8  # recent distinct titles considered for seeds
+MIN_SECS = 300  # watched seconds before a title counts as watched / seed
+HALF_LIFE = 14 * 86400  # seed recency weight
+RETRY = 600  # s before a failed TMDB recommendations fetch is tried again
+BODIES_MAX = 400
+LATER_MAX = 500  # titles kept in Watch later
+KINDS = ("movie", "series")
+CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
+
+# TMDB movie <-> TV genre names
+ALIAS = {
+    "Action & Adventure": ("Action", "Adventure"),
+    "Sci-Fi & Fantasy": ("Science Fiction", "Fantasy"),
+    "War & Politics": ("War",),
+    "Kids": ("Family",),
+}
+
+
+def genre_names(g):
+    """A genre plus its movie/TV counterparts."""
+    out = [g, *ALIAS.get(g, ())]
+    out += [tv for tv, ms in ALIAS.items() if g in ms]
+    return tuple(dict.fromkeys(out))
+
+
+def mix(a, b):
+    """Alternate two lists (a first), the longer one's tail last."""
+    return [x for pair in zip(a, b) for x in pair] + a[len(b):] + b[len(a):]
+
+
+def pick_seeds(plays, rows, now=None):
+    """plays: (kind, item, sid, start, secs) rows of the play log (movie / episode);
+    rows: playback.merged() rows. -> ([(kind, id)] seeds, best first, {(kind, id)} watched
+    or in progress)."""
+    now = now or time.time()
+    t = {}  # (kind, id) -> [last, secs, engaged]
+
+    def key(kind, item, sid):
+        if kind == "movie":
+            s = str(item)
+            return ("movie", int(s)) if s.isdigit() else None
+        return ("series", int(sid)) if sid else None
+
+    for kind, item, sid, start, secs in plays:
+        k = key(kind, item, sid)
+        if k:
+            g = t.setdefault(k, [0.0, 0.0, False])
+            g[0] = max(g[0], start or 0)
+            g[1] += secs or 0
+    for r in rows:
+        kind, item, sid, _n, pos, dur, upd, done = r[:8]
+        k = key(kind, item, sid)
+        if not k:
+            continue
+        g = t.setdefault(k, [0.0, 0.0, False])
+        g[0] = max(g[0], upd or 0)
+        if done or (dur and pos and pos / dur >= RES_MIN):
+            g[2] = True
+            g[1] = max(g[1], pos or 0, MIN_SECS if done else 0)
+    seen = {k for k, g in t.items() if g[2] or g[1] >= MIN_SECS}
+    recent = sorted((k for k in seen), key=lambda k: -t[k][0])[:SEED_POOL]
+    score = lambda k: min(t[k][1], 4 * 3600) * 0.5 ** (max(now - t[k][0], 0) / HALF_LIFE)  # noqa: E731
+    return sorted(recent, key=lambda k: -score(k))[:SEEDS], seen
+
+
+class Shelves:
+    def __init__(self, state):
+        self.s = state  # app.state: catalog, series, playback, stats, tmdb, vod
+        self.lists: dict[tuple, tuple] = {}  # (id, seed) -> (stamp, items, seed card)
+        self.bodies: dict[tuple, tuple] = {}  # (id, page, seed) -> (stamp, Body)
+        self.seeds: tuple[float, list, frozenset] = (0.0, [], frozenset())
+        self.recs_gen = 0
+        self.tried: dict[tuple, float] = {}  # (kind, tmdb id) -> last failed fetch
+        self.task = None
+        self.later_gen = 0
+        self.later_body = None  # GET /api/vod/watchlater/ids answer, dropped on change
+
+    def _cat(self, kind):
+        return self.s.series if kind == "series" else self.s.catalog
+
+    # ---------- seeds (worker thread, stats connection) ----------
+    def _read_seeds(self):
+        pb, st = self.s.playback, self.s.stats
+        with st.dblock:
+            plays = pb._q("SELECT kind, item, sid, start, secs FROM plays WHERE kind IN ('movie', 'episode') "
+                          "ORDER BY start DESC LIMIT 400")
+            rows = pb._merged()
+            keys, seen = pick_seeds(plays, rows)
+            seeds = []
+            for kind, i in keys:
+                r = pb._q(f"SELECT name, tmdb_id, genres FROM {'movies' if kind == 'movie' else 'series'} "
+                          "WHERE id = ?", i)
+                if r:
+                    seeds.append((kind, i, r[0][0], r[0][1], r[0][2] or ""))
+        return seeds, frozenset(seen)
+
+    async def _seeds(self):
+        at, seeds, seen = self.seeds
+        if time.time() - at < SEED_TTL:
+            return seeds, seen
+        seeds, seen = await asyncio.to_thread(self._read_seeds)
+        self.seeds = (time.time(), seeds, seen)
+        return seeds, seen
+
+    # ---------- TMDB recommendations (background) ----------
+    def _want(self, keys):
+        now = time.time()
+        keys = [k for k in keys if now - self.tried.get(k, 0) > RETRY]
+        if keys and (self.task is None or self.task.done()):
+            self.task = asyncio.create_task(self._fetch(keys))
+
+    async def _fetch(self, keys):
+        tm = self.s.tmdb
+        got = False
+        for kind, tid in keys:
+            busy = getattr(self.s, "vod", None)
+            await tm.slot(2 if busy and busy.busy() else 4)
+            try:
+                v = await tm.recs(kind, tid)
+            except Exception as e:  # never str(e): it can hold the request URL
+                log.debug("recs %s: %s", tid, type(e).__name__)
+                v = None
+            if v is None:
+                self.tried[(kind, tid)] = time.time()
+            else:
+                got = True
+        if got:
+            self.recs_gen += 1
+
+    # ---------- Watch later (main connection, tiny PK queries) ----------
+    def later_cards(self) -> list:
+        """Watch later cards, newest first; titles gone from the library left out."""
+        db = self.s.catalog.db
+        rows = db.execute("SELECT kind, id FROM watchlater ORDER BY added DESC, id DESC LIMIT ?",
+                          (LATER_MAX,)).fetchall()
+        by = {}
+        for kind in KINDS:
+            ids = [i for k, i in rows if k == kind]
+            if not ids:
+                continue
+            cat = self._cat(kind)
+            got = db.execute(f"SELECT {cat._ccols()} FROM {cat.k.table} WHERE id IN ({','.join('?' * len(ids))})",
+                             ids).fetchall()
+            by.update({(kind, c["id"]): c for c in cat.cards(got)})
+        return [by[k] for k in rows if k in by]
+
+    def later_ids(self) -> Body:
+        """{"movie": [ids], "series": [ids]}: what the title page / preview buttons need."""
+        b = self.later_body
+        if b is None:
+            out = {k: [] for k in KINDS}
+            for k, i in self.s.catalog.db.execute("SELECT kind, id FROM watchlater ORDER BY added DESC, id DESC"):
+                if k in out:
+                    out[k].append(i)
+            b = self.later_body = Body(out)
+        return b
+
+    def later_set(self, kind, i, on) -> bool:
+        """Add / remove one title. False: unknown kind, or a title the (built) index does not have."""
+        if kind not in KINDS:
+            return False
+        db, cat = self.s.catalog.db, self._cat(kind)
+        if on:
+            if cat.ready and not db.execute(f"SELECT 1 FROM {cat.k.table} WHERE id = ?", (i,)).fetchone():
+                return False
+            db.execute("INSERT OR IGNORE INTO watchlater (kind, id, added) VALUES (?, ?, ?)", (kind, i, time.time()))
+            db.execute("DELETE FROM watchlater WHERE (kind, id) NOT IN "
+                       "(SELECT kind, id FROM watchlater ORDER BY added DESC, id DESC LIMIT ?)", (LATER_MAX,))
+        else:
+            db.execute("DELETE FROM watchlater WHERE kind = ? AND id = ?", (kind, i))
+        db.commit()
+        self.later_gen += 1
+        self.later_body = None
+        return True
+
+    # ---------- shelves (event loop thread, main connection: indexed SQL, cached) ----------
+    def _build(self, sid, seed_i, seeds, seen):
+        m, s = self.s.catalog, self.s.series
+        if sid == "later":
+            return self.later_cards(), None
+        if sid in ("new", "added", "popular"):
+            return mix(m.shelf(sid, n=PER_KIND), s.shelf(sid, n=PER_KIND))[:CAP], None
+        if sid.startswith("g:"):
+            gs = genre_names(sid[2:])
+            return mix(m.shelf("genre", gs, n=PER_KIND), s.shelf("genre", gs, n=PER_KIND))[:CAP], None
+        # because
+        if seed_i >= len(seeds):
+            return [], None
+        kind, i, name, tid, genres = seeds[seed_i]
+        seed = {"kind": kind, "id": i, "name": name}
+        other = "movie" if kind == "series" else "series"
+        skip = {x for k, x in seen if k == kind} | {i}
+        skip_o = {x for k, x in seen if k == other}
+        own, oc = self._cat(kind), self._cat(other)
+        primary = []
+        ids = self.s.tmdb.recs_cached(kind, tid) if tid else None
+        if ids is None and tid and self.s.tmdb.on:
+            self._want([(kind, tid)] + [(k, t) for k, _i, _n, t, _g in seeds if t and (k, t) != (kind, tid)
+                                        and self.s.tmdb.recs_cached(k, t) is None])
+        if ids:
+            primary = own.tmdb_cards(ids, skip)
+        gs = [g for g in genres.split("|") if g]
+        have = {c["id"] for c in primary}
+        primary += own.overlap(gs, max(PER_KIND - len(primary), 0), skip | have)
+        og = list(dict.fromkeys(x for g in gs for x in genre_names(g)))
+        return mix(primary[:PER_KIND], oc.overlap(og, PER_KIND // 2, skip_o))[:CAP], seed
+
+    async def body(self, sid, page=0, seed_i=0):
+        """Body for one shelf page, None for an unknown id."""
+        if not (sid in ("new", "added", "popular", "because", "later") or (sid.startswith("g:") and len(sid) > 2)):
+            return None
+        stamp = (self.s.catalog.gen, self.s.series.gen, self.recs_gen)
+        seeds, seen = (), frozenset()
+        if sid == "because":
+            seeds, seen = await self._seeds()
+            stamp += (tuple(x[:2] for x in seeds), seen)
+        elif sid == "later":
+            seed_i = 0
+            stamp += (self.later_gen,)
+        else:
+            seed_i = 0
+        bk = (sid, page, seed_i)
+        hit = self.bodies.get(bk)
+        if hit and hit[0] == stamp:
+            return hit[1]
+        lk = (sid, seed_i)
+        got = self.lists.get(lk)
+        if not got or got[0] != stamp:
+            items, seed = self._build(sid, seed_i, seeds, seen)
+            if len(self.lists) > BODIES_MAX:
+                self.lists.clear()
+            got = self.lists[lk] = (stamp, items, seed)
+        items = got[1]
+        part = [{k: c.get(k) for k in CARD_KEYS}
+                for c in items[page * PAGE_N:(page + 1) * PAGE_N]]
+        b = Body({"items": part, "page": page, "more": (page + 1) * PAGE_N < len(items), "seed": got[2]})
+        if len(self.bodies) > BODIES_MAX:
+            self.bodies.clear()
+        self.bodies[bk] = (stamp, b)
+        return b
