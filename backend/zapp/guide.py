@@ -1,13 +1,19 @@
 """EPG window from Dispatcharr's grid endpoint, mapped to channel ids.
-Cached in SQLite (refresh 10 min, stale-while-error). Fetches 24 h once;
-requests for fewer hours are trimmed from the cache.
+Cached in memory + SQLite. Stale-while-revalidate: after 10 min the cached
+guide is still served at once while a background task refreshes it.
+Fetches 24 h once; requests for fewer hours are trimmed from the cache, and
+each trimmed window is encoded + gzipped once per minute (Body).
 """
 import asyncio
 import datetime as dt
 import json
+import logging
 import time
 
+from .body import Body
+
 TTL = 600
+HARD = 6 * 3600  # older than this: refresh before answering (data covers -1 h..+24 h)
 KEY = "guide"
 DESC = 400
 
@@ -16,56 +22,108 @@ def _iso(t: dt.datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+log = logging.getLogger(__name__)
+
+
+def _parse(d, chans):
+    by_tvg = {}
+    for p in d.get("data", []):
+        desc = p.get("description") or ""
+        if len(desc) > DESC:
+            desc = desc[: DESC - 1].rstrip() + "…"
+        by_tvg.setdefault(p.get("tvg_id"), []).append(
+            {"title": p.get("title") or "", "start": p["start_time"], "end": p["end_time"], "description": desc}
+        )
+    out = {}
+    for c in chans:
+        progs = by_tvg.get(c.get("tvg_id")) or by_tvg.get(c["uuid"]) or by_tvg.get(str(c["id"]))
+        if progs:
+            out[str(c["id"])] = sorted(progs, key=lambda p: p["start"])
+    return out
+
+
+def _window(data, lo, hi):
+    res = {}
+    for cid, progs in data.items():
+        keep = [p for p in progs if p["end"] > lo and p["start"] < hi]
+        if keep:
+            res[cid] = keep
+    return Body({"start": lo, "end": hi, "channels": res})
+
+
 class Guide:
     def __init__(self, dc, channels, conn):
         self.dc = dc
         self.channels = channels
         self.conn = conn
         self.lock = asyncio.Lock()
+        self.data = None
+        self.fetched = 0.0
+        self.task = None
+        self.memo = {}  # (hours, lo) -> (data, Body)
 
     async def _fetch(self):
         now = dt.datetime.now(dt.timezone.utc)
-        d = await self.dc.get_json(
+        r = await self.dc.get(
             "/api/epg/grid/",
             params={"start": _iso(now - dt.timedelta(hours=1)), "end": _iso(now + dt.timedelta(hours=24))},
             timeout=120,
         )
-        by_tvg = {}
-        for p in d.get("data", []):
-            desc = p.get("description") or ""
-            if len(desc) > DESC:
-                desc = desc[: DESC - 1].rstrip() + "…"
-            by_tvg.setdefault(p.get("tvg_id"), []).append(
-                {"title": p.get("title") or "", "start": p["start_time"], "end": p["end_time"], "description": desc}
-            )
+        r.raise_for_status()
         chans = (await self.channels.get())["channels"]
-        out = {}
-        for c in chans:
-            progs = by_tvg.get(c.get("tvg_id")) or by_tvg.get(c["uuid"]) or by_tvg.get(str(c["id"]))
-            if progs:
-                out[str(c["id"])] = sorted(progs, key=lambda p: p["start"])
-        return out
+        # Big JSON: parse and map off the event loop (segments keep flowing)
+        return await asyncio.to_thread(lambda: _parse(r.json(), chans))
 
-    async def get(self, hours: int):
-        async with self.lock:
-            row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (KEY,)).fetchone()
-            data, fetched = (json.loads(row[0]), row[1]) if row else (None, 0.0)
-            if data is None or time.time() - fetched > TTL:
-                try:
-                    data = await self._fetch()
-                    self.conn.execute(
-                        "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
-                        (KEY, json.dumps(data), time.time()),
-                    )
-                    self.conn.commit()
-                except Exception:
-                    if data is None:
-                        raise
-        now = dt.datetime.now(dt.timezone.utc)
+    async def _refresh(self):
+        data = await self._fetch()
+        now = time.time()
+        raw = await asyncio.to_thread(json.dumps, data)
+        self.conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)", (KEY, raw, now))
+        self.conn.commit()
+        self.data, self.fetched, self.memo = data, now, {}
+
+    async def _background(self):
+        try:
+            async with self.lock:
+                if time.time() - self.fetched > TTL:
+                    await self._refresh()
+        except Exception as e:
+            log.warning("guide refresh failed: %s", e)
+            self.fetched = time.time() - TTL + 60  # stale: retry in 60 s
+
+    async def _get_data(self):
+        if self.data is None or time.time() - self.fetched > HARD:
+            async with self.lock:
+                if self.data is None:
+                    row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (KEY,)).fetchone()
+                    if row:
+                        self.data, self.fetched = await asyncio.to_thread(json.loads, row[0]), row[1]
+                if self.data is None or time.time() - self.fetched > HARD:
+                    try:
+                        await self._refresh()
+                    except Exception:
+                        if self.data is None:
+                            raise
+                        self.fetched = time.time() - TTL + 60
+        if time.time() - self.fetched > TTL and (self.task is None or self.task.done()):
+            self.task = asyncio.create_task(self._background())
+        return self.data
+
+    async def body(self, hours: int) -> Body:
+        data = await self._get_data()
+        # Window to the minute: one encode + gzip per minute, shared by all clients
+        now = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
         lo, hi = _iso(now - dt.timedelta(hours=1)), _iso(now + dt.timedelta(hours=hours))
-        res = {}
-        for cid, progs in data.items():
-            keep = [p for p in progs if p["end"] > lo and p["start"] < hi]
-            if keep:
-                res[cid] = keep
-        return {"start": lo, "end": hi, "channels": res}
+        hit = self.memo.get((hours, lo))
+        if hit and hit[0] is data:
+            return hit[1]
+        b = await asyncio.to_thread(_window, data, lo, hi)
+        if self.data is data:
+            if len(self.memo) > 8:
+                self.memo = {}
+            self.memo[(hours, lo)] = (data, b)
+        return b
+
+    async def close(self):
+        if self.task and not self.task.done():
+            self.task.cancel()

@@ -1,5 +1,14 @@
 // Shared channel list + favourites, loaded once per page load.
-export const D = $state({ channels: [], groups: [], favs: [], error: '', loaded: false });
+// Big arrays are $state.raw: replaced whole, never mutated, so no deep
+// proxies (every read of 300+ channel objects stays a plain property read).
+class Data {
+  channels = $state.raw([]);
+  groups = $state.raw([]);
+  favs = $state.raw([]);
+  error = $state('');
+  loaded = $state(false);
+}
+export const D = new Data();
 
 let started = false;
 export function loadData() {

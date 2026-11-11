@@ -14,10 +14,23 @@
     e.preventDefault();
     const y0 = e.clientY;
     const h0 = h;
-    const move = (m) => set(h0 + m.clientY - y0, false);
+    // At most one resize per frame (each one re-lays out the page)
+    let want = null;
+    let raf = 0;
+    const flush = () => {
+      raf = 0;
+      if (want != null) set(want, false);
+      want = null;
+    };
+    const move = (m) => {
+      want = h0 + m.clientY - y0;
+      if (!raf) raf = requestAnimationFrame(flush);
+    };
     const up = () => {
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
+      cancelAnimationFrame(raf);
+      flush();
       set(P.dockH);
     };
     addEventListener('pointermove', move);

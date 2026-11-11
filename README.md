@@ -4,15 +4,17 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 
 ## Status
 
-Early (0.1). Live TV works. VOD does not exist yet.
+Early (0.2). Live TV works. VOD does not exist yet.
 
 **Working**
 - **Live tab:** TV guide grid (12 h window, 12-hour clock, now line) with channel groups, search, and a details panel for the selected program.
 - **Favourites:** star channels; a Favourites group shows first. Stored locally in SQLite.
 - **Multiview:** 1, 2 or 4 players at once. One tile has sound, the rest are muted.
 - **Player:** keeps playing while you move between tabs, pops out to a draggable, resizable floating player, and remembers volume, mute, size and position.
+- **Exit and seek:** an Exit button closes the player and gives the guide the full tab. The floating player shows a seek bar on hover (about 2 minutes of rewind, skip back/forward, LIVE button).
+- **Guide:** follows the now line, resizable channel column (collapses to logo and number), hover shows the full channel name.
 - **Layout:** resizable preview area, double-click a channel to enlarge, wide mode, keyboard navigation, light and dark themes, phone layout.
-- **Streaming:** one Dispatcharr connection per channel, shared by every tile and viewer of that channel. Video is copied as is; audio is converted to AAC because browsers cannot play AC3.
+- **Streaming:** one Dispatcharr connection per channel, shared by every tile and viewer of that channel. Video is copied as is; audio is converted to AAC because browsers cannot play AC3. A dropped upstream is reconnected without restarting the player.
 
 **Not yet:** Movies and Series (VOD), Settings page, favourites sync with other apps, non-H.264 video.
 
@@ -20,8 +22,8 @@ Early (0.1). Live TV works. VOD does not exist yet.
 
 - **Provider connections:** each different channel you watch uses one connection from your IPTV provider. Four different channels in multiview use four.
 - **Delay behind live:** the player sits about 12 seconds behind live on purpose. Dispatcharr sends the stream in bursts, and a smaller cushion causes buffering.
-- **Idle streams:** a channel's ffmpeg process stops about 2 minutes after the last viewer leaves.
-- **Network:** Zapp only talks to Dispatcharr. Run it next to Dispatcharr (same Docker network or network mode) and set `DISPATCHARR_URL` to an address Zapp can reach. Zapp never writes to Dispatcharr, apart from logging in.
+- **Idle streams:** when you switch or close a channel, its provider connection is freed within a few seconds (Zapp asks Dispatcharr to drop its client at once). Set Dispatcharr's channel shutdown delay low (1 s) for the fastest release. A paused tab frees it after about 20 seconds.
+- **Network:** Zapp only talks to Dispatcharr. Run it next to Dispatcharr (same Docker network or network mode) and set `DISPATCHARR_URL` to an address Zapp can reach. Zapp only logs in and, when you leave a channel, asks Dispatcharr to drop its own client (this needs an admin login; without it release takes a few seconds longer).
 
 ## Config
 
@@ -34,8 +36,21 @@ All config comes from environment variables.
 | `DISPATCHARR_PASS` | Dispatcharr password | none |
 | `DATA_DIR` | Where the SQLite database lives | `./data` (`/data` in Docker) |
 | `PORT` | HTTP port | `8080` |
+| `LIVE_TMP` | Folder for live HLS segments | `DATA_DIR/tmp/live` |
+| `LIVE_AUDIO_COPY` | `1` = copy AAC audio as is instead of re-encoding (some streams then fail to play) | `0` |
+
+**Segments in RAM (recommended):** live segments are rewritten every 2 seconds. Keep them off your disk with a tmpfs on the default segment folder:
+
+```yaml
+    tmpfs:
+      - /data/tmp:size=512m,uid=1000
+```
 
 Zapp has no login of its own. Put it behind your own reverse proxy or keep it on a trusted network.
+
+## Keys
+
+`Space` or `K` play/pause, `M` mute, `F` fullscreen, `Up`/`Down` volume, `1`-`4` pick a multiview tile, `Esc` close the mini player, `/` search. Focus the mini player's title bar and use arrows to move it (`Shift` + arrows to resize).
 
 ## Run
 
@@ -44,7 +59,7 @@ cp docker-compose.example.yml docker-compose.yml   # fill in your values
 docker compose up -d
 ```
 
-The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
+The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.2`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
 
 Dev: `cd backend && python -m zapp.main` and `cd frontend && npm install && npm run dev` (Vite proxies `/api` to the backend).
 

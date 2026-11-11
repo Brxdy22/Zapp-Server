@@ -2,7 +2,19 @@
 const parts = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit', hour12: true });
 const day = new Intl.DateTimeFormat([], { weekday: 'short' });
 
+// formatToParts is slow and the guide asks for the same few hundred
+// timestamps again on every render: memo by timestamp (pure, tz fixed).
+const memo = new Map();
 function split(t) {
+  let v = memo.get(t);
+  if (!v) {
+    if (memo.size > 4000) memo.clear();
+    memo.set(t, (v = split0(t)));
+  }
+  return v;
+}
+
+function split0(t) {
   let h = '';
   let m = '';
   let p = '';

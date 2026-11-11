@@ -1,92 +1,311 @@
 """Live playback: one upstream MPEG-TS connection per channel, piped into one
-ffmpeg that copies video, converts audio to AAC (browsers cannot play AC3)
-and writes short HLS segments to a tmp dir. Shared by all clients; killed
-after IDLE seconds without requests (restarted on demand;
-segment numbers start at epoch seconds so sequence never goes backwards) and on shutdown.
+ffmpeg that copies video, converts audio to AAC (browsers cannot play AC3;
+AAC sources are copied) and writes short HLS segments to a tmp dir (put it on
+tmpfs). Shared by all clients.
+
+Lifetime: clients register as viewers on playlist requests (?v=<id>) and
+release on zap/close (POST .../release). With no viewers left the job stops
+GRACE seconds later (timer, not the reaper tick): upstream closed first, then
+ffmpeg. IDLE is the safety net: no segment requests for IDLE
+seconds (paused tab, crashed client) stops it too. Upstream drops are
+reconnected inside the same job with ffmpeg stdin kept open, so segment
+numbers keep counting. A new job starts numbering at epoch seconds so the
+sequence never goes backwards.
 """
 import asyncio
+import json
 import logging
+import os
 import shutil
 import time
+import uuid as uuidlib
 from pathlib import Path
 
-LIVE_SEGS = 9  # segments served to clients (~18-22 s): room for a ~12 s live offset
-IDLE = 120  # covers a paused tab; still frees the provider connection soon
+# Live window = rewind range of the seek bar. 60 x ~2 s segments ~= 120 s.
+# Disk: one copy per channel on the shared tmpfs; SEG_CAP bounds it for
+# high-bitrate channels (oldest segments go first, window shrinks to fit).
+LIVE_SEGS = 59  # segments served to clients (~118 s); hls.js still sits ~12 s behind the edge
+LIST_SIZE = 60  # segments ffmpeg keeps in its playlist (>= LIVE_SEGS)
+SEG_CAP = 110 << 20  # max bytes of segments kept per channel (4 channels fit a 512 MB tmpfs)
+IDLE = 20  # no segment requests this long = nobody is playing
+GRACE = 1.5  # after the last viewer released (quick zap back / reload reuses the job)
+VIEWER_TTL = 30  # viewer with no playlist request this long is dropped
+WAIT = 15  # max playlist wait on cold start (under hls.js 20 s manifest timeout)
+GIVE_UP = 12  # stop waiting for real-time pace after this long
+BUSY_HOLD = 5  # repeat a "busy" answer this long without asking upstream again
+RECONNECTS = 3  # upstream reconnect tries inside one job
+PROBE_BYTES = 1 << 19  # bytes read to find the audio codec in the TS PMT
+PROBE_SECS = 3
+AUDIO_COPY = os.environ.get("LIVE_AUDIO_COPY", "0") == "1"
 log = logging.getLogger("zapp.live")
+
+# PMT stream types / DVB descriptor tags
+_AUDIO_TYPES = {0x03, 0x04, 0x0F, 0x11, 0x81, 0x87, 0x8A}
+_AUDIO_DESC = {0x6A, 0x7A, 0x7B}  # AC3, EAC3, DTS inside stream_type 0x06
+AAC_ADTS = 0x0F
+
+
+def ts_audio_type(buf: bytes) -> int | None:
+    """Stream type of the first audio stream in the TS PMT, or None if not
+    found (yet). Only single-packet PAT/PMT sections are parsed."""
+    start = buf.find(b"\x47")
+    while start >= 0 and start + 188 * 2 < len(buf) and buf[start + 188] != 0x47:
+        start = buf.find(b"\x47", start + 1)
+    if start < 0:
+        return None
+    pmt_pid = None
+    for off in range(start, len(buf) - 187, 188):
+        p = buf[off:off + 188]
+        if p[0] != 0x47 or not p[1] & 0x40:  # need payload_unit_start
+            continue
+        pid = ((p[1] & 0x1F) << 8) | p[2]
+        afc = (p[3] >> 4) & 3
+        i = 4
+        if afc in (2, 3):
+            i += 1 + p[4]
+        if afc == 2 or i >= 188:
+            continue
+        i += 1 + p[i]  # pointer field
+        if i + 3 > 188:
+            continue
+        table, slen = p[i], ((p[i + 1] & 0x0F) << 8) | p[i + 2]
+        end = i + 3 + slen - 4  # before CRC
+        if end > 188:
+            continue
+        if pid == 0 and table == 0 and pmt_pid is None:
+            for j in range(i + 8, end - 3, 4):
+                if (p[j] << 8 | p[j + 1]) != 0:
+                    pmt_pid = ((p[j + 2] & 0x1F) << 8) | p[j + 3]
+                    break
+        elif pmt_pid is not None and pid == pmt_pid and table == 2:
+            j = i + 12 + (((p[i + 10] & 0x0F) << 8) | p[i + 11])
+            while j + 5 <= end:
+                st = p[j]
+                ilen = ((p[j + 3] & 0x0F) << 8) | p[j + 4]
+                desc = p[j + 5:j + 5 + ilen]
+                if st in _AUDIO_TYPES:
+                    return st
+                if st == 0x06:
+                    k = 0
+                    while k + 2 <= len(desc):
+                        if desc[k] in _AUDIO_DESC:
+                            return st
+                        k += 2 + desc[k + 1]
+                j += 5 + ilen
+            return 0  # PMT seen, no audio
+    return None
+
+
+def _reason(status: int, body: bytes) -> dict:
+    try:
+        detail = str(json.loads(body).get("error", ""))[:200]
+    except Exception:
+        detail = ""
+    if status == 429 or (status == 503 and "stopping" not in detail.lower()):
+        return {"reason": "busy", "status": status, "detail": detail}
+    return {"reason": "upstream", "status": status, "detail": detail}
 
 
 class Remux:
-    def __init__(self, dc, uuid: str, root: Path):
+    def __init__(self, dc, uuid: str, root: Path, name: str = ""):
         self.dc = dc
         self.uuid = uuid
-        self.dir = root / uuid
-        self.last = time.time()
+        self.name = name or uuid
+        self.dir = root / f"{uuid}-{time.time_ns()}-{uuidlib.uuid4().hex[:6]}"
+        self.started = self.last = time.time()
+        self.start_seq = int(self.started)
         self.caught_up = False
+        self.min_seq = None  # oldest segment left after a SEG_CAP prune
         self.proc = None
         self.pump = None
+        self.fail = None  # {"reason": ...} once the job died for a known reason
+        self.viewers: dict[str, float] = {}
+        self.anon = 0.0  # last playlist request without a viewer id
+        self.released = None  # time the last viewer released
+        # Tagged User-Agent: finds our client in Dispatcharr's status on stop
+        self.ua = f"{dc.http.headers.get('user-agent', 'zapp')} zapp-job/{uuidlib.uuid4().hex[:12]}"
+        self.connected = False  # upstream was opened at least once
 
     async def start(self):
-        self.started = time.time()
-        shutil.rmtree(self.dir, ignore_errors=True)
         self.dir.mkdir(parents=True)
+        self.pump = asyncio.create_task(self._pump())
+
+    async def _spawn(self, copy_audio: bool):
+        audio = ["-c:a", "copy"] if copy_audio else ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]
         self.proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+            # small probe: start output ~1 s after data instead of ~5 s (all
+            # streams are known by then; checked with AAC and AC3 sources)
+            "-probesize", "1M", "-analyzeduration", "1M",
             "-fflags", "+genpts", "-i", "pipe:0",
             "-map", "0:v:0", "-map", "0:a:0?",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
-            "-f", "hls", "-hls_time", "2", "-hls_list_size", "15", "-start_number", str(int(time.time())),
-            "-hls_flags", "delete_segments+omit_endlist",
+            "-c:v", "copy", *audio,
+            "-f", "hls", "-hls_time", "2", "-hls_list_size", str(LIST_SIZE),
+            "-start_number", str(self.start_seq),
+            "-hls_flags", "delete_segments+omit_endlist+program_date_time+discont_start",
             "-hls_segment_filename", str(self.dir / "%d.ts"),
             str(self.dir / "index.m3u8"),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
         )
-        self.pump = asyncio.create_task(self._pump())
+
+    async def _open(self):
+        """Open upstream; returns (response, None) or (None, reason)."""
+        r = await self.dc.open_stream(f"/proxy/ts/stream/{self.uuid}?output_format=mpegts", {"User-Agent": self.ua})
+        if r.status_code == 200:
+            self.connected = True
+            return r, None
+        try:
+            body = await r.aread()
+        except Exception:
+            body = b""
+        await r.aclose()
+        return None, _reason(r.status_code, body)
+
+    async def _write(self, chunk: bytes):
+        self.proc.stdin.write(chunk)
+        await self.proc.stdin.drain()
 
     async def _pump(self):
-        r = None
+        tries = 0
+        got_data = False
         try:
-            r = await self.dc.open_stream(
-                f"/proxy/ts/stream/{self.uuid}?output_format=mpegts"
-            )
-            if r.status_code != 200:
-                log.warning("upstream status %s", r.status_code)
-                return
-            async for chunk in r.aiter_bytes():
-                self.proc.stdin.write(chunk)
-                await self.proc.stdin.drain()
+            while True:
+                r = None
+                try:
+                    r, why = await self._open()
+                    if r is None:
+                        stopping = why["status"] == 503 and "stopping" in why["detail"].lower()
+                        retry = got_data or stopping  # else: busy, 404, ... fail fast
+                        if not retry or tries >= RECONNECTS:
+                            self.fail = why
+                            log.warning("%s: upstream %s (%s) %s", self.name, why["status"], why["reason"], why["detail"])
+                            return
+                    else:
+                        it = r.aiter_bytes()
+                        if self.proc is None:
+                            buf = bytearray()
+                            t0 = time.time()
+                            kind = None
+                            async for chunk in it:
+                                buf += chunk
+                                kind = ts_audio_type(bytes(buf))
+                                if kind is not None or len(buf) >= PROBE_BYTES or time.time() - t0 > PROBE_SECS:
+                                    break
+                            if not buf:
+                                raise EOFError
+                            copy = AUDIO_COPY and kind == AAC_ADTS
+                            await self._spawn(copy)
+                            log.info("%s: started (audio %s)", self.name, "copy" if copy else f"aac from 0x{kind or 0:02x}")
+                            await self._write(bytes(buf))
+                            got_data = True
+                        t_ok = time.time()
+                        async for chunk in it:
+                            await self._write(chunk)
+                            got_data = True
+                            if tries and time.time() - t_ok > 30:
+                                tries = 0  # stable again
+                        log.info("%s: upstream ended", self.name)
+                except (asyncio.CancelledError, BrokenPipeError, ConnectionResetError):
+                    raise
+                except Exception as e:
+                    log.warning("%s: upstream error: %s", self.name, type(e).__name__)
+                finally:
+                    if r is not None:
+                        await r.aclose()
+                if self.proc is not None and self.proc.returncode is not None:
+                    log.warning("%s: ffmpeg exited (%s)", self.name, self.proc.returncode)
+                    return
+                if tries >= RECONNECTS:
+                    self.fail = self.fail or {"reason": "upstream", "status": 0, "detail": "upstream ended"}
+                    log.warning("%s: giving up after %d reconnects", self.name, tries)
+                    return
+                tries += 1
+                await asyncio.sleep(tries)  # 1, 2, 3 s
+                log.info("%s: reconnecting upstream (%d/%d)", self.name, tries, RECONNECTS)
         except (asyncio.CancelledError, BrokenPipeError, ConnectionResetError):
             pass
-        except Exception as e:
-            log.warning("upstream error: %s", type(e).__name__)
         finally:
-            if r is not None:
-                await r.aclose()
-            try:
-                self.proc.stdin.close()
-            except Exception:
-                pass
+            if self.proc is not None:
+                try:
+                    self.proc.stdin.close()
+                except Exception:
+                    pass
 
     @property
     def alive(self) -> bool:
-        return self.proc is not None and self.proc.returncode is None and not self.pump.done()
+        if self.pump is None or self.pump.done():
+            return False
+        return self.proc is None or self.proc.returncode is None
+
+    def touch_viewer(self, vid: str | None):
+        now = time.time()
+        if vid:
+            self.viewers[vid] = now
+            self.released = None
+        else:
+            self.anon = now
+        for k, t in list(self.viewers.items()):
+            if now - t > VIEWER_TTL:
+                del self.viewers[k]
+
+    def release(self, vid: str) -> bool:
+        """True if that was the last viewer."""
+        if self.viewers.pop(vid, None) is not None and not self.viewers:
+            self.released = time.time()
+            return True
+        return False
+
+    def should_stop(self, now: float) -> bool:
+        if not self.alive or now - self.last > IDLE:
+            return True
+        return (
+            self.released is not None and not self.viewers
+            and now - self.released > GRACE and now - self.anon > IDLE
+        )
 
     async def stop(self):
+        # Upstream first: cancelling the pump closes the Dispatcharr connection
+        # in its finally, so the provider slot frees before ffmpeg is touched.
         if self.pump:
             self.pump.cancel()
-            await asyncio.gather(self.pump, return_exceptions=True)
+            await asyncio.wait({self.pump}, timeout=1)
+        kick = asyncio.create_task(self._kick()) if self.connected else None
         if self.proc and self.proc.returncode is None:
             self.proc.terminate()
             try:
-                await asyncio.wait_for(self.proc.wait(), 5)
+                await asyncio.wait_for(self.proc.wait(), 1)
             except asyncio.TimeoutError:
                 self.proc.kill()
                 await self.proc.wait()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        await asyncio.to_thread(shutil.rmtree, self.dir, True)
+        if kick:
+            await kick
+
+    async def _kick(self):
+        """Dispatcharr notices a closed client only on its next write to it
+        (measured 0.1-5 s). Stop our client by id so its teardown starts now."""
+        try:
+            info = await self.dc.get_json(f"/proxy/ts/status/{self.uuid}", timeout=2)
+            for c in info.get("clients") or []:
+                if c.get("user_agent") == self.ua and c.get("client_id"):
+                    await self.dc.post(f"/proxy/ts/stop_client/{self.uuid}", json={"client_id": c["client_id"]}, timeout=2)
+        except Exception as e:  # channel already gone (404), no admin rights, ...
+            log.debug("%s: stop_client skipped: %s", self.name, type(e).__name__)
 
 
-def _trim(text: str, keep: int) -> str:
-    """Keep only the newest `keep` segments; bump MEDIA-SEQUENCE to match."""
+def _seq(seg: list[str]) -> int:
+    try:
+        return int(seg[-1].rsplit("/", 1)[-1].split(".", 1)[0])
+    except ValueError:
+        return -1
+
+
+def _trim(text: str, keep: int, start_seq: int | None = None, min_seq: int | None = None) -> str:
+    """Keep only the newest `keep` segments; bump MEDIA-SEQUENCE to match.
+    Dropped DISCONTINUITY tags bump DISCONTINUITY-SEQUENCE. With discont_start
+    only the job's first segment (start_seq) has one; once ffmpeg itself has
+    deleted it, count it via start_seq so the value never goes back."""
     lines = text.splitlines()
     head, segs, cur = [], [], []
     for ln in lines:
@@ -100,84 +319,174 @@ def _trim(text: str, keep: int) -> str:
             segs.append(cur + [ln])
             cur = []
     drop = max(0, len(segs) - keep)
+    if min_seq is not None:  # pruned for size: never list deleted files
+        while drop < len(segs) - 1 and _seq(segs[drop]) < min_seq:
+            drop += 1
+    disc = sum("#EXT-X-DISCONTINUITY" in s for s in segs[:drop])
     out = []
+    seq = None
     for ln in head:
         if ln.startswith("#EXT-X-MEDIA-SEQUENCE:"):
-            ln = f"#EXT-X-MEDIA-SEQUENCE:{int(ln.split(':', 1)[1]) + drop}"
+            seq = int(ln.split(":", 1)[1])
+            ln = f"#EXT-X-MEDIA-SEQUENCE:{seq + drop}"
+        elif ln.startswith("#EXT-X-DISCONTINUITY-SEQUENCE:"):
+            disc += int(ln.split(":", 1)[1])
+            continue
         out.append(ln)
+    if start_seq is not None and seq is not None and seq > start_seq:
+        disc += 1
+    if disc:
+        at = next((k + 1 for k, ln in enumerate(out) if ln.startswith("#EXT-X-MEDIA-SEQUENCE:")), len(out))
+        out.insert(at, f"#EXT-X-DISCONTINUITY-SEQUENCE:{disc}")
     for seg in segs[drop:]:
         out.extend(seg)
     out.extend(cur)  # trailing tags (e.g. ENDLIST)
     return "\n".join(out) + "\n"
 
 
+def _prune(job) -> None:
+    """Free the oldest segments once a channel holds more than SEG_CAP. Files
+    are emptied, not deleted: ffmpeg still deletes them itself later (no
+    "failed to delete" noise); min_seq hides them from playlists/requests."""
+    try:
+        segs = []
+        for p in job.dir.glob("*.ts"):
+            try:
+                segs.append((int(p.stem), p.stat().st_size, p))
+            except (ValueError, OSError):
+                pass
+        if sum(x[1] for x in segs) <= SEG_CAP:
+            return
+        segs.sort(reverse=True)
+        total = 0
+        for k, (_, size, _) in enumerate(segs):
+            total += size
+            if total > SEG_CAP and k:
+                job.min_seq = segs[k - 1][0]
+                for _, sz, q in segs[k:]:
+                    if sz:
+                        os.truncate(q, 0)
+                return
+    except OSError:
+        pass
+
+
+def _nsegs(text: str) -> int:
+    return sum(1 for ln in text.splitlines() if ln and not ln.startswith("#"))
+
+
 class Live:
-    def __init__(self, dc, data_dir: Path):
+    def __init__(self, dc, root: Path):
         self.dc = dc
-        self.root = data_dir / "tmp" / "live"
-        shutil.rmtree(self.root, ignore_errors=True)
-        self.root.mkdir(parents=True)
+        self.root = root
+        self.root.mkdir(parents=True, exist_ok=True)
+        for p in self.root.iterdir():  # leftovers from a previous run (may be a tmpfs mount)
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
         self.jobs: dict[str, Remux] = {}
+        self.busy: dict[str, tuple[float, dict]] = {}
+        self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
         self.reaper = asyncio.create_task(self._reap())
 
+    def _drop(self, job: Remux):
+        """Remove job from the table if it is still the current one; stop it
+        in the background (never under the lock, never a newer job)."""
+        if self.jobs.get(job.uuid) is job:
+            del self.jobs[job.uuid]
+        if job.fail and job.fail["reason"] == "busy":
+            self.busy[job.uuid] = (time.time(), job.fail)
+        t = asyncio.create_task(job.stop())
+        self.tasks.add(t)
+        t.add_done_callback(self.tasks.discard)
+
     async def _reap(self):
         while True:
-            await asyncio.sleep(5)
-            for uuid, job in list(self.jobs.items()):
-                if not job.alive or time.time() - job.last > IDLE:
-                    self.jobs.pop(uuid, None)
-                    await job.stop()
+            await asyncio.sleep(2)
+            now = time.time()
+            for job in list(self.jobs.values()):
+                if job.should_stop(now):
+                    if job.alive:
+                        log.info("%s: stopping (no viewers)", job.name)
+                    self._drop(job)
+                else:
+                    _prune(job)
 
-    async def job(self, uuid: str) -> Remux:
+    async def job(self, uuid: str, name: str = "") -> Remux:
         async with self.lock:
             job = self.jobs.get(uuid)
             if job and not job.alive:
-                self.jobs.pop(uuid)
-                await job.stop()
+                self._drop(job)
                 job = None
             if not job:
-                job = Remux(self.dc, uuid, self.root)
+                job = Remux(self.dc, uuid, self.root, name)
                 await job.start()
                 self.jobs[uuid] = job
-            job.last = time.time()
             return job
 
-    def _caught_up(self, job) -> bool:
+    def _caught_up(self, job, text: str) -> bool:
         """A fresh start first gets the upstream backlog in a burst. Serve the
-        playlist only once segments arrive at real-time pace, else players
+        playlist only once segments arrive at real-time pace (newest segment
+        file idle > 0.8 s, or a > 1 s gap between the last two), else players
         would start on old backlog segments and stay far behind live."""
         if job.caught_up:
             return True
-        segs = sorted(job.dir.glob("*.ts"), key=lambda p: p.stat().st_mtime)
-        if len(segs) >= 2 and segs[-1].stat().st_mtime - segs[-2].stat().st_mtime > 1.0:
-            job.caught_up = True
-        elif time.time() - job.started > 20:  # give up waiting
+        if _nsegs(text) >= 1:
+            mt = sorted((p.stat().st_mtime for p in job.dir.glob("*.ts")), reverse=True)
+            now = time.time()
+            if mt and (now - mt[0] > 0.8 or (len(mt) >= 2 and mt[0] - mt[1] > 1.0)):
+                job.caught_up = True
+        if time.time() - job.started > GIVE_UP:
             job.caught_up = True
         return job.caught_up
 
-    async def playlist(self, uuid: str) -> bytes | None:
-        job = await self.job(uuid)
+    async def playlist(self, uuid: str, vid: str | None = None, name: str = "") -> tuple[bytes | None, dict | None]:
+        """(playlist, None) or (None, {"reason": busy|upstream|no data, ...})."""
+        old = self.jobs.get(uuid)
+        if old and not old.alive:
+            self._drop(old)  # records a busy failure
+        hit = self.busy.get(uuid)
+        if hit and time.time() - hit[0] < BUSY_HOLD and uuid not in self.jobs:
+            return None, hit[1]
+        job = await self.job(uuid, name)
+        job.touch_viewer(vid)
         f = job.dir / "index.m3u8"
-        for _ in range(100):  # wait up to ~25 s for first real-time segments
-            if f.is_file() and self._caught_up(job):
-                return _trim(f.read_text(), LIVE_SEGS).encode()
+        t0 = time.time()
+        while time.time() - t0 < WAIT:
+            try:
+                text = f.read_text()
+                mtime = f.stat().st_mtime
+            except FileNotFoundError:
+                text = ""
+            if text and self._caught_up(job, text):
+                if time.time() - mtime > 4:  # upstream stall: keep the job, it may recover
+                    job.last = time.time()
+                return _trim(text, LIVE_SEGS, job.start_seq, job.min_seq).encode(), None
             if not job.alive:
-                return None
-            await asyncio.sleep(0.25)
-        return None
+                return None, job.fail or {"reason": "no data"}
+            await asyncio.sleep(0.2)
+        return None, {"reason": "no data"}
+
+    def release(self, uuid: str, vid: str):
+        job = self.jobs.get(uuid)
+        if job and job.release(vid):
+            asyncio.get_running_loop().call_later(GRACE + 0.05, self._grace_over, job)
+
+    def _grace_over(self, job: Remux):
+        if self.jobs.get(job.uuid) is job and job.should_stop(time.time()):
+            log.info("%s: stopping (released)", job.name)
+            self._drop(job)
 
     def segment(self, uuid: str, seq: int) -> Path | None:
         job = self.jobs.get(uuid)
         if not job:
             return None
         job.last = time.time()
+        if job.min_seq is not None and seq < job.min_seq:
+            return None
         f = job.dir / f"{seq}.ts"
         return f if f.is_file() else None
 
     async def close(self):
         self.reaper.cancel()
-        for job in list(self.jobs.values()):
-            await job.stop()
+        await asyncio.gather(*(job.stop() for job in list(self.jobs.values())), *self.tasks, return_exceptions=True)
         self.jobs.clear()
-        shutil.rmtree(self.root, ignore_errors=True)

@@ -1,16 +1,18 @@
 <script>
   import { untrack } from 'svelte';
+  import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
-    setActive, closeTile, suspendOthers, resumeOthers,
+    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit,
   } from './player.svelte.js';
+  import SeekBar from './SeekBar.svelte';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
   let videos = [];
 
   const docked = $derived(!!P.dockEl && !P.floating);
-  const show = $derived(docked || !!P.ch);
+  const show = $derived(!P.off && (docked || !!P.ch));
 
   // Floating geometry (x, y, w); height follows 16:9 + header
   const HEAD = 36;
@@ -24,9 +26,10 @@
     } catch {}
     return null;
   }
+  // Reactive window size: geometry (and the default corner) follows resizes
   function clamp(g) {
-    const vw = innerWidth;
-    const vh = innerHeight;
+    const vw = innerWidth.current ?? window.innerWidth;
+    const vh = innerHeight.current ?? window.innerHeight;
     const w = Math.min(Math.max(MIN_W, g.w), vw - 16);
     const h = (w * 9) / 16 + HEAD;
     return {
@@ -38,7 +41,9 @@
   const pos = $derived.by(() => {
     if (geo) return clamp(geo);
     const w = 360;
-    return clamp({ w, x: innerWidth - w - 16, y: innerHeight - (w * 9) / 16 - HEAD - 16 });
+    const vw = innerWidth.current ?? window.innerWidth;
+    const vh = innerHeight.current ?? window.innerHeight;
+    return clamp({ w, x: vw - w - 16, y: vh - (w * 9) / 16 - HEAD - 16 });
   });
 
   $effect(() => {
@@ -53,41 +58,100 @@
     untrack(() => (d ? resumeOthers() : suspendOthers()));
   });
 
-  // Keys 1-4 select a tile (not while typing)
+  function fullscreen() {
+    const v = activeVideo();
+    if (!v) return;
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else if (v.requestFullscreen) v.requestFullscreen().catch(() => {});
+    else v.webkitEnterFullscreen?.(); // iOS Safari
+  }
+
+  // Player keys (not while typing; element handlers that used the key win):
+  // 1-4 tile, space/k play-pause, m mute, f fullscreen, up/down volume, Esc close mini player
   $effect(() => {
     const on = (e) => {
       const t = e.target;
-      if (!docked || e.ctrlKey || e.metaKey || e.altKey || !/^[1-4]$/.test(e.key)) return;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
-      setActive(+e.key - 1);
+      if (docked && !P.off && /^[1-4]$/.test(e.key)) return setActive(+e.key - 1);
+      if (!P.ch) return;
+      // space and arrows keep their normal job (buttons, scrolling, native
+      // video controls) unless focus is on the page itself or a player tile
+      const free = t === document.body || t === document.documentElement || (box.contains(t) && t.tagName !== 'BUTTON' && t.tagName !== 'VIDEO');
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (k === 'k' || (k === ' ' && free)) togglePlay();
+      else if (k === 'm') setMuted(!P.muted);
+      else if (k === 'f') fullscreen();
+      else if ((k === 'ArrowUp' || k === 'ArrowDown') && free) {
+        setVolume(Math.round(Math.min(1, Math.max(0, (P.muted ? 0 : P.volume) + (k === 'ArrowUp' ? 0.05 : -0.05))) * 100) / 100);
+      } else if (k === 'Escape' && !docked && !document.fullscreenElement) close();
+      else return;
+      e.preventDefault();
     };
     addEventListener('keydown', on);
     return () => removeEventListener('keydown', on);
   });
 
   const multi = $derived(docked && P.layout > 1);
+  const muted = $derived(P.muted || T[P.active].autoMuted);
 
   $effect(() => {
     const target = docked ? P.dockEl : layer;
     if (target && box.parentNode !== target) target.appendChild(box);
   });
 
-  function drag(e, mode) {
+  // capture = the pressed element stays in the DOM (not for pop-out, whose
+  // grab bar is removed when the player starts floating)
+  function drag(e, mode, capture = true) {
     if (e.button !== 0) return;
     e.preventDefault();
+    const el = e.currentTarget;
+    const id = e.pointerId;
+    if (capture) {
+      try {
+        el.setPointerCapture(id);
+      } catch {}
+    }
     const start = { ...pos, px: e.clientX, py: e.clientY };
-    const move = (m) => {
-      const dx = m.clientX - start.px;
-      const dy = m.clientY - start.py;
+    // At most one geometry update per frame
+    let last = null;
+    let raf = 0;
+    const flush = () => {
+      raf = 0;
+      if (!last) return;
+      const dx = last.clientX - start.px;
+      const dy = last.clientY - start.py;
+      last = null;
       geo = clamp(mode === 'move' ? { ...start, x: start.x + dx, y: start.y + dy } : { ...start, w: start.w + dx });
     };
-    const up = () => {
+    const move = (m) => {
+      if (m.pointerId !== id) return;
+      last = m;
+      if (!raf) raf = requestAnimationFrame(flush);
+    };
+    const up = (m) => {
+      if (m.pointerId !== id) return;
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      cancelAnimationFrame(raf);
+      flush();
       save('zapp.float', geo);
     };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  }
+
+  // Mini player by keyboard (header focused): arrows move, shift+arrows resize
+  function headKey(e) {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const step = 24;
+    geo = clamp(e.shiftKey ? { ...pos, w: pos.w + (d[0] || -d[1]) * step } : { ...pos, x: pos.x + d[0] * step, y: pos.y + d[1] * step });
+    save('zapp.float', geo);
   }
 
   // Return: dock on the current page if it has a dock, else go to Live
@@ -102,14 +166,8 @@
     const w = clamp({ x: 0, y: 0, w: geo?.w ?? 360 }).w;
     geo = clamp({ w, x: e.clientX - w / 2, y: e.clientY - HEAD / 2 });
     P.floating = true;
-    drag(e, 'move');
+    drag(e, 'move', false);
   }
-
-  $effect(() => {
-    const on = () => geo && (geo = clamp(geo));
-    addEventListener('resize', on);
-    return () => removeEventListener('resize', on);
-  });
 </script>
 
 <div class="layer" bind:this={layer}></div>
@@ -123,13 +181,20 @@
   style={docked ? '' : `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px`}
 >
   {#if !docked}
-    <div class="head" onpointerdown={(e) => drag(e, 'move')} role="toolbar" tabindex="-1" aria-label="Mini player">
+    <div
+      class="head"
+      onpointerdown={(e) => drag(e, 'move')}
+      onkeydown={headKey}
+      role="toolbar"
+      tabindex="0"
+      aria-label="Mini player (arrows move, shift+arrows resize)"
+    >
       <span class="title">{P.ch?.name ?? ''}</span>
       <button onpointerdown={(e) => e.stopPropagation()} onclick={togglePlay} aria-label={P.paused ? 'Play' : 'Pause'}>
         <svg viewBox="0 0 24 24"><path d={P.paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
       </button>
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={() => setMuted(!P.muted)} aria-label={P.muted ? 'Unmute' : 'Mute'}>
-        <svg viewBox="0 0 24 24"><path d={P.muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={() => setMuted(!P.muted)} aria-label={muted ? 'Unmute' : 'Mute'}>
+        <svg viewBox="0 0 24 24"><path d={muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
       </button>
       <input
         class="vol"
@@ -137,7 +202,7 @@
         min="0"
         max="1"
         step="0.05"
-        value={P.muted ? 0 : P.volume}
+        value={muted ? 0 : P.volume}
         oninput={(e) => setVolume(+e.currentTarget.value)}
         onpointerdown={(e) => e.stopPropagation()}
         aria-label="Volume"
@@ -145,8 +210,11 @@
       <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label="Dock player">
         <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16" /></svg>
       </button>
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={close} aria-label="Close">
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={close} aria-label="Close" title="Close (Esc)">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
+      </button>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
+        <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
       </button>
     </div>
   {/if}
@@ -154,14 +222,21 @@
     {#each [0, 1, 2, 3] as i (i)}
       {@const t = T[i]}
       {@const act = i === P.active}
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="screen"
         class:active={multi && act}
         hidden={!(docked ? i < P.layout : act)}
         onpointerdown={() => setActive(i)}
+        onkeydown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && !act) {
+            e.preventDefault();
+            setActive(i);
+          }
+        }}
+        tabindex={multi ? 0 : -1}
         role="group"
-        aria-label={`Tile ${i + 1}${act ? ', active' : ''}: ${t.ch?.name ?? 'empty'}`}
+        aria-label={`Tile ${i + 1}${act ? ', active' : ', press Enter to select'}: ${t.ch?.name ?? 'empty'}`}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={videos[i]} controls={docked && act && !!t.ch} autoplay playsinline></video>
@@ -174,18 +249,29 @@
             <button
               onpointerdown={(e) => e.stopPropagation()}
               onclick={() => (act ? setMuted(!P.muted) : setActive(i))}
-              aria-label={act && !P.muted ? 'Mute' : 'Unmute'}
+              aria-label={act ? (muted ? 'Unmute' : 'Mute') : `Play sound from tile ${i + 1}`}
             >
               <svg viewBox="0 0 24 24"
-                ><path d={act && !P.muted ? 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8' : 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6'} /></svg
+                ><path d={act && !muted ? 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8' : 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6'} /></svg
               >
             </button>
-            <button onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTile(i)} aria-label="Close tile">
+            <button onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTile(i)} aria-label="Close tile" title="Close tile">
               <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
+            {#if act}
+              <button onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
+                <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
+              </button>
+            {/if}
           </div>
         {:else if docked && act && t.ch}
           <div class="grab" onpointerdown={popDrag} title="Drag to pop out"><span></span></div>
+          <button class="exit" onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
+            <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
+          </button>
+        {/if}
+        {#if !docked && act && t.ch && !t.error}
+          <SeekBar />
         {/if}
         {#if t.error}
           <div class="err" role="alert">
@@ -193,6 +279,11 @@
             <small>{t.error}</small>
             <button class="retry" onclick={() => retry(i)}>Retry</button>
           </div>
+        {:else if t.autoMuted && act}
+          <button class="chip" onclick={() => unmuteAuto(i)} onpointerdown={(e) => e.stopPropagation()}>
+            <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6" /></svg>
+            Tap to unmute
+          </button>
         {:else if t.blocked}
           <button class="overlay" onclick={() => tryPlay(i)} aria-label="Play">
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
@@ -358,6 +449,22 @@
   .screen:hover .grab {
     opacity: 1;
   }
+  .exit {
+    position: absolute;
+    top: 0;
+    right: 4px;
+    z-index: 3;
+    color: #fff;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .exit:hover {
+    background: rgba(255, 255, 255, 0.15);
+  }
+  .screen:hover .exit,
+  .exit:focus-visible {
+    opacity: 1;
+  }
   .grab span {
     width: 40px;
     height: 4px;
@@ -396,6 +503,30 @@
   .retry:hover {
     background: var(--accent);
   }
+  .chip {
+    position: absolute;
+    left: 10px;
+    bottom: 48px;
+    z-index: 4;
+    width: auto;
+    height: auto;
+    display: flex;
+    gap: 6px;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 0.85rem;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    border-radius: 999px;
+  }
+  .chip:hover {
+    background: rgba(0, 0, 0, 0.85);
+  }
+  .screen:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
   .overlay {
     position: absolute;
     inset: 0;
@@ -424,6 +555,7 @@
     touch-action: none;
     background: linear-gradient(135deg, transparent 50%, var(--accent) 50%);
     opacity: 0.7;
+    z-index: 6;
   }
   @media (max-width: 700px) {
     .player.floating {

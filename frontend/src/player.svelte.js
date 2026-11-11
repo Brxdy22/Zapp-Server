@@ -2,7 +2,10 @@
 // hls.js instance. Elements live in Player.svelte and are never remounted.
 // One ACTIVE tile has sound and the saved volume; others are muted.
 // P.ch / P.paused mirror the active tile for the rest of the app.
-import Hls from 'hls.js';
+// hls.js/light: no subtitles/alt audio/DRM, not used by live TS. Own chunk,
+// fetched right away but off the first-paint path (guide renders first).
+let Hls = null;
+const hlsReady = import('hls.js/light').then((m) => (Hls = m.default));
 
 export const MAX_TILES = 4; // cap (no Settings page yet)
 const N = 4;
@@ -18,10 +21,20 @@ export const P = $state({
   muted: false,
   volume: 0.5,
   dockH: null, // docked preview height px; null = page default
+  off: false, // player exited: no dock/preview, guide takes the whole Live tab (not saved)
 });
 
 // Per-tile reactive state
-export const T = $state(Array.from({ length: N }, () => ({ ch: null, error: '', blocked: false })));
+// autoMuted: autoplay with sound was refused, playing muted until a tap
+// ch is $state.raw: the channel object is stored as is (no proxy copy), so
+// identity checks like T[i].ch === ch hold for the guide's raw channel list.
+class Tile {
+  ch = $state.raw(null);
+  error = $state('');
+  blocked = $state(false);
+  autoMuted = $state(false);
+}
+export const T = Array.from({ length: N }, () => new Tile()); // fixed length, never replaced
 
 // Per-tile runtime (not reactive)
 const R = Array.from({ length: N }, () => ({
@@ -31,7 +44,32 @@ const R = Array.from({ length: N }, () => ({
   attempts: 0,
   tries: 0,
   wasPaused: false,
+  pausedAt: 0,
+  cur: null, // channel id this tile is registered on with the server
+  pend: null, // channel waiting for the hls.js chunk
+  ac: null, // AbortController for this start's media listeners
+  dvr: false, // user seeked back: hls.js live catch-up is off until LIVE
 }));
+
+// Server-side viewer ids: one per tile per page load
+const PAGE = Math.random().toString(36).slice(2, 10);
+const vid = (i) => `${PAGE}${i}`;
+
+// Tell the server this tile stopped watching r.cur, so the provider
+// connection is freed after a short grace instead of an idle timeout.
+function release(i, beacon = false) {
+  const r = R[i];
+  if (r.cur == null) return;
+  const url = `/api/live/${r.cur}/release?v=${vid(i)}`;
+  if (beacon) {
+    // page hide: keep r.cur, a bfcache restore re-registers on its next playlist load
+    if (!navigator.sendBeacon?.(url)) fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+    return;
+  }
+  r.cur = null;
+  fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+}
+addEventListener('pagehide', () => R.forEach((_, i) => release(i, true)));
 
 function load(key, dflt) {
   try {
@@ -68,12 +106,20 @@ function sync() {
 }
 
 function applyAudio(i) {
-  const v = R[i].video;
+  const r = R[i];
+  const v = r.video;
   if (!v) return;
+  T[i].autoMuted = false;
   if (i === P.active) {
     v.volume = P.volume;
     v.muted = P.muted;
   } else v.muted = true;
+  if (r.hls) r.hls.config.backBufferLength = i === P.active ? BACK_ACTIVE : 10;
+}
+
+// Undo an autoplay mute: back to the saved volume/mute
+export function unmuteAuto(i = P.active) {
+  if (T[i].autoMuted) applyAudio(i);
 }
 
 export function attach(i, el) {
@@ -82,12 +128,18 @@ export function attach(i, el) {
   applyAudio(i);
   el.addEventListener('volumechange', () => {
     if (i !== P.active) return;
+    if (T[i].autoMuted) {
+      if (el.muted) return; // autoplay fallback mute: never saved
+      T[i].autoMuted = false;
+    }
     P.volume = el.volume;
     P.muted = el.muted;
     save('zapp.volume', { volume: el.volume, muted: el.muted });
   });
   el.addEventListener('pause', () => {
     r.wasPaused = true;
+    r.pausedAt = Date.now();
+    r.hls?.stopLoad(); // no polling while paused: server frees the slot after its idle time
     if (i === P.active) P.paused = true;
   });
   el.addEventListener('play', () => {
@@ -104,7 +156,10 @@ function unblockOnClick() {
   const go = () => {
     removeEventListener('pointerdown', go, true);
     removeEventListener('keydown', go, true);
-    T.forEach((t, i) => t.blocked && tryPlay(i));
+    T.forEach((t, i) => {
+      if (t.autoMuted) unmuteAuto(i);
+      if (t.blocked) tryPlay(i);
+    });
   };
   addEventListener('pointerdown', go, true);
   addEventListener('keydown', go, true);
@@ -117,6 +172,13 @@ export function tryPlay(i = P.active, my = R[i].token) {
     () => my === r.token && (T[i].blocked = false),
     (e) => {
       if (my !== r.token || !T[i].ch) return;
+      // Sound refused: play muted with a "tap to unmute" chip (not saved)
+      if (e?.name === 'NotAllowedError' && !r.video.muted) {
+        T[i].autoMuted = true;
+        r.video.muted = true;
+        unblockOnClick();
+        return tryPlay(i, my);
+      }
       const active = navigator.userActivation ? navigator.userActivation.hasBeenActive : true;
       if (e?.name === 'NotAllowedError' && !active) {
         T[i].blocked = true;
@@ -134,6 +196,9 @@ export function tryPlay(i = P.active, my = R[i].token) {
 function stopHls(i) {
   const r = R[i];
   r.token++;
+  r.ac?.abort();
+  r.ac = null;
+  release(i);
   if (r.hls) r.hls.destroy();
   r.hls = null;
   if (r.video) {
@@ -142,43 +207,98 @@ function stopHls(i) {
   }
 }
 
+// Server 502 body {reason, status, detail} -> overlay text
+function reasonText(why) {
+  if (!why?.reason) return '';
+  if (why.reason === 'busy') return 'Provider busy: all connections are in use. Close another stream, then retry.';
+  if (why.reason === 'no data') return 'No video from the source. Try again in a moment.';
+  return `Source error${why.status ? ` (HTTP ${why.status})` : ''}${why.detail ? `: ${why.detail}` : ''}`;
+}
+function serverReason(d) {
+  try {
+    return JSON.parse(d.networkDetails?.responseText || '');
+  } catch {
+    return null;
+  }
+}
+
+const LIVE_SYNC = 12;
+const LIVE_MAX = 20;
+const BACK_ACTIVE = 60; // s of played video kept for instant rewind (older parts reload from the server window)
+
 // Start channel ch in tile i (rebuild = retry after error, keeps try count)
 export function playIn(i, ch, rebuild = false) {
   const r = R[i];
   const video = r.video;
   if (!video) return;
+  P.off = false;
+  if (!Hls) {
+    // Very first start before the player chunk arrived (usually a few ms)
+    r.pend = ch;
+    T[i].ch = ch;
+    if (i === P.active) sync();
+    hlsReady.then(
+      () => {
+        if (r.pend !== ch || T[i].ch !== ch) return;
+        r.pend = null;
+        // non-active tiles run only while docked (resumeOthers starts them later)
+        if (i !== P.active && !(P.dockEl && !P.floating)) return;
+        playIn(i, ch, rebuild);
+      },
+      () => r.pend === ch && (T[i].error = 'Could not load the player. Reload the page.')
+    );
+    return;
+  }
+  r.pend = null;
+  r.dvr = false;
+  if (r.cur != null && r.cur !== ch.id) release(i); // zap: free the old channel now
+  r.cur = ch.id;
   T[i].ch = ch;
   T[i].blocked = false;
   T[i].error = '';
   if (!rebuild) r.tries = 0;
   if (r.hls) r.hls.destroy();
   r.hls = null;
+  r.ac?.abort();
+  const ac = (r.ac = new AbortController());
   r.wasPaused = false;
   const my = ++r.token;
   r.attempts = 0;
-  const src = `/api/live/${ch.id}/index.m3u8`;
+  const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}`;
   applyAudio(i);
   if (Hls.isSupported()) {
     const small = i !== P.active;
     const h = (r.hls = new Hls({
       // Upstream TS arrives in bursts with gaps up to ~8 s, so sit ~12 s
       // behind the newest segment to ride them out; past 20 s jump back.
-      liveSyncDuration: 12,
-      liveMaxLatencyDuration: 20,
+      liveSyncDuration: LIVE_SYNC,
+      liveMaxLatencyDuration: LIVE_MAX,
       maxLiveSyncPlaybackRate: 1, // no speed-up catch-up (it drained the buffer)
       lowLatencyMode: false,
-      maxBufferLength: 30,
-      ...(small ? { maxBufferLength: 20 } : {}),
+      maxBufferLength: small ? 20 : 30,
+      backBufferLength: small ? 10 : BACK_ACTIVE,
     }));
+    // Cold start: the first playlist is short, so start near its end
+    // (length - 2 s) instead of its very start; then back to the normal 12 s.
+    let first = true;
+    h.on(Hls.Events.LEVEL_LOADED, (_, d) => {
+      if (!first) return;
+      first = false;
+      const t = d.details.totalduration - 2;
+      if (t < LIVE_SYNC) h.targetLatency = Math.max(2, t);
+    });
+    h.once(Hls.Events.FRAG_BUFFERED, () => (h.targetLatency = LIVE_SYNC));
     h.on(Hls.Events.FRAG_BUFFERED, () => (r.tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {
       console.warn('hls', `tile ${i + 1}`, d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
       if (!d.fatal || h !== r.hls) return;
-      if (r.tries++ >= 5) {
+      const why = d.response?.code === 502 ? serverReason(d) : null;
+      // Busy provider: retrying fast only fights for the same slot
+      if (why?.reason === 'busy' || r.tries++ >= 5) {
         h.destroy();
         r.hls = null;
         const code = d.response?.code ? ` (HTTP ${d.response.code})` : '';
-        T[i].error = `${d.type}: ${d.details}${code}`;
+        T[i].error = reasonText(why) || `${d.type}: ${d.details}${code}`;
         return;
       }
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
@@ -190,9 +310,21 @@ export function playIn(i, ch, rebuild = false) {
     h.loadSource(src);
     h.attachMedia(video);
   } else {
+    // Native HLS (Safari): no hls.js error events, so watch the element
+    video.addEventListener(
+      'error',
+      () => {
+        if (my !== r.token) return;
+        const err = video.error;
+        if (r.tries++ < 3) return setTimeout(() => my === r.token && playIn(i, ch, true), 1500 * r.tries);
+        T[i].error = `Playback failed${err ? ` (media error ${err.code}${err.message ? `: ${err.message}` : ''})` : ''}`;
+      },
+      { signal: ac.signal }
+    );
+    video.addEventListener('playing', () => (r.tries = 0), { signal: ac.signal });
     video.src = src;
   }
-  video.addEventListener('canplay', () => video.paused && tryPlay(i, my), { once: true });
+  video.addEventListener('canplay', () => video.paused && tryPlay(i, my), { once: true, signal: ac.signal });
   applyAudio(i);
   tryPlay(i, my);
   if (i === P.active) sync();
@@ -204,11 +336,14 @@ export function play(ch) {
   playIn(P.active, ch);
 }
 
-// Resume after pause: reload and jump to live edge if the window moved past us.
+// Resume after pause. Long pause: the server has likely stopped the
+// channel (idle), so start fresh. Short pause: reload, jump to live edge if
+// the window moved past us.
 function resume(i) {
   const r = R[i];
-  if (!r.hls || !r.wasPaused) return;
+  if (!r.hls || !r.wasPaused || !T[i].ch) return; // native HLS recovers via its error listener
   r.wasPaused = false;
+  if (Date.now() - r.pausedAt > 15000) return playIn(i, T[i].ch, true);
   r.hls.startLoad(-1);
   const edge = r.hls.liveSyncPosition;
   const v = r.video;
@@ -261,6 +396,25 @@ export function closeTile(i = P.active) {
   if (!P.ch) P.floating = false;
 }
 
+// Exit: stop every tile, free their server slots, close the player. The
+// guide then fills the Live tab until a channel is started again.
+export function exit() {
+  for (let i = 0; i < N; i++) {
+    stopHls(i);
+    R[i].pend = null;
+    R[i].dvr = false;
+    Object.assign(T[i], { ch: null, error: '', blocked: false, autoMuted: false });
+  }
+  P.active = 0;
+  P.floating = false;
+  P.off = true;
+  sync();
+  savedTiles.ids = []; // a later Live page mount must not restore them
+  persistTiles();
+  setHash();
+  P.handled = null; // the same channel can be started again from its link
+}
+
 // Mini player close = close the active tile
 export const close = () => closeTile(P.active);
 
@@ -301,13 +455,57 @@ export function togglePlay() {
 }
 export function setMuted(m) {
   const v = R[P.active].video;
-  if (v) v.muted = m;
+  if (!v) return;
+  if (T[P.active].autoMuted) return unmuteAuto(); // chip/mute button after an autoplay mute
+  v.muted = m;
 }
 export function setVolume(x) {
   const v = R[P.active].video;
   if (!v) return;
+  if (T[P.active].autoMuted) T[P.active].autoMuted = false; // user picked a level: save it
   v.volume = x;
   if (x > 0 && v.muted) v.muted = false;
+}
+
+export const activeVideo = () => R[P.active].video;
+
+// Live window of the active tile for the seek bar: seekable range from the
+// playlist, "live" = where hls.js normally sits (edge - 12 s).
+function setDvr(r, on) {
+  r.dvr = on;
+  if (r.hls) r.hls.config.liveMaxLatencyDuration = on ? 1e6 : LIVE_MAX; // no snap back to live while rewound
+}
+export function liveState() {
+  const r = R[P.active];
+  const v = r.video;
+  const s = v?.seekable;
+  if (!s?.length) return null;
+  // hls.js keeps a finite media duration (seekable starts at 0), so take the
+  // window from the playlist; native HLS reports it in seekable.
+  const h = r.hls;
+  const d = h && (h.levels[h.currentLevel] ?? h.levels[0])?.details;
+  const f = d?.fragments;
+  const start = f?.length ? f[0].start : s.start(0);
+  const end = f?.length ? d.edge : s.end(s.length - 1);
+  const live = Math.max(start, Math.min(end, r.hls?.liveSyncPosition ?? end - LIVE_SYNC));
+  const cur = v.currentTime;
+  if (r.dvr && cur >= live - 0.5 && !v.seeking) setDvr(r, false); // caught up (or hls.js jumped)
+  return { start, live, cur, dvr: r.dvr };
+}
+export function goLive() {
+  const r = R[P.active];
+  const v = r.video;
+  setDvr(r, false);
+  const st = liveState();
+  if (v && st) v.currentTime = st.live;
+}
+export function seekLive(t) {
+  const r = R[P.active];
+  const st = liveState();
+  if (!st) return;
+  if (t >= st.live - 1) return goLive();
+  setDvr(r, true);
+  r.video.currentTime = Math.max(st.start + 0.5, t);
 }
 
 // Live page dock target. On destroy, move the player out synchronously so the

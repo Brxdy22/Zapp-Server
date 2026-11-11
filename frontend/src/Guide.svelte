@@ -16,6 +16,7 @@
   import Star from './Star.svelte';
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
+  import ColSplitter from './ColSplitter.svelte';
   const guideDef = () => innerHeight * 0.32;
   const dockH = $derived(P.dockH ?? guideDef());
 
@@ -26,26 +27,80 @@
   const ROW_H = 52;
   const HEAD_H = 32;
   const BUF = 6;
-  const CH_W = typeof innerWidth !== 'undefined' && innerWidth < 700 ? 128 : 220;
+  const TICK = 15000; // now-line update
+  const REFRESH = 30 * MIN; // roll the 12 h window forward
+  const LEAD = 0.18; // now line sits this far into the timeline
 
-  let guide = $state(null);
+  // Channel column width: drag handle, persisted
+  const CH_KEY = 'zapp.guideChW';
+  const CH_DEF = typeof innerWidth !== 'undefined' && innerWidth < 700 ? 128 : 220;
+  const CH_MIN = 64;
+  const CH_ICON = 112; // below this width: logo only
+  const CH_CAP = 480;
+  let chWant = $state(readChW());
+  let gridW = $state(0);
+  const chMax = $derived(Math.max(CH_MIN, Math.min(CH_CAP, (gridW || 1000) * 0.6)));
+  const CH_W = $derived(Math.min(chWant, chMax));
+  function readChW() {
+    try {
+      const v = Number(localStorage.getItem(CH_KEY));
+      if (v) return Math.min(CH_CAP, Math.max(CH_MIN, v));
+    } catch {}
+    return CH_DEF;
+  }
+  function setChW(v, persist) {
+    chWant = v == null ? CH_DEF : Math.round(Math.min(chMax, Math.max(CH_MIN, v)));
+    if (!persist) return;
+    try {
+      if (v == null) localStorage.removeItem(CH_KEY);
+      else localStorage.setItem(CH_KEY, String(chWant));
+    } catch {}
+  }
+
+  // Big payload: $state.raw (no deep proxy), replaced whole on reload
+  let guide = $state.raw(null);
   let gerr = $state('');
   let group = $state(null);
   let now = $state(Date.now());
-  let sel = $state({ r: 0, p: 0 });
+  let sel = $state.raw({ r: 0, p: 0 }); // always replaced, never mutated
   let gridEl = $state();
   let scrollTop = $state(0);
   let viewH = $state(600);
+  // Horizontal virtualisation: render only programs near the viewport.
+  // scrollLeft is tracked in 30 min steps so scrolling and the follow tick
+  // re-render nothing until a step is crossed.
+  const XSTEP = 30 * PX;
+  let xq = $state(0);
+  const xa = $derived((xq - 1) * XSTEP);
+  const xb = $derived((xq + 2) * XSTEP + (gridW || 2000));
+  const inX = (progs, a, b) => progs.filter((p) => p.x < b && p.x + p.w > a);
   let scrolledToNow = false;
+  let selS = null; // start of the selected program across a guide reload
+
+  function loadGuide() {
+    fetch('/api/guide?hours=12')
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((g) => {
+        selS = rows[sel.r]?.progs[sel.p]?.s ?? null;
+        guide = g;
+        gerr = '';
+      })
+      .catch(() => {
+        if (!guide) gerr = 'Could not load guide.';
+      });
+  }
 
   $effect(() => {
     loadData();
-    fetch('/api/guide?hours=12')
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((g) => (guide = g))
-      .catch(() => (gerr = 'Could not load guide.'));
-    const t = setInterval(() => (now = Date.now()), 30000);
-    return () => clearInterval(t);
+    loadGuide();
+    const t = setInterval(() => (now = Date.now()), TICK);
+    const g = setInterval(loadGuide, REFRESH);
+    return () => {
+      clearInterval(t);
+      clearInterval(g);
+      clearTimeout(settleT);
+      clearTimeout(tipT);
+    };
   });
 
   // Window aligned to 30-min slots
@@ -62,12 +117,12 @@
     const out = {};
     if (!guide || !win) return out;
     for (const [cid, progs] of Object.entries(guide.channels)) {
-      out[cid] = progs.map((p) => {
+      out[cid] = progs.map((p, j) => {
         const s = Date.parse(p.start);
         const e = Date.parse(p.end);
         const a = Math.max(s, win.s);
         const b = Math.min(e, win.e);
-        return { ...p, s, e, x: ((a - win.s) / MIN) * PX, w: ((b - a) / MIN) * PX, clip: s < win.s };
+        return { ...p, s, e, x: ((a - win.s) / MIN) * PX, w: ((b - a) / MIN) * PX, clip: s < win.s, j };
       });
     }
     return out;
@@ -111,7 +166,7 @@
           progs: progs?.length
             ? progs
             : win
-              ? [{ title: 'No guide data', none: true, s: win.s, e: win.e, x: 0, w: win.w, description: '' }]
+              ? [{ title: 'No guide data', none: true, s: win.s, e: win.e, x: 0, w: win.w, description: '', j: 0 }]
               : [],
         };
       })
@@ -119,7 +174,8 @@
 
   const first = $derived(Math.max(0, Math.floor((scrollTop - HEAD_H) / ROW_H) - BUF));
   const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + BUF));
-  const visible = $derived(rows.slice(first, last).map((row, k) => ({ ...row, i: first + k })));
+  // Same row objects as `rows` (no per-scroll copies): keyed each keeps their DOM
+  const visible = $derived(rows.slice(first, last));
 
   const nowX = $derived(win ? ((now - win.s) / MIN) * PX : 0);
   // Details: a selected program, or what is airing now on a pinned channel
@@ -201,7 +257,6 @@
   $effect(() => {
     if (gridEl && win && !scrolledToNow) {
       scrolledToNow = true;
-      gridEl.scrollLeft = Math.max(0, nowX - 120);
       const r = rows[sel.r];
       if (r) sel = { r: sel.r, p: nowIndex(r.progs, now) };
     }
@@ -212,10 +267,121 @@
     return i < 0 ? 0 : i;
   }
 
+  // Auto-follow the now line; paused by a manual horizontal scroll,
+  // resumed by the Now button or scrolling back near the line.
+  let follow = $state(true);
+  let autoLeft = -1; // scrollLeft we last set while following
+  let settleT;
+  const followX = () => Math.max(0, nowX - (gridEl.clientWidth - CH_W) * LEAD);
+  function applyFollow() {
+    gridEl.scrollLeft = followX();
+    autoLeft = gridEl.scrollLeft;
+  }
+  $effect(() => {
+    if (!gridEl || !win || !follow) return;
+    void nowX, CH_W, gridW; // re-run on tick, window roll, column or viewport resize
+    applyFollow();
+  });
+
+  // Window rolled forward: keep the view on the same times when not following
+  let prevS = null;
+  $effect(() => {
+    const s = win?.s;
+    if (s == null) return;
+    untrack(() => {
+      if (prevS != null && s !== prevS) {
+        if (!follow && gridEl) gridEl.scrollLeft -= ((s - prevS) / MIN) * PX;
+        const row = rows[sel.r];
+        if (row && selS != null && sel.p >= 0) {
+          const j = row.progs.findIndex((p) => p.s === selS);
+          sel = { r: sel.r, p: j >= 0 ? j : nowIndex(row.progs, now) };
+        }
+      }
+      prevS = s;
+      selS = null;
+    });
+  });
+
   function measure() {
     scrollTop = gridEl.scrollTop;
     viewH = gridEl.clientHeight;
+    if (gridEl.clientWidth !== gridW) gridW = gridEl.clientWidth;
+    const q = Math.floor(gridEl.scrollLeft / XSTEP);
+    if (q !== xq) xq = q;
+    hideTip();
+    if (follow) {
+      if (autoLeft >= 0 && Math.abs(gridEl.scrollLeft - autoLeft) > 2) {
+        follow = false;
+        autoLeft = -1;
+      }
+    }
+    if (!follow && win) {
+      clearTimeout(settleT);
+      settleT = setTimeout(() => {
+        if (!gridEl || follow) return;
+        const near = Math.max(48, (gridEl.clientWidth - CH_W) * 0.08);
+        if (Math.abs(gridEl.scrollLeft - followX()) < near) follow = true;
+      }, 600);
+    }
   }
+
+  // Vertical: bring a row into view (centred) if it is off screen
+  function revealRow(r) {
+    if (!gridEl || r < 0) return;
+    const top = HEAD_H + r * ROW_H;
+    if (top - HEAD_H >= gridEl.scrollTop && top + ROW_H <= gridEl.scrollTop + gridEl.clientHeight) return;
+    gridEl.scrollTop = Math.max(0, top - HEAD_H - (gridEl.clientHeight - HEAD_H - ROW_H) / 2);
+  }
+  const playingRow = () => rows.findIndex((x) => x.ch.id === P.ch?.id);
+
+  // Scroll to the playing channel on open and when it changes
+  let shownId = null;
+  $effect(() => {
+    const id = P.ch?.id;
+    if (id == null || id === shownId || !gridEl || !win || !rows.length) return;
+    untrack(() => {
+      const r = playingRow();
+      if (r < 0) return;
+      shownId = id;
+      revealRow(r);
+    });
+  });
+
+  function jumpNow() {
+    follow = true;
+    if (gridEl && win) applyFollow();
+    revealRow(playingRow());
+  }
+
+  // Channel hover card (mouse only, after a short delay, kept on screen)
+  let tip = $state.raw(null);
+  let tipEl = $state();
+  let tipT;
+  function tipEnter(e, ch) {
+    if (e.pointerType !== 'mouse') return;
+    clearTimeout(tipT);
+    const el = e.currentTarget;
+    tipT = setTimeout(() => {
+      if (!el.isConnected) return;
+      const r = el.getBoundingClientRect();
+      tip = { ch, l: r.left, r: r.right, y: r.top + r.height / 2 };
+    }, 300);
+  }
+  function hideTip() {
+    clearTimeout(tipT);
+    if (tip) tip = null;
+  }
+  const tipGroup = $derived(tip ? D.groups.find((g) => g.id === tip.ch.group_id)?.name : null);
+  $effect(() => {
+    if (!tip || !tipEl) return;
+    const b = tipEl.getBoundingClientRect();
+    let x = tip.r + 8;
+    if (x + b.width > innerWidth - 8) x = tip.l - b.width - 8;
+    x = Math.max(8, Math.min(x, innerWidth - b.width - 8));
+    const y = Math.max(8, Math.min(tip.y - b.height / 2, innerHeight - b.height - 8));
+    tipEl.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    tipEl.style.visibility = 'visible';
+  });
 
   function playRow(r) {
     if (!r) return;
@@ -291,9 +457,11 @@
   }
 
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
+  // Clickable row bits are positioned off --cw (channel column width) so a
+  // column drag rewrites one custom property, not every block's style.
 </script>
 
-<div class="guide">
+<div class="guide" class:off={P.off}>
   <div class="preview" class:wide bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{dockW}px">
     <div class="dock" use:dockTarget></div>
     {#if P.floating && P.ch}
@@ -350,14 +518,27 @@
     {/each}
     <button class="chip" class:on={group === null} onclick={() => (group = null)}>All</button>
   </div>
+  <button
+    class="mode now-btn"
+    class:on={follow}
+    aria-pressed={follow}
+    title="Jump to now and follow the time"
+    onclick={jumpNow}>Now</button
+  >
   </div>
 
   {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
 
+  <div class="gridwrap">
+  {#if win}
+    <ColSplitter value={CH_W} min={CH_MIN} max={chMax} label="Resize channel column" onchange={setChW} />
+  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="grid"
+    class:icon={CH_W < CH_ICON}
     bind:this={gridEl}
+    onpointerleave={hideTip}
     onscroll={measure}
     onkeydown={onKey}
     tabindex="0"
@@ -366,50 +547,55 @@
     use:observe
   >
     {#if win}
-      <div class="inner" style="width:{CH_W + win.w}px;height:{HEAD_H + rows.length * ROW_H}px">
-        <div class="head" style="width:{CH_W + win.w}px">
-          <div class="corner" style="width:{CH_W}px"></div>
+      <div class="inner" style="--cw:{CH_W}px;width:calc(var(--cw) + {win.w}px);height:{HEAD_H + rows.length * ROW_H}px">
+        <div class="head">
+          <div class="corner"></div>
           {#each slots as t, i (t)}
-            <div class="slot" style="left:{CH_W + i * 30 * PX}px">{time(t)}</div>
+            <div class="slot" style="left:calc(var(--cw) + {i * 30 * PX}px)">{time(t)}</div>
           {/each}
           {#if nowX > 0 && nowX < win.w}
-            <div class="nowtag" style="left:{CH_W + nowX}px">{time(now)}</div>
+            <div class="nowtag" style="left:calc(var(--cw) + {nowX}px)">{time(now)}</div>
           {/if}
         </div>
-        {#each visible as row (row.ch.id)}
-          <div class="row" style="top:{HEAD_H + row.i * ROW_H}px;width:{CH_W + win.w}px">
-            <div class="chan" style="width:{CH_W}px" class:playing={P.ch?.id === row.ch.id}>
+        {#each visible as row, k (row.ch.id)}
+          {@const i = first + k}
+          <div class="row" style="top:{HEAD_H + i * ROW_H}px">
+            <div class="chan" class:playing={P.ch?.id === row.ch.id}>
               <button
                 class="chanbtn"
                 ondblclick={() => maxToggle(row)}
-                class:sel={sel.r === row.i && sel.p === -1}
+                class:sel={sel.r === i && sel.p === -1}
                 tabindex="-1"
+                onpointerenter={(e) => tipEnter(e, row.ch)}
+                onpointerleave={hideTip}
+                onpointerdown={hideTip}
                 onclick={() => {
-                  sel = { r: row.i, p: -1 };
+                  sel = { r: i, p: -1 };
                   pin = row.ch.id;
                   playRow(row);
                 }}
               >
                 <span class="logo"
-                  >{#if row.ch.logo_id}<img src={`/api/logo/${row.ch.logo_id}`} alt="" loading="lazy" onerror={hide} />{/if}</span
+                  >{#if row.ch.logo_id}<img src={`/api/logo/${row.ch.logo_id}`} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}</span
                 >
                 <span class="num">{row.ch.number ?? ''}</span>
                 <span class="name">{row.ch.name}</span>
               </button>
               <Star id={row.ch.id} />
             </div>
-            {#each row.progs as p, j}
+            {#each inX(row.progs, xa, xb) as p (p)}
               <button
                 class="prog"
                 class:none={p.none}
                 class:clip={p.clip}
                 class:air={p.s <= now && p.e > now}
-                class:playing={P.ch?.id === row.ch.id && p.s <= now && p.e > now}
-                class:sel={sel.r === row.i && sel.p === j}
-                style="left:{CH_W + p.x}px;width:{p.w}px"
+                class:playing={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now}
+                aria-current={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now ? 'true' : undefined}
+                class:sel={sel.r === i && sel.p === p.j}
+                style="left:calc(var(--cw) + {p.x}px);width:{p.w}px"
                 tabindex="-1"
                 onclick={() => {
-                  sel = { r: row.i, p: j };
+                  sel = { r: i, p: p.j };
                   pin = null;
                 }}
                 ondblclick={() => playRow(row)}
@@ -418,12 +604,21 @@
             {/each}
           </div>
         {/each}
-        <div class="now" style="left:{CH_W + nowX}px"></div>
+        <div class="now" style="left:calc(var(--cw) + {nowX}px)"></div>
       </div>
     {:else if !gerr}
       <p class="meta pad">Loading guide...</p>
     {/if}
   </div>
+  </div>
+  {#if tip}
+    <div class="tip" role="tooltip" bind:this={tipEl}>
+      <b>{tip.ch.name}</b>
+      {#if tip.ch.number != null || tipGroup}
+        <small>{#if tip.ch.number != null}Ch {tip.ch.number}{/if}{#if tip.ch.number != null && tipGroup} · {/if}{tipGroup ?? ''}</small>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 
@@ -434,6 +629,12 @@
     gap: 12px;
     height: 100%;
     min-height: 0;
+  }
+  /* Player exited: preview, resize bar and hint go, the grid fills the tab */
+  .guide.off > .preview,
+  .guide.off > .barrow,
+  .guide.off > .hint {
+    display: none;
   }
   .barrow {
     flex: none;
@@ -595,13 +796,76 @@
     border-color: var(--accent);
     color: var(--on-accent);
   }
-  .grid {
+  .gridwrap {
+    position: relative;
     flex: 1;
     min-height: 200px;
+    display: flex;
+    flex-direction: column;
+  }
+  .now-btn {
+    padding: 4px 12px;
+  }
+  .grid.icon .chanbtn {
+    padding-inline: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .grid.icon .logo {
+    display: grid;
+    width: 100%;
+    height: 26px;
+  }
+  .grid.icon .logo img {
+    max-width: 44px;
+    max-height: 24px;
+  }
+  .grid.icon .logo:empty {
+    display: none !important;
+  }
+  .grid.icon .name,
+  .grid.icon .chan :global(button:not(.chanbtn)) {
+    display: none;
+  }
+  .grid.icon .num {
+    display: block;
+    font-size: 0.72rem;
+    line-height: 1;
+  }
+  .tip {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 50;
+    visibility: hidden;
+    max-width: min(320px, calc(100vw - 16px));
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 10px;
+    font-size: 0.85rem;
+    line-height: 1.3;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+    pointer-events: none;
+    overflow-wrap: anywhere;
+  }
+  .tip small {
+    color: var(--muted);
+    font-size: 0.75rem;
+  }
+  .grid {
+    flex: 1;
+    min-height: 0;
     overflow: auto;
     background: var(--surface);
     border-radius: var(--radius);
     overscroll-behavior: contain;
+    contain: strict; /* size comes from the flex layout: inner changes stay inside */
   }
   .inner {
     position: relative;
@@ -617,6 +881,7 @@
   .corner {
     position: sticky;
     left: 0;
+    width: var(--cw);
     height: 100%;
     background: var(--panel);
     z-index: 1;
@@ -650,13 +915,14 @@
   .row {
     position: absolute;
     left: 0;
-    height: 52px;
-    box-shadow: inset 0 -1px 0 var(--divider);
+    width: 100%;
+    height: 52px;    box-shadow: inset 0 -1px 0 var(--divider);
   }
   .chan {
     position: sticky;
     left: 0;
     z-index: 2;
+    width: var(--cw);
     box-sizing: border-box;
     height: 100%;
     display: flex;
@@ -763,7 +1029,12 @@
     background: color-mix(in srgb, var(--accent) 14%, var(--block));
   }
   .prog.playing {
-    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 32%, var(--block));
+    border: 2px solid var(--accent);
+    padding: 0 7px;
+  }
+  .prog.playing b {
+    font-weight: 700;
   }
   .prog.none {
     color: var(--muted);
@@ -813,12 +1084,18 @@
       height: auto;
       max-height: none;
     }
-    .grid {
+    .gridwrap {
       flex: none;
       height: 60vh;
     }
+    .grid {
+      flex: 1;
+    }
     .logo {
       display: none;
+    }
+    .grid.icon .logo {
+      display: grid;
     }
   }
 </style>

@@ -1,4 +1,6 @@
-"""Channel list + groups from Dispatcharr, cached in SQLite (TTL, stale-while-error)."""
+"""Channel list + groups from Dispatcharr, cached in SQLite (TTL, stale-while-error)
+and in memory (parsed once per refresh; find() is a dict lookup). Stale data
+is served at once while a background task refreshes it."""
 import asyncio
 import json
 import time
@@ -13,6 +15,9 @@ class Channels:
         self.conn = conn
         self.lock = asyncio.Lock()
         self.by_id = {}
+        self.data = None  # parsed cache, valid until self.fetched + TTL
+        self.fetched = 0.0
+        self.task = None
 
     def _load(self):
         row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (KEY,)).fetchone()
@@ -40,24 +45,49 @@ class Channels:
         )
         return {"channels": out, "groups": grp}
 
-    async def get(self):
+    def _set(self, data, fetched):
+        self.data, self.fetched = data, fetched
+        self.by_id = {c["id"]: c for c in data["channels"]}
+
+    async def _refresh(self):
+        try:
+            data = await self._fetch()
+            now = time.time()
+            self.conn.execute(
+                "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
+                (KEY, json.dumps(data), now),
+            )
+            self.conn.commit()
+            self._set(data, now)
+        except Exception:
+            if self.data is None:
+                raise
+            self.fetched = time.time() - TTL + 30  # stale: retry in 30 s, not every call
+
+    async def _background(self):
         async with self.lock:
-            data, fetched = self._load()
-            if data is None or time.time() - fetched > TTL:
-                try:
-                    data = await self._fetch()
-                    self.conn.execute(
-                        "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
-                        (KEY, json.dumps(data), time.time()),
-                    )
-                    self.conn.commit()
-                except Exception:
-                    if data is None:
-                        raise
-            self.by_id = {c["id"]: c for c in data["channels"]}
-            return data
+            if time.time() - self.fetched > TTL:
+                await self._refresh()
+
+    async def get(self):
+        if self.data is not None:
+            # Stale-while-revalidate: answer now, refresh in the background
+            if time.time() - self.fetched > TTL and (self.task is None or self.task.done()):
+                self.task = asyncio.create_task(self._background())
+            return self.data
+        async with self.lock:
+            if self.data is None:
+                data, fetched = self._load()
+                if data is not None:
+                    self._set(data, fetched)
+            if self.data is None or time.time() - self.fetched > TTL:
+                await self._refresh()
+            return self.data
 
     async def find(self, cid: int):
-        if cid not in self.by_id:
-            await self.get()
+        if cid not in self.by_id:  # hot path (every segment) stays a dict lookup
+            try:
+                await self.get()
+            except Exception:
+                pass
         return self.by_id.get(cid)

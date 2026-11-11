@@ -5,6 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Zapp</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- Start the API fetches with the JS download, not after it (same request as fetch()) -->
+    <link rel="preload" href="/api/channels" as="fetch" crossorigin />
+    <link rel="preload" href="/api/guide?hours=12" as="fetch" crossorigin />
+    <link rel="preload" href="/api/favourites" as="fetch" crossorigin />
   </head>
   <body>
     <div id="app"></div>

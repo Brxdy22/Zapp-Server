@@ -1,4 +1,5 @@
-"""Read-only Dispatcharr API client. JWT login, refresh before expiry, re-login on 401."""
+"""Dispatcharr API client (reads, plus stopping zapp's own stream clients).
+JWT login, refresh before expiry, re-login on 401."""
 import asyncio
 import base64
 import json
@@ -57,22 +58,28 @@ class Dispatcharr:
                 await self._renew()
             return self._access
 
-    async def get(self, path: str, **kw) -> httpx.Response:
-        """GET with auth; one re-login retry on 401."""
+    async def _req(self, method: str, path: str, **kw) -> httpx.Response:
+        """Request with auth; one re-login retry on 401."""
         for attempt in (0, 1):
             tok = await self.token(force=attempt == 1)
-            r = await self.http.get(path, headers={"Authorization": f"Bearer {tok}"}, **kw)
+            r = await self.http.request(method, path, headers={"Authorization": f"Bearer {tok}"}, **kw)
             if r.status_code != 401:
                 return r
         return r
+
+    async def get(self, path: str, **kw) -> httpx.Response:
+        return await self._req("GET", path, **kw)
+
+    async def post(self, path: str, **kw) -> httpx.Response:
+        return await self._req("POST", path, **kw)
 
     async def get_json(self, path: str, **kw):
         r = await self.get(path, **kw)
         r.raise_for_status()
         return r.json()
 
-    async def open_stream(self, path: str) -> httpx.Response:
+    async def open_stream(self, path: str, headers: dict | None = None) -> httpx.Response:
         """Streaming GET with auth (caller must aclose)."""
         tok = await self.token()
-        req = self.http.build_request("GET", path, headers={"Authorization": f"Bearer {tok}"})
+        req = self.http.build_request("GET", path, headers={**(headers or {}), "Authorization": f"Bearer {tok}"})
         return await self.http.send(req, stream=True)

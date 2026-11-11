@@ -5,6 +5,8 @@ COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm install --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
+# Pre-compress once at build time: served as-is, no per-request gzip
+RUN find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' \) -size +1k -exec gzip -9 -k {} +
 
 # Stage 2: runtime
 FROM python:3.12-slim
