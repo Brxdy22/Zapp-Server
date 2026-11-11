@@ -1,9 +1,10 @@
 <script module>
-  // Kept across player visits: back from a movie lands on the same list/scroll
+  // Kept across title page visits: Back lands on the same list/scroll
   const keep = { q: '', items: [], count: 0, more: false, page: 0, top: 0, spike: [], spikeDone: false };
 </script>
 
 <script>
+  import { seed } from './vod.svelte.js';
   // Movies tab: search, poster grid (paged, loads as you scroll), spike row.
   // Own lazy chunk. Lists are $state.raw (replaced/appended, never mutated deep).
   let q = $state(keep.q);
@@ -84,6 +85,12 @@
     return () => (alive = false);
   });
 
+  // Title page chunk ahead of the first click (tiny, idle time only)
+  $effect(() => {
+    const id = (window.requestIdleCallback || setTimeout)(() => import('./Title.svelte'), { timeout: 3000 });
+    return () => (window.cancelIdleCallback || clearTimeout)(id);
+  });
+
   $effect(() => () => Object.assign(keep, { q, items, count, more, page, top: box?.scrollTop ?? 0, spike, spikeDone }));
 
   const codecs = (i) => (i ? `${i.ext || '?'} · ${i.video?.codec ?? '?'}/${i.audio?.codec ?? '-'} → ${i.auto}` : '');
@@ -99,7 +106,7 @@
     <h2>Spike test set {spikeDone ? '' : '(probing…)'}</h2>
     <div class="row">
       {#each spike as m (m.id)}
-        <a class="card" href={`#/movies/${m.id}`} title={m.name}>
+        <a class="card" href={`#/vod/movie/${m.id}`} title={m.name} onclick={() => seed.set(m.id, m)}>
           <div class="poster">
             {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
           </div>
@@ -112,7 +119,7 @@
 
   <div class="grid">
     {#each items as m (m.id)}
-      <a class="card" href={`#/movies/${m.id}`} title={m.name}>
+      <a class="card" href={`#/vod/movie/${m.id}`} title={m.name} onclick={() => seed.set(m.id, m)}>
         <div class="poster">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
         </div>

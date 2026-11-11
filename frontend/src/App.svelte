@@ -1,6 +1,8 @@
 <script>
+  import { untrack } from 'svelte';
   import Guide from './Guide.svelte';
   import Player from './Player.svelte';
+  import { V, nav } from './vod.svelte.js';
 
   const NAV = [
     { id: 'live', label: 'Live', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
@@ -10,31 +12,53 @@
     { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
+  // Routes: #/live[/<ch>], #/movies, #/vod/movie/<id>[/play], #/vod/person/<tmdb id>
   const parse = () => {
-    const [page = 'live', arg] = location.hash.replace(/^#\/?/, '').split('/');
+    const [page = 'live', arg, b, c] = location.hash.replace(/^#\/?/, '').split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
     if (page === 'guide') {
       history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);
       return { page: 'live', arg: arg ? Number(arg) : null };
     }
+    // Old player links: #/movies/<id> -> #/vod/movie/<id>/play
+    if (page === 'movies' && Number(arg)) {
+      history.replaceState(null, '', `#/vod/movie/${Number(arg)}/play`);
+      return { page: 'vod', kind: 'movie', arg: Number(arg), play: true };
+    }
+    if (page === 'vod' && Number(b) > 0 && (arg === 'movie' || arg === 'person')) {
+      return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'movie' && c === 'play' };
+    }
+    if (page === 'vod') return { page: 'movies', arg: null };
     return { page: NAV.some((n) => n.id === page) ? page : 'live', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
-  // Sidebar hides while a movie plays
-  const vodOn = $derived(route.page === 'movies' && !!route.arg);
+  let hash = location.hash;
 
   $effect(() => {
-    const on = () => (route = parse());
+    const on = () => {
+      nav.prev = hash;
+      route = parse();
+      hash = location.hash;
+    };
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   });
+
+  // The play route starts (or switches to) its movie; leaving it keeps the
+  // movie playing in the mini player
+  $effect(() => {
+    const r = route;
+    if (r.play) untrack(() => (V.id = r.arg));
+  });
+  const vodFull = $derived(!!route.play && V.id === route.arg);
+  const isOn = (id) => route.page === id || (id === 'movies' && route.page === 'vod');
 </script>
 
-<div class="app" class:vod={vodOn}>
+<div class="app">
   <nav>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live' && n.id !== 'movies'}>
+      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={n.id !== 'live' && n.id !== 'movies'}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -45,13 +69,15 @@
       <Guide channelId={route.arg} />
     {:else if route.page === 'movies'}
       <!-- lazy chunks: the Live tab never loads VOD code -->
-      {#if route.arg}
-        {#key route.arg}
-          {#await import('./VodPlayer.svelte') then M}<M.default id={route.arg} />{/await}
-        {/key}
-      {:else}
-        {#await import('./Movies.svelte') then M}<M.default />{/await}
-      {/if}
+      {#await import('./Movies.svelte') then M}<M.default />{/await}
+    {:else if route.page === 'vod'}
+      {#key route.kind + route.arg}
+        {#if route.kind === 'person'}
+          {#await import('./Person.svelte') then M}<M.default id={route.arg} />{/await}
+        {:else}
+          {#await import('./Title.svelte') then M}<M.default id={route.arg} />{/await}
+        {/if}
+      {/key}
     {:else}
       <div class="soon-page">
         <h1>{NAV.find((n) => n.id === route.page).label}</h1>
@@ -61,6 +87,12 @@
   </main>
 </div>
 <Player />
+{#if V.id}
+  <!-- one movie at a time: a new id remounts (old one stops + releases first) -->
+  {#await import('./VodPlayer.svelte') then M}
+    {#key V.id}<M.default id={V.id} full={vodFull} />{/key}
+  {/await}
+{/if}
 
 <style>
   :global(:root) {
@@ -170,12 +202,6 @@
     padding: 16px;
     box-sizing: border-box;
     overflow: hidden;
-  }
-  .app.vod nav {
-    display: none;
-  }
-  .app.vod main {
-    padding: 0;
   }
   .soon-page {
     color: var(--muted);

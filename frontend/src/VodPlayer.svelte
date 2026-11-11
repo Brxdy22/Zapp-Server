@@ -1,11 +1,17 @@
 <script>
-  // Movie player (own lazy chunk). Full page, sidebar hidden by App.
-  // Modes: direct = <video src> on the byte proxy (Range), remux/transcode =
-  // HLS VOD via hls.js. Volume/mute shared with the live player (zapp.volume).
+  // Movie player (own lazy chunk), mounted by App while a movie is on.
+  // full: page-size overlay on the play route; else a floating mini player
+  // (drag, resize, seek on hover) that keeps playing on every other page.
+  // The <video> is never remounted between the two. Closing the tab releases
+  // the stream (pagehide). Modes: direct = <video src> on the byte proxy
+  // (Range), remux/transcode = HLS VOD via hls.js. Volume/mute shared with
+  // the live player (zapp.volume).
   import { untrack } from 'svelte';
+  import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { P, save, exit as exitLive } from './player.svelte.js';
+  import { V, seed, play as expandTo } from './vod.svelte.js';
 
-  let { id } = $props();
+  let { id, full = true } = $props();
 
   const STEPS = [10, 15, 20, 30];
   let step = $state(loadStep());
@@ -159,11 +165,20 @@
   const fullscreen = () =>
     document.fullscreenElement ? document.exitFullscreen?.() : video.parentElement.requestFullscreen?.();
 
-  function leave() {
-    teardown();
-    release(false);
+  // Full -> mini: leave the play route (back to the page Play came from)
+  function collapse() {
     if (document.fullscreenElement) document.exitFullscreen?.();
-    location.hash = '#/movies';
+    if (!full) return;
+    if (V.back) {
+      V.back = false;
+      history.back();
+    } else location.replace(`#/vod/movie/${id}`);
+  }
+  const expand = () => expandTo(id);
+  // Exit: stop the movie (unmount tears down + releases the stream)
+  function leave() {
+    collapse();
+    V.id = null;
   }
 
   async function pickMode(m) {
@@ -199,14 +214,25 @@
   }
 
   function key(e) {
-    if (e.target.closest?.('input, textarea')) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t.isContentEditable || t.closest?.('input, textarea, select')) return;
     const k = e.key;
+    if (!full) {
+      // mini player: only play/pause and mute; arrows/space keep scrolling the page
+      const free = t === document.body || t === document.documentElement || root?.contains(t);
+      if (k === 'k' || (k === ' ' && free && t.tagName !== 'BUTTON')) toggle();
+      else if (k === 'm') video.muted = !video.muted;
+      else return;
+      e.preventDefault();
+      return;
+    }
     if (k === ' ' || k === 'k') toggle();
     else if (k === 'ArrowLeft' || k === 'j') skip(-step);
     else if (k === 'ArrowRight' || k === 'l') skip(step);
     else if (k === 'f') fullscreen();
     else if (k === 'm') video.muted = !video.muted;
-    else if (k === 'Escape' && !document.fullscreenElement) leave();
+    else if (k === 'Escape' && !document.fullscreenElement) collapse();
     else return;
     e.preventDefault();
     wake();
@@ -217,13 +243,11 @@
       if (P.ch) exitLive(); // one stream at a time: live tiles free their slots
       start('auto');
     });
-    const vis = () => document.hidden && video && !video.paused && video.pause();
+    // keeps playing in a background tab; closing the tab frees the stream
     const hide = () => release(true);
-    document.addEventListener('visibilitychange', vis);
     addEventListener('pagehide', hide);
     addEventListener('keydown', key);
     return () => {
-      document.removeEventListener('visibilitychange', vis);
       removeEventListener('pagehide', hide);
       removeEventListener('keydown', key);
       clearTimeout(idleT);
@@ -232,111 +256,284 @@
     };
   });
 
+  // A live channel started elsewhere: one stream at a time, the movie stops
+  $effect(() => {
+    if (P.ch) untrack(() => V.id === id && (V.id = null));
+  });
+
   const pct = $derived(dur ? ((drag ?? cur) / dur) * 100 : 0);
   const shortFmt = $derived((info?.format || '').split(',')[0]);
+  const name = $derived(info?.name ?? seed.get(id)?.name ?? '');
+
+  // ---------- mini player geometry (same box and saved spot as the live one) ----------
+  const HEAD = 36;
+  const MIN_W = 240;
+  let root;
+  let geo = $state(loadGeo());
+  function loadGeo() {
+    try {
+      const g = JSON.parse(localStorage.getItem('zapp.float'));
+      if (g && typeof g.x === 'number') return g;
+    } catch {}
+    return null;
+  }
+  function clamp(g) {
+    const vw = innerWidth.current ?? window.innerWidth;
+    const vh = innerHeight.current ?? window.innerHeight;
+    const w = Math.min(Math.max(MIN_W, g.w), vw - 16);
+    const h = (w * 9) / 16 + HEAD;
+    return { w, x: Math.min(Math.max(8, g.x), vw - w - 8), y: Math.min(Math.max(8, g.y), vh - h - 8) };
+  }
+  const pos = $derived.by(() => {
+    if (full) return null;
+    if (geo) return clamp(geo);
+    const w = 360;
+    const vw = innerWidth.current ?? window.innerWidth;
+    const vh = innerHeight.current ?? window.innerHeight;
+    return clamp({ w, x: vw - w - 16, y: vh - (w * 9) / 16 - HEAD - 16 });
+  });
+  function moveBox(e, how) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const pid = e.pointerId;
+    try {
+      el.setPointerCapture(pid);
+    } catch {}
+    const st = { ...pos, px: e.clientX, py: e.clientY };
+    let last = null;
+    let raf = 0; // at most one geometry update per frame
+    const flush = () => {
+      raf = 0;
+      if (!last) return;
+      const dx = last.clientX - st.px;
+      const dy = last.clientY - st.py;
+      last = null;
+      geo = clamp(how === 'move' ? { ...st, x: st.x + dx, y: st.y + dy } : { ...st, w: st.w + dx });
+    };
+    const mv = (m) => {
+      if (m.pointerId !== pid) return;
+      last = m;
+      if (!raf) raf = requestAnimationFrame(flush);
+    };
+    const end = (m) => {
+      if (m.pointerId !== pid) return;
+      removeEventListener('pointermove', mv);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      cancelAnimationFrame(raf);
+      flush();
+      save('zapp.float', geo);
+    };
+    addEventListener('pointermove', mv);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+  }
+  function headKey(e) {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const n = 24;
+    geo = clamp(e.shiftKey ? { ...pos, w: pos.w + (d[0] || -d[1]) * n } : { ...pos, x: pos.x + d[0] * n, y: pos.y + d[1] * n });
+    save('zapp.float', geo);
+  }
+  const stop = (e) => e.stopPropagation();
 </script>
 
-<div class="vp" class:idle onpointermove={wake} role="presentation">
-  <!-- svelte-ignore a11y_media_has_caption -->
-  <video
-    bind:this={video}
-    playsinline
-    onclick={toggle}
-    ondblclick={fullscreen}
-    onplay={() => ((paused = false), wake())}
-    onpause={() => ((paused = true), (idle = false))}
-    onplaying={() => {
-      buffering = false;
-      status = '';
-      if (!startMs) startMs = Math.round(performance.now() - t0);
-    }}
-    onwaiting={() => (buffering = true)}
-    ontimeupdate={() => (cur = video.currentTime)}
-    ondurationchange={() => isFinite(video.duration) && video.duration > 0 && (dur = video.duration)}
-    onvolumechange={onVolume}
-    onerror={onError}
-  ></video>
-
-  {#if status || buffering}
-    <div class="center">{status || 'Buffering…'}</div>
-  {/if}
-  {#if error}
-    <div class="err">
-      <p>{error}</p>
-      <div>
-        <button onclick={() => start(mode)}>Retry</button>
-        {#each ['remux', 'transcode'] as m}
-          {#if m !== used}<button onclick={() => pickMode(m)}>Try {m}</button>{/if}
-        {/each}
-      </div>
-    </div>
-  {/if}
-
-  <div class="top">
-    <button class="exit" onclick={leave} title="Exit (Esc)">✕ Exit</button>
-    <span class="title">{info?.name ?? ''}{info?.year ? ` (${info.year})` : ''}</span>
-    <span class="chip" title="Playback debug">
-      <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
-        {#each ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
-      </select>
-      {used || '…'} · {shortFmt || info?.ext || '?'} · {info?.video?.codec ?? '?'}{info?.video?.height ? ` ${info.video.height}p` : ''}/{info?.audio?.codec ?? '-'}{info?.audio?.channels ? ` ${info.audio.channels}ch` : ''}
-      · start {startMs ? `${(startMs / 1000).toFixed(1)} s` : '…'}{info?.probe_ms ? ` · probe ${(info.probe_ms / 1000).toFixed(1)} s` : ''}
-    </span>
-  </div>
-
-  <div class="bar">
+<div
+  bind:this={root}
+  class="vp"
+  class:full
+  class:mini={!full}
+  class:idle={full && idle}
+  style={pos ? `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px` : ''}
+  onpointermove={full ? wake : undefined}
+  role="presentation"
+>
+  {#if !full}
     <div
-      class="track"
-      bind:this={track}
-      onpointerdown={down}
-      onpointermove={move}
-      onpointerup={up}
-      role="slider"
-      tabindex="-1"
-      aria-label="Seek"
-      aria-valuemin="0"
-      aria-valuemax={Math.round(dur)}
-      aria-valuenow={Math.round(cur)}
+      class="head"
+      onpointerdown={(e) => moveBox(e, 'move')}
+      onkeydown={headKey}
+      role="toolbar"
+      tabindex="0"
+      aria-label="Movie mini player (arrows move, shift+arrows resize)"
     >
-      <div class="fill" style:width={`${pct}%`}></div>
-      <div class="knob" style:left={`${pct}%`}></div>
-    </div>
-    <div class="ctl">
-      <button onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
-      <button onclick={() => skip(-step)} title="Back {step} s (←)">⟲ {step}</button>
-      <button onclick={() => skip(step)} title="Forward {step} s (→)">{step} ⟳</button>
-      <button class="step" onclick={nextStep} title="Skip step">step {step}s</button>
-      <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
-      <span class="grow"></span>
-      <button onclick={() => (video.muted = !video.muted)} aria-label="Mute">{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
+      <span class="title">{name}</span>
+      <button onpointerdown={stop} onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>
+        <svg viewBox="0 0 24 24"><path d={paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
+      </button>
+      <button onpointerdown={stop} onclick={() => (video.muted = !video.muted)} aria-label={P.muted ? 'Unmute' : 'Mute'}>
+        <svg viewBox="0 0 24 24"><path d={P.muted || P.volume === 0 ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
+      </button>
       <input
+        class="vol"
         type="range"
         min="0"
         max="1"
-        step="0.02"
+        step="0.05"
         value={P.muted ? 0 : P.volume}
         oninput={(e) => {
           video.volume = +e.currentTarget.value;
           if (video.volume > 0) video.muted = false;
         }}
+        onpointerdown={stop}
         aria-label="Volume"
       />
-      <button onclick={fullscreen} aria-label="Fullscreen">⛶</button>
+      <button onpointerdown={stop} onclick={expand} aria-label="Expand" title="Expand">
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+      </button>
+      <button onpointerdown={stop} onclick={leave} aria-label="Exit: stop the movie" title="Exit (stop the movie)">
+        <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
+      </button>
+    </div>
+  {/if}
+
+  <div class="stage">
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video
+      bind:this={video}
+      playsinline
+      onclick={toggle}
+      ondblclick={full ? fullscreen : expand}
+      onplay={() => ((paused = false), wake())}
+      onpause={() => ((paused = true), (idle = false))}
+      onplaying={() => {
+        buffering = false;
+        status = '';
+        if (!startMs) startMs = Math.round(performance.now() - t0);
+      }}
+      onwaiting={() => (buffering = true)}
+      ontimeupdate={() => (cur = video.currentTime)}
+      ondurationchange={() => isFinite(video.duration) && video.duration > 0 && (dur = video.duration)}
+      onvolumechange={onVolume}
+      onerror={onError}
+    ></video>
+
+    {#if status || buffering}
+      <div class="center">{status || 'Buffering…'}</div>
+    {/if}
+    {#if error}
+      <div class="err">
+        <p>{error}</p>
+        <div>
+          <button onclick={() => start(mode)}>Retry</button>
+          {#if full}
+            {#each ['remux', 'transcode'] as m}
+              {#if m !== used}<button onclick={() => pickMode(m)}>Try {m}</button>{/if}
+            {/each}
+          {:else}
+            <button onclick={expand}>Open</button>
+          {/if}
+        </div>
+      </div>
+    {/if}
+
+    {#if full}
+      <div class="top">
+        <button class="exit" onclick={collapse} title="Collapse to mini player (Esc)" aria-label="Collapse to mini player">
+          <svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg> Collapse
+        </button>
+        <span class="title">{name}{info?.year ? ` (${info.year})` : ''}</span>
+        <button class="exit" onclick={leave} title="Exit (stop the movie)">✕ Exit</button>
+        <span class="chip" title="Playback debug">
+          <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
+            {#each ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
+          </select>
+          {used || '…'} · {shortFmt || info?.ext || '?'} · {info?.video?.codec ?? '?'}{info?.video?.height ? ` ${info.video.height}p` : ''}/{info?.audio?.codec ?? '-'}{info?.audio?.channels ? ` ${info.audio.channels}ch` : ''}
+          · start {startMs ? `${(startMs / 1000).toFixed(1)} s` : '…'}{info?.probe_ms ? ` · probe ${(info.probe_ms / 1000).toFixed(1)} s` : ''}
+        </span>
+      </div>
+    {/if}
+
+    <div class="bar" class:mbar={!full}>
+      <div
+        class="track"
+        bind:this={track}
+        onpointerdown={down}
+        onpointermove={move}
+        onpointerup={up}
+        role="slider"
+        tabindex="-1"
+        aria-label="Seek"
+        aria-valuemin="0"
+        aria-valuemax={Math.round(dur)}
+        aria-valuenow={Math.round(cur)}
+      >
+        <div class="fill" style:width={`${pct}%`}></div>
+        <div class="knob" style:left={`${pct}%`}></div>
+      </div>
+      {#if full}
+        <div class="ctl">
+          <button onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
+          <button onclick={() => skip(-step)} title="Back {step} s (←)">⟲ {step}</button>
+          <button onclick={() => skip(step)} title="Forward {step} s (→)">{step} ⟳</button>
+          <button class="step" onclick={nextStep} title="Skip step">step {step}s</button>
+          <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
+          <span class="grow"></span>
+          <button onclick={() => (video.muted = !video.muted)} aria-label="Mute">{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.02"
+            value={P.muted ? 0 : P.volume}
+            oninput={(e) => {
+              video.volume = +e.currentTarget.value;
+              if (video.volume > 0) video.muted = false;
+            }}
+            aria-label="Volume"
+          />
+          <button onclick={fullscreen} aria-label="Fullscreen">⛶</button>
+        </div>
+      {:else}
+        <div class="mctl">
+          <button onclick={() => skip(-step)} title="Back {step} s">⟲ {step}</button>
+          <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
+          <button onclick={() => skip(step)} title="Forward {step} s">{step} ⟳</button>
+        </div>
+      {/if}
     </div>
   </div>
+  {#if !full}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="grip" onpointerdown={(e) => moveBox(e, 'size')}></div>
+  {/if}
 </div>
 
 <style>
   .vp {
-    position: relative;
-    height: 100%;
+    position: fixed;
     background: #000;
-    border-radius: var(--radius);
-    overflow: hidden;
     color: #fff;
+    overflow: hidden;
+  }
+  .vp.full {
+    inset: 0;
+    z-index: 60;
+  }
+  .vp.mini {
+    z-index: 50;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   }
   .vp.idle {
     cursor: none;
+  }
+  .stage {
+    position: relative;
+    background: #000;
+    color: #fff;
+  }
+  .full .stage {
+    height: 100%;
+  }
+  .mini .stage {
+    aspect-ratio: 16 / 9;
   }
   video {
     width: 100%;
@@ -362,6 +559,14 @@
     text-align: center;
     padding: 16px;
   }
+  .mini .center,
+  .mini .err {
+    font-size: 0.8rem;
+    padding: 8px;
+  }
+  .err p {
+    margin: 0 0 8px;
+  }
   .top,
   .bar {
     position: absolute;
@@ -386,8 +591,39 @@
   .idle .bar {
     opacity: 0;
   }
+  /* mini: seek bar on hover / focus only */
+  .bar.mbar {
+    padding: 14px 8px 4px;
+    opacity: 0;
+  }
+  .stage:hover .mbar,
+  .mbar:focus-within {
+    opacity: 1;
+  }
+  .mctl {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .mctl button {
+    padding: 2px 8px;
+    font-size: 0.72rem;
+  }
+  .mctl .time {
+    font-size: 0.72rem;
+  }
   .title {
     font-weight: 600;
+  }
+  .exit {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .exit svg {
+    width: 16px;
+    height: 16px;
   }
   .chip {
     margin-left: auto;
@@ -407,7 +643,7 @@
   .chip option {
     color: #000;
   }
-  button {
+  .stage button {
     background: rgba(255, 255, 255, 0.12);
     color: #fff;
     border: 0;
@@ -417,7 +653,7 @@
     font-size: 0.85rem;
     cursor: pointer;
   }
-  button:hover {
+  .stage button:hover {
     background: rgba(255, 255, 255, 0.24);
   }
   .err button {
@@ -472,7 +708,86 @@
     font-size: 0.72rem;
     opacity: 0.8;
   }
-  input[type='range'] {
+  .ctl input[type='range'] {
     width: 90px;
+  }
+  /* mini header: same look as the live mini player */
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 36px;
+    padding: 0 4px 0 10px;
+    cursor: move;
+    touch-action: none;
+    user-select: none;
+  }
+  .head .title {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.85rem;
+    font-weight: 400;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .head button {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    color: var(--text);
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .head button:hover {
+    background: var(--hover);
+  }
+  .head svg {
+    width: 18px;
+    height: 18px;
+  }
+  svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .vol {
+    width: 64px;
+    accent-color: var(--accent);
+  }
+  .grip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    touch-action: none;
+    background: linear-gradient(135deg, transparent 50%, var(--accent) 50%);
+    opacity: 0.7;
+    z-index: 6;
+  }
+  @media (max-width: 700px) {
+    .vp.mini {
+      left: auto !important;
+      top: auto !important;
+      right: 8px;
+      bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+      width: 220px !important;
+    }
+    .head {
+      cursor: default;
+    }
+    .vol,
+    .grip {
+      display: none;
+    }
   }
 </style>

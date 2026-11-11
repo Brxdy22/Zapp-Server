@@ -19,6 +19,7 @@ from .dispatcharr import Dispatcharr
 from .guide import Guide
 from .live import Live
 from .logos import Logos
+from .tmdb import IMG_CC, Tmdb
 from .vod import MODES, Vod
 
 cfg = config.load()
@@ -149,6 +150,34 @@ async def vod_info(request):
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
 
+# Title/person pages: a short browser cache keeps back/forward instant
+PAGE_CC = "private, max-age=300"
+
+
+async def vod_details(request):
+    try:
+        b = await request.app.state.tmdb.details(request.path_params["mid"])
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    if b is None:
+        raise HTTPException(404)
+    return b.response(request, PAGE_CC)
+
+
+async def vod_person(request):
+    b = await request.app.state.tmdb.person(request.path_params["tid"])
+    if b is None:
+        raise HTTPException(404)
+    return b.response(request, "no-cache")
+
+
+async def vod_image(request):
+    hit = await request.app.state.tmdb.image(request.path_params["kind"], request.path_params["name"])
+    if hit is None:
+        return Response(status_code=404, headers={"Cache-Control": "public, max-age=3600"})
+    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": IMG_CC})
+
+
 async def _byte_proxy(request, mid, viewer):
     st, h, body = await request.app.state.vod.proxy(mid, request.headers.get("range"), viewer)
     if body is None:
@@ -247,12 +276,14 @@ async def lifespan(app):
     app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80)
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
+    app.state.tmdb = Tmdb(app.state.dc, app.state.db, cfg.data_dir)
     try:
         yield
     finally:
         await app.state.guide.close()
         await app.state.live.close()
         await app.state.vod.close()
+        await app.state.tmdb.close()
         await app.state.dc.close()
         app.state.db.close()
 
@@ -273,6 +304,9 @@ app = Starlette(
         Route("/api/vod/spike", vod_spike),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
+        Route("/api/vod/movies/{mid:int}/details", vod_details),
+        Route("/api/vod/person/{tid:int}", vod_person),
+        Route("/api/vod/image/{kind}/{name}", vod_image),
         Route("/api/vod/movies/{mid:int}/play", vod_play),
         Route("/api/vod/movies/{mid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
         Route("/api/vod/movies/{mid:int}/release", vod_release, methods=["POST"]),
@@ -284,14 +318,14 @@ app = Starlette(
 )
 
 
-# Gzip JSON and frontend assets, never video segments or logos.
+# Gzip JSON and frontend assets, never video segments or images.
 _inner = app
 _gzip = GZipMiddleware(_inner, minimum_size=1024)
 
 
 async def app(scope, receive, send):  # noqa: F811
     path = scope.get("path", "") if scope["type"] == "http" else ""
-    if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/src/")) or (
+    if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/src/")) or (
         path.startswith("/api/vod/movies/") and ("/play" in path or "/hls/" in path)
     ):
         return await _inner(scope, receive, send)

@@ -15,8 +15,8 @@ class Body:
         self.gz = gzip.compress(self.raw, 6) if len(self.raw) >= 1024 else None
         self.etag = 'W/"' + hashlib.blake2b(self.raw, digest_size=12).hexdigest() + '"'
 
-    def response(self, request) -> Response:
-        h = {"ETag": self.etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+    def response(self, request, cc: str = "no-cache") -> Response:
+        h = {"ETag": self.etag, "Cache-Control": cc, "Vary": "Accept-Encoding"}
         if self.etag in request.headers.get("if-none-match", ""):
             return Response(status_code=304, headers=h)
         if self.gz is not None and "gzip" in request.headers.get("accept-encoding", ""):

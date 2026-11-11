@@ -11,6 +11,8 @@ services:
       DISPATCHARR_PASS: "change-me"
       DATA_DIR: "/data"
       PORT: "8080"
+      # Optional: TMDB key for movie title/cast pages (better in an env_file)
+      # TMDB_KEY: "your-tmdb-key"
     ports:
       - "8080:8080"
     volumes:

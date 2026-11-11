@@ -41,8 +41,13 @@ def _shrink(data: bytes, ctype: str, box=BOX, quality=90):
 class Logos:
     """Also used for VOD posters: other subdir, source path and box."""
 
-    def __init__(self, dc, data_dir: Path, sub="logos", path="/api/channels/logos/{}/cache/", box=BOX, quality=90):
+    def __init__(self, dc, data_dir: Path, sub="logos", path="/api/channels/logos/{}/cache/", box=BOX, quality=90,
+                 fetch=None, ttl=DISK_TTL, mem_max=MEM_MAX):
+        """fetch: optional async (key) -> (status, bytes, content type) instead of Dispatcharr."""
         self.dc = dc
+        self.fetch = fetch
+        self.ttl = ttl
+        self.mem_max = mem_max
         self.dir = data_dir / sub
         self.path = path
         self.box = box
@@ -54,7 +59,7 @@ class Logos:
         for ext, ct in ((".webp", "image/webp"), (".png", "image/png"), (".svg", "image/svg+xml"), (".img", None)):
             p = self.dir / f"{lid}{ext}"
             try:
-                if time.time() - p.stat().st_mtime < DISK_TTL:
+                if time.time() - p.stat().st_mtime < self.ttl:
                     data = p.read_bytes()
                     if ct is None:
                         ct, _, data = data.partition(b"\n")
@@ -83,13 +88,18 @@ class Logos:
             return None
         hit = await asyncio.to_thread(self._disk_get, lid)
         if hit is None:
-            r = await self.dc.get(self.path.format(lid))
-            if r.status_code != 200:
-                self.missing.add(lid)
+            if self.fetch:
+                st, content, ct = await self.fetch(lid)
+            else:
+                r = await self.dc.get(self.path.format(lid))
+                st, content, ct = r.status_code, r.content, r.headers.get("content-type", "image/png")
+            if st != 200:
+                if st in (400, 403, 404) or not self.fetch:  # TMDB: retry other errors later
+                    self.missing.add(lid)
                 return None
-            hit = await asyncio.to_thread(_shrink, r.content, r.headers.get("content-type", "image/png"), self.box, self.quality)
+            hit = await asyncio.to_thread(_shrink, content, ct, self.box, self.quality)
             await asyncio.to_thread(self._disk_put, lid, *hit)
-        if len(self.mem) >= MEM_MAX:
+        if len(self.mem) >= self.mem_max:
             self.mem.clear()
         self.mem[lid] = hit
         return hit

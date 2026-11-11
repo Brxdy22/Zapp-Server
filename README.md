@@ -16,16 +16,16 @@ Early (0.3-dev). Live TV works. Movies (VOD) playback is a rough first version.
 - **Layout:** resizable preview area, double-click a channel to enlarge, wide mode, keyboard navigation, light and dark themes, phone layout.
 - **Streaming:** one Dispatcharr connection per channel, shared by every tile and viewer of that channel. Video is copied as is; audio is converted to AAC because browsers cannot play AC3. A dropped upstream is reconnected without restarting the player.
 
-- **Movies (rough):** search, poster grid, a "spike" test row of mixed formats. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
+- **Movies (rough):** search, poster grid, a "spike" test row of mixed formats. Clicking a poster opens a title page (backdrop, poster, year, runtime, rating, genres, tagline, plot, cast with photos); a cast member opens their page (photo, bio, and their movies that are in your catalogue). Details come from TMDB when `TMDB_KEY` is set, else from Dispatcharr. Play opens the full player; **Collapse** shrinks it to a floating mini player (drag, resize, seek on hover, Exit) that keeps playing while you browse. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
 
-**Not yet:** Series, movie details/rows, Settings page, favourites sync with other apps, non-H.264 live video.
+**Not yet:** Series, movie rows (popular, genres), Settings page, favourites sync with other apps, non-H.264 live video.
 
 ## Good to know
 
 - **Provider connections:** each different channel you watch uses one connection from your IPTV provider. Four different channels in multiview use four.
 - **Delay behind live:** the player sits about 12 seconds behind live on purpose. Dispatcharr sends the stream in bursts, and a smaller cushion causes buffering.
 - **Idle streams:** when you switch or close a channel, its provider connection is freed within a few seconds (Zapp asks Dispatcharr to drop its client at once). Set Dispatcharr's channel shutdown delay low (1 s) for the fastest release. A paused tab frees it after about 20 seconds.
-- **Network:** Zapp only talks to Dispatcharr. Run it next to Dispatcharr (same Docker network or network mode) and set `DISPATCHARR_URL` to an address Zapp can reach. Zapp only logs in and, when you leave a channel, asks Dispatcharr to drop its own client (this needs an admin login; without it release takes a few seconds longer).
+- **Network:** Zapp talks to Dispatcharr, and to TMDB (`api.themoviedb.org`, `image.tmdb.org`) only when `TMDB_KEY` is set. Run it next to Dispatcharr (same Docker network or network mode) and set `DISPATCHARR_URL` to an address Zapp can reach. Zapp only logs in and, when you leave a channel, asks Dispatcharr to drop its own client (this needs an admin login; without it release takes a few seconds longer).
 
 ## Config
 
@@ -44,6 +44,15 @@ All config comes from environment variables.
 | `VOD_GPU` | `off` = never try NVENC for movie transcodes (`auto` uses it when the GPU works, else libx264) | `auto` |
 | `VOD_MAXRATE` | Max video bitrate of movie transcodes | `8M` |
 | `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
+| `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read access token) for movie title and cast pages. Without it those pages show Dispatcharr data only | none |
+
+**TMDB (optional):** get a free key at themoviedb.org (Settings, API) and pass it in. Keep it out of the compose file itself, for example in an env file:
+
+```yaml
+    env_file: ./zapp.env   # contains TMDB_KEY=your-key
+```
+
+Answers are cached in SQLite for 30 days and images (backdrops, cast photos) are resized to WebP and cached under `DATA_DIR/tmdb`. Cast pages match TMDB credits to your catalogue by `tmdb_id`; Zapp builds that index from Dispatcharr in the background once a day.
 
 **Segments in RAM (recommended):** live segments are rewritten every 2 seconds. Keep them off your disk with a tmpfs on the default segment folder:
 
@@ -56,7 +65,7 @@ Zapp has no login of its own. Put it behind your own reverse proxy or keep it on
 
 ## Keys
 
-`Space` or `K` play/pause, `M` mute, `F` fullscreen, `Up`/`Down` volume, `1`-`4` pick a multiview tile, `Esc` close the mini player, `/` search. Focus the mini player's title bar and use arrows to move it (`Shift` + arrows to resize).
+`Space` or `K` play/pause, `M` mute, `F` fullscreen, `Up`/`Down` volume, `1`-`4` pick a multiview tile, `Esc` close the mini player, `/` search. Movie player: `Space`/`K`, `J`/`L` or arrows skip, `F`, `M`, `Esc` collapse to the mini player. Focus the mini player's title bar and use arrows to move it (`Shift` + arrows to resize).
 
 ## Run
 

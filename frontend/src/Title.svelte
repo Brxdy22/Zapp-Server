@@ -1,0 +1,346 @@
+<script module>
+  // Title page details by movie id (this session): revisits render at once
+  const cache = new Map();
+</script>
+
+<script>
+  // Movie title page (own lazy chunk): backdrop, poster, facts, plot, Play,
+  // cast row. Renders the grid card data first (seed), details fill in.
+  import { V, seed, play, back } from './vod.svelte.js';
+
+  let { id } = $props();
+
+  // svelte-ignore state_referenced_locally (App remounts this page per id)
+  let d = $state.raw(cache.get(id) ?? null);
+  let error = $state('');
+  let bgOn = $state(false);
+  // svelte-ignore state_referenced_locally (App remounts this page per id)
+  const s = seed.get(id);
+
+  $effect(() => {
+    if (cache.has(id)) return;
+    let alive = true;
+    fetch(`/api/vod/movies/${id}/details`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((x) => {
+        if (!alive) return;
+        cache.set(id, x);
+        if (!seed.has(id)) seed.set(id, { id, name: x.name, year: x.year, poster: x.poster });
+        d = x;
+      })
+      .catch((e) => alive && (error = e === 404 ? 'Movie not found.' : 'Could not load details.'));
+    return () => (alive = false);
+  });
+
+  const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
+  const name = $derived(d?.name ?? s?.name ?? '');
+  const year = $derived(d?.year ?? s?.year);
+  const rating = $derived(d?.rating ?? s?.rating);
+  const posterId = $derived(d?.poster ?? s?.poster);
+  const poster = $derived(posterId ? `/api/vod/poster/${posterId}` : d?.poster_tmdb ? img('poster', d.poster_tmdb) : '');
+  const runtime = (m) => (!m ? '' : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m` : ''}`.trim() : `${m}m`);
+  const facts = $derived([year, runtime(d?.runtime), d?.cert].filter(Boolean));
+  const playing = $derived(V.id === id);
+</script>
+
+<div class="page">
+  <section class="hero">
+    {#if d?.backdrop}
+      <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
+    {/if}
+    <div class="shade"></div>
+    <button class="back" onclick={() => back()} aria-label="Back">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg> Back
+    </button>
+    <div class="inner">
+      <div class="poster">{#if poster}<img src={poster} alt="" decoding="async" />{/if}</div>
+      <div class="info">
+        <h1>{name}</h1>
+        <div class="facts">
+          {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
+          {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
+        </div>
+        {#if d?.genres?.length}
+          <div class="genres">{#each d.genres as g}<span>{g}</span>{/each}</div>
+        {/if}
+        {#if d?.tagline}<p class="tagline">{d.tagline}</p>{/if}
+        {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">Loading…</p>{/if}
+        {#if error}<p class="plot muted">{error}</p>{/if}
+        <div class="actions">
+          <button class="play" onclick={() => play(id)}>
+            <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
+            {playing ? 'Resume' : 'Play'}
+          </button>
+        </div>
+        {#if d?.directors?.length}
+          <p class="crew">
+            Director{d.directors.length > 1 ? 's' : ''}:
+            {#each d.directors as p, i}{#if i},&nbsp;{/if}<a href={`#/vod/person/${p.id}`}>{p.name}</a>{/each}
+          </p>
+        {/if}
+      </div>
+    </div>
+  </section>
+
+  {#if d?.cast?.length}
+    <section class="cast">
+      <h2>Cast</h2>
+      <div class="row">
+        {#each d.cast as c (c.id)}
+          <a class="person" href={`#/vod/person/${c.id}`} title={c.name}>
+            <div class="photo">
+              {#if c.photo}<img src={img('profile', c.photo)} alt="" loading="lazy" decoding="async" />
+              {:else}<span>{(c.name || '?').slice(0, 1)}</span>{/if}
+            </div>
+            <div class="pname">{c.name}</div>
+            {#if c.role}<div class="role">{c.role}</div>{/if}
+          </a>
+        {/each}
+      </div>
+    </section>
+  {/if}
+</div>
+
+<style>
+  .page {
+    margin: -16px;
+    height: calc(100% + 32px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .hero {
+    position: relative;
+    min-height: min(72vh, 640px);
+    display: flex;
+    align-items: flex-end;
+    overflow: hidden;
+  }
+  .bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    opacity: 0;
+    transition: opacity 0.35s;
+  }
+  .bg.on {
+    opacity: 1;
+  }
+  .shade {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 35%, transparent 75%),
+      linear-gradient(to right, color-mix(in srgb, var(--bg) 85%, transparent) 0%, transparent 65%);
+  }
+  .back {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 12px 6px 8px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--surface) 70%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+    backdrop-filter: blur(6px);
+  }
+  .back:hover {
+    background: var(--hover);
+  }
+  .inner {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    gap: 28px;
+    padding: 72px 40px 28px;
+    max-width: 1200px;
+  }
+  .poster {
+    flex: none;
+    width: 200px;
+    aspect-ratio: 2 / 3;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--block);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  }
+  .poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .info {
+    min-width: 0;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: clamp(1.6rem, 3.4vw, 2.8rem);
+    line-height: 1.1;
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  .cert {
+    border: 1px solid var(--muted);
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 0.8rem;
+  }
+  .star {
+    color: #f5c518;
+  }
+  .genres {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .genres span {
+    font-size: 0.78rem;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 75%, transparent);
+    border: 1px solid var(--border);
+  }
+  .tagline {
+    margin: 14px 0 0;
+    font-style: italic;
+    color: var(--muted);
+  }
+  .plot {
+    margin: 10px 0 0;
+    max-width: 70ch;
+    line-height: 1.5;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .actions {
+    margin-top: 18px;
+  }
+  .play {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 26px 10px 20px;
+    font: inherit;
+    font-weight: 600;
+    color: var(--on-accent);
+    background: var(--accent);
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .play:hover {
+    filter: brightness(1.1);
+  }
+  .play svg {
+    fill: currentColor;
+  }
+  .crew {
+    margin: 14px 0 0;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .crew a,
+  .person {
+    color: var(--text);
+    text-decoration: none;
+  }
+  .crew a:hover {
+    text-decoration: underline;
+  }
+  .cast {
+    padding: 8px 40px 32px;
+  }
+  h2 {
+    font-size: 1.05rem;
+    margin: 0 0 12px;
+  }
+  .row {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 112px;
+    gap: 14px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+  }
+  .photo {
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--block);
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 1.6rem;
+  }
+  .photo img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .person:hover .photo,
+  .person:focus-visible .photo {
+    outline: 2px solid var(--accent);
+  }
+  .pname {
+    font-size: 0.82rem;
+    margin-top: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .role {
+    font-size: 0.72rem;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  @media (max-width: 700px) {
+    .page {
+      height: auto;
+    }
+    .hero {
+      min-height: 0;
+    }
+    .inner {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 16px;
+      padding: 64px 16px 20px;
+    }
+    .poster {
+      width: 140px;
+    }
+    .cast {
+      padding: 8px 16px 24px;
+    }
+  }
+</style>
