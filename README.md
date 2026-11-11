@@ -4,7 +4,7 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 
 ## Status
 
-Early (0.3-dev). Live TV works. Movies and Series (VOD) playback is a rough first version.
+0.3. Live TV, Movies and Series (VOD) work: title pages, cast pages, sort and filters, categories, episodes. VOD is still a first version.
 
 **Working**
 - **Live tab:** TV guide grid (12 h window, 12-hour clock, now line) with channel groups, search, and a details panel for the selected program.
@@ -79,7 +79,7 @@ cp docker-compose.example.yml docker-compose.yml   # fill in your values
 docker compose up -d
 ```
 
-The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.2`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
+The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.3`, `0.2`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
 
 Dev: `cd backend && python -m zapp.main` and `cd frontend && npm install && npm run dev` (Vite proxies `/api` to the backend).
 
