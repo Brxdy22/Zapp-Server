@@ -4,7 +4,7 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 
 ## Status
 
-Early (0.2). Live TV works. VOD does not exist yet.
+Early (0.3-dev). Live TV works. Movies (VOD) playback is a rough first version.
 
 **Working**
 - **Live tab:** TV guide grid (12 h window, 12-hour clock, now line) with channel groups, search, and a details panel for the selected program.
@@ -16,7 +16,9 @@ Early (0.2). Live TV works. VOD does not exist yet.
 - **Layout:** resizable preview area, double-click a channel to enlarge, wide mode, keyboard navigation, light and dark themes, phone layout.
 - **Streaming:** one Dispatcharr connection per channel, shared by every tile and viewer of that channel. Video is copied as is; audio is converted to AAC because browsers cannot play AC3. A dropped upstream is reconnected without restarting the player.
 
-**Not yet:** Movies and Series (VOD), Settings page, favourites sync with other apps, non-H.264 video.
+- **Movies (rough):** search, poster grid, a "spike" test row of mixed formats. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
+
+**Not yet:** Series, movie details/rows, Settings page, favourites sync with other apps, non-H.264 live video.
 
 ## Good to know
 
@@ -38,6 +40,10 @@ All config comes from environment variables.
 | `PORT` | HTTP port | `8080` |
 | `LIVE_TMP` | Folder for live HLS segments | `DATA_DIR/tmp/live` |
 | `LIVE_AUDIO_COPY` | `1` = copy AAC audio as is instead of re-encoding (some streams then fail to play) | `0` |
+| `VOD_TMP` | Folder for movie HLS segments (remux/transcode) | `DATA_DIR/tmp/vod` |
+| `VOD_GPU` | `off` = never try NVENC for movie transcodes (`auto` uses it when the GPU works, else libx264) | `auto` |
+| `VOD_MAXRATE` | Max video bitrate of movie transcodes | `8M` |
+| `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
 
 **Segments in RAM (recommended):** live segments are rewritten every 2 seconds. Keep them off your disk with a tmpfs on the default segment folder:
 

@@ -1,11 +1,14 @@
 """zapp ASGI app: API + built frontend with SPA fallback."""
+import asyncio
 import contextlib
 import logging
 import mimetypes
+import os
+from pathlib import Path
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
@@ -16,6 +19,7 @@ from .dispatcharr import Dispatcharr
 from .guide import Guide
 from .live import Live
 from .logos import Logos
+from .vod import MODES, Vod
 
 cfg = config.load()
 
@@ -112,6 +116,98 @@ async def logo(request):
     return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
 
 
+async def vod_poster(request):
+    hit = await request.app.state.posters.get(request.path_params["lid"])
+    if hit is None:
+        return Response(status_code=204)
+    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
+
+
+async def vod_movies(request):
+    q = request.query_params
+    search = q.get("search", "").strip()[:100]
+    try:
+        page = max(1, min(1000, int(q.get("page", 1))))
+    except ValueError:
+        page = 1
+    try:
+        return (await request.app.state.vod.movies(search, page)).response(request)
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+
+
+async def vod_spike(request):
+    return JSONResponse(request.app.state.vod.spike(), headers={"Cache-Control": "no-cache"})
+
+
+async def vod_info(request):
+    mid = request.path_params["mid"]
+    try:
+        info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1")
+    except Exception as e:
+        return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    return JSONResponse(info, headers={"Cache-Control": "no-cache"})
+
+
+async def _byte_proxy(request, mid, viewer):
+    st, h, body = await request.app.state.vod.proxy(mid, request.headers.get("range"), viewer)
+    if body is None:
+        return Response(status_code=st, headers={"Cache-Control": "no-store"})
+    return StreamingResponse(body, status_code=st, headers=h)
+
+
+async def vod_play(request):
+    vod = request.app.state.vod
+    mid = request.path_params["mid"]
+    mode = request.query_params.get("mode", "auto")
+    if mode not in MODES and mode != "auto":
+        raise HTTPException(400)
+    try:
+        info = await vod.info(mid)
+    except Exception as e:
+        return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    if mode == "auto":
+        mode = info["auto"]
+    if mode == "direct":
+        return await _byte_proxy(request, mid, True)
+    vod.touch(mid)
+    try:
+        await vod.hls_start(mid, mode, info, 0)  # warm start: first segment is usually wanted next
+    except Exception as e:
+        return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    return Response(vod.playlist(info, mode), media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
+
+
+async def vod_segment(request):
+    mode = request.path_params["mode"]
+    if mode not in ("remux", "transcode"):
+        raise HTTPException(404)
+    try:
+        f = await request.app.state.vod.segment(request.path_params["mid"], mode, request.path_params["seq"])
+    except Exception:
+        f = None
+    if f is None:
+        raise HTTPException(404)
+    try:
+        data = await asyncio.to_thread(f.read_bytes)  # ffmpeg may delete it right after
+    except OSError:
+        raise HTTPException(404)
+    return Response(data, media_type="video/mp2t", headers={"Cache-Control": "no-cache"})
+
+
+async def vod_src(request):
+    """Local link for ffmpeg/ffprobe (secret key): same single upstream."""
+    if request.query_params.get("k") != request.app.state.vod.key:
+        raise HTTPException(403)
+    return await _byte_proxy(request, request.path_params["mid"], False)
+
+
+async def vod_release(request):
+    await request.app.state.vod.release(request.path_params["mid"])
+    return Response(status_code=204)
+
+
 def _static(request, target, cc):
     # Build step leaves target.gz next to big text files: send that as-is
     gz = target.with_name(target.name + ".gz")
@@ -148,11 +244,15 @@ async def lifespan(app):
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
+    app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80)
+    vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
+    app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
     try:
         yield
     finally:
         await app.state.guide.close()
         await app.state.live.close()
+        await app.state.vod.close()
         await app.state.dc.close()
         app.state.db.close()
 
@@ -169,6 +269,15 @@ app = Starlette(
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),
+        Route("/api/vod/movies", vod_movies),
+        Route("/api/vod/spike", vod_spike),
+        Route("/api/vod/poster/{lid:int}", vod_poster),
+        Route("/api/vod/movies/{mid:int}/info", vod_info),
+        Route("/api/vod/movies/{mid:int}/play", vod_play),
+        Route("/api/vod/movies/{mid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
+        Route("/api/vod/movies/{mid:int}/release", vod_release, methods=["POST"]),
+        Route("/api/vod/movies/{mid:int}", vod_release, methods=["DELETE"]),
+        Route("/api/vod/src/{mid:int}", vod_src),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,
@@ -182,7 +291,9 @@ _gzip = GZipMiddleware(_inner, minimum_size=1024)
 
 async def app(scope, receive, send):  # noqa: F811
     path = scope.get("path", "") if scope["type"] == "http" else ""
-    if path.startswith(("/api/live/", "/api/logo/")):
+    if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/src/")) or (
+        path.startswith("/api/vod/movies/") and ("/play" in path or "/hls/" in path)
+    ):
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)
 
@@ -192,7 +303,18 @@ class _NoLiveAccess(logging.Filter):
 
     def filter(self, record):
         args = record.args
-        return not (isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/api/live/"))
+        return not (isinstance(args, tuple) and len(args) > 2 and (
+            str(args[2]).startswith(("/api/live/", "/api/vod/src/")) or "/hls/" in str(args[2])
+        ))
+
+
+class _NoCutNoise(logging.Filter):
+    """A VOD byte stream cut on purpose (seek, stop) ends shorter than its
+    Content-Length: h11 raises, uvicorn logs a traceback. Drop just that."""
+
+    def filter(self, record):
+        e = record.exc_info[1] if record.exc_info else None
+        return not (e is not None and type(e).__name__ == "LocalProtocolError" and "Content-Length" in str(e))
 
 
 def run():
@@ -201,6 +323,9 @@ def run():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").addFilter(_NoLiveAccess())
+    logging.getLogger("uvicorn.error").addFilter(_NoCutNoise())
+    if os.environ.get("VOD_DEBUG") == "1":
+        logging.getLogger("zapp.vod").setLevel(logging.DEBUG)
     uvicorn.run(app, host="0.0.0.0", port=cfg.port, proxy_headers=True)
 
 

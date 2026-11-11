@@ -20,6 +20,8 @@
     return { page: NAV.some((n) => n.id === page) ? page : 'live', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
+  // Sidebar hides while a movie plays
+  const vodOn = $derived(route.page === 'movies' && !!route.arg);
 
   $effect(() => {
     const on = () => (route = parse());
@@ -28,11 +30,11 @@
   });
 </script>
 
-<div class="app">
+<div class="app" class:vod={vodOn}>
   <nav>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live'}>
+      <a href={`#/${n.id}`} class:on={route.page === n.id} class:soon={n.id !== 'live' && n.id !== 'movies'}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -41,6 +43,15 @@
   <main>
     {#if route.page === 'live'}
       <Guide channelId={route.arg} />
+    {:else if route.page === 'movies'}
+      <!-- lazy chunks: the Live tab never loads VOD code -->
+      {#if route.arg}
+        {#key route.arg}
+          {#await import('./VodPlayer.svelte') then M}<M.default id={route.arg} />{/await}
+        {/key}
+      {:else}
+        {#await import('./Movies.svelte') then M}<M.default />{/await}
+      {/if}
     {:else}
       <div class="soon-page">
         <h1>{NAV.find((n) => n.id === route.page).label}</h1>
@@ -159,6 +170,12 @@
     padding: 16px;
     box-sizing: border-box;
     overflow: hidden;
+  }
+  .app.vod nav {
+    display: none;
+  }
+  .app.vod main {
+    padding: 0;
   }
   .soon-page {
     color: var(--muted);

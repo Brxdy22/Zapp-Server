@@ -16,7 +16,15 @@ services:
     volumes:
       - zapp-data:/data
     tmpfs:
-      - /data/tmp:size=512m,uid=1000  # live segments in RAM
+      - /data/tmp:size=512m,uid=1000  # live + movie segments in RAM
+    # Optional: NVIDIA GPU for movie transcodes (NVENC); without it libx264 is used
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu, video]
 
 volumes:
   zapp-data:
