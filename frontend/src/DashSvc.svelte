@@ -5,7 +5,6 @@
   // forth refetches nothing). No layout, no poll, no other boxes.
   import SvcBillboard from './SvcBillboard.svelte';
   import Shelf from './Shelf.svelte';
-  import Preview from './Preview.svelte';
 
   let { name, info = null } = $props();
 
@@ -16,7 +15,6 @@
 
 {#key name}
   <div class="svc">
-    <Preview />
     <SvcBillboard {name} />
     {#if info?.movies || info?.series}
       <p class="browse">
@@ -25,8 +23,8 @@
         {#if info.series}<a href={`#/series?${q(name)}`}>{n(info.series)} series</a>{/if}
       </p>
     {/if}
-    <Shelf id={`svc:${name}:new`} title="Latest" all={all('new')} preview />
-    <Shelf id={`svc:${name}:pop`} title="Popular" all={all('pop')} preview />
+    <Shelf id={`svc:${name}:new`} title="Latest" all={all('new')} />
+    <Shelf id={`svc:${name}:pop`} title="Popular" all={all('pop')} />
   </div>
 {/key}
 

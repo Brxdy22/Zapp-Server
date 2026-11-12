@@ -28,10 +28,10 @@
   // tiles ({key, href, onclick?, play?, info?, name, kind, id, backdrop?, poster, meta?, prog?, tag?}), no
   // fetch. Landscape 16:9 tiles (backdrop art, else the poster cropped, else the name); rank: big
   // outlined numbers beside poster tiles (Top 10). Tile width comes from the row width (container
-  // query), fixed aspect and skeleton tiles, so nothing shifts when data lands. One shared hover
-  // preview (preview.svelte.js) via delegated listeners: no per-tile handlers or state.
+  // query), fixed aspect and skeleton tiles, so nothing shifts when data lands. Hover / keyboard focus:
+  // Apple TV style lift (CSS transform + shadow only); a soft pointer tilt via delegated listeners, at
+  // most one style write per frame and one rect read per tile entered. No per-tile handlers or state.
   import { tick } from 'svelte';
-  import { want, leave, canHover } from './preview.svelte.js';
   import { LT } from './later.svelte.js';
   import { LK } from './liked.svelte.js';
 
@@ -50,7 +50,6 @@
     all = '', // href of this row's View all page (link beside the title)
     empty = 'None in library',
     oncount = null,
-    preview = false, // Netflix-style hover card: Dashboard Catalog only
   } = $props();
 
   const MAX = grid ? 500 : 60;
@@ -68,7 +67,6 @@
   let busy = false;
   let dead = false;
   let endIo = null;
-  let hovEl = null;
   let raf = 0;
   const seen = new Set();
 
@@ -278,7 +276,10 @@
     if (l !== canL) canL = l;
     if (r !== canR) canR = r;
   }
-  const onScroll = () => raf || (raf = requestAnimationFrame(edges));
+  const onScroll = () => {
+    box = null; // the lifted tile moved: tilt re-reads its rect on the next frame
+    raf || (raf = requestAnimationFrame(edges));
+  };
   function page1(dir) {
     const s = scroller;
     const t = s?.querySelector('.t');
@@ -287,36 +288,75 @@
     s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: 'smooth' });
   }
 
-  // ---------- hover preview (delegated) ----------
-  function tileAt(e) {
+  // ---------- hover lift (delegated) ----------
+  // Lift itself is CSS (:hover / :focus-visible). JS only picks the scale origin so a tile at the row's
+  // left / right edge grows inward (never cut by the scroller clip), and adds a small pointer tilt
+  // (fine pointer, motion allowed): rect cached on enter, one CSS var write per animation frame.
+  const mq = (q) => (typeof matchMedia === 'function' ? matchMedia(q) : null);
+  const fine = mq('(hover: hover) and (pointer: fine)');
+  const calm = mq('(prefers-reduced-motion: reduce)');
+  const TILT = 4; // max degrees
+  let lit = null; // .art of the tile under the pointer
+  let box = null; // its rect (cached; dropped on row scroll)
+  let px = 0,
+    py = 0,
+    traf = 0;
+  function artAt(e) {
     const t = e.target.closest?.('a.t');
-    return t && scroller?.contains(t) ? t : null;
+    return t && scroller?.contains(t) ? t.querySelector('.art') : null;
   }
-  function cardFor(t) {
-    const k = +t.dataset.i;
-    const c = tiles[k];
-    if (!c) return null;
-    const r = rankOf(c, k);
-    return r && r <= 10 ? { ...c, rank: r } : c;
+  function aim(a) {
+    const r = a.getBoundingClientRect();
+    const s = scroller.getBoundingClientRect();
+    const o = r.left - s.left < 12 ? 'left center' : s.right - r.right < 12 ? 'right center' : '';
+    if (a.style.transformOrigin !== o) a.style.transformOrigin = o;
+    return r;
+  }
+  function untilt() {
+    if (lit) {
+      lit.style.removeProperty('--rx');
+      lit.style.removeProperty('--ry');
+    }
+    lit = box = null;
   }
   function over(e) {
-    if (!preview || e.pointerType !== 'mouse' || !canHover()) return;
-    const t = tileAt(e);
-    if (!t || t === hovEl) return;
-    hovEl = t;
-    const c = cardFor(t);
-    if (c) want(c, t);
+    const a = artAt(e);
+    if (a === lit) return;
+    untilt();
+    if (!a) return;
+    const r = aim(a);
+    if (e.pointerType === 'mouse' && fine?.matches && !calm?.matches) {
+      lit = a;
+      box = r;
+    }
+  }
+  function tilt() {
+    traf = 0;
+    const a = lit;
+    if (!a) return;
+    const r = box || (box = a.getBoundingClientRect());
+    if (!r.width || !r.height) return;
+    const x = Math.max(0, Math.min(1, (px - r.left) / r.width));
+    const y = Math.max(0, Math.min(1, (py - r.top) / r.height));
+    a.style.setProperty('--ry', `${((x - 0.5) * 2 * TILT).toFixed(2)}deg`);
+    a.style.setProperty('--rx', `${((0.5 - y) * 2 * TILT).toFixed(2)}deg`);
+  }
+  function move(e) {
+    if (!lit) return;
+    px = e.clientX;
+    py = e.clientY;
+    traf || (traf = requestAnimationFrame(tilt));
   }
   function out() {
-    hovEl = null;
-    leave();
+    cancelAnimationFrame(traf);
+    traf = 0;
+    untilt();
   }
   function focusIn(e) {
-    const t = tileAt(e);
-    if (!preview || !t || !canHover() || !t.matches(':focus-visible')) return;
-    const c = cardFor(t);
-    if (c) want(c, t);
+    const a = artAt(e);
+    if (a) aim(a);
   }
+  $effect(() => () => cancelAnimationFrame(traf));
 </script>
 
 {#snippet badges(c, k)}
@@ -353,7 +393,7 @@
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions (arrow state refresh on hover) -->
     <div class="wrap" onpointerenter={edges}>
-      <!-- svelte-ignore a11y_no_static_element_interactions (hover preview only; tiles are links) -->
+      <!-- svelte-ignore a11y_no_static_element_interactions (hover lift only; tiles are links) -->
       <div
         class="scroller"
         bind:this={scroller}
@@ -361,9 +401,9 @@
         style:padding-bottom={virtual && win.pb ? `${win.pb + 2}px` : null}
         onscroll={onScroll}
         onpointerover={over}
+        onpointermove={move}
         onpointerleave={out}
         onfocusin={focusIn}
-        onfocusout={() => leave()}
       >
         {#if status === 'ok' && virtual}
           {#each range as k (k)}
@@ -449,7 +489,7 @@
     display: flex;
     align-items: baseline;
     gap: 14px;
-    margin: 0 0 8px;
+    margin: 0 0 2px; /* scroller top padding adds the rest */
     min-width: 0;
   }
   .all {
@@ -469,6 +509,7 @@
   .grid .scroller {
     flex-wrap: wrap;
     overflow: visible;
+    padding: 2px 0; /* no clip in grid mode; the virtual spacers count on 2px */
     scroll-snap-type: none;
     row-gap: 18px;
     --n: 2;
@@ -527,7 +568,8 @@
     scroll-snap-type: x proximity;
     scroll-behavior: smooth;
     scrollbar-width: none;
-    padding: 2px 0;
+    /* room for the lifted tile (scale + rise + shadow) inside the row clip; static, so hover shifts nothing */
+    padding: 8px 0 14px;
   }
   .scroller::-webkit-scrollbar {
     display: none;
@@ -559,8 +601,25 @@
     background: var(--hover);
     color: #fff;
   }
+  /* Apple TV style lift: GPU transform + one shadow, no popout, no delay, nothing else moves */
+  .art {
+    transition:
+      transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1),
+      box-shadow 0.18s ease;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    a.t:hover .art {
+      z-index: 1;
+      transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px) scale(1.05);
+      box-shadow: 0 8px 16px -4px rgb(0 0 0 / 0.55);
+    }
+  }
   a.t:focus-visible .art {
-    box-shadow: 0 0 0 2px var(--accent);
+    z-index: 1;
+    transform: translateY(-4px) scale(1.05);
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 8px 16px -4px rgb(0 0 0 / 0.55);
   }
   .art img {
     position: absolute;
@@ -712,8 +771,8 @@
   /* row arrows: over the row edges, shown while hovering the row (never on touch) */
   .nav {
     position: absolute;
-    top: 2px;
-    bottom: 2px;
+    top: 8px;
+    bottom: 14px;
     width: 40px;
     z-index: 2;
     display: grid;
@@ -756,7 +815,7 @@
     transform: scale(1.2);
   }
   .wrap:has(.cap) .nav {
-    bottom: 22px;
+    bottom: 34px;
   }
   @media (hover: none) {
     .nav {
@@ -768,8 +827,13 @@
       scroll-behavior: auto;
     }
     .nav,
-    .nav svg {
+    .nav svg,
+    .art {
       transition: none;
+    }
+    a.t:hover .art,
+    a.t:focus-visible .art {
+      transform: none !important;
     }
   }
 </style>

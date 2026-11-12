@@ -1,5 +1,5 @@
 // Local title lists (never synced): Watch later (/api/vod/watchlater) and Liked (/api/vod/liked, see
-// liked.svelte.js). The saved id set is fetched once, on first use (title page / hover preview open),
+// liked.svelte.js). The saved id set is fetched once, on first use (title page open),
 // never on app load. Toggles are optimistic: the set flips at once, requests for one title run in order,
 // a failed one flips back. .gen bumps after each server change so the matching Shelf row (id "later" /
 // "liked") refetches without a page reload.

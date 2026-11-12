@@ -4,7 +4,6 @@
   // in the DOM, 60-card pages fetched for what is shown, shared Shelf page cache). Back returns to the
   // service tab (history back when we came from there, so nothing refetches).
   import Shelf from './Shelf.svelte';
-  import Preview from './Preview.svelte';
   import { nav } from './vod.svelte.js';
 
   let { name, sort = 'new' } = $props();
@@ -21,7 +20,6 @@
 </script>
 
 <div class="svall">
-  <Preview />
   <div class="vh">
     <a class="bk" href={tabHref} onclick={goBack} aria-label={`Back to ${name}`}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
@@ -35,7 +33,7 @@
     </nav>
   </div>
   {#key name + sort}
-    <Shelf id={`svc:${name}:all${sort}`} grid virtual preview empty={`No titles on ${name} yet.`} />
+    <Shelf id={`svc:${name}:all${sort}`} grid virtual empty={`No titles on ${name} yet.`} />
   {/key}
 </div>
 

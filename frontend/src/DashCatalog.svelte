@@ -8,7 +8,6 @@
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
-  import Preview from './Preview.svelte';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -285,7 +284,6 @@
 {/snippet}
 
 <div class="cat">
-  <Preview />
   {#if err && !d}<p class="muted">Playback stats unavailable: {err}</p>{/if}
   {#if !d}
     {#if !err}<div class="skel" aria-busy="true"></div>{/if}
@@ -375,14 +373,14 @@
     {:else}{@render wait()}{/if}
   {:else if id === 'because'}
     {#each [0, 1, 2] as s (s)}
-      <Shelf id="because" seed={s} {top} preview hideEmpty oncount={(n) => (becN[s] = n)} />
+      <Shelf id="because" seed={s} {top} hideEmpty oncount={(n) => (becN[s] = n)} />
     {/each}
     {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">Watch a movie or series to get picks here.</p>{/if}
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
-    <Shelf {id} {top} preview />
+    <Shelf {id} {top} />
   {:else if id === 'popular'}
     {#if topTiles.length}
-      <Shelf items={topTiles} rank preview />
+      <Shelf items={topTiles} rank />
     {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
   {:else if id === 'recent-channels'}
     {#if d.recent_channels?.length}
