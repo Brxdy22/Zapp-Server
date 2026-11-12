@@ -4,7 +4,15 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 
 ## Status
 
-0.3. Live TV, Movies and Series (VOD) work: title pages, cast pages, sort and filters, categories, episodes. VOD is still a first version.
+0.4. Live TV with multiview, Movies and Series (VOD), a Dashboard (Catalog and Server tabs), My Zapp, watch later and liked titles, two-way favourites sync with AerioTV, and a Settings tab.
+
+**New in 0.4**
+- **Dashboard:** the start page, with two tabs. **Catalog** is a streaming-style home: a rotating Spotlight billboard (in-progress titles first, then popular), Netflix-style poster rows, per-streaming-service sub tabs (billboard plus Latest and Popular rows), a search box for channels, movies and series, and a hover preview on posters (plot, Play, Watch later, Like). **Server** shows live status (Zapp and other Dispatcharr clients), provider connections, CPU, RAM, GPU, disk, index and TMDB fill progress, usage stats and charts. Both tabs are made of boxes you can drag, resize, add, remove, lock and save.
+- **My Zapp:** Continue watching, Watch later, Liked titles and Favourite channels in one place, each with a View all page.
+- **Resume:** movies and episodes remember where you stopped; Resume or Play from start.
+- **Watch later and Liked:** add from a title page or the hover preview.
+- **AerioTV sync:** favourite channels sync both ways with AerioTV through Dispatcharr App Data (per Dispatcharr user). AerioTV watch progress is read only: it fills Continue watching and played marks.
+- **Settings tab:** player (max multiview tiles, live latency preset, skip step, auto next), layout (guide wide mode, reset dashboard and floating player) and data (reindex, TMDB refill, clear poster cache, clear history). Stored on the server.
 
 **Working**
 - **Live tab:** TV guide grid (12 h window, 12-hour clock, now line) with channel groups, search, and a details panel for the selected program.
@@ -19,7 +27,7 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 - **Movies (rough):** poster grid with a row of Dispatcharr VOD categories on top (All first, counts, horizontally scrollable; whatever categories Dispatcharr has, for example ones a sorting plugin creates), search, sort (name, year, rating, recently added, popular) and filters (year range, minimum rating, genres with match all/any, has TMDB data). Sort, filter and paging run on a local movie index in SQLite, so the grid stays fast with tens of thousands of titles; filters are kept in the address (`#/movies?...`) so Back and reload keep them. On phones the filters fold behind a Filters button. Clicking a poster opens a title page (backdrop, poster, year, runtime, rating, its categories as links, genres, tagline, plot, cast with photos); a cast member opens their page (photo, bio, and their movies that are in your catalogue). Details come from TMDB when `TMDB_KEY` is set, else from Dispatcharr. Play opens the full player; **Collapse** shrinks it to a floating mini player (drag, resize, seek on hover, Exit) that keeps playing while you browse. The player picks direct play (MP4 with H.264 + AAC), remux (video copied, audio to AAC, HLS) or transcode (H.264 via NVENC or libx264) from a probe of the file; a debug chip shows the mode and codecs and lets you force one. Seek bar and skip back/forward. One provider connection per movie, one movie at a time; freed on exit or after 60 s idle.
 - **Series (rough):** same grid as Movies (categories row, search, sort, filters, `#/series?...`), built on a local series index. A series page shows backdrop, poster, years, seasons, rating, genres, plot, cast (clickable), its categories, and a season picker with the episode list (number, name, runtime, air date, still and plot from TMDB when available, else Dispatcharr's). Play starts the first episode, or the one after the last you finished on that browser; any episode plays on click. Episodes use the same player (direct / remux / transcode, mini player, one connection) with a **Next** button and an "auto next" option that starts the next episode after a short countdown (`Shift`+`N` in the full player). Cast pages list the person's series in your catalogue under their movies.
 
-**Not yet:** resume points, Netflix-style rows, Settings page, favourites sync with other apps, non-H.264 live video.
+**Not yet:** watch later sync with other apps, accent-insensitive title search, non-H.264 live video.
 
 ## Good to know
 
@@ -45,6 +53,7 @@ All config comes from environment variables.
 | `VOD_GPU` | `off` = never try NVENC for movie transcodes (`auto` uses it when the GPU works, else libx264) | `auto` |
 | `VOD_MAXRATE` | Max video bitrate of movie transcodes | `8M` |
 | `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
+| `AERIO_SYNC` | AerioTV favourites sync: `on` (two-way), `read` (pull only, never writes) or `off` | `on` |
 | `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read access token) for movie, series and cast pages. Without it those pages show Dispatcharr data only | none |
 
 **TMDB (optional):** get a free key at themoviedb.org (Settings, API) and pass it in. Keep it out of the compose file itself, for example in an env file:
@@ -79,7 +88,7 @@ cp docker-compose.example.yml docker-compose.yml   # fill in your values
 docker compose up -d
 ```
 
-The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.3`, `0.2`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
+The example compose file uses the prebuilt image `brxdy22/zapp` (tags `latest`, `0.4`, `0.3`, `0.2`, `0.1.1` and `0.1`). To build from source, use `build: .` and run `docker compose up -d --build`.
 
 Dev: `cd backend && python -m zapp.main` and `cd frontend && npm install && npm run dev` (Vite proxies `/api` to the backend).
 

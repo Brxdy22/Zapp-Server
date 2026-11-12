@@ -20,8 +20,7 @@ const store = (k, v, isDef) => {
     else localStorage.setItem(k, JSON.stringify(v));
   } catch {}
 };
-const uniq = (list, allowed) =>
-  Array.isArray(list) ? list.filter((x, i) => allowed.includes(x) && list.indexOf(x) === i) : null;
+const uniq = (list, ok) => (Array.isArray(list) ? list.filter((x, i) => ok(x) && list.indexOf(x) === i) : null);
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 const canon = (o, sz, lk) => JSON.stringify([o, Object.keys(sz).sort().map((k) => [k, sz[k].w, sz[k].h]), !!lk]);
 
@@ -46,6 +45,7 @@ export class Layout {
     this.ids = Object.keys(boxes);
     this.defaults = defaults;
     this.tab = tab;
+    this.prefix = prefix;
     this.keys = {
       order: `${prefix}.order`,
       boxes: `${prefix}.boxes`,
@@ -53,11 +53,28 @@ export class Layout {
       locked: `${prefix}.locked`,
       saved: `${prefix}.saved`,
     };
+    // Unknown ids (boxes that no longer exist, e.g. the old Catalog 'svc:<Service>' boxes) are dropped
+    // everywhere: working copy, sizes and saved copy, so they leave no gap and no false "unsaved" state.
+    this.ok = (x) => typeof x === 'string' && Object.hasOwn(boxes, x);
     this.fetched = false; // server copy fetched once per mount, when the tab is first shown (not reactive)
     this.order = this.#loadOrder();
     this.sizes = this.#cleanSizes(read(this.keys.sizes));
     this.locked = read(this.keys.locked) === true;
     this.saved = this.#cleanLayout(read(this.keys.saved));
+    this.#prune();
+  }
+  // one-time storage cleanup: stale ids rewritten out of the stored copies (old per-service 'seen' list dropped)
+  #prune() {
+    try {
+      localStorage.removeItem(`${this.prefix}.seen`);
+    } catch {}
+    const bad = (v) => Array.isArray(v) && v.some((x) => !this.ok(x));
+    if (bad(read(this.keys.order)) || bad(read(this.keys.boxes))) this.#saveOrder(this.order);
+    const rs = read(this.keys.sizes);
+    if (rs && typeof rs === 'object' && Object.keys(rs).some((x) => !this.ok(x))) this.#saveSizes(this.sizes);
+    const sv = read(this.keys.saved);
+    if (sv && (bad(sv.order) || 'seen' in sv || (sv.sizes && Object.keys(sv.sizes).some((x) => !this.ok(x)))))
+      store(this.keys.saved, this.saved, !this.saved);
   }
 
   get hidden() {
@@ -72,8 +89,8 @@ export class Layout {
   }
 
   #loadOrder() {
-    const shown = uniq(read(this.keys.boxes), this.ids) ?? this.defaults;
-    const known = uniq(read(this.keys.order), shown) ?? [];
+    const shown = uniq(read(this.keys.boxes), this.ok) ?? this.defaults;
+    const known = uniq(read(this.keys.order), (x) => shown.includes(x)) ?? [];
     return [...known, ...shown.filter((x) => !known.includes(x))];
   }
   #saveOrder(o) {
@@ -87,7 +104,7 @@ export class Layout {
   #cleanSizes(raw) {
     const out = {};
     if (raw && typeof raw === 'object')
-      for (const id of this.ids) {
+      for (const id of Object.keys(raw).filter(this.ok)) {
         const v = raw[id];
         const w = Number(v?.w) >= MIN_W ? Math.round(v.w) : 0;
         const rh = Math.round(Number(v?.h) || 0);
@@ -103,9 +120,8 @@ export class Layout {
     } catch {}
   }
   #cleanLayout(l) {
-    return l && Array.isArray(l.order)
-      ? { order: uniq(l.order, this.ids), sizes: this.#cleanSizes(l.sizes), locked: l.locked === true }
-      : null;
+    if (!l || !Array.isArray(l.order)) return null;
+    return { order: uniq(l.order, this.ok), sizes: this.#cleanSizes(l.sizes), locked: l.locked === true };
   }
 
   // Lock: freezes the layout (no drag, resize, add/remove, reset). Part of the layout, so it is saved too.

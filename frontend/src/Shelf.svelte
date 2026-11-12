@@ -4,7 +4,7 @@
   const TTL = 300000;
   const cache = new Map();
   // later / liked: the key carries the list generation, so a change there misses the cache
-  function getPage(id, seed, page, gen = 0) {
+  export function getPage(id, seed, page, gen = 0) {
     const k = `${id}|${seed ?? ''}|${page}|${gen}`;
     const c = cache.get(k);
     if (c && Date.now() - c.t < TTL) return c.p;
@@ -44,11 +44,14 @@
     top = null, // Map 'kind:id' -> popularity rank (1-10): small TOP 10 badge
     title = '',
     hideEmpty = false,
+    grid = false, // View all page: tiles wrap into a grid, page scrolls it, up to 500 tiles
+    all = '', // href of this row's View all page (link beside the title)
     empty = 'None in library',
     oncount = null,
+    preview = false, // Netflix-style hover card: Dashboard Catalog only
   } = $props();
 
-  const MAX = 60;
+  const MAX = grid ? 500 : 60;
   const SKEL = [0, 1, 2, 3, 4, 5, 6];
   let list = $state.raw([]);
   let status = $state(items ? 'ok' : 'idle'); // idle | load | ok | err
@@ -169,8 +172,8 @@
   $effect(() => {
     if (items || !scroller || !end) return;
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && next(), {
-      root: scroller,
-      rootMargin: `0px ${compact ? 220 : 480}px 0px 0px`,
+      root: grid ? null : scroller,
+      rootMargin: grid ? '0px 0px 800px 0px' : `0px ${compact ? 220 : 480}px 0px 0px`,
     });
     io.observe(end);
     endIo = io;
@@ -217,7 +220,7 @@
     return r && r <= 10 ? { ...c, rank: r } : c;
   }
   function over(e) {
-    if (e.pointerType !== 'mouse' || !canHover()) return;
+    if (!preview || e.pointerType !== 'mouse' || !canHover()) return;
     const t = tileAt(e);
     if (!t || t === hovEl) return;
     hovEl = t;
@@ -230,7 +233,7 @@
   }
   function focusIn(e) {
     const t = tileAt(e);
-    if (!t || !canHover() || !t.matches(':focus-visible')) return;
+    if (!preview || !t || !canHover() || !t.matches(':focus-visible')) return;
     const c = cardFor(t);
     if (c) want(c, t);
   }
@@ -243,11 +246,16 @@
   {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
 {/snippet}
 
-<div class="shelf" class:compact class:rank class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
+<div class="shelf" class:compact class:rank class:grid class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
   {#if isVoid}
     {#if !hideEmpty}<p class="none">{status === 'err' ? 'Could not load this row.' : empty}</p>{/if}
   {:else}
-    {#if hasHead}<h3>{head || ' '}</h3>{/if}
+    {#if hasHead}
+      <div class="hd">
+        <h3>{head || ' '}</h3>
+        {#if all && tiles.length}<a class="all" href={all}>View all</a>{/if}
+      </div>
+    {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions (arrow state refresh on hover) -->
     <div class="wrap" onpointerenter={edges}>
       <!-- svelte-ignore a11y_no_static_element_interactions (hover preview only; tiles are links) -->
@@ -341,6 +349,64 @@
   }
   :global(.shelf) + .shelf {
     margin-top: 18px;
+  }
+  .hd {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    margin: 0 0 8px;
+    min-width: 0;
+  }
+  .all {
+    flex: none;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+    opacity: 0.85;
+  }
+  .all:hover,
+  .all:focus-visible {
+    color: var(--accent);
+    opacity: 1;
+  }
+  /* View all: tiles wrap into a grid (whole-number columns), the page scrolls, no arrows */
+  .grid .scroller {
+    flex-wrap: wrap;
+    overflow: visible;
+    scroll-snap-type: none;
+    row-gap: 18px;
+    --n: 2;
+  }
+  .grid .end {
+    flex-basis: 100%;
+    height: 1px;
+  }
+  .grid .nav {
+    display: none;
+  }
+  .grid {
+    content-visibility: visible;
+  }
+  @container (min-width: 520px) {
+    .grid .scroller {
+      --n: 3;
+    }
+  }
+  @container (min-width: 780px) {
+    .grid .scroller {
+      --n: 4;
+    }
+  }
+  @container (min-width: 1040px) {
+    .grid .scroller {
+      --n: 5;
+    }
+  }
+  @container (min-width: 1400px) {
+    .grid .scroller {
+      --n: 6;
+    }
   }
   h3 {
     margin: 0 0 8px;

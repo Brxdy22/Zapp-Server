@@ -28,7 +28,7 @@ export function play(kind, id, fromStart = false) {
   location.hash = playHash(kind, id);
 }
 export function back(fallback = '#/movies') {
-  if (/^#\/(movies|series|vod)\b/.test(nav.prev)) history.back();
+  if (/^#\/(movies|series|vod|myzapp|dashboard|live)\b/.test(nav.prev)) history.back();
   else location.hash = fallback;
 }
 

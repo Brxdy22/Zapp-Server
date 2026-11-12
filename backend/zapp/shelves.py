@@ -1,7 +1,7 @@
 """Catalog tab shelves (Netflix-style rows): GET /api/vod/shelf?id=&page=&seed=.
 
 ids: new (release year), added (newest in the index), popular (Popular sort),
-g:<Genre> (one genre, most popular first), because (recommendations for a
+g:<Genre> (one genre, most popular first), svc:<Service>:new|pop (see below), because (recommendations for a
 recent watch; &seed=0..2 picks the 1st..3rd seed). Rows mix movies and series
 (alternating). Each shelf is built once (indexed SQL on the local indexes,
 up to PER_KIND titles per kind), kept as a list, and served as cached Bodies
@@ -19,6 +19,15 @@ Watched and in-progress titles are left out. Never on the /api/playback poll.
 later: the local Watch later list (watchlater table, main DB, newest first, never
 synced). Its rows and the id set body are dropped on every change (later_gen).
 liked: Liked titles (thumbs up), same design on the liked table (liked_gen).
+
+svc:<Service>:new|pop: Latest / Popular row of one streaming service. Dispatcharr's VOD categories are
+named per service; services() lists the enabled categories with titles (movie + series counts), minus
+the non-service ones (NOT_SERVICE, "... Kids", fewer than SVC_MIN titles), in SVC_FIRST order then
+alphabetical (rebuilt per index build). Only those names are valid shelf ids. Rows: same list / body cache
+and stamp as the other rows.
+svc:<Service>:hero: the service box billboard: up to HERO_N Spotlight slides (playback.slide shape, + overview)
+from the first HERO_POOL titles per kind of the pop row, titles with a backdrop first (pop order kept
+otherwise), movies and series alternating; one page, local cache rows only (never TMDB per request).
 """
 import asyncio
 import logging
@@ -42,6 +51,26 @@ BODIES_MAX = 400
 LATER_MAX = 500  # titles kept in Watch later / Liked
 KINDS = ("movie", "series")
 CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
+
+# streaming service rows: these first (in this order), the rest alphabetical
+SVC_FIRST = ("Netflix", "Prime Video", "Disney+", "Hulu", "HBO Max", "Apple TV+", "Paramount+", "Peacock")
+NOT_SERVICE = {"uncategorized", "in theaters", "rent/buy"}  # casefolded category names that are no service
+SVC_MIN = 6  # titles (movies + series) a service needs for its own box
+SVC_SORTS = ("new", "pop", "hero")
+HERO_N = 8  # slides per service billboard
+HERO_POOL = 16  # pop-row titles per kind considered for them
+SLIDE_KEYS = CARD_KEYS + ("overview",)
+
+
+def is_service(name):
+    n = name.strip().casefold()
+    return bool(n) and n not in NOT_SERVICE and not n.endswith(" kids") and n != "kids" and ":" not in name
+
+
+def service_order(names):
+    first = {n.casefold(): i for i, n in enumerate(SVC_FIRST)}
+    return sorted(names, key=lambda n: (first.get(n.casefold(), len(first)), n.casefold(), n))
+
 
 # TMDB movie <-> TV genre names
 ALIAS = {
@@ -112,6 +141,7 @@ class Shelves:
         self.later_body = None  # GET /api/vod/watchlater/ids answer, dropped on change
         self.liked_gen = 0
         self.liked_body = None  # GET /api/vod/liked/ids answer, dropped on change
+        self.svc = (None, {}, None)  # (stamp, {name: (movies, series)}, GET /api/vod/services Body)
 
     def _cat(self, kind):
         return self.s.series if kind == "series" else self.s.catalog
@@ -238,6 +268,37 @@ class Shelves:
         self.liked_body = None
         return True
 
+    # ---------- streaming services (category names, one grouped query per kind, cached per generation) ----------
+    def _services(self):
+        m, s = self.s.catalog, self.s.series
+        stamp = (m.built_at, s.built_at)  # categories / links change only on an index build (not on fill bumps)
+        if self.svc[0] == stamp:
+            return self.svc
+        cnt = {}
+        for i, cat in enumerate((m, s)):
+            for name, n in cat.cat_counts():
+                if is_service(name):
+                    cnt.setdefault(name, [0, 0])[i] += n
+        names = service_order([x for x, (a, b) in cnt.items() if a + b >= SVC_MIN])
+        by = {x: tuple(cnt[x]) for x in names}
+        body = Body({"services": [{"name": x, "movies": by[x][0], "series": by[x][1]} for x in names],
+                     "ready": m.ready or s.ready})
+        self.svc = (stamp, by, body)
+        return self.svc
+
+    def services(self) -> Body:
+        """GET /api/vod/services: [{name, movies, series}] in box order, plus ready."""
+        return self._services()[2]
+
+    def _svc_id(self, sid):
+        """svc:<name>:new|pop|hero -> (name, sort) for a listed service, else None."""
+        if not sid.startswith("svc:"):
+            return None
+        name, _, sort = sid[4:].rpartition(":")
+        if sort not in SVC_SORTS or name not in self._services()[1]:
+            return None
+        return name, sort
+
     # ---------- shelves (event loop thread, main connection: indexed SQL, cached) ----------
     def _build(self, sid, seed_i, seeds, seen):
         m, s = self.s.catalog, self.s.series
@@ -247,6 +308,12 @@ class Shelves:
             return self.liked_cards(), None
         if sid in ("new", "added", "popular"):
             return mix(m.shelf(sid, n=PER_KIND), s.shelf(sid, n=PER_KIND))[:CAP], None
+        if sid.startswith("svc:"):
+            name, sort = self._svc_id(sid)
+            if sort == "hero":
+                art = lambda xs: [x for x in xs if x["backdrop"]] + [x for x in xs if not x["backdrop"]]  # noqa: E731
+                return mix(art(m.cat_slides(name, HERO_POOL)), art(s.cat_slides(name, HERO_POOL)))[:HERO_N], None
+            return mix(m.cat_shelf(name, sort, PER_KIND), s.cat_shelf(name, sort, PER_KIND))[:CAP], None
         if sid.startswith("g:"):
             gs = genre_names(sid[2:])
             return mix(m.shelf("genre", gs, n=PER_KIND), s.shelf("genre", gs, n=PER_KIND))[:CAP], None
@@ -274,7 +341,8 @@ class Shelves:
 
     async def body(self, sid, page=0, seed_i=0):
         """Body for one shelf page, None for an unknown id."""
-        if not (sid in ("new", "added", "popular", "because", "later", "liked") or (sid.startswith("g:") and len(sid) > 2)):
+        if not (sid in ("new", "added", "popular", "because", "later", "liked") or (sid.startswith("g:") and len(sid) > 2)
+                or self._svc_id(sid)):
             return None
         stamp = (self.s.catalog.gen, self.s.series.gen, self.recs_gen)
         seeds, seen = (), frozenset()
@@ -301,7 +369,8 @@ class Shelves:
                 self.lists.clear()
             got = self.lists[lk] = (stamp, items, seed)
         items = got[1]
-        part = [{k: c.get(k) for k in CARD_KEYS}
+        keys = SLIDE_KEYS if sid.endswith(":hero") and sid.startswith("svc:") else CARD_KEYS
+        part = [{k: c.get(k) for k in keys}
                 for c in items[page * PAGE_N:(page + 1) * PAGE_N]]
         b = Body({"items": part, "page": page, "more": (page + 1) * PAGE_N < len(items), "seed": got[2]})
         if len(self.bodies) > BODIES_MAX:

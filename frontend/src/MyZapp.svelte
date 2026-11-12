@@ -7,8 +7,12 @@
   import { V, play, playHash } from './vod.svelte.js';
   import { D, loadData } from './data.svelte.js';
   import Shelf from './Shelf.svelte';
-  import Preview from './Preview.svelte';
   loadData();
+
+  // row: '' = My Zapp home, else the View all page of continue | later | liked | channels
+  let { row = '' } = $props();
+  const ROWS = { continue: 'Continue watching', later: 'Watch later', liked: 'Liked titles', channels: 'Favourite channels' };
+  const view = $derived(ROWS[row] ? row : '');
 
   let d = $state.raw(null);
   let err = $state(false);
@@ -140,43 +144,70 @@
 </script>
 
 <div class="my">
-  <Preview />
-  <h1>My Zapp</h1>
-
-  {#if cont.length}
-    <section><Shelf items={cont} title="Continue watching" /></section>
-  {/if}
-  <section><Shelf id="later" title="Watch later" hideEmpty oncount={(n) => (laterN = n)} /></section>
-  <section><Shelf id="liked" title="Liked titles" hideEmpty oncount={(n) => (likedN = n)} /></section>
-
-  {#if favs.length}
-    <section class="chs">
-      <h3>Favourite channels</h3>
-      <div class="scroller">
-        {#each favs as c (c.id)}
-          <a class="ccard" href={`#/live/${c.id}`}>
-            <div class="logo">
-              <span class="ph" aria-hidden="true">{(c.name || '?').slice(0, 2)}</span>
-              {#if c.logo_id}<img src={`/api/logo/${c.logo_id}`} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
-            </div>
-            <span class="pn">{#if c.number != null}<span class="chn">{chNum(c.number)}</span>{/if}{c.name}</span>
-          </a>
-        {/each}
-      </div>
-    </section>
-  {/if}
-
-  {#if allEmpty}
-    <div class="empty">
-      <p class="big">Your Zapp is empty for now.</p>
-      <p class="muted">
-        Start a movie or series to see it under Continue watching. Use <b>+ Watch later</b> or the thumbs up on a title
-        to save it here, and star channels in <a href="#/live">Live</a> to keep them close.
-      </p>
-      <p><a class="go" href="#/movies">Browse movies</a> <a class="go" href="#/series">Browse series</a></p>
+  {#if view}
+    <div class="vh">
+      <a class="bk" href="#/myzapp" aria-label="Back to My Zapp">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg> My Zapp
+      </a>
+      <h1>{ROWS[view]}</h1>
     </div>
+    {#key view}
+      {#if view === 'continue'}
+        {#if cont.length}<Shelf items={cont} grid />{:else if contDone}<p class="muted">Nothing here yet.</p>{/if}
+      {:else if view === 'later'}
+        <Shelf id="later" grid empty="Nothing saved yet. Use + Watch later on a title page." />
+      {:else if view === 'liked'}
+        <Shelf id="liked" grid empty="Nothing liked yet. Use the thumbs up on a title page." />
+      {:else if favs.length}
+        <div class="scroller wrapall">
+          {@render chans(favs)}
+        </div>
+      {:else if favDone}
+        <p class="muted">No favourite channels yet. Star channels in <a href="#/live">Live</a>.</p>
+      {/if}
+    {/key}
+  {:else}
+    <h1>My Zapp</h1>
+
+    {#if cont.length}
+      <section><Shelf items={cont} title="Continue watching" all="#/myzapp/continue" /></section>
+    {/if}
+    <section><Shelf id="later" title="Watch later" all="#/myzapp/later" hideEmpty oncount={(n) => (laterN = n)} /></section>
+    <section><Shelf id="liked" title="Liked titles" all="#/myzapp/liked" hideEmpty oncount={(n) => (likedN = n)} /></section>
+
+    {#if favs.length}
+      <section class="chs">
+        <div class="hd"><h3>Favourite channels</h3><a class="all" href="#/myzapp/channels">View all</a></div>
+        <div class="scroller">
+          {@render chans(favs)}
+        </div>
+      </section>
+    {/if}
+
+    {#if allEmpty}
+      <div class="empty">
+        <p class="big">Your Zapp is empty for now.</p>
+        <p class="muted">
+          Start a movie or series to see it under Continue watching. Use <b>+ Watch later</b> or the thumbs up on a title
+          to save it here, and star channels in <a href="#/live">Live</a> to keep them close.
+        </p>
+        <p><a class="go" href="#/movies">Browse movies</a> <a class="go" href="#/series">Browse series</a></p>
+      </div>
+    {/if}
   {/if}
 </div>
+
+{#snippet chans(list)}
+  {#each list as c (c.id)}
+    <a class="ccard" href={`#/live/${c.id}`}>
+      <div class="logo">
+        <span class="ph" aria-hidden="true">{(c.name || '?').slice(0, 2)}</span>
+        {#if c.logo_id}<img src={`/api/logo/${c.logo_id}`} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
+      </div>
+      <span class="pn">{#if c.number != null}<span class="chn">{chNum(c.number)}</span>{/if}{c.name}</span>
+    </a>
+  {/each}
+{/snippet}
 
 <style>
   .my {
@@ -195,6 +226,55 @@
   }
   section:has(:global(.gone)) {
     display: none;
+  }
+  .hd {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    margin: 0 0 8px;
+  }
+  .hd h3 {
+    margin: 0;
+  }
+  .all {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .all:hover,
+  .all:focus-visible {
+    color: var(--accent);
+  }
+  .vh {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .bk {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .bk:hover {
+    color: var(--accent);
+  }
+  .bk svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+  }
+  .wrapall {
+    flex-wrap: wrap;
+    overflow: visible;
+    row-gap: 18px;
   }
   h3 {
     margin: 0 0 8px;

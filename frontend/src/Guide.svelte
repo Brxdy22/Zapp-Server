@@ -10,8 +10,9 @@
 <script>
   import { untrack } from 'svelte';
   import {
-    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, MAX_TILES,
+    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles,
   } from './player.svelte.js';
+  import { S, setSetting } from './settings.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
   import Star from './Star.svelte';
   import { time, range } from './time.js';
@@ -182,21 +183,9 @@
   let pin = $state(null);
 
   // Wide mode: full-width player, details in a bar under it (persisted)
-  let wide = $state(readWide());
+  const wide = $derived(S.guideWide);
   let previewEl = $state();
-  function readWide() {
-    try {
-      return localStorage.getItem('zapp.guideWide') === '1';
-    } catch {
-      return false;
-    }
-  }
-  function setWide(v) {
-    wide = v;
-    try {
-      localStorage.setItem('zapp.guideWide', v ? '1' : '0');
-    } catch {}
-  }
+  const setWide = (v) => setSetting('guideWide', v);
   // Double-click a channel cell: player to max height (same path as dragging
   // the bar fully down); again restores the previous height.
   let prevH; // undefined = nothing to restore
@@ -407,7 +396,10 @@
       if ((channelId != null || P.ch) && P.dockEl && !P.floating) resumeOthers();
     });
   });
-  const LAYOUTS = [1, 2, 4].filter((n) => n <= MAX_TILES);
+  const LAYOUTS = $derived([1, 2, 4].filter((n) => n <= maxTiles()));
+  $effect(() => {
+    if (P.layout > maxTiles()) untrack(fitTiles); // cap lowered in Settings (or by another browser)
+  });
   const distinct = $derived(new Set(T.slice(0, P.layout).map((t) => t.ch?.id).filter((x) => x != null)).size);
   const dockW = $derived(((P.layout === 2 ? 2 : 1) * dockH * 16) / 9);
 

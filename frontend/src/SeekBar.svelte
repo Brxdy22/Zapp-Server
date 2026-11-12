@@ -1,22 +1,12 @@
 <script>
   // Live DVR bar for the mini player. Shown on hover / focus / tap of its
   // tile; polls the live window (4 Hz) only while shown.
-  import { liveState, seekLive, goLive, save } from './player.svelte.js';
+  import { liveState, seekLive, goLive } from './player.svelte.js';
+  import { S, setSetting } from './settings.svelte.js';
 
   const STEPS = [10, 15, 20, 30];
-  let step = $state(loadStep());
-  function loadStep() {
-    try {
-      const v = +localStorage.getItem('zapp.skipStep');
-      return STEPS.includes(v) ? v : 10;
-    } catch {
-      return 10;
-    }
-  }
-  function nextStep() {
-    step = STEPS[(STEPS.indexOf(step) + 1) % STEPS.length];
-    save('zapp.skipStep', step);
-  }
+  const step = $derived(S.skipStep); // Settings tab value, shared with the VOD player
+  const nextStep = () => setSetting('skipStep', STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]);
 
   let el;
   let track;

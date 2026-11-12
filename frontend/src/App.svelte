@@ -15,7 +15,7 @@
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server], #/myzapp
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server|/svc/<name>], #/myzapp
   const parse = () => {
     const [page = 'dashboard', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
@@ -39,8 +39,18 @@
       return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || (arg === 'movie' && c === 'play') };
     }
     if (page === 'vod') return { page: 'movies', arg: null };
-    // #/dashboard = Catalog tab, #/dashboard/server = Server tab
-    if (page === 'dashboard') return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog' };
+    // #/dashboard = Catalog tab (All), #/dashboard/svc/<name> = Catalog tab, one streaming service,
+    // #/dashboard/server = Server tab
+    if (page === 'dashboard') {
+      let svc = null;
+      if (arg === 'svc' && b)
+        try {
+          svc = decodeURIComponent(b);
+        } catch {}
+      return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog', svc };
+    }
+    // #/myzapp/<row>: View all page of one My Zapp row
+    if (page === 'myzapp') return { page, arg: null, row: arg || '' };
     return { page: NAV.some((n) => n.id === page) ? page : 'dashboard', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
@@ -76,7 +86,7 @@
   <nav>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
-      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'dashboard'].includes(n.id)}>
+      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'myzapp', 'dashboard', 'settings'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{n.label}</span>
       </a>
@@ -100,9 +110,11 @@
         {/if}
       {/key}
     {:else if route.page === 'myzapp'}
-      {#await import('./MyZapp.svelte') then M}<M.default />{/await}
+      {#await import('./MyZapp.svelte') then M}<M.default row={route.row} />{/await}
     {:else if route.page === 'dashboard'}
-      {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} />{/await}
+      {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} svc={route.svc} />{/await}
+    {:else if route.page === 'settings'}
+      {#await import('./Settings.svelte') then M}<M.default />{/await}
     {:else}
       <div class="soon-page">
         <h1>{NAV.find((n) => n.id === route.page).label}</h1>

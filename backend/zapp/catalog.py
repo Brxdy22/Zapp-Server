@@ -23,7 +23,7 @@ from collections import Counter
 from datetime import datetime
 
 from .body import Body
-from .playback import _img, card_tag, recent_cutoff
+from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
 log = logging.getLogger("zapp.catalog")
 
@@ -231,6 +231,28 @@ class Catalog:
         elif (self.ready and self.tmdb.on and (self.fill_task is None or self.fill_task.done())
               and time.time() - self.fill_fail > 600):
             self.fill_task = asyncio.create_task(self._fill())
+
+    def reindex(self) -> bool:
+        """Settings tab: rebuild now (old index stays served meanwhile). False if one already runs."""
+        if self.build_task is not None and not self.build_task.done():
+            return False
+        self.build_fail = 0.0
+        self.build_task = asyncio.create_task(self._build())
+        return True
+
+    def refill(self) -> bool:
+        """Settings tab: TMDB fill now, titles that failed before included. False if TMDB is off,
+        the index is not built yet or a fill already runs (it picks the reset rows up anyway)."""
+        if not self.tmdb.on:
+            return False
+        self.db.execute(f"UPDATE {self.k.meta} SET fetched = 0 WHERE ok < 0")
+        self.db.commit()
+        self.fill_fail = 0.0
+        self._fill_stat = (0.0, None)
+        if not self.ready or (self.fill_task is not None and not self.fill_task.done()):
+            return False
+        self.fill_task = asyncio.create_task(self._fill())
+        return True
 
     async def wait_ready(self, timeout: float):
         self.ensure()
@@ -510,6 +532,7 @@ class Catalog:
         items = [{"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
                   "poster": r[6], k.out: r[7]} for r in rows]
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
+        b.pids = tuple(i["poster"] for i in items if i["poster"])
         if len(self.bodies) > 400:
             self.bodies.clear()
         self.bodies[key] = b
@@ -533,12 +556,16 @@ class Catalog:
         hit = self.bodies.get("\0cats")
         if hit:
             return hit
-        k = self.k
-        rows = self.db.execute(
-            f"SELECT c.name, COUNT(*) FROM {k.cats} c JOIN {k.link} mc ON mc.cat = c.id "
-            f"JOIN {k.table} m ON m.id = mc.{k.col} WHERE c.enabled = 1 GROUP BY c.id ORDER BY MIN(c.ord)").fetchall()
+        rows = self.cat_counts()
         b = self.bodies["\0cats"] = Body({"categories": [{"name": r[0], "count": r[1]} for r in rows], "ready": self.ready})
         return b
+
+    def cat_counts(self) -> list:
+        """[(name, titles)] of the enabled categories with titles, in Dispatcharr's order."""
+        k = self.k
+        return self.db.execute(
+            f"SELECT c.name, COUNT(*) FROM {k.cats} c JOIN {k.link} mc ON mc.cat = c.id "
+            f"JOIN {k.table} m ON m.id = mc.{k.col} WHERE c.enabled = 1 GROUP BY c.id ORDER BY MIN(c.ord)").fetchall()
 
     def cats_of(self, mid: int) -> list:
         k = self.k
@@ -652,3 +679,45 @@ class Catalog:
                                      f"WHERE tmdb_id IN ({','.join('?' * len(part))}) ORDER BY id", part):
                 out.setdefault(r[0], [x for x in r[1:]])
         return out
+
+    def cat_shelf(self, name, sort, n=20) -> list:
+        """Streaming service rows (shelves.py svc:<name>:new|pop): titles of one enabled category (exact
+        name: "<Service> Kids" stays its own category) as lean cards. new: release year, newest first
+        (future / unknown years last); pop: the Popular sort (recent years by TMDB popularity), titles without
+        popularity after, by rating then date added, so a row is never empty while the TMDB fill runs."""
+        return self.cards(self._cat_rows(name, sort, n))
+
+    def cat_slides(self, name, n=16) -> list:
+        """Service box billboard (shelves.py svc:<name>:hero): the first n titles of the category's pop row
+        as Spotlight slides (playback.slide: full-size backdrop, overview, TMDB genres), art and text from
+        the local TMDB cache rows only (one batched query, never a request)."""
+        rows = self._cat_rows(name, "pop", n)
+        tk = self.k.tmdb
+        need = list(dict.fromkeys(f"tmdb:{tk}:{r[5]}" for r in rows if r[5]))
+        art = {}
+        if need:
+            for key, *v in self.db.execute(
+                    "SELECT key, json_valid(value), json_extract(value, '$.backdrop'), json_extract(value, '$.poster'), "
+                    "json_extract(value, '$.overview'), json_extract(value, '$.genres') FROM cache "
+                    f"WHERE key IN ({','.join('?' * len(need))})", need):
+                art[key] = tmdb_text(*v)
+        cut = recent_cutoff(self.db.execute(f"SELECT MIN(added) FROM {self.k.table}").fetchone()[0]) if rows else None
+        cur = time.localtime().tm_year
+        empty = (None, None, "", [])
+        return [slide(self.k.kind, r, art.get(f"tmdb:{tk}:{r[5]}", empty), cut, cur) for r in rows]
+
+    def _cat_rows(self, name, sort, n):
+        k = self.k
+        yc = "ryear" if k.ryear else "year"
+        if sort == "new":
+            order = (f"({yc} IS NULL OR {yc} > CAST(strftime('%Y','now') AS INTEGER)), {yc} DESC, "
+                     "added DESC, id DESC")
+        elif sort == "pop":
+            order = k.sorts["popular"].removesuffix(", id") + ", few, rating DESC, added DESC, id DESC"
+        else:
+            return []
+        rows = self.db.execute(
+            f"SELECT {self._ccols()} FROM {k.table} WHERE id IN (SELECT mc.{k.col} FROM {k.link} mc "
+            f"JOIN {k.cats} c ON c.id = mc.cat WHERE c.name = ? AND c.enabled = 1) ORDER BY {order} LIMIT ?",
+            (name, n)).fetchall()
+        return rows

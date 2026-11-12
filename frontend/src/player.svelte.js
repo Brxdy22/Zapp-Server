@@ -4,10 +4,13 @@
 // P.ch / P.paused mirror the active tile for the rest of the app.
 // hls.js/light: no subtitles/alt audio/DRM, not used by live TS. Own chunk,
 // fetched right away but off the first-paint path (guide renders first).
+import { S, LATENCY } from './settings.svelte.js';
+
 let Hls = null;
 const hlsReady = import('hls.js/light').then((m) => (Hls = m.default));
 
-export const MAX_TILES = 4; // cap (no Settings page yet)
+// Tiles cap (Settings tab: 1, 2 or 4)
+export const maxTiles = () => S.maxTiles;
 const N = 4;
 
 export const P = $state({
@@ -89,7 +92,7 @@ const vol = load('zapp.volume', { volume: 0.5, muted: false });
 P.volume = typeof vol.volume === 'number' ? Math.min(1, Math.max(0, vol.volume)) : 0.5;
 P.muted = !!vol.muted;
 P.dockH = load('zapp.dockH', null);
-P.layout = [1, 2, 4].includes(load('zapp.layout', 1)) ? Math.min(load('zapp.layout', 1), MAX_TILES) : 1;
+P.layout = [1, 2, 4].includes(load('zapp.layout', 1)) ? Math.min(load('zapp.layout', 1), maxTiles()) : 1;
 
 // Saved channel ids of all tiles + active index (restored by the Live page)
 export const savedTiles = load('zapp.tiles', { ids: [], active: 0 });
@@ -222,8 +225,9 @@ function serverReason(d) {
   }
 }
 
-const LIVE_SYNC = 12;
-const LIVE_MAX = 20;
+// Live delay preset (Settings tab), read at each channel start
+const LIVE_SYNC = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).sync;
+const LIVE_MAX = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).max;
 const BACK_ACTIVE = 60; // s of played video kept for instant rewind (older parts reload from the server window)
 
 // Start channel ch in tile i (rebuild = retry after error, keeps try count)
@@ -268,11 +272,12 @@ export function playIn(i, ch, rebuild = false) {
   applyAudio(i);
   if (Hls.isSupported()) {
     const small = i !== P.active;
+    const sync = LIVE_SYNC();
     const h = (r.hls = new Hls({
       // Upstream TS arrives in bursts with gaps up to ~8 s, so sit ~12 s
       // behind the newest segment to ride them out; past 20 s jump back.
-      liveSyncDuration: LIVE_SYNC,
-      liveMaxLatencyDuration: LIVE_MAX,
+      liveSyncDuration: sync,
+      liveMaxLatencyDuration: LIVE_MAX(),
       maxLiveSyncPlaybackRate: 1, // no speed-up catch-up (it drained the buffer)
       lowLatencyMode: false,
       maxBufferLength: small ? 20 : 30,
@@ -285,9 +290,9 @@ export function playIn(i, ch, rebuild = false) {
       if (!first) return;
       first = false;
       const t = d.details.totalduration - 2;
-      if (t < LIVE_SYNC) h.targetLatency = Math.max(2, t);
+      if (t < sync) h.targetLatency = Math.max(2, t);
     });
-    h.once(Hls.Events.FRAG_BUFFERED, () => (h.targetLatency = LIVE_SYNC));
+    h.once(Hls.Events.FRAG_BUFFERED, () => (h.targetLatency = sync));
     h.on(Hls.Events.FRAG_BUFFERED, () => (r.tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {
       console.warn('hls', `tile ${i + 1}`, d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
@@ -419,7 +424,7 @@ export function exit() {
 export const close = () => closeTile(P.active);
 
 export function setLayout(n) {
-  if (![1, 2, 4].includes(n) || n > MAX_TILES) return;
+  if (![1, 2, 4].includes(n) || n > maxTiles()) return;
   P.layout = n;
   save('zapp.layout', n);
   if (P.active >= n) {
@@ -437,6 +442,12 @@ export function setLayout(n) {
   }
   sync();
   persistTiles();
+}
+
+// Tiles cap lowered (Settings tab): shrink the layout to the largest allowed
+export function fitTiles() {
+  if (P.layout <= maxTiles()) return;
+  setLayout(maxTiles() >= 2 ? 2 : 1);
 }
 
 // Non-active tiles run only while docked on the Live page
@@ -473,7 +484,7 @@ export const activeVideo = () => R[P.active].video;
 // playlist, "live" = where hls.js normally sits (edge - 12 s).
 function setDvr(r, on) {
   r.dvr = on;
-  if (r.hls) r.hls.config.liveMaxLatencyDuration = on ? 1e6 : LIVE_MAX; // no snap back to live while rewound
+  if (r.hls) r.hls.config.liveMaxLatencyDuration = on ? 1e6 : LIVE_MAX(); // no snap back to live while rewound
 }
 export function liveState() {
   const r = R[P.active];
@@ -487,7 +498,7 @@ export function liveState() {
   const f = d?.fragments;
   const start = f?.length ? f[0].start : s.start(0);
   const end = f?.length ? d.edge : s.end(s.length - 1);
-  const live = Math.max(start, Math.min(end, r.hls?.liveSyncPosition ?? end - LIVE_SYNC));
+  const live = Math.max(start, Math.min(end, r.hls?.liveSyncPosition ?? end - LIVE_SYNC()));
   const cur = v.currentTime;
   if (r.dvr && cur >= live - 0.5 && !v.seeking) setDvr(r, false); // caught up (or hls.js jumped)
   return { start, live, cur, dvr: r.dvr };

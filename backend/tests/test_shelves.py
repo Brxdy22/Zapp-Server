@@ -182,6 +182,116 @@ class Shelf(Base):
         self.assertEqual(mix([], ["a", "b"]), ["a", "b"])
 
 
+class Services(Base):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        c = self.conn
+        c.executemany("INSERT INTO categories (id, name, enabled, ord) VALUES (?,?,?,?)", [
+            (1, "Netflix", 1, 0), (2, "Netflix Kids", 1, 1), (3, "Hulu", 1, 2), (4, "Uncategorized", 1, 3),
+            (5, "Off", 0, 4), (6, "Tiny", 1, 5), (7, "AMC+", 1, 6)])
+        c.executemany("INSERT INTO series_categories (id, name, enabled, ord) VALUES (?,?,?,?)", [
+            (1, "Netflix", 1, 0), (2, "Prime Video", 1, 1), (3, "AMC+", 1, 2), (4, "Hulu", 1, 3)])
+        mc = [(1, i) for i in (1, 2, 3, 4, 5, 6)] + [(2, i) for i in (1, 2, 3, 4, 5, 6)] + [(3, i) for i in (1, 2, 4, 5, 6)] + \
+             [(4, i) for i in (1, 2, 3, 4, 5, 6)] + [(5, i) for i in (1, 2, 3, 4, 5, 6)] + [(6, 1)] + \
+             [(7, i) for i in (1, 2, 3, 4, 5)]
+        c.executemany("INSERT INTO movie_cats (cat, movie, seen) VALUES (?,?,0)", mc)
+        # series 12..17 for Prime Video (6 titles), Netflix: 10, 11; AMC+: 10; Hulu: 11
+        c.executemany("INSERT INTO series (id, name, sname, year, ryear, added) VALUES (?,?,?,?,?,?)",
+                      [(i, f"P{i}", f"p{i}", 2000 + i, 2000 + i, i) for i in range(12, 18)])
+        c.executemany("INSERT INTO series_cats (cat, item, seen) VALUES (?,?,0)",
+                      [(1, 10), (1, 11), (3, 10), (4, 11)] + [(2, i) for i in range(12, 18)])
+        c.commit()
+
+    def names(self):
+        return [x["name"] for x in json.loads(self.sh.services().raw)["services"]]
+
+    async def test_list_order_and_filter(self):
+        d = json.loads(self.sh.services().raw)
+        # Kids, Uncategorized, disabled, fewer than SVC_MIN titles left out; SVC_FIRST order, then alphabetical
+        self.assertEqual(self.names(), ["Netflix", "Prime Video", "Hulu", "AMC+"])
+        self.assertEqual(d["services"][0], {"name": "Netflix", "movies": 6, "series": 2})
+        self.assertEqual(shelves.service_order(["Zed", "PBS", "Hulu", "amc+", "Netflix"]),
+                         ["Netflix", "Hulu", "amc+", "PBS", "Zed"])
+        self.assertFalse(shelves.is_service("Disney+ Kids"))
+        self.assertTrue(shelves.is_service("Disney+"))
+
+    async def test_rows_mixed_and_kids_out(self):
+        d = await self.get("svc:Netflix:new")
+        self.assertEqual([(x["kind"], x["id"]) for x in d["items"]],
+                         [("movie", 2), ("series", 11), ("movie", 6), ("series", 10), ("movie", 5), ("movie", 4),
+                          ("movie", 1), ("movie", 3)])  # future year last, not dropped
+        hulu = await self.get("svc:Hulu:new")
+        self.assertNotIn(3, [x["id"] for x in hulu["items"]])
+        self.assertEqual(set(d["items"][0]), set(shelves.CARD_KEYS))
+
+    async def test_popular_with_fallback(self):
+        d = await self.get("svc:Netflix:pop")
+        self.assertEqual([x["id"] for x in d["items"] if x["kind"] == "movie"], [2, 6, 4, 1, 3, 5])  # no pop last
+        pv = await self.get("svc:Prime Video:pop")  # nothing has popularity: never empty
+        self.assertEqual([x["id"] for x in pv["items"]], [17, 16, 15, 14, 13, 12])
+
+    async def test_hero_slides(self):
+        self.conn.execute("INSERT INTO cache (key, value, fetched) VALUES (?, ?, ?)",
+                          ("tmdb:tv:8001", json.dumps({"backdrop": "/tvbd.jpg", "overview": "A  long\nstory.",
+                                                       "genres": ["Drama", "Crime", "War", "Extra"]}), NOW))
+        self.conn.commit()
+        d = await self.get("svc:Netflix:hero")
+        # backdrop titles first per kind (pop order kept otherwise), kinds alternating, capped at HERO_N
+        self.assertEqual([(x["kind"], x["id"]) for x in d["items"]],
+                         [("movie", 5), ("series", 10), ("movie", 2), ("series", 11), ("movie", 6), ("movie", 4),
+                          ("movie", 1), ("movie", 3)])
+        self.assertEqual(len(d["items"]), shelves.HERO_N)
+        self.assertFalse(d["more"])
+        a, b = d["items"][0], d["items"][1]
+        self.assertEqual(set(a), set(shelves.SLIDE_KEYS))
+        self.assertEqual(a["backdrop"], "/api/vod/image/backdrop/bdrop1.jpg")  # full size, not the tile file
+        self.assertEqual(b["overview"], "A long story.")
+        self.assertEqual(b["genres"], ["Drama", "Crime", "War"])  # TMDB genres win over the index ones
+        self.assertEqual(d["items"][2]["genres"], ["Action", "Drama"])  # no cache row: index genres
+        self.assertEqual(d["items"][2]["overview"], "")
+        self.assertIsNone(d["items"][2]["backdrop"])
+        self.assertIs(await self.sh.body("svc:Netflix:hero", 0, 0), await self.sh.body("svc:Netflix:hero", 0, 0))
+        self.assertIsNone(await self.sh.body("svc:Netflix Kids:hero", 0, 0))
+        self.assertTrue(self.sh._svc_id("svc:Netflix:hero"))
+        pv = await self.get("svc:Prime Video:hero")  # nothing has popularity or art: still slides
+        self.assertEqual([x["id"] for x in pv["items"]], [17, 16, 15, 14, 13, 12])
+
+    def test_spotlight_same_shape(self):
+        self.st.s.catalog, self.st.s.series = self.m, self.s
+        pop = self.pb._popular()["items"]
+        self.assertTrue(pop)
+        self.assertTrue(set(shelves.SLIDE_KEYS) <= set(pop[0]))
+        self.assertNotIn(("movie", 5), [(x["kind"], x["id"]) for x in pop])  # no popularity: not in the Spotlight
+        m1 = next(x for x in pop if x["kind"] == "movie" and x["id"] == 1)
+        self.assertEqual((m1["rating"], m1["genres"], m1["overview"]), (7.2, ["Drama"], ""))
+
+    async def test_validation(self):
+        for sid in ("svc:Netflix Kids:new", "svc:Uncategorized:pop", "svc:Tiny:new", "svc:Netflix:top",
+                    "svc:Nope:new", "svc:Off:new", "svc:", "svc:Netflix", "svc::new"):
+            self.assertIsNone(await self.sh.body(sid, 0, 0), sid)
+
+    async def test_cache_and_bump(self):
+        b = self.sh.services()
+        self.assertIs(self.sh.services(), b)
+        r = await self.sh.body("svc:Hulu:new", 0, 0)
+        self.assertIs(await self.sh.body("svc:Hulu:new", 0, 0), r)
+        self.conn.execute("DELETE FROM movie_cats WHERE cat = 3")
+        self.conn.commit()
+        self.m._bump(True)
+        self.assertIn("Hulu", self.names())  # list kept until an index build
+        self.m.built_at += 1
+        self.assertNotIn("Hulu", self.names())
+        self.assertIsNone(await self.sh.body("svc:Hulu:new", 0, 0))
+
+
+class Layout(unittest.TestCase):
+    def test_old_seen_dropped(self):
+        # the Catalog All tab has no service boxes any more: an old saved "seen" list is dropped
+        from zapp.main import _layout
+        lay = _layout({"order": ["a", "svc:Hulu"], "seen": ["svc:Netflix", "svc:Hulu"], "locked": True})
+        self.assertEqual(lay, {"order": ["a", "svc:Hulu"], "sizes": {}, "locked": True})
+
+
 class Because(Base):
     async def test_no_seeds(self):
         d = await self.get("because")

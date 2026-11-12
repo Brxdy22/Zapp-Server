@@ -54,6 +54,8 @@ class Logos:
         self.quality = quality
         self.mem = {}  # lid -> (bytes, content type)
         self.missing = set()
+        self.inflight = {}  # lid -> task: one upstream fetch per poster, however many askers
+        self.pre = None  # prefetch limiter (made on first use, needs the running loop)
 
     def _disk_get(self, lid):
         for ext, ct in ((".webp", "image/webp"), (".png", "image/png"), (".svg", "image/svg+xml"), (".img", None)):
@@ -79,7 +81,52 @@ class Logos:
         except OSError as e:
             log.warning("logo cache write failed: %s", e)
 
+    def clear(self) -> int:
+        """Settings tab (worker thread): drop memory + disk copies; refetched on demand. Files removed."""
+        self.mem.clear()
+        self.missing.clear()
+        n = 0
+        try:
+            it = list(self.dir.iterdir())
+        except OSError:
+            return 0
+        for p in it:
+            try:
+                if p.is_file():
+                    p.unlink()
+                    n += 1
+            except OSError:
+                pass
+        return n
+
     async def get(self, lid: int):
+        """(bytes, content type) or None; same-poster calls share one fetch."""
+        hit = self.mem.get(lid)
+        if hit is not None:
+            return hit
+        t = self.inflight.get(lid)
+        if t is None:
+            t = self.inflight[lid] = asyncio.ensure_future(self._get(lid))
+            t.add_done_callback(lambda _t, lid=lid: self.inflight.pop(lid, None))
+        return await asyncio.shield(t)
+
+    def prefetch(self, lids):
+        """Warm the cache for a page of posters before the browser asks (it only runs 6 requests at a
+        time; here 12 go at once). Fire and forget."""
+        if self.pre is None:
+            self.pre = asyncio.Semaphore(12)
+        for lid in lids:
+            if lid and lid not in self.mem and lid not in self.missing and lid not in self.inflight:
+                asyncio.ensure_future(self._pre(lid))
+
+    async def _pre(self, lid):
+        async with self.pre:
+            try:
+                await self.get(lid)
+            except Exception:
+                pass
+
+    async def _get(self, lid: int):
         """(bytes, content type) or None when Dispatcharr has no logo."""
         hit = self.mem.get(lid)
         if hit is not None:

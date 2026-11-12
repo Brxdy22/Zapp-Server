@@ -76,7 +76,7 @@ class Base(unittest.TestCase):
 
 class Pure(unittest.TestCase):
     def test_user_key_vectors(self):
-        self.assertEqual(user_key("Logan"), "logan.aeriotv")
+        self.assertEqual(user_key("Alex"), "alex.aeriotv")
         self.assertEqual(user_key("ADMIN"), "admin.aeriotv")
         self.assertEqual(user_key("john.doe-1_x"), "john.doe-1_x.aeriotv")
         self.assertEqual(user_key("a@b.com"), "a-40b.com.aeriotv")

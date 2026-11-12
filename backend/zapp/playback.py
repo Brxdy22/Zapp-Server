@@ -128,6 +128,31 @@ def _clip(t, n=OVERVIEW):
     return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
 
 
+def tmdb_text(ok, bd, tp, ov, g):
+    """(backdrop, poster, overview, genres list) from json_valid + json_extract columns of a TMDB cache row."""
+    if not ok:
+        return None, None, "", []
+    try:
+        g = [x for x in json.loads(g or "[]") if isinstance(x, str)]
+    except ValueError:
+        g = []
+    return bd, tp, _clip(ov or ""), g
+
+
+def slide(kind, row, art, cut, cur=None):
+    """Billboard slide (Spotlight popular + service boxes): row = catalog _ccols() order (id, name, year,
+    rating, poster, tmdb_id, genres, added, ryear), art = tmdb_text() of its cache row (or empty)."""
+    i, name, year, rating, poster, _tid, genres, added, ryear = row
+    bd, tp, ov, tg = art
+    return {"kind": kind, "id": i, "name": name, "year": year,
+            "rating": round(rating, 1) if rating else None,
+            "genres": (tg or [x for x in (genres or "").split("|") if x])[:3],
+            "overview": ov,
+            "poster": f"/api/vod/poster/{poster}" if poster else _img("poster", tp),
+            "backdrop": _img("backdrop", bd),
+            "tag": card_tag(kind, year, ryear, added, cut, cur)}
+
+
 def _ep_label(name):
     parts = (name or "").split(" · ", 1)
     return parts[1] if len(parts) > 1 else ""
@@ -167,14 +192,7 @@ class Playback:
                     "json_extract(value, '$.overview'), json_extract(value, '$.genres') FROM cache WHERE key = ?", key)
         if not r:
             return False, None, None, "", []
-        ok, bd, tp, ov, g = r[0]
-        if not ok:
-            return True, None, None, "", []
-        try:
-            g = [x for x in json.loads(g or "[]") if isinstance(x, str)]
-        except ValueError:
-            g = []
-        return True, bd, tp, _clip(ov or ""), g
+        return (True, *tmdb_text(*r[0]))
 
     def _dur(self, key):
         r = self._q("SELECT json_extract(value, '$.duration') FROM cache WHERE key = ? AND json_valid(value)",
@@ -479,19 +497,14 @@ class Playback:
                 order = cat.k.sorts["popular"]
                 ry = "ryear" if kind == "series" else "NULL"
                 cut = recent_cutoff(self._q(f"SELECT MIN(added) FROM {table}")[0][0])
-                rows = self._q(f"SELECT id, name, year, rating, tmdb_id, poster, genres, added, {ry} FROM {table} "
+                rows = self._q(f"SELECT id, name, year, rating, poster, tmdb_id, genres, added, {ry} FROM {table} "
                                f"WHERE pop IS NOT NULL ORDER BY {order} LIMIT ?", POP_N)
-                for i, name, year, rating, tid, poster, genres, added, ryear in rows:
-                    has, bd, tp, ov, tg = self._tmdb_text(f"tmdb:{tk}:{tid}") if tid else (True, None, None, "", [])
+                for r in rows:
+                    tid = r[5]
+                    has, *art = self._tmdb_text(f"tmdb:{tk}:{tid}") if tid else (True, None, None, "", [])
                     if tid and not has:
                         warm.append((tk, tid))
-                    out.append({"kind": kind, "id": i, "name": name, "year": year,
-                                "rating": round(rating, 1) if rating else None,
-                                "genres": (tg or [x for x in (genres or "").split("|") if x])[:3],
-                                "overview": ov,
-                                "poster": f"/api/vod/poster/{poster}" if poster else _img("poster", tp),
-                                "backdrop": _img("backdrop", bd),
-                                "tag": card_tag(kind, year, ryear, added, cut)})
+                    out.append(slide(kind, r, art, cut))
         # movies and series alternate
         mv = [x for x in out if x["kind"] == "movie"]
         sr = [x for x in out if x["kind"] == "series"]

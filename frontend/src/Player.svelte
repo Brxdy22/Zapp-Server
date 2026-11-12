@@ -1,4 +1,5 @@
 <script>
+  import { UI } from './settings.svelte.js';
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import {
@@ -18,6 +19,10 @@
   const HEAD = 36;
   const MIN_W = 240;
   let geo = $state(loadGeo());
+  // Settings tab: reset floating position -> back to the default corner
+  $effect(() => {
+    if (UI.floatReset) geo = null;
+  });
 
   function loadGeo() {
     try {

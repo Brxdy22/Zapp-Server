@@ -8,9 +8,11 @@
   // it stopped. Slides move sideways with the Web Animations API (transform only, ~600 ms); with
   // prefers-reduced-motion they swap instantly but still rotate (the pause button stops them).
   // Images: only the current slide and its two neighbours get an <img>; seen ones stay (cached).
+  // Off screen (IntersectionObserver) the rotation pauses too, so many billboards on one page (service
+  // boxes) cost nothing while scrolled away. label: the carousel's accessible name.
   import { play } from './vod.svelte.js';
 
-  let { slides = [] } = $props();
+  let { slides = [], label = 'Spotlight' } = $props();
   const ADVANCE = 7000;
   const SLIDE_MS = 600;
 
@@ -21,9 +23,11 @@
   let focus = $state(false);
   let stopped = $state(false); // pause button
   let hidden = $state(typeof document !== 'undefined' && document.hidden);
+  let inview = $state(false);
+  let root = $state(null);
   let reduced = false; // read at move time only
   let cycle = $state(0); // restarts the dot fill on every move
-  const running = $derived(n > 1 && !stopped && !hover && !focus && !hidden);
+  const running = $derived(n > 1 && !stopped && !hover && !focus && !hidden && inview);
   let warm = $state(new Set());
   const els = {}; // slide key -> element (not reactive)
   let anims = [];
@@ -78,6 +82,13 @@
     };
   });
 
+  $effect(() => {
+    if (!root) return;
+    const io = new IntersectionObserver((es) => (inview = es[es.length - 1].isIntersecting));
+    io.observe(root);
+    return () => io.disconnect();
+  });
+
   function key(e) {
     if (e.target.closest('a,button') && !e.target.closest('.nav')) return; // links/buttons keep their keys
     if (e.key === 'ArrowRight') next();
@@ -123,9 +134,10 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (arrow keys move slides; buttons do too) -->
   <div
     class="bb"
+    bind:this={root}
     role="region"
     aria-roledescription="carousel"
-    aria-label="Spotlight"
+    aria-label={label}
     tabindex="-1"
     onpointerenter={(e) => e.pointerType === 'mouse' && (hover = true)}
     onpointerleave={() => (hover = false)}

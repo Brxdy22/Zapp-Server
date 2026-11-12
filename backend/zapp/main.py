@@ -21,6 +21,9 @@ from .dispatcharr import Dispatcharr
 from .guide import Guide
 from .live import Live
 from .logos import Logos
+from .search import Search
+from . import settings as zsettings
+from .settings import Settings
 from .shelves import Shelves
 from .shows import Shows
 from .playback import Playback
@@ -195,6 +198,16 @@ async def _vod_list(request, kind):
                        min_rating=rating if 0 < rating <= 10 else None, genres=genres,
                        all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
                        category=(q.get("category") or "").strip()[:200])
+        # warm this page's posters (12 at once) and the next one's, before the browser asks for them
+        posters = request.app.state.posters
+        posters.prefetch(b.pids)
+        if len(b.pids) >= 1 and len(b.raw) > 0 and b"\"more\":true" in b.raw:
+            nxt = cat.list(sort=sort if sort in SORTS else "year", q=search,
+                           year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
+                           min_rating=rating if 0 < rating <= 10 else None, genres=genres,
+                           all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page + 1,
+                           category=(q.get("category") or "").strip()[:200])
+            posters.prefetch(nxt.pids)
         return b.response(request)
     try:
         return (await request.app.state.vod.movies(search, min(page, 1000), cat.k.path)).response(request)
@@ -211,7 +224,8 @@ async def vod_categories(request):
 
 
 async def vod_shelf(request):
-    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|because|later|liked, &page= (from 0), &seed= (because, 0-2)."""
+    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|svc:<Service>:new|pop|hero|because|later|liked,
+    &page= (from 0), &seed= (because, 0-2). svc names: only the ones GET /api/vod/services lists."""
     q = request.query_params
     page = _int(q.get("page") or 0, 0, 50)
     seed = _int(q.get("seed") or 0, 0, 2)
@@ -222,6 +236,16 @@ async def vod_shelf(request):
     if b is None:
         return JSONResponse({"error": "unknown shelf"}, status_code=404)
     return b.response(request)
+
+
+async def search(request):
+    """Catalog page search box: ?q= (2+ chars) -> top channels, movies and series plus total counts."""
+    return (await request.app.state.search.body(request.query_params.get("q") or "")).response(request)
+
+
+async def vod_services(request):
+    """Streaming services with titles (Dispatcharr categories named per service), in Catalog box order."""
+    return request.app.state.shelves.services().response(request)
 
 
 async def vod_later(request):
@@ -486,6 +510,8 @@ async def lifespan(app):
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
     app.state.shelves = Shelves(app.state)
+    app.state.search = Search(app.state)
+    app.state.settings = Settings(app.state.db)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -511,6 +537,7 @@ LAYOUT_MAX = 8192  # bytes per tab; a layout is a few hundred
 
 def _layout(raw):
     """Clean a dashboard layout: {"order": [box ids], "sizes": {id: {"w": px, "h": px}}, "locked": bool}.
+    Unknown keys (e.g. the old Catalog "seen" list) are dropped.
     None if malformed. Missing/non-bool locked -> False."""
     if not isinstance(raw, dict) or not isinstance(raw.get("order"), list):
         return None
@@ -534,12 +561,16 @@ def _layout(raw):
 
 async def dashboard_layout(request):
     """Saved dashboard layout per tab (?tab=server|catalog, default server), shared by every browser.
-    GET -> {"layout": ... | null}; PUT stores it."""
+    GET -> {"layout": ... | null}; PUT stores it; DELETE drops it."""
     conn = request.app.state.db
     h = {"Cache-Control": "no-store"}
     key = LAYOUT_KEYS.get(request.query_params.get("tab") or "server")
     if key is None:
         return JSONResponse({"error": "bad tab"}, status_code=400)
+    if request.method == "DELETE":  # Settings tab reset: back to the default boxes
+        conn.execute("DELETE FROM meta WHERE key=?", (key,))
+        conn.commit()
+        return JSONResponse({"layout": None}, headers=h)
     if request.method == "PUT":
         raw = await request.body()
         if len(raw) > LAYOUT_MAX:
@@ -561,12 +592,42 @@ async def dashboard_layout(request):
     return JSONResponse({"layout": lay}, headers=h)
 
 
+async def settings_get_put(request):
+    """Settings tab values, shared by every browser. GET -> {"settings": {...}, "saved": [keys]};
+    PUT takes a partial object (known keys only, each validated), answers like GET."""
+    s = request.app.state.settings
+    h = {"Cache-Control": "no-store"}
+    if request.method == "PUT":
+        raw = await request.body()
+        if len(raw) > zsettings.MAX_BODY:
+            return JSONResponse({"error": "too large"}, status_code=413)
+        try:
+            patch = zsettings.clean(json.loads(raw))
+        except ValueError:
+            patch = None
+        if patch is None:
+            return JSONResponse({"error": "bad settings"}, status_code=400)
+        return JSONResponse(s.put(patch) if patch else s.get(), headers=h)
+    return JSONResponse(s.get(), headers=h)
+
+
+async def settings_action(request):
+    """POST /api/settings/action/<name>: Data/Server buttons (reindex, tmdb-refill, clear-posters,
+    clear-continue, clear-history). 404 for an unknown name."""
+    fn = zsettings.ACTIONS.get(request.path_params["name"])
+    if fn is None:
+        return JSONResponse({"error": "unknown action"}, status_code=404)
+    return JSONResponse(await fn(request.app.state), headers={"Cache-Control": "no-store"})
+
+
 app = Starlette(
     routes=[
         Route("/api/health", health),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
-        Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT"]),
+        Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
+        Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),
+        Route("/api/settings/action/{name}", settings_action, methods=["POST"]),
         Route("/api/channels", channels),
         Route("/api/guide", guide),
         Route("/api/favourites", favourites),
@@ -582,6 +643,8 @@ app = Starlette(
         Route("/api/vod/categories", vod_categories),
         Route("/api/vod/fill", vod_fill),
         Route("/api/vod/shelf", vod_shelf),
+        Route("/api/vod/services", vod_services),
+        Route("/api/search", search),
         Route("/api/vod/watchlater", vod_later),
         Route("/api/vod/watchlater/ids", vod_later_ids),
         Route("/api/vod/watchlater/{kind}/{id:int}", vod_later_one, methods=["PUT", "DELETE"]),
@@ -637,7 +700,7 @@ class _NoLiveAccess(logging.Filter):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/vod/played", "/api/vod/shelf", "/api/sync")) or "/hls/" in str(args[2])
+                                     "/api/vod/played", "/api/vod/shelf", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
         ))
 
 

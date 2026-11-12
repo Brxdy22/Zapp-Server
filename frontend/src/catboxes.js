@@ -31,3 +31,31 @@ const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', '
 // Default view: old order, the new rows after Popular, other genres via Add box. Continue watching and
 // Watch later live on the My Zapp page.
 export const CAT_DEFAULTS = [...OLD.slice(0, 4), 'because', 'new', 'added', ...GENRES_ON, ...OLD.slice(5)];
+
+// Streaming services (Catalog sub tabs, #/dashboard/svc/<name>): GET /api/vod/services (Dispatcharr VOD
+// categories named per service, in tab order). The last answer is kept in localStorage so the sub tab bar
+// is there on first paint; one refresh per Dashboard mount, when the Catalog tab is shown.
+const SVC_KEY = 'zapp.dashcat.svc';
+export function cachedServices() {
+  try {
+    return JSON.parse(localStorage.getItem(SVC_KEY) || '[]');
+  } catch {
+    return [];
+  }
+}
+// cb(list) on a usable answer, done() once the request settles either way; returns the abort cleanup for $effect
+export function loadServices(cb, done = null) {
+  const ctl = new AbortController();
+  fetch('/api/vod/services', { signal: ctl.signal })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (!d || !Array.isArray(d.services) || (!d.ready && !d.services.length)) return;
+      try {
+        localStorage.setItem(SVC_KEY, JSON.stringify(d.services));
+      } catch {}
+      cb(d.services);
+    })
+    .catch(() => {})
+    .finally(() => done?.());
+  return () => ctl.abort();
+}

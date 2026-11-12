@@ -1,0 +1,109 @@
+// Settings tab values (Player, Layout/UI), shared by every browser: saved copy on the server
+// (/api/settings, SQLite), working copy in localStorage for an instant first paint. The server GET runs
+// after first paint (idle) and never blocks playback; a change applies at once and is PUT in the background.
+
+const KEY = 'zapp.settings';
+export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false };
+const OK = {
+  maxTiles: (v) => [1, 2, 4].includes(v),
+  liveLatency: (v) => ['low', 'normal', 'safe'].includes(v),
+  skipStep: (v) => [10, 15, 20, 30].includes(v),
+  autoNext: (v) => typeof v === 'boolean',
+  guideWide: (v) => typeof v === 'boolean',
+};
+// hls.js live numbers per latency preset: sync = seconds behind the newest segment, max = jump back past it
+export const LATENCY = { low: { sync: 8, max: 14 }, normal: { sync: 12, max: 20 }, safe: { sync: 18, max: 30 } };
+
+const pick = (o) => {
+  const out = {};
+  if (o && typeof o === 'object') for (const k in OK) if (OK[k](o[k])) out[k] = o[k];
+  return out;
+};
+const readLS = (k) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+let cached = null;
+try {
+  cached = JSON.parse(readLS(KEY) || 'null');
+} catch {}
+// Before the Settings tab these lived in their own keys: carried over once (and to the server below)
+const legacy = () => {
+  const o = {};
+  const step = Number(readLS('zapp.skipStep'));
+  if (OK.skipStep(step)) o.skipStep = step;
+  const a = readLS('zapp.autoNext');
+  if (a === '0' || a === '1') o.autoNext = a === '1';
+  const w = readLS('zapp.guideWide');
+  if (w === '0' || w === '1') o.guideWide = w === '1';
+  return o;
+};
+const local = cached ? pick(cached) : legacy();
+
+export const S = $state({ ...DEFAULTS, ...local });
+// UI signals (not stored): bumped by the Settings tab, watched by the players
+export const UI = $state({ floatReset: 0 });
+
+function cache() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(pick(S)));
+  } catch {}
+}
+
+let pending = {};
+const touched = new Set(); // changed in this page load: newer than any server answer in flight
+let timer = 0;
+function flush() {
+  timer = 0;
+  const body = pending;
+  pending = {};
+  if (!Object.keys(body).length) return;
+  fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    keepalive: true,
+  }).catch(() => {});
+}
+addEventListener('pagehide', () => timer && (clearTimeout(timer), flush()));
+
+export function setSetting(k, v) {
+  if (!OK[k]?.(v) || S[k] === v) return;
+  S[k] = v;
+  cache();
+  touched.add(k);
+  pending[k] = v;
+  clearTimeout(timer);
+  timer = setTimeout(flush, 300); // a burst of clicks = one PUT
+}
+
+// Server copy, once per page load, off the first-paint path. Server wins for keys it has saved;
+// keys only this browser has (first visit after upgrade) are pushed up.
+const idle = globalThis.requestIdleCallback || ((f) => setTimeout(f, 200));
+idle(
+  () =>
+    fetch('/api/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        const srv = pick(d.settings);
+        const saved = new Set(Array.isArray(d.saved) ? d.saved : []);
+        const up = {};
+        for (const k in OK) {
+          if (saved.has(k)) {
+            if (touched.has(k)) continue; // a change made meanwhile is newer
+            if (S[k] !== srv[k]) S[k] = srv[k];
+          } else if (k in local && S[k] !== DEFAULTS[k]) up[k] = S[k];
+        }
+        cache();
+        if (Object.keys(up).length) {
+          Object.assign(pending, up);
+          if (!timer) timer = setTimeout(flush, 300);
+        }
+      })
+      .catch(() => {}),
+  { timeout: 2000 }
+);

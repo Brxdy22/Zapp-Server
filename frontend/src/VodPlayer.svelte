@@ -6,7 +6,7 @@
   // the stream (pagehide). Modes: direct = <video src> on the byte proxy
   // (Range), remux/transcode = HLS VOD via hls.js. Volume/mute shared with
   // the live player (zapp.volume). Episodes: Next episode button, auto-advance
-  // (zapp.autoNext) with a short countdown at the end, last episode per series.
+  // (Settings: autoplay next) with a short countdown at the end, last episode per series.
   // Resume: the position goes to POST /api/vod/resume every REPORT ms while playing and on pause, end
   // and close (one tiny request, never on the stream path); an in-progress title (info.resume from
   // /info) starts at its saved spot (hls.js startPosition, or one seek for direct play), unless the
@@ -15,6 +15,7 @@
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
+  import { S, UI, setSetting } from './settings.svelte.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -23,15 +24,7 @@
   const base = `/api/vod/${ep ? 'episodes' : 'movies'}/${id}`;
 
   const STEPS = [10, 15, 20, 30];
-  let step = $state(loadStep());
-  function loadStep() {
-    try {
-      const v = +localStorage.getItem('zapp.skipStep');
-      return STEPS.includes(v) ? v : 10;
-    } catch {
-      return 10;
-    }
-  }
+  const step = $derived(S.skipStep); // Settings tab value, shared with the live seek bar
 
   let video;
   let info = $state(null);
@@ -52,7 +45,7 @@
   let ended = $state(false);
   let cd = $state(0); // auto-advance countdown (s)
   let cdT = 0;
-  let auto = $state(loadAuto());
+  const auto = $derived(S.autoNext);
   const REPORT = 15000;
   let resumeAt = 0; // seconds; applied once on the first start
   let resumed = $state(0); // > 0: started from a saved spot (Start over shown for a while)
@@ -96,17 +89,9 @@
     clearTimeout(resumedT);
     seek(0);
   }
-  function loadAuto() {
-    try {
-      return localStorage.getItem('zapp.autoNext') !== '0';
-    } catch {
-      return true;
-    }
-  }
   function toggleAuto() {
-    auto = !auto;
-    save('zapp.autoNext', auto ? 1 : 0);
-    if (!auto) stopCd();
+    setSetting('autoNext', !auto);
+    if (!S.autoNext) stopCd();
   }
   function stopCd() {
     clearInterval(cdT);
@@ -256,8 +241,7 @@
   }
   const skip = (s) => seek(video.currentTime + s);
   function nextStep() {
-    step = STEPS[(STEPS.indexOf(step) + 1) % STEPS.length];
-    save('zapp.skipStep', step);
+    setSetting('skipStep', STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]);
   }
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
   const fullscreen = () =>
@@ -393,6 +377,10 @@
   const MIN_W = 240;
   let root;
   let geo = $state(loadGeo());
+  // Settings tab: reset floating position -> back to the default corner
+  $effect(() => {
+    if (UI.floatReset) geo = null;
+  });
   function loadGeo() {
     try {
       const g = JSON.parse(localStorage.getItem('zapp.float'));

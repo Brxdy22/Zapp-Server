@@ -3,7 +3,8 @@
   // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
   // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
   // the popular list (changes slowly) is asked for on the first poll and then once a minute.
-  import { V, playHash, lastEp, loadPlayed, resumeAt, clock as hms } from './vod.svelte.js';
+  import { V, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
+  import { kindName, fromStart, infoOf, metaOf, artFirst, titleSlide, stable } from './slides.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
@@ -177,7 +178,6 @@
   // ---------- billboard + continue / popular rows ----------
   const SLIDES_RES = 5;
   const SLIDES_MAX = 12;
-  const kindName = (k) => (k === 'movie' ? 'Movie' : k === 'series' ? 'Series' : 'Episode');
   const resumeProg = (r) => ({ f: Math.min(1, r.pos / r.dur), left: `${dur(r.dur - r.pos)} left` });
   const resumeOf = (r) => (r.kind === 'episode' ? { kind: 'episode', id: r.id } : { kind: 'movie', id: r.id });
   // "Resume S3E18 12:05" / "Resume 41:20" (episode code from the row's "S3E18 · Title" label)
@@ -185,12 +185,6 @@
     const code = r.kind === 'episode' ? /^S\d+E\d+$/.exec((r.sub || '').split(' · ')[0])?.[0] : '';
     return `Resume ${code ? code + ' ' : ''}${hms(r.pos)}`;
   };
-  const fromStart = (kind, id) => ({ label: 'Play from start', kind, id, start: true, href: playHash(kind, id) });
-  const infoOf = (c) =>
-    c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
-  // billboard meta line: Movie • Drama • Comedy • 2024 • ★ 7.4
-  const metaOf = (c) =>
-    [kindName(c.kind === 'episode' ? 'series' : c.kind), ...(c.genres || []).slice(0, 2), c.year, c.rating ? `★ ${c.rating}` : ''].filter(Boolean);
   // tile-size backdrop (512 px, disk-cached) instead of the 1280 px billboard file
   const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
   const resume = $derived(d?.resume || []);
@@ -220,8 +214,7 @@
   });
   const topTiles = $derived(top10.map(tileOf));
   // same list on a poll with unchanged data -> same array, so the billboard keeps its slide and timer
-  let slidesPrev = [],
-    slidesSig = '';
+  const keep = stable();
   const slides = $derived.by(() => {
     const out = [];
     const seen = new Set();
@@ -245,42 +238,12 @@
       });
     }
     // popular: titles with a backdrop first (they make the better billboard), order kept otherwise
-    const pop = popular.filter((c) => !seen.has(`${c.kind}:${c.id}`));
-    for (const c of [...pop.filter((c) => c.backdrop), ...pop.filter((c) => !c.backdrop)]) {
+    const rank = (c) => top.get(`${c.kind}:${c.id}`);
+    for (const c of artFirst(popular.filter((c) => !seen.has(`${c.kind}:${c.id}`)))) {
       if (out.length >= SLIDES_MAX) break;
-      let primary,
-        alt = null;
-      if (c.kind === 'movie') {
-        const at = resumeAt('movie', c.id);
-        primary = { label: at ? `Resume ${hms(at)}` : 'Play', kind: 'movie', id: c.id, href: playHash('movie', c.id) };
-        if (at) alt = fromStart('movie', c.id);
-      } else {
-        const le = lastEp(c.id);
-        const at = le?.e && !le.done ? resumeAt('episode', le.e) : 0;
-        primary = le?.e && !le.done
-          ? { label: at ? `Resume ${hms(at)}` : 'Resume', kind: 'episode', id: le.e, href: playHash('episode', le.e) }
-          : { label: 'Episodes', href: `#/vod/series/${c.id}` };
-        if (at) alt = fromStart('episode', le.e);
-      }
-      out.push({
-        key: `p:${c.kind}:${c.id}`,
-        eyebrow: `Popular · ${kindName(c.kind)}`,
-        name: c.name,
-        meta: metaOf(c),
-        overview: c.overview,
-        backdrop: c.backdrop,
-        poster: c.poster,
-        prog: null,
-        chips: [c.tag, top.has(`${c.kind}:${c.id}`) ? `#${top.get(`${c.kind}:${c.id}`)} in Top 10` : ''].filter(Boolean),
-        primary,
-        alt,
-        info: infoOf(c),
-      });
+      out.push(titleSlide(c, `Popular · ${kindName(c.kind)}`, [c.tag, rank(c) ? `#${rank(c)} in Top 10` : '']));
     }
-    const sig = JSON.stringify(out);
-    if (sig === slidesSig) return slidesPrev;
-    slidesSig = sig;
-    return (slidesPrev = out);
+    return keep(out);
   });
   let becN = $state([null, null, null]); // tiles per "because" row, null until loaded
 
@@ -412,14 +375,14 @@
     {:else}{@render wait()}{/if}
   {:else if id === 'because'}
     {#each [0, 1, 2] as s (s)}
-      <Shelf id="because" seed={s} {top} hideEmpty oncount={(n) => (becN[s] = n)} />
+      <Shelf id="because" seed={s} {top} preview hideEmpty oncount={(n) => (becN[s] = n)} />
     {/each}
     {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">Watch a movie or series to get picks here.</p>{/if}
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
-    <Shelf {id} {top} />
+    <Shelf {id} {top} preview />
   {:else if id === 'popular'}
     {#if topTiles.length}
-      <Shelf items={topTiles} rank />
+      <Shelf items={topTiles} rank preview />
     {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
   {:else if id === 'recent-channels'}
     {#if d.recent_channels?.length}

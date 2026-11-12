@@ -3,11 +3,13 @@
   // and Server (#/dashboard/server; the box system). Server polls /api/stats only while its tab is shown
   // and the page is visible.
   import { Layout } from './boxes.svelte.js';
-  import { CAT_BOXES, CAT_DEFAULTS } from './catboxes.js';
+  import { CAT_BOXES, CAT_DEFAULTS, cachedServices, loadServices } from './catboxes.js';
   import BoxGrid from './BoxGrid.svelte';
   import LayoutBar from './LayoutBar.svelte';
+  import CatSearch from './CatSearch.svelte';
 
-  let { tab = 'catalog' } = $props();
+  // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All
+  let { tab = 'catalog', svc = null } = $props();
   const TABS = [
     { id: 'catalog', label: 'Catalog', href: '#/dashboard' },
     { id: 'server', label: 'Server', href: '#/dashboard/server' },
@@ -106,9 +108,45 @@
   // (zapp.dashboard.*) and server copy (/api/dashboard/layout); Catalog has its own (zapp.dashcat.*, ?tab=catalog).
   const srv = new Layout({ boxes: BOXES, defaults: PANEL_IDS, prefix: 'zapp.dashboard', tab: 'server' });
   const cat = new Layout({ boxes: CAT_BOXES, defaults: CAT_DEFAULTS, prefix: 'zapp.dashcat', tab: 'catalog' });
+  // last known services (localStorage): the sub tab bar on first paint
+  let services = $state.raw(cachedServices());
+  let svcFetched = false;
+  let svcDone = $state(false); // service list request settled (ok or not)
   const lay = $derived(tab === 'server' ? srv : cat);
-  // server copy fetched once per mount, when its tab is first shown
+  // service list refreshed once per mount, when the Catalog tab is first shown (before the server layout)
   $effect(() => {
+    if (tab !== 'catalog' || svcFetched) return;
+    svcFetched = true;
+    // tiny answer: never aborted (a tab switch keeps it)
+    loadServices(
+      (list) => (services = list),
+      () => (svcDone = true),
+    );
+  });
+  // Catalog sub tabs: All (the box layout) or one service. A service the list does not know falls back
+  // to All, but only once the fresh list is in (until then nothing renders: no All chunk/poll for nothing).
+  const svcNames = $derived(services.map((x) => x?.name).filter((n) => typeof n === 'string' && n));
+  const svcOn = $derived(tab === 'catalog' && svc && svcNames.includes(svc) ? svc : null);
+  const svcWait = $derived(tab === 'catalog' && !!svc && !svcOn && !svcDone);
+  const svcInfo = $derived(svcOn ? services.find((x) => x?.name === svcOn) : null);
+  const subHref = (n) => (n ? `#/dashboard/svc/${encodeURIComponent(n)}` : '#/dashboard');
+  // keep the active sub tab in view (narrow widths scroll the bar sideways only); a sub tab switch
+  // starts the page at the top
+  let subBar = $state(null);
+  let dashEl = $state(null);
+  let lastSvc;
+  $effect(() => {
+    const on = svcOn;
+    void svcNames;
+    const a = subBar?.querySelector('a.on');
+    if (a && (a.offsetLeft < subBar.scrollLeft || a.offsetLeft + a.offsetWidth > subBar.scrollLeft + subBar.clientWidth))
+      subBar.scrollLeft = a.offsetLeft - (subBar.clientWidth - a.offsetWidth) / 2;
+    if (lastSvc !== undefined && lastSvc !== on && dashEl) dashEl.scrollTop = 0;
+    lastSvc = on;
+  });
+  // server copy fetched once per mount, when its tab is first shown (a service view has no layout)
+  $effect(() => {
+    if (tab !== 'server' && (svcOn || svcWait)) return;
     const L = tab === 'server' ? srv : cat;
     if (L.fetched) return;
     return L.fetchServer();
@@ -122,7 +160,7 @@
   </div>
 {/snippet}
 
-<div class="dash">
+<div class="dash" bind:this={dashEl}>
   <header>
     <h1>Dashboard</h1>
     <nav class="tabs" aria-label="Dashboard sections">
@@ -134,10 +172,25 @@
       {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
       {#if err}<span class="err">Update failed: {err}</span>{/if}
     {/if}
-    {#if tab !== 'server' || s}<LayoutBar L={lay} />{/if}
+    {#if tab === 'server' ? s : !svcOn && !svcWait}<LayoutBar L={lay} />{/if}
   </header>
 
-  {#if tab === 'catalog'}
+  {#if tab === 'catalog'}<CatSearch />{/if}
+
+  {#if tab === 'catalog' && svcNames.length}
+    <nav class="subtabs" aria-label="Streaming services" bind:this={subBar}>
+      <a href={subHref(null)} class:on={!svcOn && !svcWait} aria-current={!svcOn && !svcWait ? 'page' : undefined}>All</a>
+      {#each svcNames as n (n)}
+        <a href={subHref(n)} class:on={svcOn === n} aria-current={svcOn === n ? 'page' : undefined}>{n}</a>
+      {/each}
+    </nav>
+  {/if}
+
+  {#if tab === 'catalog' && svcWait}
+    <!-- unknown service until the fresh list says otherwise -->
+  {:else if svcOn}
+    {#await import('./DashSvc.svelte') then M}<M.default name={svcOn} info={svcInfo} />{/await}
+  {:else if tab === 'catalog'}
     {#await import('./DashCatalog.svelte') then M}<M.default L={cat} />{/await}
   {:else}
 
@@ -458,6 +511,41 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   }
   .tabs a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  /* Catalog sub tabs: one per service, scrolls sideways when narrow */
+  .subtabs {
+    position: relative;
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: -6px 0 14px;
+    padding: 2px;
+  }
+  .subtabs::-webkit-scrollbar {
+    display: none;
+  }
+  .subtabs a {
+    flex: none;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--hover);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .subtabs a:hover {
+    color: var(--text);
+  }
+  .subtabs a.on {
+    background: var(--text);
+    color: var(--bg, #000);
+  }
+  .subtabs a:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
