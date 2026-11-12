@@ -364,7 +364,7 @@ function setHash() {
   const h = P.ch ? `#/live/${P.ch.id}` : '#/live';
   if (!P.dockEl || location.hash === h) return;
   P.handled = P.ch?.id ?? null;
-  history.replaceState(null, '', h);
+  history.replaceState(history.state, '', h);
   dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
