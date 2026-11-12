@@ -94,9 +94,13 @@
   $effect(() => {
     loadData();
     loadGuide();
-    const t = setInterval(() => (now = Date.now()), TICK);
+    // now line: no ticks while the tab is hidden, catch up on return
+    const t = setInterval(() => !document.hidden && (now = Date.now()), TICK);
     const g = setInterval(loadGuide, REFRESH);
+    const vis = () => !document.hidden && (now = Date.now());
+    document.addEventListener('visibilitychange', vis);
     return () => {
+      document.removeEventListener('visibilitychange', vis);
       clearInterval(t);
       clearInterval(g);
       clearTimeout(settleT);
