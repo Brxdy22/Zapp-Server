@@ -2,8 +2,8 @@
 
 Channels: the in-memory list Channels already holds (no Dispatcharr call when warm), matched on a
 case/diacritic-folded name (prefix first, then word start, then anywhere) and on the channel number
-(prefix). Movies/series: the local SQLite index, name LIKE with the same escaping as Catalog.list,
-prefix / word-start matches first, then popularity. Top N per group plus total counts; answers are
+(prefix). Movies/series: the local SQLite index, folded name (fname) LIKE with the same escaping
+as Catalog.list, prefix / word-start matches first, then popularity. Top N per group plus total counts; answers are
 cached per query until the channel list or an index changes.
 """
 import re
@@ -17,11 +17,32 @@ TOP = 8
 WORD = re.compile(r"\w+")
 
 
+# Latin letters NFKD does not split (no combining mark): plain-letter spelling
+LATIN_X = str.maketrans({"æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ı": "i"})
+
+
+def _latin(c) -> bool:
+    o = ord(c)
+    return o < 0x250 or 0x1E00 <= o <= 0x1EFF
+
+
 def fold(s: str) -> str:
-    """Lower case, accents dropped, punctuation runs -> one space ('Télé-Ciné 5' -> 'tele cine 5')."""
-    s = unicodedata.normalize("NFKD", s or "")
-    s = "".join(c for c in s if not unicodedata.combining(c)).casefold()
-    return " ".join(WORD.findall(s))
+    """Lower case, accents dropped, punctuation runs -> one space ('Télé-Ciné 5' -> 'tele cine 5').
+    NFKD; combining marks dropped only after a Latin letter, so other scripts stay intact (NFC again).
+    Used on both sides (titles once at index time, the query per call) so they always agree."""
+    s = s or ""
+    if s.isascii():  # fast path: most titles
+        return " ".join(WORD.findall(s.lower()))
+    out, base = [], ""
+    for c in unicodedata.normalize("NFKD", s.casefold().translate(LATIN_X)):
+        if unicodedata.combining(c):
+            if base and _latin(base):
+                continue
+        else:
+            base = c
+        # keep letters, digits, marks and '_' (same set as \w on ASCII); the rest splits words
+        out.append(c if c == "_" or unicodedata.category(c)[0] in "LNM" else " ")
+    return " ".join(unicodedata.normalize("NFC", "".join(out)).split())
 
 
 def _numstr(n):
@@ -78,20 +99,27 @@ class Search:
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     def vod(self, cat, q: str):
-        """(total, top titles) of one Catalog for query q (name LIKE, escaped like Catalog.list)."""
-        if not cat.ready:
+        """(total, top titles) of one Catalog for query q: fname (folded name) LIKE the folded query,
+        escaped like Catalog.list. Rank: prefix (also after a leading article), word start, anywhere;
+        a query with punctuation ('100%') puts titles holding it as typed first."""
+        fq = fold(q)
+        if not cat.ready or not fq:
             return 0, []
         t = cat.k.table
-        e = self._esc(q)
-        any_, pre, word = f"%{e}%", f"{e}%", f"% {e}%"
-        total = cat.db.execute(f"SELECT COUNT(*) FROM {t} WHERE name LIKE ? ESCAPE '\\'", (any_,)).fetchone()[0]
+        e = self._esc(fq)
+        any_ = f"%{e}%"
+        total = cat.db.execute(f"SELECT COUNT(*) FROM {t} WHERE fname LIKE ? ESCAPE '\\'", (any_,)).fetchone()[0]
         if not total:
             return 0, []
+        raw = any(not (c.isalnum() or c.isspace() or c == "_") for c in q)
+        rank = ("(CASE WHEN fname LIKE ? ESCAPE '\\' OR fname LIKE ? ESCAPE '\\' OR fname LIKE ? ESCAPE '\\' "
+                "OR fname LIKE ? ESCAPE '\\' THEN 0 WHEN fname LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END)")
+        first = "name NOT LIKE ? ESCAPE '\\', " if raw else ""
+        args = [any_] + ([f"%{self._esc(q)}%"] if raw else []) + [f"{e}%", f"the {e}%", f"a {e}%", f"an {e}%", f"% {e}%", TOP]
         rows = cat.db.execute(
-            f"SELECT {cat._ccols()} FROM {t} WHERE name LIKE ? ESCAPE '\\' "
-            f"ORDER BY (CASE WHEN name LIKE ? ESCAPE '\\' OR sname LIKE ? ESCAPE '\\' THEN 0 "
-            f"WHEN name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END), pop DESC, sname, id LIMIT ?",
-            (any_, pre, pre, word, TOP)).fetchall()
+            f"SELECT {cat._ccols()} FROM {t} WHERE fname LIKE ? ESCAPE '\\' "
+            f"ORDER BY {first}{rank}, pop DESC, sname, id LIMIT ?",
+            args).fetchall()
         return total, [{"kind": x["kind"], "id": x["id"], "name": x["name"], "year": x["year"], "poster": x["poster"]}
                        for x in cat.cards(rows)]
 

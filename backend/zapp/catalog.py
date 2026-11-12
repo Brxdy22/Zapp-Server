@@ -23,6 +23,7 @@ from collections import Counter
 from datetime import datetime
 
 from .body import Body
+from .search import fold
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
 log = logging.getLogger("zapp.catalog")
@@ -31,7 +32,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS movies (
   id INTEGER PRIMARY KEY, uuid TEXT, name TEXT, sname TEXT, year INTEGER,
   drating REAL, rating REAL, tmdb_id INTEGER, poster INTEGER, added REAL,
-  dur INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL);
+  dur INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL, fname TEXT);
 CREATE INDEX IF NOT EXISTS movies_sname ON movies (sname);
 CREATE INDEX IF NOT EXISTS movies_year ON movies (year, sname);
 DROP INDEX IF EXISTS movies_rating;
@@ -58,7 +59,7 @@ SCHEMA_SERIES = """
 CREATE TABLE IF NOT EXISTS series (
   id INTEGER PRIMARY KEY, uuid TEXT, name TEXT, sname TEXT, year INTEGER, ryear INTEGER,
   drating REAL, rating REAL, tmdb_id INTEGER, poster INTEGER, added REAL,
-  eps INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL);
+  eps INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL, fname TEXT);
 CREATE INDEX IF NOT EXISTS series_sname ON series (sname);
 CREATE INDEX IF NOT EXISTS series_year ON series (year, sname);
 CREATE INDEX IF NOT EXISTS series_ryear ON series (ryear);
@@ -192,6 +193,12 @@ class Catalog:
         if kind == "movie":
             # old index format / spike test rows: gone
             db.execute("DELETE FROM cache WHERE key IN ('vodindex', 'vodspike') OR key LIKE 'vodfail:%'")
+        # 0.5: fname = fold(name), the accent/case-free search key; old rows filled once here
+        if "fname" not in {r[1] for r in db.execute(f"PRAGMA table_info({k.table})")}:
+            db.execute(f"ALTER TABLE {k.table} ADD COLUMN fname TEXT")
+        todo = db.execute(f"SELECT id, name FROM {k.table} WHERE fname IS NULL").fetchall()
+        if todo:
+            db.executemany(f"UPDATE {k.table} SET fname=? WHERE id=?", [(fold(n), i) for i, n in todo])
         db.commit()
         row = db.execute("SELECT value FROM meta WHERE key=?", (k.built,)).fetchone()
         self.built_at = float(row[0]) if row else 0.0
@@ -308,8 +315,8 @@ class Catalog:
             seen = set()
             calls = 0
             ins = (f"INSERT INTO {k.table} (id, uuid, name, sname, year, drating, tmdb_id, poster, added, {k.extra}, "
-                   f"dgenres, seen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET uuid=excluded.uuid, "
-                   "name=excluded.name, sname=excluded.sname, year=excluded.year, drating=excluded.drating, "
+                   f"dgenres, seen, fname) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET uuid=excluded.uuid, "
+                   "name=excluded.name, sname=excluded.sname, fname=excluded.fname, year=excluded.year, drating=excluded.drating, "
                    "tmdb_id=excluded.tmdb_id, poster=excluded.poster, added=excluded.added, "
                    f"{k.extra}=excluded.{k.extra}, dgenres=excluded.dgenres, seen=excluded.seen")
             lnk = (f"INSERT INTO {k.link} (cat, {k.col}, seen) VALUES (?,?,?) "
@@ -321,7 +328,7 @@ class Catalog:
                     year, extra, dg = k.row(m)
                     rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name")), year,
                                  _num(m.get("rating")), _tid(m.get("tmdb_id")), (m.get("logo") or {}).get("id"),
-                                 _ts(m.get("created_at")), extra, dg, stamp))
+                                 _ts(m.get("created_at")), extra, dg, stamp, fold(m.get("name"))))
                     if cid:
                         links.append((cid, m["id"], stamp))
                     seen.add(m["id"])
@@ -505,9 +512,10 @@ class Catalog:
         if category:
             where.append(f"id IN (SELECT {k.col} FROM {k.link} WHERE cat IN (SELECT id FROM {k.cats} WHERE name = ?))")
             args.append(category)
-        if q:
-            where.append("name LIKE ? ESCAPE '\\'")
-            args.append(self._like(q))
+        if q:  # accent/case-free on fname; a punctuation-only query falls back to the raw name
+            fq = fold(q)
+            where.append(f"{'fname' if fq else 'name'} LIKE ? ESCAPE '\\'")
+            args.append(self._like(fq or q))
         if year_from:
             where.append("year >= ?")
             args.append(year_from)
