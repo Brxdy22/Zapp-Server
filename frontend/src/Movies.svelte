@@ -115,9 +115,11 @@
   );
 
   async function load(reset) {
-    if (loading && !reset) return;
-    const my = reset ? ++gen : gen;
     const k = key;
+    // next page only of the list on screen: mid-typing the key is already the new
+    // query (its reset is still debounced), its page 2 must not land on the old list
+    if (!reset && (loading || k !== keep.key)) return;
+    const my = reset ? ++gen : gen;
     if (reset) page = 0;
     loading = true;
     error = '';
