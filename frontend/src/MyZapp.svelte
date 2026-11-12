@@ -210,7 +210,12 @@
 {/snippet}
 
 <style>
+  /* own scroller like the other pages (main clips; phones scroll the document instead) */
   .my {
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-sizing: border-box;
     padding: 20px 24px 40px;
     display: flex;
     flex-direction: column;

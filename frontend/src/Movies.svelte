@@ -6,7 +6,7 @@
     series: { api: '/api/vod/series', q: '?kind=series', hash: '#/series', ss: 'zapp.series', noun: 'series', page: 'series' },
   };
   for (const k of Object.values(KINDS)) {
-    k.keep = { key: null, items: [], count: 0, more: false, page: 0, top: 0, idx: true };
+    k.keep = { key: null, items: [], count: 0, more: false, page: 0, idx: true };
     k.genres = null;
     k.cats = null;
   }
@@ -154,10 +154,9 @@
       } catch {}
       if (first) {
         first = false;
-        if (keep.key === k && keep.items.length) {
-          ({ items, count, more, page, idx } = keep);
-          queueMicrotask(() => box && (box.scrollTop = keep.top));
-        } else load(true);
+        // scroll depth on Back: App's scrollkeep (needs these kept items to be tall enough)
+        if (keep.key === k && keep.items.length) ({ items, count, more, page, idx } = keep);
+        else load(true);
         return;
       }
       clearTimeout(t);
@@ -195,8 +194,15 @@
       .then((d) => {
         if (!alive) return;
         cats = K.cats = d.categories || [];
-        // deep link / Back: the picked chip in view
-        queueMicrotask(() => catRow?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'center' }));
+        // deep link / Back: the picked chip in view. Sideways only: scrollIntoView would also
+        // scroll the page (.vod) up to the chip and undo the Back scroll restore
+        queueMicrotask(() => {
+          const on = catRow?.querySelector('.on');
+          if (!on) return;
+          const r = on.getBoundingClientRect(),
+            c = catRow.getBoundingClientRect();
+          if (r.left < c.left || r.right > c.right) catRow.scrollLeft += r.left - c.left - (c.width - r.width) / 2;
+        });
       })
       .catch(() => {});
     const poll = () =>
@@ -222,7 +228,7 @@
     return () => (window.cancelIdleCallback || clearTimeout)(id);
   });
 
-  $effect(() => () => Object.assign(keep, { items, count, more, page, idx, top: box?.scrollTop ?? 0 }));
+  $effect(() => () => Object.assign(keep, { items, count, more, page, idx }));
 
   function toggleGenre(name) {
     f.g = f.g.includes(name) ? f.g.filter((x) => x !== name) : [...f.g, name];

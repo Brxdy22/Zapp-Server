@@ -2,11 +2,12 @@
 // history entry (a key stamped into history.state). Cheap by design: one
 // passive capture listener only notes which elements scrolled (Set.add);
 // positions are read once when leaving a page, written back after the
-// next page renders (rAF retries while async content loads, max ~3 s,
-// stops at the first user input).
+// next page renders (rAF retries while async content loads: ~3 s after the
+// last growth, max 10 s; stops at the first user input).
 
 const MAX = 60; // entries kept
-const WAIT = 3000; // ms to wait for async content
+const WAIT = 3000; // ms to wait for async content (from the last growth)
+const CAP = 10000; // ms hard stop, even while content keeps growing
 const saved = new Map(); // entry key -> [{ path, sig, top, left }]
 const moved = new Set(); // elements scrolled since the page was entered
 let seq = 0;
@@ -75,12 +76,34 @@ export function leave(root, skip) {
   return fresh;
 }
 
+// One restore try of saved spot s on el: 'done' (put back), 'grew' (content got taller since the
+// last try: still loading, keep waiting) or 'wait'. While the content is shorter than the spot the
+// scroller is held at its end, so paged lists (Movies/Series, View all grids) see their end and load
+// the next page. last: no more waiting, put back as far as it goes.
+export function step(s, el, last) {
+  const maxY = el.scrollHeight - el.clientHeight,
+    maxX = el.scrollWidth - el.clientWidth;
+  if (last || (maxY >= s.top - 1 && maxX >= s.left - 1)) {
+    el.scrollTop = s.top;
+    el.scrollLeft = s.left;
+    return 'done';
+  }
+  const h = el.scrollHeight + el.scrollWidth;
+  const grew = s.h >= 0 && h > s.h;
+  s.h = h;
+  if (s.top > maxY && el.scrollTop < maxY) el.scrollTop = maxY;
+  if (s.left > maxX && el.scrollLeft < maxX) el.scrollLeft = maxX;
+  return grew ? 'grew' : 'wait';
+}
+
 // Call after the route state changed (new page about to render)
 export function enter(root, fresh) {
   const list = !fresh && saved.get(cur);
   if (!list) return;
-  const todo = list.slice();
-  const end = performance.now() + WAIT;
+  const todo = list.map((s) => ({ ...s, h: -1 }));
+  const t0 = performance.now();
+  const cap = t0 + CAP;
+  let end = t0 + WAIT;
   let raf = 0;
   const off = () => {
     cancelAnimationFrame(raf);
@@ -90,17 +113,17 @@ export function enter(root, fresh) {
   stop = off;
   for (const t of ['wheel', 'touchstart', 'pointerdown', 'keydown']) addEventListener(t, off, { capture: true, passive: true });
   const tick = () => {
-    const last = performance.now() >= end;
+    const now = performance.now();
+    let last = now >= end;
     for (let i = todo.length - 1; i >= 0; i--) {
       const s = todo[i];
       const el = s.path === 'doc' ? document.scrollingElement : at(root, s.path);
       if (!el || (s.sig && sigOf(el) !== s.sig)) continue;
-      const fits = el.scrollHeight - el.clientHeight >= s.top - 1 && el.scrollWidth - el.clientWidth >= s.left - 1;
-      if (!fits && !last) continue;
-      el.scrollTop = s.top;
-      el.scrollLeft = s.left;
-      todo.splice(i, 1);
+      const st = step(s, el, last);
+      if (st === 'grew') end = Math.min(cap, now + WAIT);
+      if (st === 'done') todo.splice(i, 1);
     }
+    last = now >= end;
     if (todo.length && !last) raf = requestAnimationFrame(tick);
     else off();
   };
