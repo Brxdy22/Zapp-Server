@@ -230,6 +230,64 @@ class Services(Base):
         pv = await self.get("svc:Prime Video:pop")  # nothing has popularity: never empty
         self.assertEqual([x["id"] for x in pv["items"]], [17, 16, 15, 14, 13, 12])
 
+    async def test_view_all_pages(self):
+        row = await self.get("svc:Netflix:new")
+        d = await self.get("svc:Netflix:allnew")
+        # same order and card shape as the row, every title, total + per for the grid
+        self.assertEqual([(x["kind"], x["id"]) for x in d["items"]], [(x["kind"], x["id"]) for x in row["items"]])
+        self.assertEqual(d["items"], row["items"])
+        self.assertEqual((d["total"], d["per"], d["more"], d["page"]), (8, shelves.PAGE_ALL, False, 0))
+        p = await self.get("svc:Netflix:allpop")
+        self.assertEqual(p["items"], (await self.get("svc:Netflix:pop"))["items"])
+        self.assertEqual((await self.get("svc:Netflix:allnew", 1))["items"], [])
+        self.assertIsNone(await self.sh.body("svc:Netflix Kids:allnew", 0, 0))
+        self.assertIsNone(await self.sh.body("svc:Netflix:allhero", 0, 0))
+        b = await self.sh.body("svc:Hulu:allnew", 0, 0)
+        self.assertIs(await self.sh.body("svc:Hulu:allnew", 0, 0), b)
+
+    async def test_view_all_paging_and_keep(self):
+        old = shelves.PAGE_ALL
+        shelves.PAGE_ALL = 3
+        try:
+            got = []
+            for pg in range(3):
+                d = await self.get("svc:Netflix:allnew", pg)
+                self.assertEqual((d["per"], d["total"], d["more"]), (3, 8, pg < 2))
+                got += [(x["kind"], x["id"]) for x in d["items"]]
+            self.assertEqual(got, [(x["kind"], x["id"]) for x in (await self.get("svc:Netflix:new"))["items"]])
+        finally:
+            shelves.PAGE_ALL = old
+        for n in ("Netflix", "Hulu", "AMC+", "Prime Video"):
+            for srt in ("allnew", "allpop"):
+                await self.sh.body(f"svc:{n}:{srt}", 0, 0)
+        alls = [k for k in self.sh.lists if k[0].rpartition(":")[2] in shelves.SVC_ALL]
+        self.assertEqual(alls, [("svc:AMC+:allnew", 0), ("svc:AMC+:allpop", 0), ("svc:Prime Video:allnew", 0),
+                                ("svc:Prime Video:allpop", 0)])  # newest ALL_KEEP kept
+        self.assertGreater(shelves.PAGES_MAX, 50)
+
+    async def test_view_all_endpoint_pages(self):
+        from starlette.applications import Starlette
+        from starlette.routing import Route
+        from starlette.testclient import TestClient
+        from zapp import main
+        app = Starlette(routes=[Route("/api/vod/shelf", main.vod_shelf)])
+        app.state.shelves = self.sh
+        c = TestClient(app)
+        r = c.get("/api/vod/shelf?id=svc:Netflix:allnew&page=60")  # View all pages go past the row limit
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.json()["items"], r.json()["total"]), ([], 8))
+        self.assertEqual(c.get(f"/api/vod/shelf?id=svc:Netflix:allnew&page={shelves.PAGES_MAX + 1}").status_code, 400)
+        self.assertEqual(c.get("/api/vod/shelf?id=new&page=60").status_code, 400)
+        self.assertEqual(c.get("/api/vod/shelf?id=svc:Nope:allnew").status_code, 404)
+
+    async def test_view_all_bump(self):
+        await self.sh.body("svc:Hulu:allnew", 0, 0)
+        self.conn.execute("DELETE FROM movies WHERE id = 1")
+        self.conn.commit()
+        self.m._bump(True)
+        d = await self.get("svc:Hulu:allnew")
+        self.assertNotIn(("movie", 1), [(x["kind"], x["id"]) for x in d["items"]])
+
     async def test_hero_slides(self):
         self.conn.execute("INSERT INTO cache (key, value, fetched) VALUES (?, ?, ?)",
                           ("tmdb:tv:8001", json.dumps({"backdrop": "/tvbd.jpg", "overview": "A  long\nstory.",

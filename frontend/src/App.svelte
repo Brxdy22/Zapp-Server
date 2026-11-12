@@ -15,9 +15,9 @@
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server|/svc/<name>], #/myzapp
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp
   const parse = () => {
-    const [page = 'dashboard', arg, b, c] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
+    const [page = 'dashboard', arg, b, c, d] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
     if (page === 'guide') {
       history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);
@@ -40,6 +40,7 @@
     }
     if (page === 'vod') return { page: 'movies', arg: null };
     // #/dashboard = Catalog tab (All), #/dashboard/svc/<name> = Catalog tab, one streaming service,
+    // #/dashboard/svc/<name>/all/<new|pop> = View all page of that service's Latest / Popular row,
     // #/dashboard/server = Server tab
     if (page === 'dashboard') {
       let svc = null;
@@ -47,7 +48,8 @@
         try {
           svc = decodeURIComponent(b);
         } catch {}
-      return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog', svc };
+      const all = svc && c === 'all' && (d === 'new' || d === 'pop') ? d : null;
+      return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog', svc, all };
     }
     // #/myzapp/<row>: View all page of one My Zapp row
     if (page === 'myzapp') return { page, arg: null, row: arg || '' };
@@ -112,7 +114,7 @@
     {:else if route.page === 'myzapp'}
       {#await import('./MyZapp.svelte') then M}<M.default row={route.row} />{/await}
     {:else if route.page === 'dashboard'}
-      {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} svc={route.svc} />{/await}
+      {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} svc={route.svc} all={route.all} />{/await}
     {:else if route.page === 'settings'}
       {#await import('./Settings.svelte') then M}<M.default />{/await}
     {:else}

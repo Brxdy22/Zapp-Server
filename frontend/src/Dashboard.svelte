@@ -8,8 +8,8 @@
   import LayoutBar from './LayoutBar.svelte';
   import CatSearch from './CatSearch.svelte';
 
-  // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All
-  let { tab = 'catalog', svc = null } = $props();
+  // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All; all: View all page of its new|pop row
+  let { tab = 'catalog', svc = null, all = null } = $props();
   const TABS = [
     { id: 'catalog', label: 'Catalog', href: '#/dashboard' },
     { id: 'server', label: 'Server', href: '#/dashboard/server' },
@@ -136,7 +136,7 @@
   let dashEl = $state(null);
   let lastSvc;
   $effect(() => {
-    const on = svcOn;
+    const on = svcOn && all ? `${svcOn}\0${all}` : svcOn;
     void svcNames;
     const a = subBar?.querySelector('a.on');
     if (a && (a.offsetLeft < subBar.scrollLeft || a.offsetLeft + a.offsetWidth > subBar.scrollLeft + subBar.clientWidth))
@@ -189,7 +189,11 @@
   {#if tab === 'catalog' && svcWait}
     <!-- unknown service until the fresh list says otherwise -->
   {:else if svcOn}
-    {#await import('./DashSvc.svelte') then M}<M.default name={svcOn} info={svcInfo} />{/await}
+    {#if all}
+      {#await import('./SvcAll.svelte') then M}<M.default name={svcOn} sort={all} />{/await}
+    {:else}
+      {#await import('./DashSvc.svelte') then M}<M.default name={svcOn} info={svcInfo} />{/await}
+    {/if}
   {:else if tab === 'catalog'}
     {#await import('./DashCatalog.svelte') then M}<M.default L={cat} />{/await}
   {:else}

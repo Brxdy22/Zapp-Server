@@ -24,7 +24,7 @@ from .logos import Logos
 from .search import Search
 from . import settings as zsettings
 from .settings import Settings
-from .shelves import Shelves
+from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
 from .playback import Playback
 from .stats import Stats
@@ -224,12 +224,12 @@ async def vod_categories(request):
 
 
 async def vod_shelf(request):
-    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|svc:<Service>:new|pop|hero|because|later|liked,
-    &page= (from 0), &seed= (because, 0-2). svc names: only the ones GET /api/vod/services lists."""
+    """Catalog tab shelf page: ?id=new|added|popular|g:<Genre>|svc:<Service>:new|pop|hero|allnew|allpop|because|
+    later|liked, &page= (from 0; allnew/allpop = View all pages, PAGE_ALL per page, + total), &seed= (because, 0-2). svc names: only the ones GET /api/vod/services lists."""
     q = request.query_params
-    page = _int(q.get("page") or 0, 0, 50)
-    seed = _int(q.get("seed") or 0, 0, 2)
     sid = (q.get("id") or "").strip()[:60]
+    page = _int(q.get("page") or 0, 0, PAGES_MAX if sid.startswith("svc:") else 50)
+    seed = _int(q.get("seed") or 0, 0, 2)
     if page is None or seed is None:
         return JSONResponse({"error": "bad page"}, status_code=400)
     b = await request.app.state.shelves.body(sid, page, seed)

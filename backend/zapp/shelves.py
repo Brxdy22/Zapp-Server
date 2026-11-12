@@ -28,6 +28,10 @@ and stamp as the other rows.
 svc:<Service>:hero: the service box billboard: up to HERO_N Spotlight slides (playback.slide shape, + overview)
 from the first HERO_POOL titles per kind of the pop row, titles with a backdrop first (pop order kept
 otherwise), movies and series alternating; one page, local cache rows only (never TMDB per request).
+svc:<Service>:allnew|allpop: View all page of the Latest / Popular row: every title of the service (up to
+ALL_CAP per kind) in the same order, PAGE_ALL cards per page, plus total and per. Only the raw rows are
+kept (one indexed query per kind, ~25 ms for 6000 titles); cards are made per page, so a big service
+costs little memory. At most ALL_KEEP of these lists are kept.
 """
 import asyncio
 import logging
@@ -60,6 +64,11 @@ SVC_SORTS = ("new", "pop", "hero")
 HERO_N = 8  # slides per service billboard
 HERO_POOL = 16  # pop-row titles per kind considered for them
 SLIDE_KEYS = CARD_KEYS + ("overview",)
+SVC_ALL = {"allnew": "new", "allpop": "pop"}  # View all sorts -> row sort
+PAGE_ALL = 60  # cards per View all page
+ALL_CAP = 6000  # titles per kind on a View all page
+ALL_KEEP = 4  # View all row lists kept (raw rows, LRU)
+PAGES_MAX = 2 * ALL_CAP // PAGE_ALL  # highest page GET /api/vod/shelf accepts (+1)
 
 
 def is_service(name):
@@ -295,7 +304,7 @@ class Shelves:
         if not sid.startswith("svc:"):
             return None
         name, _, sort = sid[4:].rpartition(":")
-        if sort not in SVC_SORTS or name not in self._services()[1]:
+        if (sort not in SVC_SORTS and sort not in SVC_ALL) or name not in self._services()[1]:
             return None
         return name, sort
 
@@ -310,6 +319,10 @@ class Shelves:
             return mix(m.shelf(sid, n=PER_KIND), s.shelf(sid, n=PER_KIND))[:CAP], None
         if sid.startswith("svc:"):
             name, sort = self._svc_id(sid)
+            if sort in SVC_ALL:  # raw rows tagged by kind, cards made per page (_all_page)
+                srt = SVC_ALL[sort]
+                return mix([(m, r) for r in m._cat_rows(name, srt, ALL_CAP)],
+                           [(s, r) for r in s._cat_rows(name, srt, ALL_CAP)]), None
             if sort == "hero":
                 art = lambda xs: [x for x in xs if x["backdrop"]] + [x for x in xs if not x["backdrop"]]  # noqa: E731
                 return mix(art(m.cat_slides(name, HERO_POOL)), art(s.cat_slides(name, HERO_POOL)))[:HERO_N], None
@@ -369,6 +382,17 @@ class Shelves:
                 self.lists.clear()
             got = self.lists[lk] = (stamp, items, seed)
         items = got[1]
+        if sid.startswith("svc:") and sid.rpartition(":")[2] in SVC_ALL:
+            self.lists[lk] = self.lists.pop(lk)  # most recent last
+            olds = [k for k in self.lists if k[0].startswith("svc:") and k[0].rpartition(":")[2] in SVC_ALL]
+            for k in olds[:-ALL_KEEP]:
+                del self.lists[k]
+            b = Body({"items": self._all_page(items, page), "page": page, "more": (page + 1) * PAGE_ALL < len(items),
+                      "seed": None, "total": len(items), "per": PAGE_ALL})
+            if len(self.bodies) > BODIES_MAX:
+                self.bodies.clear()
+            self.bodies[bk] = (stamp, b)
+            return b
         keys = SLIDE_KEYS if sid.endswith(":hero") and sid.startswith("svc:") else CARD_KEYS
         part = [{k: c.get(k) for k in keys}
                 for c in items[page * PAGE_N:(page + 1) * PAGE_N]]
@@ -377,3 +401,14 @@ class Shelves:
             self.bodies.clear()
         self.bodies[bk] = (stamp, b)
         return b
+
+    @staticmethod
+    def _all_page(items, page):
+        """One View all page: cards for the (catalog, row) pairs of that page, one cards() call per kind."""
+        part = items[page * PAGE_ALL:(page + 1) * PAGE_ALL]
+        out = [None] * len(part)
+        for cat in dict.fromkeys(c for c, _r in part):
+            at = [i for i, (c, _r) in enumerate(part) if c is cat]
+            for i, card in zip(at, cat.cards([part[i][1] for i in at])):
+                out[i] = {k: card.get(k) for k in CARD_KEYS}
+        return out

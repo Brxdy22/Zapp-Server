@@ -11,6 +11,7 @@
 
   const q = (n) => new URLSearchParams({ c: n }).toString();
   const n = (v) => (Number(v) > 0 ? Number(v).toLocaleString() : '');
+  const all = (s) => `#/dashboard/svc/${encodeURIComponent(name)}/all/${s}`;
 </script>
 
 {#key name}
@@ -24,8 +25,8 @@
         {#if info.series}<a href={`#/series?${q(name)}`}>{n(info.series)} series</a>{/if}
       </p>
     {/if}
-    <Shelf id={`svc:${name}:new`} title="Latest" preview />
-    <Shelf id={`svc:${name}:pop`} title="Popular" preview />
+    <Shelf id={`svc:${name}:new`} title="Latest" all={all('new')} preview />
+    <Shelf id={`svc:${name}:pop`} title="Popular" all={all('pop')} preview />
   </div>
 {/key}
 

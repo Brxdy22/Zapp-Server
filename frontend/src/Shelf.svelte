@@ -45,6 +45,8 @@
     title = '',
     hideEmpty = false,
     grid = false, // View all page: tiles wrap into a grid, page scrolls it, up to 500 tiles
+    virtual = false, // grid with a server total (svc:<name>:allnew|allpop): only the rows near the viewport
+    // are in the DOM, pages fetched for what is shown (any scroll depth, no 500 cap)
     all = '', // href of this row's View all page (link beside the title)
     empty = 'None in library',
     oncount = null,
@@ -73,7 +75,13 @@
   // Watch later / Liked rows: a removal leaves the row at once (the refetch after the server answer follows)
   const lst = $derived(items ? null : id === 'later' ? LT : id === 'liked' ? LK : null);
   const isLater = $derived(!!lst);
-  const tiles = $derived(items ?? (isLater && lst.ready ? list.filter((c) => lst.has(c.kind, c.id)) : list));
+  // ---------- virtual grid state (grid + virtual only) ----------
+  let cells = $state.raw([]); // sparse: index -> card, undefined = page not here yet
+  let win = $state.raw({ a: 0, b: 0, pt: 0, pb: 0 }); // rendered index range + spacer heights (px)
+  let per = 60;
+  const asked = new Set(); // pages loaded or in flight
+  let vraf = 0;
+  const tiles = $derived(virtual ? cells : items ?? (isLater && lst.ready ? list.filter((c) => lst.has(c.kind, c.id)) : list));
   const head = $derived(title || (id === 'because' && seedName ? `Because you watched ${seedName}` : ''));
   const hasHead = $derived(!!title || id === 'because');
   const isVoid = $derived((status === 'ok' || status === 'err') && !tiles.length);
@@ -85,7 +93,79 @@
     e.currentTarget.parentElement?.classList.add('noart');
   };
 
+  // ---------- virtual grid ----------
+  async function vpage(pg) {
+    if (asked.has(pg) || dead) return;
+    asked.add(pg);
+    try {
+      const j = await getPage(id, seed, pg);
+      if (dead) return;
+      const n = Math.max(0, j.total | 0);
+      per = j.per > 0 ? j.per : per;
+      const c = cells.length === n ? cells.slice() : Object.assign(new Array(n), cells.slice(0, n));
+      const at = pg * per;
+      (j.items || []).forEach((x, i) => at + i < n && x?.id != null && (c[at + i] = x));
+      cells = c;
+      if (pg === 0) {
+        status = 'ok';
+        if (!win.b) win = { a: 0, b: Math.min(n, per), pt: 0, pb: 0 };
+      }
+      vsched();
+    } catch {
+      asked.delete(pg);
+      if (!dead && pg === 0) status = 'err';
+    }
+  }
+  const vsched = () => virtual && !vraf && (vraf = requestAnimationFrame(vwin));
+  // which rows are near the viewport: measured from the first rendered tile (columns and row height
+  // follow the CSS container queries), one rAF per frame, state only touched when the range changes
+  function vwin() {
+    vraf = 0;
+    const s = scroller;
+    const n = cells.length;
+    const t = s?.querySelector('.t');
+    if (!s || !t || !n) return;
+    const gap = parseFloat(getComputedStyle(s).columnGap) || 0;
+    const rgap = parseFloat(getComputedStyle(s).rowGap) || 0;
+    const cols = Math.max(1, Math.round((s.clientWidth + gap) / (t.offsetWidth + gap)));
+    const rh = t.offsetHeight + rgap;
+    if (!rh) return;
+    const rows = Math.ceil(n / cols);
+    const top = -s.getBoundingClientRect().top;
+    const buf = Math.max(600, innerHeight);
+    const r0 = Math.max(0, Math.min(rows - 1, Math.floor((top - buf) / rh)));
+    const r1 = Math.max(r0 + 1, Math.min(rows, Math.ceil((top + innerHeight + buf) / rh)));
+    const a = r0 * cols,
+      b = Math.min(n, r1 * cols);
+    const pt = r0 * rh,
+      pb = (rows - r1) * rh;
+    if (a !== win.a || b !== win.b || pt !== win.pt || pb !== win.pb) win = { a, b, pt, pb };
+    for (let p = Math.floor(a / per), e = Math.floor((b - 1) / per); p <= e; p++) vpage(p);
+  }
+  const range = $derived.by(() => {
+    if (!virtual) return null;
+    const out = [];
+    for (let k = win.a; k < win.b && k < cells.length; k++) out.push(k);
+    return out;
+  });
+  $effect(() => {
+    if (!virtual || !scroller) return;
+    const on = () => vsched();
+    addEventListener('scroll', on, { capture: true, passive: true });
+    addEventListener('resize', on, { passive: true });
+    const ro = new ResizeObserver(on);
+    ro.observe(scroller);
+    return () => {
+      removeEventListener('scroll', on, { capture: true });
+      removeEventListener('resize', on);
+      ro.disconnect();
+      cancelAnimationFrame(vraf);
+      vraf = 0;
+    };
+  });
+
   async function next() {
+    if (virtual) return vpage(0);
     if (busy || !more || dead || items) return;
     busy = true;
     const pg = page + 1;
@@ -170,7 +250,7 @@
 
   // next pages: sentinel after the last tile, watched inside the row with ~2 tiles of margin
   $effect(() => {
-    if (items || !scroller || !end) return;
+    if (items || virtual || !scroller || !end) return;
     const io = new IntersectionObserver((es) => es.some((e) => e.isIntersecting) && next(), {
       root: grid ? null : scroller,
       rootMargin: grid ? '0px 0px 800px 0px' : `0px ${compact ? 220 : 480}px 0px 0px`,
@@ -246,6 +326,21 @@
   {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
 {/snippet}
 
+{#snippet tile(c, k)}
+  {@const src = c.backdrop || c.poster}
+  <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
+    <div class="art" class:noart={!src} class:poster={!c.backdrop}>
+      <span class="ph" aria-hidden="true">{c.name || 'Untitled'}</span>
+      {#if src}
+        <img {src} alt="" loading="lazy" decoding="async" onerror={hide} />
+        <span class="nm" aria-hidden="true">{c.name || ''}</span>
+      {/if}
+      {@render badges(c, k)}
+    </div>
+    {#if c.meta}<span class="cap" aria-hidden="true">{c.meta}</span>{/if}
+  </a>
+{/snippet}
+
 <div class="shelf" class:compact class:rank class:grid class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
   {#if isVoid}
     {#if !hideEmpty}<p class="none">{status === 'err' ? 'Could not load this row.' : empty}</p>{/if}
@@ -262,13 +357,24 @@
       <div
         class="scroller"
         bind:this={scroller}
+        style:padding-top={virtual && win.pt ? `${win.pt + 2}px` : null}
+        style:padding-bottom={virtual && win.pb ? `${win.pb + 2}px` : null}
         onscroll={onScroll}
         onpointerover={over}
         onpointerleave={out}
         onfocusin={focusIn}
         onfocusout={() => leave()}
       >
-        {#if status === 'ok'}
+        {#if status === 'ok' && virtual}
+          {#each range as k (k)}
+            {@const c = cells[k]}
+            {#if c}
+              {@render tile(c, k)}
+            {:else}
+              <div class="t sk" aria-hidden="true"><div class="art"></div></div>
+            {/if}
+          {/each}
+        {:else if status === 'ok'}
           {#each tiles as c, k (keyOf(c))}
             {#if rank}
               <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={`${k + 1}. ${c.name || 'Untitled'}`}>
@@ -280,18 +386,7 @@
                 </div>
               </a>
             {:else}
-              {@const src = c.backdrop || c.poster}
-              <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
-                <div class="art" class:noart={!src} class:poster={!c.backdrop}>
-                  <span class="ph" aria-hidden="true">{c.name || 'Untitled'}</span>
-                  {#if src}
-                    <img {src} alt="" loading="lazy" decoding="async" onerror={hide} />
-                    <span class="nm" aria-hidden="true">{c.name || ''}</span>
-                  {/if}
-                  {@render badges(c, k)}
-                </div>
-                {#if c.meta}<span class="cap" aria-hidden="true">{c.meta}</span>{/if}
-              </a>
+              {@render tile(c, k)}
             {/if}
           {/each}
           <span class="end" bind:this={end} aria-hidden="true"></span>
