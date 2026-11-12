@@ -4,6 +4,7 @@
   import Player from './Player.svelte';
   import SyncDot from './SyncDot.svelte';
   import { V, nav } from './vod.svelte.js';
+  import * as SK from './scrollkeep.js';
 
   const NAV = [
     { id: 'dashboard', label: 'Dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
@@ -58,14 +59,21 @@
   let route = $state(parse());
   let hash = location.hash;
 
+  let mainEl;
   $effect(() => {
+    const done = SK.init();
     const on = () => {
       nav.prev = hash;
-      route = parse();
+      const r = parse();
+      // scroll restore on Back: keep the left page's positions, then put
+      // back the ones of the entry we return to once it renders
+      const fresh = SK.leave(mainEl, route.page === 'live');
+      route = r;
       hash = location.hash;
+      SK.enter(mainEl, fresh);
     };
     addEventListener('hashchange', on);
-    return () => removeEventListener('hashchange', on);
+    return () => (removeEventListener('hashchange', on), done());
   });
 
   // The play route starts (or switches to) its movie; leaving it keeps the
@@ -95,7 +103,7 @@
     {/each}
     <SyncDot />
   </nav>
-  <main>
+  <main bind:this={mainEl}>
     {#if route.page === 'live'}
       <Guide channelId={route.arg} />
     {:else if route.page === 'movies' || route.page === 'series'}

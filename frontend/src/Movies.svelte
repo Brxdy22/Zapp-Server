@@ -146,7 +146,7 @@
     const k = key;
     const h = hashQ();
     const want = `${K.hash}${h ? '?' + h : ''}`;
-    if (location.hash !== want) history.replaceState(null, '', want);
+    if (location.hash !== want) history.replaceState(history.state, '', want);
     const js = JSON.stringify(f);
     return untrack(() => {
       try {
