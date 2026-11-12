@@ -3,7 +3,7 @@
   // and Server (#/dashboard/server; the box system). Server polls /api/stats only while its tab is shown
   // and the page is visible.
   import { Layout } from './boxes.svelte.js';
-  import { CAT_BOXES, CAT_DEFAULTS, cachedServices, loadServices } from './catboxes.js';
+  import { CAT_BOXES, CAT_DEFAULTS, SVC_BOXES, SVC_DEFAULTS, cachedServices, loadServices } from './catboxes.js';
   import BoxGrid from './BoxGrid.svelte';
   import LayoutBar from './LayoutBar.svelte';
   import CatSearch from './CatSearch.svelte';
@@ -112,7 +112,13 @@
   let services = $state.raw(cachedServices());
   let svcFetched = false;
   let svcDone = $state(false); // service list request settled (ok or not)
-  const lay = $derived(tab === 'server' ? srv : cat);
+  // one layout per service sub tab, made on first visit (own storage keys + server copy)
+  const svcLays = new Map();
+  const svcLay = (n) => {
+    let l = svcLays.get(n);
+    if (!l) svcLays.set(n, (l = new Layout({ boxes: SVC_BOXES, defaults: SVC_DEFAULTS, prefix: `zapp.svclay.${n}`, tab: `svc:${n}` })));
+    return l;
+  };
   // service list refreshed once per mount, when the Catalog tab is first shown (before the server layout)
   $effect(() => {
     if (tab !== 'catalog' || svcFetched) return;
@@ -128,6 +134,8 @@
   const svcNames = $derived(services.map((x) => x?.name).filter((n) => typeof n === 'string' && n));
   const svcOn = $derived(tab === 'catalog' && svc && svcNames.includes(svc) ? svc : null);
   const svcWait = $derived(tab === 'catalog' && !!svc && !svcOn && !svcDone);
+  // layout shown by the header buttons: Server, All, or the service sub tab (not its View all page)
+  const lay = $derived(tab === 'server' ? srv : svcOn ? (all ? null : svcLay(svcOn)) : svcWait ? null : cat);
   const svcInfo = $derived(svcOn ? services.find((x) => x?.name === svcOn) : null);
   const subHref = (n) => (n ? `#/dashboard/svc/${encodeURIComponent(n)}` : '#/dashboard');
   // keep the active sub tab in view (narrow widths scroll the bar sideways only); a sub tab switch
@@ -146,9 +154,8 @@
   });
   // server copy fetched once per mount, when its tab is first shown (a service view has no layout)
   $effect(() => {
-    if (tab !== 'server' && (svcOn || svcWait)) return;
-    const L = tab === 'server' ? srv : cat;
-    if (L.fetched) return;
+    const L = lay;
+    if (!L || L.fetched) return;
     return L.fetchServer();
   });
 </script>
@@ -172,7 +179,7 @@
       {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
       {#if err}<span class="err">Update failed: {err}</span>{/if}
     {/if}
-    {#if tab === 'server' ? s : !svcOn && !svcWait}<LayoutBar L={lay} />{/if}
+    {#if lay && (tab !== 'server' || s)}<LayoutBar L={lay} />{/if}
   </header>
 
   {#if tab === 'catalog'}<CatSearch />{/if}
@@ -192,7 +199,7 @@
     {#if all}
       {#await import('./SvcAll.svelte') then M}<M.default name={svcOn} sort={all} />{/await}
     {:else}
-      {#await import('./DashSvc.svelte') then M}<M.default name={svcOn} info={svcInfo} />{/await}
+      {#await import('./DashSvc.svelte') then M}<M.default L={svcLay(svcOn)} name={svcOn} info={svcInfo} />{/await}
     {/if}
   {:else if tab === 'catalog'}
     {#await import('./DashCatalog.svelte') then M}<M.default L={cat} />{/await}

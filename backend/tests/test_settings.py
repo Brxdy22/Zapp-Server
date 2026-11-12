@@ -81,6 +81,11 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.delete("/api/dashboard/layout?tab=catalog").json(), {"layout": None})
         self.assertIsNone(self.c.get("/api/dashboard/layout?tab=catalog").json()["layout"])
         self.assertIsNotNone(self.c.get("/api/dashboard/layout").json()["layout"])  # other tab kept
+        # per-service sub tab layout, own key
+        self.c.put("/api/dashboard/layout?tab=svc:Netflix", json=lay)
+        self.assertIsNotNone(self.c.get("/api/dashboard/layout?tab=svc:Netflix").json()["layout"])
+        self.assertIsNone(self.c.get("/api/dashboard/layout?tab=svc:Hulu").json()["layout"])
+        self.assertEqual(self.c.get("/api/dashboard/layout?tab=svc:").status_code, 400)
 
 
 class Actions(Base):

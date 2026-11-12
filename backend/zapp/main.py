@@ -583,11 +583,14 @@ def _layout(raw):
 
 
 async def dashboard_layout(request):
-    """Saved dashboard layout per tab (?tab=server|catalog, default server), shared by every browser.
+    """Saved dashboard layout per tab (?tab=server|catalog|svc:<Service>, default server), shared by every browser.
     GET -> {"layout": ... | null}; PUT stores it; DELETE drops it."""
     conn = request.app.state.db
     h = {"Cache-Control": "no-store"}
-    key = LAYOUT_KEYS.get(request.query_params.get("tab") or "server")
+    tab = request.query_params.get("tab") or "server"
+    key = LAYOUT_KEYS.get(tab)
+    if key is None and tab.startswith("svc:") and 4 < len(tab) <= 64:  # one layout per streaming-service sub tab
+        key = "dashboard.layout." + tab
     if key is None:
         return JSONResponse({"error": "bad tab"}, status_code=400)
     if request.method == "DELETE":  # Settings tab reset: back to the default boxes

@@ -32,6 +32,15 @@ const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', '
 // Watch later live on the My Zapp page.
 export const CAT_DEFAULTS = [...OLD.slice(0, 4), 'because', 'new', 'added', ...GENRES_ON, ...OLD.slice(5)];
 
+// Streaming service sub tab boxes (one saved layout per service, same engine as the All tab).
+export const SVC_BOXES = {
+  hero: { title: 'Spotlight', desc: 'Billboard with the service\'s top titles', flush: true, plain: true, nohead: true },
+  browse: { title: 'All titles', desc: 'Links to every movie and series on the service', small: true, plain: true, nohead: true },
+  new: { title: 'Latest', desc: 'Newest titles on the service', plain: true },
+  pop: { title: 'Popular', desc: 'Most popular titles on the service', plain: true },
+};
+export const SVC_DEFAULTS = ['hero', 'browse', 'new', 'pop'];
+
 // Streaming services (Catalog sub tabs, #/dashboard/svc/<name>): GET /api/vod/services (Dispatcharr VOD
 // categories named per service, in tab order). The last answer is kept in localStorage so the sub tab bar
 // is there on first paint; one refresh per Dashboard mount, when the Catalog tab is shown.

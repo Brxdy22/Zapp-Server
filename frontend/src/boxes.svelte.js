@@ -141,7 +141,7 @@ export class Layout {
     this.setLocked(l.locked);
   }
   #url() {
-    return `/api/dashboard/layout${this.tab === 'server' ? '' : `?tab=${this.tab}`}`;
+    return `/api/dashboard/layout${this.tab === 'server' ? '' : `?tab=${encodeURIComponent(this.tab)}`}`;
   }
   // One GET when the tab is first shown; returns the abort cleanup for $effect.
   fetchServer() {

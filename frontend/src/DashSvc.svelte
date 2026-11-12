@@ -2,11 +2,12 @@
   // Catalog sub tab for one streaming service (#/dashboard/svc/<name>): its billboard, Latest and Popular
   // rows, full width, plus links into the Movies / Series pages filtered by the service's category.
   // Fetches only its own shelves (svc:<name>:hero|new|pop, shared Shelf page cache: switching back and
-  // forth refetches nothing). No layout, no poll, no other boxes.
+  // forth refetches nothing). Boxes in a per-service Layout (boxes.svelte.js), no poll.
   import SvcBillboard from './SvcBillboard.svelte';
   import Shelf from './Shelf.svelte';
+  import BoxGrid from './BoxGrid.svelte';
 
-  let { name, info = null } = $props();
+  let { L, name, info = null } = $props();
 
   const q = (n) => new URLSearchParams({ c: n }).toString();
   const n = (v) => (Number(v) > 0 ? Number(v).toLocaleString() : '');
@@ -15,20 +16,44 @@
 
 {#key name}
   <div class="svc">
+    <BoxGrid {L} body={box} head={boxHead} />
+  </div>
+{/key}
+
+{#snippet boxHead(id)}
+  {#if id === 'new' || id === 'pop'}<a class="va" href={all(id)}>View all</a>{/if}
+{/snippet}
+
+{#snippet box(id)}
+  {#if id === 'hero'}
     <SvcBillboard {name} />
+  {:else if id === 'browse'}
     {#if info?.movies || info?.series}
       <p class="browse">
         <span>All on {name}:</span>
         {#if info.movies}<a href={`#/movies?${q(name)}`}>{n(info.movies)} movies</a>{/if}
         {#if info.series}<a href={`#/series?${q(name)}`}>{n(info.series)} series</a>{/if}
       </p>
-    {/if}
-    <Shelf id={`svc:${name}:new`} title="Latest" all={all('new')} />
-    <Shelf id={`svc:${name}:pop`} title="Popular" all={all('pop')} />
-  </div>
-{/key}
+    {:else}<p class="browse">No titles listed yet.</p>{/if}
+  {:else if id === 'new'}
+    <Shelf id={`svc:${name}:new`} />
+  {:else if id === 'pop'}
+    <Shelf id={`svc:${name}:pop`} />
+  {/if}
+{/snippet}
 
 <style>
+  .va {
+    margin-left: auto;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+    text-decoration: none;
+  }
+  .va:hover,
+  .va:focus-visible {
+    text-decoration: underline;
+  }
   .browse {
     display: flex;
     flex-wrap: wrap;
