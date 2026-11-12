@@ -35,9 +35,11 @@ costs little memory. At most ALL_KEEP of these lists are kept.
 """
 import asyncio
 import logging
+import threading
 import time
 
-from .body import Body
+from . import db as dbm
+from .body import Body, Lru
 from .playback import RES_MIN
 
 log = logging.getLogger("zapp.shelves")
@@ -51,7 +53,8 @@ SEED_POOL = 8  # recent distinct titles considered for seeds
 MIN_SECS = 300  # watched seconds before a title counts as watched / seed
 HALF_LIFE = 14 * 86400  # seed recency weight
 RETRY = 600  # s before a failed TMDB recommendations fetch is tried again
-BODIES_MAX = 400
+BODIES_MAX = 400  # shelf lists / page bodies kept (LRU each)
+WARM_DELAY = 2.0  # s after a catalog bump before the slow rows are rebuilt in the background
 LATER_MAX = 500  # titles kept in Watch later / Liked
 KINDS = ("movie", "series")
 CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
@@ -140,8 +143,14 @@ def pick_seeds(plays, rows, now=None):
 class Shelves:
     def __init__(self, state):
         self.s = state  # app.state: catalog, series, playback, stats, tmdb, vod
-        self.lists: dict[tuple, tuple] = {}  # (id, seed) -> (stamp, items, seed card)
-        self.bodies: dict[tuple, tuple] = {}  # (id, page, seed) -> (stamp, Body)
+        self.lists = Lru(BODIES_MAX)  # (id, seed) -> (stamp, items, seed card)
+        self.bodies = Lru(BODIES_MAX)  # (id, page, seed) -> (stamp, Body)
+        self.building = {}  # (id, seed, stamp) -> future: one cold build per row, however many askers
+        self.loop = None  # the event loop (worker threads hand TMDB fetches back to it)
+        self.warm_task = None
+        for cat in (getattr(state, "catalog", None), getattr(state, "series", None)):
+            if cat is not None and isinstance(getattr(cat, "on_bump", None), list):
+                cat.on_bump.append(self._bumped)
         self.seeds: tuple[float, list, frozenset] = (0.0, [], frozenset())
         self.recs_gen = 0
         self.tried: dict[tuple, float] = {}  # (kind, tmdb id) -> last failed fetch
@@ -181,6 +190,9 @@ class Shelves:
 
     # ---------- TMDB recommendations (background) ----------
     def _want(self, keys):
+        if self.loop is not None and threading.get_ident() != self.loop_thread:  # _build on the read pool
+            self.loop.call_soon_threadsafe(self._want, keys)
+            return
         now = time.time()
         keys = [k for k in keys if now - self.tried.get(k, 0) > RETRY]
         if keys and (self.task is None or self.task.done()):
@@ -207,7 +219,7 @@ class Shelves:
     # ---------- Watch later / Liked (main connection, tiny PK queries) ----------
     # table: "watchlater" or "liked" (fixed names, never user input)
     def _cards(self, table) -> list:
-        db = self.s.catalog.db
+        db = dbm.reader(self.s.catalog.db)
         rows = db.execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC LIMIT ?",
                           (LATER_MAX,)).fetchall()
         by = {}
@@ -223,7 +235,7 @@ class Shelves:
 
     def _ids(self, table) -> Body:
         out = {k: [] for k in KINDS}
-        for k, i in self.s.catalog.db.execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC"):
+        for k, i in dbm.reader(self.s.catalog.db).execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC"):
             if k in out:
                 out[k].append(i)
         return Body(out)
@@ -299,6 +311,13 @@ class Shelves:
         """GET /api/vod/services: [{name, movies, series}] in box order, plus ready."""
         return self._services()[2]
 
+    async def aservices(self):
+        """_services(), its grouped count queries (once per index build) on the read pool."""
+        m, s = self.s.catalog, self.s.series
+        if self.svc[0] == (m.built_at, s.built_at):
+            return self.svc
+        return await dbm.run(self._services)
+
     def _svc_id(self, sid):
         """svc:<name>:new|pop|hero -> (name, sort) for a listed service, else None."""
         if not sid.startswith("svc:"):
@@ -308,7 +327,7 @@ class Shelves:
             return None
         return name, sort
 
-    # ---------- shelves (event loop thread, main connection: indexed SQL, cached) ----------
+    # ---------- shelves (built on the read pool, db.run: indexed SQL on per-thread read connections, cached) ----------
     def _build(self, sid, seed_i, seeds, seen):
         m, s = self.s.catalog, self.s.series
         if sid == "later":
@@ -353,7 +372,12 @@ class Shelves:
         return mix(primary[:PER_KIND], oc.overlap(og, PER_KIND // 2, skip_o))[:CAP], seed
 
     async def body(self, sid, page=0, seed_i=0):
-        """Body for one shelf page, None for an unknown id."""
+        """Body for one shelf page, None for an unknown id. A cached page answers on the loop; a cold row
+        (SQL + cards) and a View all page (cards query) are built on the read pool (db.run)."""
+        if self.loop is None:
+            self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
+        if sid.startswith("svc:"):
+            await self.aservices()
         if not (sid in ("new", "added", "popular", "because", "later", "liked") or (sid.startswith("g:") and len(sid) > 2)
                 or self._svc_id(sid)):
             return None
@@ -377,30 +401,54 @@ class Shelves:
         lk = (sid, seed_i)
         got = self.lists.get(lk)
         if not got or got[0] != stamp:
-            items, seed = self._build(sid, seed_i, seeds, seen)
-            if len(self.lists) > BODIES_MAX:
-                self.lists.clear()
-            got = self.lists[lk] = (stamp, items, seed)
+            fk = lk + (stamp,)
+            f = self.building.get(fk)
+            if f is None:
+                f = self.building[fk] = asyncio.ensure_future(dbm.run(self._build, sid, seed_i, seeds, seen))
+                f.add_done_callback(lambda _f, fk=fk: self.building.pop(fk, None))
+            items, seed = await asyncio.shield(f)
+            got = self.lists.put(lk, (stamp, items, seed))
         items = got[1]
         if sid.startswith("svc:") and sid.rpartition(":")[2] in SVC_ALL:
-            self.lists[lk] = self.lists.pop(lk)  # most recent last
-            olds = [k for k in self.lists if k[0].startswith("svc:") and k[0].rpartition(":")[2] in SVC_ALL]
-            for k in olds[:-ALL_KEEP]:
-                del self.lists[k]
-            b = Body({"items": self._all_page(items, page), "page": page, "more": (page + 1) * PAGE_ALL < len(items),
-                      "seed": None, "total": len(items), "per": PAGE_ALL})
-            if len(self.bodies) > BODIES_MAX:
-                self.bodies.clear()
-            self.bodies[bk] = (stamp, b)
+            with self.lists.lock:  # most recent last; only ALL_KEEP View all lists kept
+                olds = [k for k in self.lists if k[0].startswith("svc:") and k[0].rpartition(":")[2] in SVC_ALL]
+                for k in olds[:-ALL_KEEP]:
+                    del self.lists[k]
+            b = Body({"items": await dbm.run(self._all_page, items, page), "page": page,
+                      "more": (page + 1) * PAGE_ALL < len(items), "seed": None, "total": len(items), "per": PAGE_ALL})
+            self.bodies.put(bk, (stamp, b))
             return b
         keys = SLIDE_KEYS if sid.endswith(":hero") and sid.startswith("svc:") else CARD_KEYS
         part = [{k: c.get(k) for k in keys}
                 for c in items[page * PAGE_N:(page + 1) * PAGE_N]]
         b = Body({"items": part, "page": page, "more": (page + 1) * PAGE_N < len(items), "seed": got[2]})
-        if len(self.bodies) > BODIES_MAX:
-            self.bodies.clear()
-        self.bodies[bk] = (stamp, b)
+        self.bodies.put(bk, (stamp, b))
         return b
+
+    # ---------- warm-up after a catalog bump ----------
+    def _bumped(self):
+        """Catalog._bump hook (event loop): rebuild the slow rows in the background, so the next visit
+        finds them cached. Debounced: one run per burst (both kinds bump, fill batches)."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self.warm_task is None or self.warm_task.done():
+            self.warm_task = loop.create_task(self._warm())
+
+    def _warm_ids(self):
+        """because (every seed) and the View all lists people opened (still kept)."""
+        out = [("because", i) for i in range(SEEDS)]
+        out += [k for k in list(self.lists.keys()) if k[0].startswith("svc:") and k[0].rpartition(":")[2] in SVC_ALL]
+        return out
+
+    async def _warm(self):
+        await asyncio.sleep(WARM_DELAY)
+        for sid, seed in self._warm_ids():
+            try:
+                await self.body(sid, 0, seed)
+            except Exception as e:  # warm-up is best effort
+                log.debug("warm %s: %s", sid, type(e).__name__)
 
     @staticmethod
     def _all_page(items, page):

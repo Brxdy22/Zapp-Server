@@ -1,6 +1,7 @@
 """zapp ASGI app: API + built frontend with SPA fallback."""
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import mimetypes
@@ -138,20 +139,29 @@ async def live_segment(request):
 
 
 LOGO_CC = "public, max-age=86400, stale-while-revalidate=604800"
+# VOD poster ids are Dispatcharr VOD logo rows, one per source URL (a new poster URL is a new id):
+# same id, same image, so the browser keeps it for 30 days without asking again
+POSTER_CC = "public, max-age=2592000, immutable"
+NO_IMG = {"Cache-Control": "no-store"}  # 204 "no image": never cached (it may be a short outage)
+
+
+def _img(request, hit, cc):
+    """Image answer with a content ETag: a revalidation (after max-age) costs a 304, not the bytes."""
+    if hit is None:
+        return Response(status_code=204, headers=NO_IMG)
+    etag = '"' + hashlib.blake2b(hit[0], digest_size=8).hexdigest() + '"'
+    h = {"Cache-Control": cc, "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=h)
+    return Response(hit[0], media_type=hit[1], headers=h)
 
 
 async def logo(request):
-    hit = await request.app.state.logos.get(request.path_params["lid"])
-    if hit is None:
-        return Response(status_code=204)
-    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
+    return _img(request, await request.app.state.logos.get(request.path_params["lid"]), LOGO_CC)
 
 
 async def vod_poster(request):
-    hit = await request.app.state.posters.get(request.path_params["lid"])
-    if hit is None:
-        return Response(status_code=204)
-    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
+    return _img(request, await request.app.state.posters.get(request.path_params["lid"]), POSTER_CC)
 
 
 def _int(v, lo, hi):
@@ -193,21 +203,18 @@ async def _vod_list(request, kind):
         except ValueError:
             rating = 0
         genres = tuple(sorted({g.strip()[:40] for g in q.get("genre", "").split(",") if g.strip()}))[:10]
-        b = cat.list(sort=sort if sort in SORTS else "year", q=search,
-                       year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
-                       min_rating=rating if 0 < rating <= 10 else None, genres=genres,
-                       all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
-                       category=(q.get("category") or "").strip()[:200])
-        # warm this page's posters (12 at once) and the next one's, before the browser asks for them
+        kw = dict(sort=sort if sort in SORTS else "year", q=search,
+                  year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
+                  min_rating=rating if 0 < rating <= 10 else None, genres=genres,
+                  all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
+                  category=(q.get("category") or "").strip()[:200])
+        b = await cat.alist(**kw)  # memo hit on the loop, cold build on the read pool
+        # warm this page's posters (12 at once) now; the next page (body + posters) after the answer
         posters = request.app.state.posters
         posters.prefetch(b.pids)
-        if len(b.pids) >= 1 and len(b.raw) > 0 and b"\"more\":true" in b.raw:
-            nxt = cat.list(sort=sort if sort in SORTS else "year", q=search,
-                           year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
-                           min_rating=rating if 0 < rating <= 10 else None, genres=genres,
-                           all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page + 1,
-                           category=(q.get("category") or "").strip()[:200])
-            posters.prefetch(nxt.pids)
+        if b.pids and b"\"more\":true" in b.raw:
+            kw["page"] = page + 1
+            _bg(_next_page(cat, posters, kw))
         return b.response(request)
     try:
         return (await request.app.state.vod.movies(search, min(page, 1000), cat.k.path)).response(request)
@@ -215,12 +222,29 @@ async def _vod_list(request, kind):
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
 
 
+_tasks = set()  # strong refs of fire-and-forget tasks
+
+
+def _bg(coro):
+    t = asyncio.ensure_future(coro)
+    _tasks.add(t)
+    t.add_done_callback(_tasks.discard)
+
+
+async def _next_page(cat, posters, kw):
+    """Grid prefetch: page N+1 body (memo) and its posters, in the background (never delays page N)."""
+    try:
+        posters.prefetch((await cat.alist(**kw)).pids)
+    except Exception as e:
+        logging.getLogger("zapp").debug("next page prefetch: %s", type(e).__name__)
+
+
 async def vod_genres(request):
-    return _cat(request).genres().response(request)
+    return (await _cat(request).agenres()).response(request)
 
 
 async def vod_categories(request):
-    return _cat(request).categories().response(request)
+    return (await _cat(request).acategories()).response(request)
 
 
 async def vod_shelf(request):
@@ -245,7 +269,7 @@ async def search(request):
 
 async def vod_services(request):
     """Streaming services with titles (Dispatcharr categories named per service), in Catalog box order."""
-    return request.app.state.shelves.services().response(request)
+    return (await request.app.state.shelves.aservices())[2].response(request)
 
 
 async def vod_later(request):
@@ -285,7 +309,9 @@ async def vod_liked_one(request):
 
 
 async def vod_fill(request):
-    return JSONResponse(_cat(request).fill(), headers={"Cache-Control": "no-cache"})
+    cat = _cat(request)
+    st = cat.fill_cached() or await db.run(cat.fill)  # two COUNT scans: off the loop
+    return JSONResponse(st, headers={"Cache-Control": "no-cache"})
 
 
 def _key(request):
@@ -376,10 +402,7 @@ async def series_season(request):
 
 async def vod_still(request):
     """Episode image from Dispatcharr (when TMDB has no still)."""
-    hit = await request.app.state.stills.get(request.path_params["eid"])
-    if hit is None:
-        return Response(status_code=204)
-    return Response(hit[0], media_type=hit[1], headers={"Cache-Control": LOGO_CC})
+    return _img(request, await request.app.state.stills.get(request.path_params["eid"]), LOGO_CC)
 
 
 async def vod_person(request):

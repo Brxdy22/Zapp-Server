@@ -10,6 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from zapp import db, shelves
 from zapp.catalog import Catalog
@@ -172,6 +173,7 @@ class Shelf(Base):
         b1 = await self.sh.body("new", 0, 0)
         self.assertIs(await self.sh.body("new", 0, 0), b1)
         self.conn.execute("DELETE FROM movies WHERE id = 2")
+        self.conn.commit()  # readers (db.reader) see committed rows only, as after every real index write
         self.assertIs(await self.sh.body("new", 0, 0), b1)  # cached until a bump
         self.m._bump(True)
         d = await self.get("new")
@@ -394,6 +396,24 @@ class Because(Base):
         third = await self.get("because", 0, 2)
         self.assertEqual(third["seed"]["kind"], "series")
         self.assertEqual((await self.get("because", 0, 2))["seed"], third["seed"])
+
+    async def test_warm_after_bump(self):
+        self.play("movie", 1, None, NOW - 100, 4000)
+        self.tm.cache[("movie", 101)] = [102, 9001]
+        await self.get("because")
+        with mock.patch.object(shelves, "WARM_DELAY", 0):
+            self.m._bump(True)
+            self.s._bump(True)  # one warm run for the burst
+            t = self.sh.warm_task
+            self.assertIsNotNone(t)
+            self.m._bump(True)
+            self.assertIs(self.sh.warm_task, t)
+            await t
+        stamp = (self.m.gen, self.s.gen, self.sh.recs_gen)
+        got = self.sh.lists.get(("because", 0))
+        self.assertEqual(got[0][:3], stamp)  # rebuilt for the new generation before anyone asked
+        hit = self.sh.bodies.get(("because", 0, 0))
+        self.assertIs(await self.sh.body("because", 0, 0), hit[1])
 
     async def test_tmdb_off(self):
         self.tm.on = False

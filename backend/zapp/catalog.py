@@ -22,7 +22,8 @@ import time
 from collections import Counter
 from datetime import datetime
 
-from .body import Body
+from . import db as dbm
+from .body import Body, Lru
 from .search import fold
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
@@ -85,7 +86,8 @@ FILL_BATCH = 40
 FILL_RETRY = 86400  # failed (non-404) ids retried after a day
 FEW_VOTES = 25  # TMDB votes below this: sorted after real ratings
 OVERLAP_POOL = 2000  # most popular titles scored for the genre-overlap fallback
-GEN_EVERY = 60  # during the fill, cached list bodies are refreshed at most this often
+GEN_EVERY = 300  # during the fill, cached bodies (lists, shelves, search) are dropped at most this often
+BODIES_MAX = 400  # grid list bodies kept (LRU)
 
 
 def _sorts(yc):
@@ -207,7 +209,9 @@ class Catalog:
         self.apply = _apply(k.table, k.meta, k.ryear)
         self.gen = 0
         self.gen_at = 0.0
-        self.bodies: dict[str, Body] = {}
+        self.bodies = Lru(BODIES_MAX)  # list / genres / categories bodies of this generation
+        self.inflight = {}  # body key -> future: one cold build per key, however many askers
+        self.on_bump = []  # callbacks after a generation bump (shelves.py warms its slow rows)
         self.build_task = None
         self.build_fail = 0.0
         self.fill_task = None
@@ -272,6 +276,27 @@ class Catalog:
             self.gen += 1
             self.gen_at = time.time()
             self.bodies.clear()
+            for f in self.on_bump:
+                try:
+                    f()
+                except Exception as e:
+                    log.debug("on_bump: %s", type(e).__name__)
+
+    def rd(self):
+        """Read connection of the calling thread (db.reader): heavy reads never hold the write connection."""
+        return dbm.reader(self.db)
+
+    async def _memo(self, key, fn, *args, **kw):
+        """Cached Body for key on the loop (fast path), else fn(*args, **kw) once on the read pool."""
+        hit = self.bodies.get(key)
+        if hit is not None:
+            return hit
+        fk = (self.gen, key)  # a build started before a bump is not shared after it
+        f = self.inflight.get(fk)
+        if f is None:
+            f = self.inflight[fk] = asyncio.ensure_future(dbm.run(fn, *args, **kw))
+            f.add_done_callback(lambda _f, fk=fk: self.inflight.pop(fk, None))
+        return await asyncio.shield(f)
 
     # ---------- index build ----------
     async def _dcats(self):
@@ -411,7 +436,7 @@ class Catalog:
 
     def _todo(self, n):
         k = self.k
-        return [r[0] for r in self.db.execute(
+        return [r[0] for r in self.rd().execute(
             f"SELECT m.tmdb_id FROM {k.table} m LEFT JOIN {k.meta} t ON t.tmdb_id = m.tmdb_id "
             "WHERE m.tmdb_id IS NOT NULL AND (t.tmdb_id IS NULL OR (t.ok < 0 AND t.fetched < ?)) "
             "GROUP BY m.tmdb_id ORDER BY MAX(m.year) DESC LIMIT ?",  # newest first: Popular needs them
@@ -458,7 +483,7 @@ class Catalog:
         t0, n0 = time.time(), 0
         try:
             while True:
-                ids = self._todo(FILL_BATCH)
+                ids = await dbm.run(self._todo, FILL_BATCH)  # grouped scan of the index: off the loop
                 if not ids:
                     break
                 # FILL_BATCH requests in flight at most; the shared limiter spaces them
@@ -487,8 +512,9 @@ class Catalog:
         if hit and time.time() - at < 5:
             return hit
         t, m = self.k.table, self.k.meta
-        total = self.db.execute(f"SELECT COUNT(DISTINCT tmdb_id) FROM {t} WHERE tmdb_id IS NOT NULL").fetchone()[0]
-        done = self.db.execute(f"SELECT COUNT(*) FROM {m} WHERE ok >= 0 AND tmdb_id IN "
+        rd = self.rd()
+        total = rd.execute(f"SELECT COUNT(DISTINCT tmdb_id) FROM {t} WHERE tmdb_id IS NOT NULL").fetchone()[0]
+        done = rd.execute(f"SELECT COUNT(*) FROM {m} WHERE ok >= 0 AND tmdb_id IN "
                                f"(SELECT tmdb_id FROM {t} WHERE tmdb_id IS NOT NULL)").fetchone()[0]
         out = {"on": self.tmdb.on, "ready": self.ready, "total": total, "done": done,
                "pct": round(100 * done / total, 1) if total else (100.0 if self.ready else 0.0),
@@ -496,7 +522,28 @@ class Catalog:
         self._fill_stat = (time.time(), out)
         return out
 
+    def fill_cached(self):
+        """fill() answer if fresh (no query), else None."""
+        at, hit = self._fill_stat
+        return hit if hit and time.time() - at < 5 else None
+
     # ---------- queries ----------
+    # Sync methods read through rd(); the async a*() wrappers serve a memo hit on the loop and run a cold
+    # build on the read pool (db.run), so a slow query never stalls the event loop.
+    @staticmethod
+    def _list_key(sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
+                  tmdb=False, page=1, category=""):
+        return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}"
+
+    async def alist(self, **kw) -> Body:
+        return await self._memo(self._list_key(**kw), self.list, **kw)
+
+    async def agenres(self) -> Body:
+        return await self._memo("\0genres", self.genres)
+
+    async def acategories(self) -> Body:
+        return await self._memo("\0cats", self.categories)
+
     @staticmethod
     def _like(s):
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -504,10 +551,11 @@ class Catalog:
     def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
              tmdb=False, page=1, category="") -> Body:
         k = self.k
-        key = f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}"
+        key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category)
         hit = self.bodies.get(key)
         if hit:
             return hit
+        gen, rd = self.gen, self.rd()
         where, args = [], []
         if category:
             where.append(f"id IN (SELECT {k.col} FROM {k.link} WHERE cat IN (SELECT id FROM {k.cats} WHERE name = ?))")
@@ -532,8 +580,8 @@ class Catalog:
         if tmdb:
             where.append("tmdb_id IS NOT NULL")
         w = (" WHERE " + " AND ".join(where)) if where else ""
-        count = self.db.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
-        rows = self.db.execute(
+        count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
+        rows = rd.execute(
             f"SELECT id, uuid, name, year, rating, tmdb_id, poster, {k.extra} FROM {k.table}{w} "
             f"ORDER BY {k.sorts.get(sort) or k.sorts['year']} LIMIT ? OFFSET ?",
             args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
@@ -541,9 +589,12 @@ class Catalog:
                   "poster": r[6], k.out: r[7]} for r in rows]
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
         b.pids = tuple(i["poster"] for i in items if i["poster"])
-        if len(self.bodies) > 400:
-            self.bodies.clear()
-        self.bodies[key] = b
+        return self._keep(gen, key, b)
+
+    def _keep(self, gen, key, b):
+        """Memo b unless a bump came while it was built (it may hold old data: served once, not kept)."""
+        if self.gen == gen:
+            self.bodies.put(key, b)
         return b
 
     movies = list  # old name
@@ -552,32 +603,33 @@ class Catalog:
         hit = self.bodies.get("\0genres")
         if hit:
             return hit
+        gen = self.gen
         c = Counter()
-        for (g,) in self.db.execute(f"SELECT genres FROM {self.k.table} WHERE genres != ''"):
+        for (g,) in self.rd().execute(f"SELECT genres FROM {self.k.table} WHERE genres != ''"):
             c.update(x for x in g.split("|") if x)
         out = {"genres": [{"name": k, "count": v} for k, v in c.most_common() if v >= 3], "ready": self.ready}
-        b = self.bodies["\0genres"] = Body(out)
-        return b
+        return self._keep(gen, "\0genres", Body(out))
 
     def categories(self) -> Body:
         """Enabled categories with titles, in Dispatcharr's order (name), Uncategorized last."""
         hit = self.bodies.get("\0cats")
         if hit:
             return hit
+        gen = self.gen
         rows = self.cat_counts()
-        b = self.bodies["\0cats"] = Body({"categories": [{"name": r[0], "count": r[1]} for r in rows], "ready": self.ready})
-        return b
+        return self._keep(gen, "\0cats", Body({"categories": [{"name": r[0], "count": r[1]} for r in rows],
+                                                "ready": self.ready}))
 
     def cat_counts(self) -> list:
         """[(name, titles)] of the enabled categories with titles, in Dispatcharr's order."""
         k = self.k
-        return self.db.execute(
+        return self.rd().execute(
             f"SELECT c.name, COUNT(*) FROM {k.cats} c JOIN {k.link} mc ON mc.cat = c.id "
             f"JOIN {k.table} m ON m.id = mc.{k.col} WHERE c.enabled = 1 GROUP BY c.id ORDER BY MIN(c.ord)").fetchall()
 
     def cats_of(self, mid: int) -> list:
         k = self.k
-        return [r[0] for r in self.db.execute(
+        return [r[0] for r in self.rd().execute(
             f"SELECT c.name FROM {k.link} mc JOIN {k.cats} c ON c.id = mc.cat "
             f"WHERE mc.{k.col} = ? AND c.enabled = 1 ORDER BY c.ord", (mid,))]
 
@@ -605,11 +657,11 @@ class Catalog:
         art = {}
         for i in range(0, len(need), 500):
             part = need[i:i + 500]
-            for key, po, bd in self.db.execute(
+            for key, po, bd in self.rd().execute(
                     f"SELECT key, json_extract(value, '$.poster'), json_extract(value, '$.backdrop') FROM cache "
                     f"WHERE key IN ({','.join('?' * len(part))}) AND json_valid(value)", part):
                 art[key] = (po, bd)
-        cut = recent_cutoff(self.db.execute(f"SELECT MIN(added) FROM {self.k.table}").fetchone()[0]) if rows else None
+        cut = recent_cutoff(self.rd().execute(f"SELECT MIN(added) FROM {self.k.table}").fetchone()[0]) if rows else None
         cur = time.localtime().tm_year
         out = []
         for r in rows:
@@ -642,13 +694,13 @@ class Catalog:
             rows, want = [], (page + 1) * n
             for cond, a in ((f"{yc} BETWEEN ? AND ?", [y - 2, y]), (f"{yc} BETWEEN ? AND ?", [y - 6, y - 3]),
                             (f"({yc} IS NULL OR {yc} < ? OR {yc} > ?)", [y - 6, y])):
-                rows += self.db.execute(f"{sel} WHERE pop IS NOT NULL AND {cond} ORDER BY pop DESC, id LIMIT ?",
+                rows += self.rd().execute(f"{sel} WHERE pop IS NOT NULL AND {cond} ORDER BY pop DESC, id LIMIT ?",
                                         a + [want - len(rows)]).fetchall()
                 if len(rows) >= want:
                     break
             return self.cards(rows[page * n:want])
         w = (" WHERE " + " AND ".join(where)) if where else ""
-        rows = self.db.execute(f"{sel}{w} ORDER BY {o[1]} LIMIT ? OFFSET ?", args + [n, page * n]).fetchall()
+        rows = self.rd().execute(f"{sel}{w} ORDER BY {o[1]} LIMIT ? OFFSET ?", args + [n, page * n]).fetchall()
         return self.cards(rows)
 
     def overlap(self, genres, n, skip=()) -> list:
@@ -659,7 +711,7 @@ class Catalog:
             return []
         score = " + ".join("(instr(genres, ?) > 0)" for _ in genres)
         args = [f"|{g}|" for g in genres]
-        rows = self.db.execute(
+        rows = self.rd().execute(
             f"SELECT {self._ccols()} FROM (SELECT *, ({score}) AS sc FROM "
             f"(SELECT * FROM {self.k.table} ORDER BY pop DESC, id DESC LIMIT ?)) "
             f"WHERE sc > 0 ORDER BY sc DESC, pop DESC, id DESC LIMIT ?",
@@ -672,7 +724,7 @@ class Catalog:
         if not tids:
             return []
         rows = {}
-        for r in self.db.execute(f"SELECT {self._ccols()} FROM {self.k.table} "
+        for r in self.rd().execute(f"SELECT {self._ccols()} FROM {self.k.table} "
                                  f"WHERE tmdb_id IN ({','.join('?' * len(tids))}) ORDER BY id", tids):
             rows.setdefault(r[5], r)
         return self.cards([r for t in tids if (r := rows.get(t)) and r[0] not in skip])
@@ -683,7 +735,7 @@ class Catalog:
         tids = [t for t in tids]
         for i in range(0, len(tids), 500):
             part = tids[i:i + 500]
-            for r in self.db.execute(f"SELECT tmdb_id, id, name, year, poster, rating FROM {self.k.table} "
+            for r in self.rd().execute(f"SELECT tmdb_id, id, name, year, poster, rating FROM {self.k.table} "
                                      f"WHERE tmdb_id IN ({','.join('?' * len(part))}) ORDER BY id", part):
                 out.setdefault(r[0], [x for x in r[1:]])
         return out
@@ -704,12 +756,12 @@ class Catalog:
         need = list(dict.fromkeys(f"tmdb:{tk}:{r[5]}" for r in rows if r[5]))
         art = {}
         if need:
-            for key, *v in self.db.execute(
+            for key, *v in self.rd().execute(
                     "SELECT key, json_valid(value), json_extract(value, '$.backdrop'), json_extract(value, '$.poster'), "
                     "json_extract(value, '$.overview'), json_extract(value, '$.genres') FROM cache "
                     f"WHERE key IN ({','.join('?' * len(need))})", need):
                 art[key] = tmdb_text(*v)
-        cut = recent_cutoff(self.db.execute(f"SELECT MIN(added) FROM {self.k.table}").fetchone()[0]) if rows else None
+        cut = recent_cutoff(self.rd().execute(f"SELECT MIN(added) FROM {self.k.table}").fetchone()[0]) if rows else None
         cur = time.localtime().tm_year
         empty = (None, None, "", [])
         return [slide(self.k.kind, r, art.get(f"tmdb:{tk}:{r[5]}", empty), cut, cur) for r in rows]
@@ -724,7 +776,7 @@ class Catalog:
             order = k.sorts["popular"].removesuffix(", id") + ", few, rating DESC, added DESC, id DESC"
         else:
             return []
-        rows = self.db.execute(
+        rows = self.rd().execute(
             f"SELECT {self._ccols()} FROM {k.table} WHERE id IN (SELECT mc.{k.col} FROM {k.link} mc "
             f"JOIN {k.cats} c ON c.id = mc.cat WHERE c.name = ? AND c.enabled = 1) ORDER BY {order} LIMIT ?",
             (name, n)).fetchall()

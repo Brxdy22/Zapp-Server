@@ -118,10 +118,10 @@ class Actions(Base):
         (d / "1.webp").write_bytes(b"x")
         (d / "2.webp").write_bytes(b"y")
         self.state.posters.mem[1] = (b"x", "image/webp")
-        self.state.posters.missing.add(3)
+        self.state.posters.missing[3] = time.time() + 60
         self.assertEqual(await settings.clear_posters(self.state), {"files": 2})  # stills dir missing: 0
         self.assertEqual(list(d.iterdir()), [])
-        self.assertEqual((self.state.posters.mem, self.state.posters.missing), ({}, set()))
+        self.assertEqual((dict(self.state.posters.mem), self.state.posters.missing), ({}, {}))
 
     async def test_reindex(self):
         calls = []

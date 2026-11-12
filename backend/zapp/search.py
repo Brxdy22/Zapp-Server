@@ -9,7 +9,8 @@ cached per query until the channel list or an index changes.
 import re
 import unicodedata
 
-from .body import Body
+from . import db as dbm
+from .body import Body, Lru
 
 MIN_Q = 2
 MAX_Q = 100
@@ -57,7 +58,7 @@ class Search:
     def __init__(self, state):
         self.state = state
         self._cidx = (None, [])  # (channels data, [(folded name, number str, channel)])
-        self.bodies: dict = {}
+        self.bodies = Lru(300)  # (q, channels, index gens) -> (channels data, Body)
 
     def _chan_index(self, data):
         if self._cidx[0] is not data:
@@ -105,10 +106,10 @@ class Search:
         fq = fold(q)
         if not cat.ready or not fq:
             return 0, []
-        t = cat.k.table
+        t, rd = cat.k.table, cat.rd()
         e = self._esc(fq)
         any_ = f"%{e}%"
-        total = cat.db.execute(f"SELECT COUNT(*) FROM {t} WHERE fname LIKE ? ESCAPE '\\'", (any_,)).fetchone()[0]
+        total = rd.execute(f"SELECT COUNT(*) FROM {t} WHERE fname LIKE ? ESCAPE '\\'", (any_,)).fetchone()[0]
         if not total:
             return 0, []
         raw = any(not (c.isalnum() or c.isspace() or c == "_") for c in q)
@@ -116,7 +117,7 @@ class Search:
                 "OR fname LIKE ? ESCAPE '\\' THEN 0 WHEN fname LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END)")
         first = "name NOT LIKE ? ESCAPE '\\', " if raw else ""
         args = [any_] + ([f"%{self._esc(q)}%"] if raw else []) + [f"{e}%", f"the {e}%", f"a {e}%", f"an {e}%", f"% {e}%", TOP]
-        rows = cat.db.execute(
+        rows = rd.execute(
             f"SELECT {cat._ccols()} FROM {t} WHERE fname LIKE ? ESCAPE '\\' "
             f"ORDER BY {first}{rank}, pop DESC, sname, id LIMIT ?",
             args).fetchall()
@@ -142,13 +143,11 @@ class Search:
                    "series": {"total": 0, "items": []}}
         else:
             ct, ci = self.channels(data, q)
-            mt, mi = self.vod(m, q)
-            sv, si = self.vod(s, q)
+            # two LIKE scans of the indexes: on the read pool, the event loop stays free
+            (mt, mi), (sv, si) = await dbm.run(lambda: (self.vod(m, q), self.vod(s, q)))
             res = {"q": q, "channels": {"total": ct, "items": ci}, "movies": {"total": mt, "items": mi},
                    "series": {"total": sv, "items": si}}
         res["ready"] = bool(m.ready and s.ready)
         b = Body(res)
-        if len(self.bodies) > 300:
-            self.bodies.clear()
-        self.bodies[key] = (data, b)
+        self.bodies.put(key, (data, b))
         return b

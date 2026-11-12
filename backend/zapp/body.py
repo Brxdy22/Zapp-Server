@@ -2,6 +2,8 @@
 import gzip
 import hashlib
 import json
+import threading
+from collections import OrderedDict
 
 from starlette.responses import Response
 
@@ -24,3 +26,32 @@ class Body:
             h["Content-Encoding"] = "gzip"
             return Response(self.gz, media_type="application/json", headers=h)
         return Response(self.raw, media_type="application/json", headers=h)
+
+
+class Lru(OrderedDict):
+    """Small LRU memo (dict API): get() refreshes, put() evicts the oldest past `cap` instead of
+    dropping everything. Locked: filled from worker threads (catalog read pool) and the event loop."""
+
+    def __init__(self, cap: int):
+        super().__init__()
+        self.cap = cap
+        self.lock = threading.RLock()  # re-entrant: callers may hold it around several ops
+
+    def get(self, k, default=None):
+        with self.lock:
+            v = super().get(k, default)
+            if v is not default:
+                self.move_to_end(k)
+            return v
+
+    def put(self, k, v):
+        with self.lock:
+            self[k] = v
+            self.move_to_end(k)
+            while len(self) > self.cap:
+                self.popitem(last=False)
+        return v
+
+    def clear(self):
+        with self.lock:
+            super().clear()

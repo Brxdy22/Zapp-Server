@@ -6,11 +6,16 @@ import logging
 import time
 from pathlib import Path
 
+from .body import Lru
+
 log = logging.getLogger(__name__)
 
 BOX = (128, 64)  # >= 2x the largest guide slot (44x24), aspect kept
 DISK_TTL = 7 * 86400
-MEM_MAX = 2000
+MEM_MAX = 2000  # images kept in memory (LRU)
+MISSING_TTL = 6 * 3600  # "no image" (404 and the like): asked again after this
+ERROR_TTL = 300  # other upstream errors (5xx): asked again after this
+DOWN_RETRY = 10  # upstream unreachable: misses answer "no image" at once for this long
 
 try:
     from PIL import Image
@@ -52,10 +57,20 @@ class Logos:
         self.path = path
         self.box = box
         self.quality = quality
-        self.mem = {}  # lid -> (bytes, content type)
-        self.missing = set()
+        self.mem = Lru(mem_max)  # lid -> (bytes, content type)
+        self.missing = {}  # lid -> time to ask upstream again
+        self.down_until = 0.0  # Dispatcharr unreachable: no fetch before this
         self.inflight = {}  # lid -> task: one upstream fetch per poster, however many askers
         self.pre = None  # prefetch limiter (made on first use, needs the running loop)
+
+    def _missing(self, lid) -> bool:
+        t = self.missing.get(lid)
+        if t is None:
+            return False
+        if time.time() < t:
+            return True
+        self.missing.pop(lid, None)
+        return False
 
     def _disk_get(self, lid):
         for ext, ct in ((".webp", "image/webp"), (".png", "image/png"), (".svg", "image/svg+xml"), (".img", None)):
@@ -116,7 +131,7 @@ class Logos:
         if self.pre is None:
             self.pre = asyncio.Semaphore(12)
         for lid in lids:
-            if lid and lid not in self.mem and lid not in self.missing and lid not in self.inflight:
+            if lid and lid not in self.mem and not self._missing(lid) and lid not in self.inflight:
                 asyncio.ensure_future(self._pre(lid))
 
     async def _pre(self, lid):
@@ -131,22 +146,32 @@ class Logos:
         hit = self.mem.get(lid)
         if hit is not None:
             return hit
-        if lid in self.missing:
+        if self._missing(lid):
             return None
         hit = await asyncio.to_thread(self._disk_get, lid)
         if hit is None:
-            if self.fetch:
-                st, content, ct = await self.fetch(lid)
-            else:
-                r = await self.dc.get(self.path.format(lid))
-                st, content, ct = r.status_code, r.content, r.headers.get("content-type", "image/png")
+            if time.time() < self.down_until:
+                return None
+            try:
+                if self.fetch:
+                    st, content, ct = await self.fetch(lid)
+                else:
+                    r = await self.dc.get(self.path.format(lid))
+                    st, content, ct = r.status_code, r.content, r.headers.get("content-type", "image/png")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:  # unreachable / timeout: "no image" (204), never a 500; never str(e)
+                log.debug("image %s: %s", lid, type(e).__name__)
+                if not self.fetch:  # Dispatcharr down: do not try every logo of the guide one by one
+                    self.down_until = time.time() + DOWN_RETRY
+                return None
             if st != 200:
-                if st in (400, 403, 404) or not self.fetch:  # TMDB: retry other errors later
-                    self.missing.add(lid)
+                if st in (400, 403, 404):
+                    self.missing[lid] = time.time() + MISSING_TTL
+                elif not self.fetch:  # Dispatcharr 5xx and the like (TMDB: retried on the next ask)
+                    self.missing[lid] = time.time() + ERROR_TTL
                 return None
             hit = await asyncio.to_thread(_shrink, content, ct, self.box, self.quality)
             await asyncio.to_thread(self._disk_put, lid, *hit)
-        if len(self.mem) >= self.mem_max:
-            self.mem.clear()
-        self.mem[lid] = hit
+        self.mem.put(lid, hit)
         return hit
