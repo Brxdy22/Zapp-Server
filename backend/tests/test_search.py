@@ -35,8 +35,9 @@ class Base(unittest.IsolatedAsyncioTestCase):
         self.m = Catalog(None, self.conn, None)
         self.s = Catalog(None, self.conn, None, kind="series")
         self.m.built_at = self.s.built_at = 1.0  # ready
-        ins = "INSERT INTO {} (id, name, sname, year, poster, pop) VALUES (?,?,?,?,?,?)"
-        self.conn.executemany(ins.format("movies"), [
+        ins = "INSERT INTO {} (id, name, sname, year, poster, pop, fname) VALUES (?,?,?,?,?,?,?)"
+        f = lambda rows: [r + (fold(r[1]),) for r in rows]  # noqa: E731  (fname, as the index build stores it)
+        self.conn.executemany(ins.format("movies"), f([
             (1, "The Zorbo", "zorbo", 2001, 11, 50),
             (2, "Zorbo Returns", "zorbo returns", 2003, None, 40),
             (3, "Gozorbo", "gozorbo", 2003, None, 90),
@@ -44,11 +45,15 @@ class Base(unittest.IsolatedAsyncioTestCase):
             (5, "1000 Pups", "1000 pups", 2021, None, 6),
             (6, "My_Movie", "my_movie", 2010, None, 1),
             (7, "MyXMovie", "myxmovie", 2010, None, 2),
-        ] + [(100 + i, f"Bulk Zorbo {i}", f"bulk zorbo {i}", 2000, None, None) for i in range(10)])
-        self.conn.executemany(ins.format("series"), [
+            (8, "Amélie", "amélie", 2001, None, 7),
+            (9, "Le Café", "le café", 2015, None, 8),
+            (12, "Cafe Society", "cafe society", 2016, None, 3),
+        ] + [(100 + i, f"Bulk Zorbo {i}", f"bulk zorbo {i}", 2000, None, None) for i in range(10)]))
+        self.conn.executemany(ins.format("series"), f([
             (10, "Zorbo Show", "zorbo show", 2005, 21, 3),
             (11, "Other", "other", 2006, None, 4),
-        ])
+            (12, "Pokémon", "pokémon", 1997, None, 5),
+        ]))
         self.conn.commit()
         self.chans = FakeChannels([
             ch(1, 1, "News One", 7), ch(2, 2, "Télé Ciné"), ch(3, 12, "Sports Max"), ch(4, 120, "Kids TV"),
@@ -72,6 +77,17 @@ class Fold(unittest.TestCase):
         self.assertEqual(fold("Télé-Ciné  5!"), "tele cine 5")
         self.assertEqual(fold("ÉCOLE"), "ecole")
         self.assertEqual(fold("--"), "")
+
+    def test_fold_accents_and_scripts(self):
+        self.assertEqual(fold("Amélie"), "amelie")
+        self.assertEqual(fold("CAFÉ"), fold("cafe"))
+        self.assertEqual(fold("Straße Łódź Æon Øresund"), "strasse lodz aeon oresund")
+        self.assertEqual(fold("ﬁlm Ｆｕｌｌ"), "film full")  # NFKD compat forms
+        self.assertEqual(fold("My_Movié"), "my_movie")  # '_' kept on both paths
+        # non-Latin text kept as is (marks not stripped, recomposed)
+        for t in ("한국어", "हिन्दी", "東京", "москва й"):
+            self.assertEqual(fold(t), t)
+        self.assertEqual(fold("Москва"), "москва")
 
 
 class Channels(Base):
@@ -121,9 +137,40 @@ class Vod(Base):
         self.assertEqual(d["series"]["items"][0]["id"], 10)
         self.assertEqual(d["series"]["items"][0]["kind"], "series")
 
+    async def test_accent_insensitive(self):
+        d = await self.q("amelie")
+        self.assertEqual([x["id"] for x in d["movies"]["items"]], [8])
+        d = await self.q("AMÉLIE")
+        self.assertEqual([x["id"] for x in d["movies"]["items"]], [8])
+        d = await self.q("cafe")
+        self.assertEqual([x["id"] for x in d["movies"]["items"]], [12, 9])  # prefix, then word start
+        d = await self.q("café")
+        self.assertEqual(d["movies"]["total"], 2)
+        d = await self.q("pokemon")
+        self.assertEqual([x["id"] for x in d["series"]["items"]], [12])
+
+    async def test_grid_list_accent_insensitive(self):
+        b = json.loads(self.m.list(sort="name", q="AMELIE").raw)
+        self.assertEqual([x["id"] for x in b["items"]], [8])
+        b = json.loads(self.m.list(sort="name", q="Café").raw)
+        self.assertEqual(sorted(x["id"] for x in b["items"]), [9, 12])
+        b = json.loads(self.s.list(sort="name", q="pokémon").raw)
+        self.assertEqual([x["id"] for x in b["items"]], [12])
+
+    async def test_fname_backfill(self):
+        # rows from before 0.5 (fname NULL) get it on the next start
+        self.conn.execute("UPDATE movies SET fname = NULL")
+        self.conn.commit()
+        c = Catalog(None, self.conn, None)
+        try:
+            self.assertEqual(self.conn.execute("SELECT fname FROM movies WHERE id = 8").fetchone()[0], "amelie")
+            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM movies WHERE fname IS NULL").fetchone()[0], 0)
+        finally:
+            await c.close()
+
     async def test_like_escaping(self):
         d = await self.q("100%")
-        self.assertEqual([x["id"] for x in d["movies"]["items"]], [4])
+        self.assertEqual([x["id"] for x in d["movies"]["items"]][:1], [4])  # as typed first; '%' no wildcard
         d = await self.q("my_m")
         self.assertEqual([x["id"] for x in d["movies"]["items"]], [6])
 

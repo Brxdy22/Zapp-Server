@@ -132,8 +132,17 @@
   // Search by channel name or number
   let query = $state('');
   let searchEl;
-  const q = $derived(query.trim().toLowerCase());
-  const match = (c, t) => !t || c.name.toLowerCase().includes(t) || String(c.number ?? '').startsWith(t);
+  // accent/case-free like the server fold: 'cafe' finds 'Café'; marks only dropped after a Latin letter
+  const fold = (s) =>
+    (s || '').toLowerCase().normalize('NFKD').replace(/([a-z])[\u0300-\u036f]+/g, '$1').normalize('NFC');
+  const folded = new WeakMap(); // channel object -> folded name, computed once per channel list
+  const fname = (c) => {
+    let f = folded.get(c);
+    if (f === undefined) folded.set(c, (f = fold(c.name)));
+    return f;
+  };
+  const q = $derived(fold(query.trim()));
+  const match = (c, t) => !t || fname(c).includes(t) || String(c.number ?? '').startsWith(t);
   $effect(() => {
     const on = (e) => {
       const t = e.target;
