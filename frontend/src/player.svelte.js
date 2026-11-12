@@ -3,11 +3,29 @@
 // One ACTIVE tile has sound and the saved volume; others are muted.
 // P.ch / P.paused mirror the active tile for the rest of the app.
 // hls.js/light: no subtitles/alt audio/DRM, not used by live TS. Own chunk,
-// fetched right away but off the first-paint path (guide renders first).
+// kept off page load: fetched on first play, or prefetched once the page is
+// idle (after load) so the first play is still instant.
 import { S, LATENCY } from './settings.svelte.js';
 
 let Hls = null;
-const hlsReady = import('hls.js/light').then((m) => (Hls = m.default));
+let hlsP = null;
+export function loadHls() {
+  return (hlsP ??= import('hls.js/light').then(
+    (m) => (Hls = m.default),
+    (e) => {
+      hlsP = null; // let the next play retry the fetch
+      throw e;
+    }
+  ));
+}
+if (typeof window !== 'undefined') {
+  const idle = () =>
+    window.requestIdleCallback
+      ? requestIdleCallback(() => loadHls().catch(() => {}), { timeout: 2500 })
+      : setTimeout(() => loadHls().catch(() => {}), 1500);
+  if (document.readyState === 'complete') idle();
+  else window.addEventListener('load', idle, { once: true });
+}
 
 // Tiles cap (Settings tab: 1, 2 or 4)
 export const maxTiles = () => S.maxTiles;
@@ -241,7 +259,7 @@ export function playIn(i, ch, rebuild = false) {
     r.pend = ch;
     T[i].ch = ch;
     if (i === P.active) sync();
-    hlsReady.then(
+    loadHls().then(
       () => {
         if (r.pend !== ch || T[i].ch !== ch) return;
         r.pend = null;

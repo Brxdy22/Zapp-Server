@@ -74,7 +74,7 @@
   $effect(() => {
     if (!vis) return;
     poll();
-    const t = setInterval(poll, 250);
+    const t = setInterval(() => !document.hidden && poll(), 500);
     return () => clearInterval(t);
   });
 
