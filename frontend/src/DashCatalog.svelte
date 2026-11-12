@@ -8,6 +8,7 @@
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
+  import { lift } from './lift.js';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -273,7 +274,7 @@
 {/snippet}
 
 {#snippet logo(src, label)}
-  <div class="logo">
+  <div class="logo lift-art">
     <span class="ph" aria-hidden="true">{(label || '?').slice(0, 2)}</span>
     {#if src}<img {src} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
   </div>
@@ -384,9 +385,9 @@
     {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
   {:else if id === 'recent-channels'}
     {#if d.recent_channels?.length}
-      <div class="scroller">
+      <div class="scroller" use:lift>
         {#each d.recent_channels as c (c.id ?? c.name)}
-          {@render link(href(c), 'ccard', ccardBody, c)}
+          {@render link(href(c), 'ccard lift', ccardBody, c)}
         {/each}
       </div>
     {:else}{@render none('No live channels watched yet.')}{/if}
@@ -790,7 +791,7 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
-    padding: 2px 2px 10px;
+    padding: 8px 2px 14px; /* static room for the lifted card (scale + rise + shadow) */
     scrollbar-width: thin;
   }
   .ccard {
@@ -806,13 +807,7 @@
     width: 180px;
   }
   .ccard :global(.logo) {
-    margin-bottom: 5px;
-    transition: transform 0.15s ease, box-shadow 0.15s ease;
-  }
-  a.ccard:hover :global(.logo),
-  a.ccard:focus-visible :global(.logo) {
-    transform: translateY(-3px);
-    box-shadow: 0 0 0 2px var(--accent);
+    margin-bottom: 5px; /* hover / focus: shared lift (lift.css) */
   }
   .pn {
     font-size: 13px;

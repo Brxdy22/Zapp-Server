@@ -16,6 +16,7 @@
 <script>
   import { untrack } from 'svelte';
   import { seed, PL, loadPlayed } from './vod.svelte.js';
+  import { lift } from './lift.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -308,11 +309,11 @@
     </div>
   </header>
 
-  <div class="grid">
+  <div class="grid" use:lift>
     {#each items as m (m.id)}
       {@const pm = movies ? PL.d.m[m.id] : null}
-      <a class="card" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
-        <div class="poster">
+      <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
+        <div class="poster lift-art">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
           {#if pm}{#if pm[0] >= 1}<span class="pl" title="Watched">✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
         </div>
@@ -514,6 +515,7 @@
     min-width: 0;
     content-visibility: auto;
     contain-intrinsic-size: 132px 240px;
+    overflow-clip-margin: 14px; /* paint containment would cut the lifted poster at the card edge */
   }
   .poster {
     position: relative;
@@ -555,10 +557,7 @@
     object-fit: cover;
     display: block;
   }
-  .card:hover .poster,
-  .card:focus-visible .poster {
-    outline: 2px solid var(--accent);
-  }
+  /* hover / focus: shared lift (lift.css) */
   .name {
     font-size: 0.82rem;
     margin-top: 6px;

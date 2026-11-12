@@ -29,9 +29,9 @@
   // fetch. Landscape 16:9 tiles (backdrop art, else the poster cropped, else the name); rank: big
   // outlined numbers beside poster tiles (Top 10). Tile width comes from the row width (container
   // query), fixed aspect and skeleton tiles, so nothing shifts when data lands. Hover / keyboard focus:
-  // Apple TV style lift (CSS transform + shadow only); a soft pointer tilt via delegated listeners, at
-  // most one style write per frame and one rect read per tile entered. No per-tile handlers or state.
+  // shared Apple TV style lift (lift.js / lift.css: CSS transform + shadow, rAF-throttled pointer tilt).
   import { tick } from 'svelte';
+  import { lift } from './lift.js';
   import { LT } from './later.svelte.js';
   import { LK } from './liked.svelte.js';
 
@@ -276,10 +276,7 @@
     if (l !== canL) canL = l;
     if (r !== canR) canR = r;
   }
-  const onScroll = () => {
-    box = null; // the lifted tile moved: tilt re-reads its rect on the next frame
-    raf || (raf = requestAnimationFrame(edges));
-  };
+  const onScroll = () => raf || (raf = requestAnimationFrame(edges));
   function page1(dir) {
     const s = scroller;
     const t = s?.querySelector('.t');
@@ -287,76 +284,6 @@
     const step = t.offsetWidth + parseFloat(getComputedStyle(s).columnGap || '0');
     s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: 'smooth' });
   }
-
-  // ---------- hover lift (delegated) ----------
-  // Lift itself is CSS (:hover / :focus-visible). JS only picks the scale origin so a tile at the row's
-  // left / right edge grows inward (never cut by the scroller clip), and adds a small pointer tilt
-  // (fine pointer, motion allowed): rect cached on enter, one CSS var write per animation frame.
-  const mq = (q) => (typeof matchMedia === 'function' ? matchMedia(q) : null);
-  const fine = mq('(hover: hover) and (pointer: fine)');
-  const calm = mq('(prefers-reduced-motion: reduce)');
-  const TILT = 4; // max degrees
-  let lit = null; // .art of the tile under the pointer
-  let box = null; // its rect (cached; dropped on row scroll)
-  let px = 0,
-    py = 0,
-    traf = 0;
-  function artAt(e) {
-    const t = e.target.closest?.('a.t');
-    return t && scroller?.contains(t) ? t.querySelector('.art') : null;
-  }
-  function aim(a) {
-    const r = a.getBoundingClientRect();
-    const s = scroller.getBoundingClientRect();
-    const o = r.left - s.left < 12 ? 'left center' : s.right - r.right < 12 ? 'right center' : '';
-    if (a.style.transformOrigin !== o) a.style.transformOrigin = o;
-    return r;
-  }
-  function untilt() {
-    if (lit) {
-      lit.style.removeProperty('--rx');
-      lit.style.removeProperty('--ry');
-    }
-    lit = box = null;
-  }
-  function over(e) {
-    const a = artAt(e);
-    if (a === lit) return;
-    untilt();
-    if (!a) return;
-    const r = aim(a);
-    if (e.pointerType === 'mouse' && fine?.matches && !calm?.matches) {
-      lit = a;
-      box = r;
-    }
-  }
-  function tilt() {
-    traf = 0;
-    const a = lit;
-    if (!a) return;
-    const r = box || (box = a.getBoundingClientRect());
-    if (!r.width || !r.height) return;
-    const x = Math.max(0, Math.min(1, (px - r.left) / r.width));
-    const y = Math.max(0, Math.min(1, (py - r.top) / r.height));
-    a.style.setProperty('--ry', `${((x - 0.5) * 2 * TILT).toFixed(2)}deg`);
-    a.style.setProperty('--rx', `${((0.5 - y) * 2 * TILT).toFixed(2)}deg`);
-  }
-  function move(e) {
-    if (!lit) return;
-    px = e.clientX;
-    py = e.clientY;
-    traf || (traf = requestAnimationFrame(tilt));
-  }
-  function out() {
-    cancelAnimationFrame(traf);
-    traf = 0;
-    untilt();
-  }
-  function focusIn(e) {
-    const a = artAt(e);
-    if (a) aim(a);
-  }
-  $effect(() => () => cancelAnimationFrame(traf));
 </script>
 
 {#snippet badges(c, k)}
@@ -368,8 +295,8 @@
 
 {#snippet tile(c, k)}
   {@const src = c.backdrop || c.poster}
-  <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
-    <div class="art" class:noart={!src} class:poster={!c.backdrop}>
+  <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
+    <div class="art lift-art" class:noart={!src} class:poster={!c.backdrop}>
       <span class="ph" aria-hidden="true">{c.name || 'Untitled'}</span>
       {#if src}
         <img {src} alt="" loading="lazy" decoding="async" onerror={hide} />
@@ -393,17 +320,13 @@
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions (arrow state refresh on hover) -->
     <div class="wrap" onpointerenter={edges}>
-      <!-- svelte-ignore a11y_no_static_element_interactions (hover lift only; tiles are links) -->
       <div
         class="scroller"
         bind:this={scroller}
         style:padding-top={virtual && win.pt ? `${win.pt + 2}px` : null}
         style:padding-bottom={virtual && win.pb ? `${win.pb + 2}px` : null}
         onscroll={onScroll}
-        onpointerover={over}
-        onpointermove={move}
-        onpointerleave={out}
-        onfocusin={focusIn}
+        use:lift
       >
         {#if status === 'ok' && virtual}
           {#each range as k (k)}
@@ -417,9 +340,9 @@
         {:else if status === 'ok'}
           {#each tiles as c, k (keyOf(c))}
             {#if rank}
-              <a class="t" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={`${k + 1}. ${c.name || 'Untitled'}`}>
+              <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={`${k + 1}. ${c.name || 'Untitled'}`}>
                 <span class="num" aria-hidden="true">{k + 1}</span>
-                <div class="art post">
+                <div class="art post lift-art">
                   <span class="ph" aria-hidden="true">{c.name || '?'}</span>
                   {#if c.poster}<img src={c.poster} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
                   {@render badges(c, k)}
@@ -457,7 +380,7 @@
     contain-intrinsic-size: auto 220px;
     --gap: 8px;
     --n: 2.3;
-    --badge: #e50914;
+    --badge: var(--accent); /* site blue, not Netflix red; text on it: --on-accent */
   }
   @container (min-width: 520px) {
     .scroller {
@@ -601,26 +524,6 @@
     background: var(--hover);
     color: #fff;
   }
-  /* Apple TV style lift: GPU transform + one shadow, no popout, no delay, nothing else moves */
-  .art {
-    transition:
-      transform 0.18s cubic-bezier(0.2, 0.7, 0.2, 1),
-      box-shadow 0.18s ease;
-  }
-  @media (hover: hover) and (pointer: fine) {
-    a.t:hover .art {
-      z-index: 1;
-      transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-4px) scale(1.05);
-      box-shadow: 0 8px 16px -4px rgb(0 0 0 / 0.55);
-    }
-  }
-  a.t:focus-visible .art {
-    z-index: 1;
-    transform: translateY(-4px) scale(1.05);
-    box-shadow:
-      0 0 0 2px var(--accent),
-      0 8px 16px -4px rgb(0 0 0 / 0.55);
-  }
   .art img {
     position: absolute;
     inset: 0;
@@ -686,7 +589,7 @@
     padding: 1px 6px;
     border-radius: 3px 3px 0 0;
     background: var(--badge);
-    color: #fff;
+    color: var(--on-accent);
     font-size: 11px;
     font-weight: 700;
     line-height: 16px;
@@ -708,7 +611,7 @@
     padding: 2px 3px 3px;
     border-radius: 0 0 3px 3px;
     background: var(--badge);
-    color: #fff;
+    color: var(--on-accent);
     font-size: 7px;
     font-weight: 800;
     line-height: 1;
@@ -827,13 +730,8 @@
       scroll-behavior: auto;
     }
     .nav,
-    .nav svg,
-    .art {
+    .nav svg {
       transition: none;
-    }
-    a.t:hover .art,
-    a.t:focus-visible .art {
-      transform: none !important;
     }
   }
 </style>

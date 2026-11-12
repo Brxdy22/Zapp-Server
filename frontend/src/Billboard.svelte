@@ -381,7 +381,7 @@
     width: 8px;
     height: 8px;
     border-radius: 2px;
-    background: #e50914;
+    background: var(--accent);
   }
   .prog {
     height: 4px;
