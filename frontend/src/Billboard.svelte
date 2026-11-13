@@ -14,8 +14,9 @@
   // links ([{label, href}]: plain ghost buttons). tv: Apple TV look (pager dots centred under the text,
   // arrows only on hover / keyboard focus).
   import { play } from './vod.svelte.js';
+  import { t } from './i18n.svelte.js';
 
-  let { slides = [], label = 'Spotlight', tv = false } = $props();
+  let { slides = [], label = null, tv = false } = $props();
   const ADVANCE = 7000;
   const SLIDE_MS = 600;
 
@@ -147,7 +148,7 @@
     bind:this={root}
     role="region"
     aria-roledescription="carousel"
-    aria-label={label}
+    aria-label={label ?? t('catalog.box.spotlight')}
     tabindex="-1"
     onpointerenter={(e) => e.pointerType === 'mouse' && (hover = true)}
     onpointerleave={() => (hover = false)}
@@ -167,7 +168,7 @@
           class:on
           role="group"
           aria-roledescription="slide"
-          aria-label={`${k + 1} of ${n}: ${s.name}`}
+          aria-label={t('catalog.bb.slideOf', { k: k + 1, n, name: s.name })}
           aria-hidden={!on}
           inert={!on}
         >
@@ -192,7 +193,7 @@
             {#if s.meta?.length}<p class="meta">{#each s.meta as m, j (j)}<span>{m}</span>{/each}</p>{/if}
             {#if s.overview}<p class="ov">{s.overview}</p>{/if}
             {#if s.prog}
-              <div class="prog" role="progressbar" aria-label="Watched" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(s.prog.f * 100)}>
+              <div class="prog" role="progressbar" aria-label={t('catalog.bb.watched')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(s.prog.f * 100)}>
                 <div style:transform={`scaleX(${s.prog.f})`}></div>
               </div>
               <p class="left">{s.prog.left}</p>
@@ -213,13 +214,13 @@
               {/each}
               {#if s.info}
                 <a class="cta ghost" href={s.info}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2zm0-8h-2V7h2z" /></svg>More info
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2zm0-8h-2V7h2z" /></svg>{t('catalog.bb.info')}
                 </a>
               {/if}
             </div>
           </div>
           {#if s.chips?.length}
-            <div class="chips">{#each s.chips as t (t)}<span class="chip">{t}</span>{/each}</div>
+            <div class="chips">{#each s.chips as ch (ch)}<span class="chip">{ch}</span>{/each}</div>
           {/if}
         </div>
       {/each}
@@ -227,7 +228,7 @@
 
     {#if n > 1}
       <div class="nav">
-        <button type="button" class="arrow" aria-label="Previous slide" onclick={prev}>
+        <button type="button" class="arrow" aria-label={t('catalog.bb.prev')} onclick={prev}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
         <div class="dots">
@@ -236,7 +237,7 @@
               type="button"
               class="dot"
               class:on={k === i}
-              aria-label={`Slide ${k + 1}: ${s.name}`}
+              aria-label={t('catalog.bb.slide', { k: k + 1, name: s.name })}
               aria-current={k === i ? 'true' : undefined}
               onclick={() => jump(k)}
             >
@@ -251,13 +252,13 @@
         <button
             type="button"
             class="arrow"
-            aria-label={stopped ? 'Start rotation' : 'Pause rotation'}
-            title={stopped ? 'Start rotation' : 'Pause rotation'}
+            aria-label={stopped ? t('catalog.bb.start') : t('catalog.bb.pause')}
+            title={stopped ? t('catalog.bb.start') : t('catalog.bb.pause')}
             onclick={() => (stopped = !stopped)}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={stopped ? 'M8 5l11 7-11 7z' : 'M8 5h3v14H8zM13 5h3v14h-3z'} class="fill" /></svg>
         </button>
-        <button type="button" class="arrow" aria-label="Next slide" onclick={next}>
+        <button type="button" class="arrow" aria-label={t('catalog.bb.next')} onclick={next}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
         </button>
       </div>

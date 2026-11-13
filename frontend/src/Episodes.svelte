@@ -7,6 +7,7 @@
   // renders at once; TMDB names, stills, plots and runtimes of the picked
   // season fill in. An episode click plays it (an in-progress one resumes at its saved spot).
   import { play, PL, clock } from './vod.svelte.js';
+  import { t } from './i18n.svelte.js';
 
   let { sid, seasons, pick = null, playing = null } = $props();
 
@@ -30,6 +31,8 @@
     return () => (alive = false);
   });
 
+  // per-row labels, hoisted (one lookup per language change, not per episode)
+  const L = $derived({ watched: t('vodfilter.watch.watched'), playing: t('providers.playing'), watchedLow: t('title.watchedLow') });
   const img = (p) => `/api/vod/image/still/${p.replace(/^\//, '')}`;
   const mins = (s) => (s ? `${Math.max(1, Math.round(s / 60))}m` : '');
   const day = (s) => {
@@ -42,14 +45,14 @@
   // TMDB names first (Dispatcharr's are often just 'Episode 3' or not English)
   const rows = $derived(
     (all ? season.eps : season.eps.slice(0, PAGE)).map((e) => {
-      const t = extra?.[String(e.n)];
+      const tm = extra?.[String(e.n)];
       return {
         ...e,
-        title: t?.name || e.name || `Episode ${e.n}`,
-        text: t?.plot || e.plot,
-        still: t?.still ? img(t.still) : e.img ? `/api/vod/still/${e.id}` : '',
-        len: t?.runtime ? `${t.runtime}m` : mins(e.dur),
-        date: day(t?.air || e.air),
+        title: tm?.name || e.name || t('title.episode', { n: e.n }),
+        text: tm?.plot || e.plot,
+        still: tm?.still ? img(tm.still) : e.img ? `/api/vod/still/${e.id}` : '',
+        len: tm?.runtime ? `${tm.runtime}m` : mins(e.dur),
+        date: day(tm?.air || e.air),
       };
     }),
   );
@@ -57,9 +60,9 @@
 
 <section class="eps">
   <div class="head">
-    <h2>Episodes</h2>
+    <h2>{t('title.episodes')}</h2>
     {#if seasons.length > 1}
-      <div class="seasons" role="tablist" aria-label="Seasons">
+      <div class="seasons" role="tablist" aria-label={t('title.seasonsAria')}>
         {#each seasons as x (x.n)}
           <button role="tab" aria-selected={x.n === season.n} class:on={x.n === season.n} onclick={() => ((sn = x.n), (all = false))}>
             {x.name}<small>{x.eps.length}</small>
@@ -74,15 +77,15 @@
     {#each rows as e (e.id)}
       {@const pm = PL.d.e[e.id]}
       <li>
-        <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={pm?.[3] ? `Resume ${e.title} at ${clock(pm[3])}` : `Play ${e.title}`}>
+        <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={pm?.[3] ? t('title.resumeTip', { name: e.title, time: clock(pm[3]) }) : t('recent.play', { name: e.title })}>
           <div class="still">
             {#if e.still}<img src={e.still} alt="" loading="lazy" decoding="async" />{/if}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
-            {#if pm}{#if pm[0] >= 1}<span class="pl" title="Watched">✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
+            {#if pm}{#if pm[0] >= 1}<span class="pl" title={L.watched}>✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
           </div>
           <div class="txt">
             <div class="t"><span class="n">{e.n}.</span> {e.title}</div>
-            <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ' · playing' : pm?.[0] >= 1 ? ' · watched' : pm?.[3] ? ` · resume ${clock(pm[3])}` : ''}</div>
+            <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ` · ${L.playing}` : pm?.[0] >= 1 ? ` · ${L.watchedLow}` : pm?.[3] ? ` · ${t('title.resumeLow', { time: clock(pm[3]) })}` : ''}</div>
             {#if e.text}<p>{e.text}</p>{/if}
           </div>
         </button>
@@ -90,7 +93,7 @@
     {/each}
   </ol>
   {#if !all && season.eps.length > PAGE}
-    <button class="all" onclick={() => (all = true)}>Show all {season.eps.length} episodes</button>
+    <button class="all" onclick={() => (all = true)}>{t('title.showAll', { n: season.eps.length })}</button>
   {/if}
 </section>
 

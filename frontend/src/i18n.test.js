@@ -1,7 +1,7 @@
 // node --test frontend/src/i18n.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { flat, fill, tr, trp } from './i18n-core.js';
 
 const base = flat({ a: { b: 'Hi {name}' }, n: { one: '{count} item', other: '{count} items' }, x: 'X' });
@@ -29,4 +29,17 @@ test('en.json has the reserved backup keys', () => {
   const en = flat(JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url))));
   assert.equal(en.get('settings.data.state.preview'), 'File from {date}, Zapp {version}');
   assert.equal(trp(null, en, enR, enR, 'settings.data.state.counts.layouts', 2), '2 dashboard layouts');
+});
+
+test('every literal t()/tp() key in the sources is in en.json', () => {
+  const en = flat(JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url))));
+  const dir = new URL('./', import.meta.url);
+  const re = /\b(?:t|tp|tt|ttp)\(\s*['"`]([a-zA-Z0-9_.]+)['"`]\s*[,)]/g;
+  const missing = [];
+  for (const f of readdirSync(dir)) {
+    if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js')) continue;
+    for (const m of readFileSync(new URL(f, dir), 'utf8').matchAll(re))
+      if (!en.has(m[1]) && !en.has(m[1] + '.other')) missing.push(`${f}: ${m[1]}`);
+  }
+  assert.deepEqual(missing, []);
 });

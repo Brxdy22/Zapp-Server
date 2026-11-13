@@ -158,7 +158,7 @@ def _ip(request) -> str:
 
 
 def _cookie(request, resp, tok):
-    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    secure = request.url.scheme == "https"  # trusted proxies already rewrote the scheme (edge.Proxies)
     if tok is None:
         resp.delete_cookie(COOKIE, path="/", httponly=True, samesite="lax", secure=secure)
     else:

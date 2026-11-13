@@ -17,7 +17,7 @@
   import { untrack } from 'svelte';
   import { seed, PL, loadPlayed } from './vod.svelte.js';
   import { lift } from './lift.js';
-  import { t } from './i18n.svelte.js';
+  import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery } from './vodfilter.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
@@ -362,7 +362,7 @@
       </div>
     {/if}
     <div class="count">
-      {count ? `${count.toLocaleString()} ${noun}` : ''}
+      {count ? tp(`vodfilter.count.${K.noun}`, count, { count: count.toLocaleString() }) : ''}
       {#if !idx}<span> · {t('vodfilter.building')}</span>{/if}
       {#if filling}<span title={t('vodfilter.fillingTip')}> · {filling}</span>{/if}
     </div>

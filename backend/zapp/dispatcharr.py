@@ -17,18 +17,63 @@ def _jwt_exp(token: str) -> float:
         return time.time() + 60
 
 
+PROBE_EVERY = 5.0  # s between health probes while down
+PROBE_TIMEOUT = 3.0
+
+
+class _Track(httpx.AsyncBaseTransport):
+    """Every upstream call passes here: transport error or 5xx marks it down, any other answer marks it up."""
+
+    def __init__(self, owner, inner):
+        self.owner = owner
+        self.inner = inner
+
+    async def handle_async_request(self, request):
+        try:
+            r = await self.inner.handle_async_request(request)
+        except httpx.TransportError:
+            if self.owner.down_since is None:
+                self.owner.down_since = time.time()
+            raise
+        if r.status_code >= 500:
+            if self.owner.down_since is None:
+                self.owner.down_since = time.time()
+        elif self.owner.down_since is not None:
+            self.owner.down_since = None
+        return r
+
+    async def aclose(self):
+        await self.inner.aclose()
+
+
 class Dispatcharr:
-    def __init__(self, url: str, user: str, password: str):
+    def __init__(self, url: str, user: str, password: str, transport=None):
         self._user = user
         self._pass = password
         self._access = None
         self._refresh = None
         self._exp = 0.0
         self._lock = asyncio.Lock()
-        self.http = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(30, connect=10))
+        self.down_since = None  # epoch s of the first failed call, None = reachable
+        self._probe_lock = asyncio.Lock()
+        self._probed = 0.0
+        self.http = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(30, connect=10),
+                                      transport=_Track(self, transport or httpx.AsyncHTTPTransport()))
 
     async def close(self):
         await self.http.aclose()
+
+    async def probe(self):
+        """While down: one cheap GET / at most every PROBE_EVERY s; concurrent callers wait and reuse it."""
+        async with self._probe_lock:
+            if self.down_since is None or time.monotonic() - self._probed < PROBE_EVERY:
+                return
+            self._probed = time.monotonic()
+            try:
+                r = await self.http.get("/", timeout=PROBE_TIMEOUT)
+                await r.aclose()
+            except Exception:
+                pass  # _Track has already kept/flipped the state
 
     async def _login(self):
         r = await self.http.post(

@@ -6,6 +6,7 @@
   import Billboard from './Billboard.svelte';
   import { getPage } from './Shelf.svelte';
   import { kindName, artFirst, titleSlide, stable } from './slides.js';
+  import { t } from './i18n.svelte.js';
 
   let { name, top = null } = $props();
 
@@ -42,7 +43,7 @@
     const rank = (c) => top?.get(`${c.kind}:${c.id}`);
     return keep(
       artFirst(items).map((c) =>
-        titleSlide(c, `Popular on ${name} · ${kindName(c.kind)}`, [c.tag, rank(c) ? `#${rank(c)} in Top 10` : ''], `s:${name}`),
+        titleSlide(c, t('catalog.svc.popOnKind', { name, kind: kindName(c.kind) }), [c.tag, rank(c) ? t('catalog.slide.topRank', { n: rank(c) }) : ''], `s:${name}`),
       ),
     );
   });
@@ -51,7 +52,7 @@
 {#if status === 'idle'}
   <div class="ph" bind:this={root} aria-hidden="true"></div>
 {:else if slides.length}
-  <div class="sb"><Billboard {slides} label={`Popular on ${name}`} /></div>
+  <div class="sb"><Billboard {slides} label={t('catalog.svc.popularOn', { name })} /></div>
 {/if}
 
 <style>

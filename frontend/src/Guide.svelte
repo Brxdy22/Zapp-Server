@@ -20,6 +20,7 @@
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
   import ColSplitter from './ColSplitter.svelte';
+  import { t as tt } from './i18n.svelte.js';
   const guideDef = () => innerHeight * 0.32;
   const dockH = $derived(P.dockH ?? guideDef());
 
@@ -89,7 +90,7 @@
         gerr = '';
       })
       .catch(() => {
-        if (!guide) gerr = 'Could not load guide.';
+        if (!guide) gerr = tt('guide.loadErr');
       });
   }
 
@@ -172,6 +173,7 @@
     }
   }
 
+  const noData = $derived(tt('guide.noData'));
   const rows = $derived(
     D.channels
       .filter((c) => inGroup(c, group) && match(c, q))
@@ -182,7 +184,7 @@
           progs: progs?.length
             ? progs
             : win
-              ? [{ title: 'No guide data', none: true, s: win.s, e: win.e, x: 0, w: win.w, description: '', j: 0 }]
+              ? [{ title: noData, none: true, s: win.s, e: win.e, x: 0, w: win.w, description: '', j: 0 }]
               : [],
         };
       })
@@ -230,7 +232,7 @@
       if (!ch) return null;
       const progs = parsed[ch.id] || [];
       const prog = progs.find((p) => p.s <= now && p.e > now) || {
-        title: progs.length ? 'Nothing airing now' : 'No guide data',
+        title: progs.length ? tt('guide.nothingNow') : noData,
         none: true,
         description: '',
       };
@@ -476,12 +478,12 @@
     <div class="dock" use:dockTarget></div>
     {#if P.floating && P.ch}
       <div class="ph">
-        <span>Playing in mini player</span>
-        <button class="play" onclick={() => (P.floating = false)}>Dock player</button>
+        <span>{tt('guide.miniPlaying')}</span>
+        <button class="play" onclick={() => (P.floating = false)}>{tt('guide.dock')}</button>
       </div>
     {/if}
     <details class="info" open>
-      <summary>{detail ? detail.prog.title : 'Details'}</summary>
+      <summary>{detail ? detail.prog.title : tt('guide.details')}</summary>
       {#if detail}
         <p class="meta">
           {#if !detail.prog.none}{range(detail.prog.s, detail.prog.e)} · {/if}{detail.ch.number ?? ''}
@@ -489,30 +491,30 @@
         </p>
         {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
         <button class="play" onclick={() => playRow({ ch: detail.ch })}>
-          {P.ch?.id === detail.ch.id ? 'Watching' : 'Watch'}
+          {P.ch?.id === detail.ch.id ? tt('guide.watching') : tt('guide.watch')}
         </button>
         {#if !detail.prog.none && detail.prog.s > now}
           {#await import('./RemindBtn.svelte') then M}<M.default ch={detail.ch} prog={detail.prog} />{/await}
         {/if}
       {:else}
-        <p class="meta">Select a program.</p>
+        <p class="meta">{tt('guide.select')}</p>
       {/if}
     </details>
   </div>
   <div class="barrow">
     <Splitter def={guideDef} onchange={snap} />
     {#if LAYOUTS.length > 1}
-      <div class="layouts" role="group" aria-label="Multiview layout">
+      <div class="layouts" role="group" aria-label={tt('guide.layoutAria')}>
         {#each LAYOUTS as n (n)}
           <button class="mode" class:on={P.layout === n} aria-pressed={P.layout === n} onclick={() => setLayout(n)}>{n}</button>
         {/each}
       </div>
     {/if}
-    <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? 'Normal' : 'Wide'}</button>
+    <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? tt('guide.normal') : tt('guide.wide')}</button>
   </div>
 
   {#if distinct >= 3}
-    <p class="hint">Each different channel uses one provider connection.</p>
+    <p class="hint">{tt('guide.connHint')}</p>
   {/if}
   {#if RC.list.some((c) => c.id !== P.ch?.id)}
     {#await import('./RecentRow.svelte') then M}<M.default />{/await}
@@ -521,33 +523,36 @@
   <input
     class="search"
     type="search"
-    placeholder="Search  ( / )"
-    aria-label="Search channels by name or number"
+    placeholder={tt('guide.search')}
+    aria-label={tt('guide.searchAria')}
     bind:value={query}
     bind:this={searchEl}
     onkeydown={searchKey}
   />
   <div class="chips">
-    <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>Favourites</button>
+    <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
     {#each D.groups as g (g.id)}
       <button class="chip" class:on={group === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
-    <button class="chip" class:on={group === null} onclick={() => (group = null)}>All</button>
+    <button class="chip" class:on={group === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
   </div>
   <button
     class="mode now-btn"
     class:on={follow}
     aria-pressed={follow}
-    title="Jump to now and follow the time"
-    onclick={jumpNow}>Now</button
+    title={tt('guide.nowTitle')}
+    onclick={jumpNow}>{tt('guide.now')}</button
   >
   </div>
 
   {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
+  {#if D.loaded && !rows.length}
+    <p class="meta empty">{q ? tt('guide.empty.search', { q: query.trim() }) : group === FAV ? tt('guide.empty.favs') : tt('guide.empty.group')}</p>
+  {/if}
 
   <div class="gridwrap">
   {#if win}
-    <ColSplitter value={CH_W} min={CH_MIN} max={chMax} label="Resize channel column" onchange={setChW} />
+    <ColSplitter value={CH_W} min={CH_MIN} max={chMax} label={tt('guide.resizeCol')} onchange={setChW} />
   {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
@@ -559,7 +564,7 @@
     onkeydown={onKey}
     tabindex="0"
     role="grid"
-    aria-label="Guide"
+    aria-label={tt('guide.aria')}
     use:observe
   >
     {#if win}
@@ -624,7 +629,7 @@
         <div class="now" style="left:calc(var(--cw) + {nowX}px)"></div>
       </div>
     {:else if !gerr}
-      <p class="meta pad">Loading guide...</p>
+      <p class="meta pad">{tt('guide.loading')}</p>
     {/if}
   </div>
   </div>
@@ -632,7 +637,7 @@
     <div class="tip" role="tooltip" bind:this={tipEl}>
       <b>{tip.ch.name}</b>
       {#if tip.ch.number != null || tipGroup}
-        <small>{#if tip.ch.number != null}Ch {tip.ch.number}{/if}{#if tip.ch.number != null && tipGroup} · {/if}{tipGroup ?? ''}</small>
+        <small>{#if tip.ch.number != null}{tt('guide.ch', { n: tip.ch.number })}{/if}{#if tip.ch.number != null && tipGroup} · {/if}{tipGroup ?? ''}</small>
       {/if}
     </div>
   {/if}
