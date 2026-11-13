@@ -1,4 +1,27 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 
-export default mount(App, { target: document.getElementById('app') });
+const target = document.getElementById('app');
+// PIN lock: index.html already asked /api/auth/status. Locked -> lazy lock screen only (no app, no flash).
+// Unknown (network error, old server) -> app as before; the server still enforces the lock.
+const st = window.__zappAuth || Promise.resolve(null);
+
+// Once in the app, a 401 marked by the server (session expired, PIN changed elsewhere) reloads to the lock screen.
+function watch401() {
+  const f0 = window.fetch;
+  let gone = false;
+  window.fetch = (...a) =>
+    f0(...a).then((r) => {
+      if (r.status === 401 && !gone && r.headers.get('x-zapp-locked')) {
+        gone = true;
+        location.reload();
+      }
+      return r;
+    });
+}
+
+st.then((s) => {
+  if (s && s.enabled && !s.ok) return import('./Lock.svelte').then((M) => mount(M.default, { target }));
+  if (s && s.enabled) watch401();
+  mount(App, { target });
+});
