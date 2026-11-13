@@ -72,7 +72,7 @@ class WatchLater(Base):
         self.put("movie", 6)
         self.conn.execute("DELETE FROM movies WHERE id = 5")
         self.conn.commit()
-        self.sh.later_gen += 1
+        self.sh.changed()
         self.assertEqual(self.items(), [("movie", 6)])
 
     async def test_shelf_cache_busted(self):
@@ -102,7 +102,7 @@ class WatchLater(Base):
 
     async def test_table_in_schema(self):
         cols = [r[1] for r in self.conn.execute("PRAGMA table_info(watchlater)")]
-        self.assertEqual(cols, ["kind", "id", "added"])
+        self.assertEqual(cols, ["profile_id", "kind", "id", "added"])
         json.dumps(cols)
 
 

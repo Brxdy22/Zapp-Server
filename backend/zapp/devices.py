@@ -28,6 +28,7 @@ from urllib.parse import parse_qsl
 from starlette.responses import JSONResponse, Response
 
 from .auth import Limiter, _ip, _json, _locked_out
+from .profiles import DEFAULT
 
 log = logging.getLogger("zapp.devices")
 
@@ -43,7 +44,7 @@ SEEN_EVERY = 300  # s between last_seen writes per device
 NAME_MAX = 40
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL)"""
+hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1)"""
 
 # Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
 DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices")
@@ -88,16 +89,18 @@ class Rate:
 
 
 class Devices:
-    def __init__(self, conn):
+    def __init__(self, conn, profiles=None):
         self.conn = conn
+        self.profiles = profiles  # profiles.Profiles: valid() for approve / set_profile
         conn.execute(SCHEMA)
         conn.commit()
         self.by_hash = {}  # sha256 hex -> device id (the hot-path set)
-        self.meta = {}  # id -> {"name", "created", "last_seen"}
+        self.meta = {}  # id -> {"name", "created", "last_seen", "profile"}
         self.saved = {}  # id -> last_seen value in the DB
-        for i, name, h, created, seen in conn.execute("SELECT id, name, hash, created, last_seen FROM devices"):
+        for i, name, h, created, seen, pid in conn.execute(
+                "SELECT id, name, hash, created, last_seen, profile_id FROM devices"):
             self.by_hash[h] = i
-            self.meta[i] = {"name": name, "created": created, "last_seen": seen}
+            self.meta[i] = {"name": name, "created": created, "last_seen": seen, "profile": pid or DEFAULT}
             self.saved[i] = seen or 0
         self.pending = {}  # poll hash -> {"code", "exp", "token", "id"}
         self.start_rate = Rate(START_PER_MIN)
@@ -111,6 +114,30 @@ class Devices:
         if not token or len(token) > 128:
             return None
         return self.by_hash.get(_h(token))
+
+    def profile_of(self, did) -> int:
+        """The profile a device token is tied to (one dict lookup)."""
+        m = self.meta.get(did)
+        return m["profile"] if m is not None else DEFAULT
+
+    def valid_profile(self, pid) -> bool:
+        return self.profiles.valid(pid) if self.profiles is not None else pid == DEFAULT
+
+    def set_profile(self, did, pid) -> dict | None:
+        m = self.meta.get(did)
+        if m is None:
+            return None
+        self.conn.execute("UPDATE devices SET profile_id=? WHERE id=?", (pid, did))
+        self.conn.commit()
+        m["profile"] = pid
+        log.info("device %s now on profile %s", did, pid)
+        return {"id": did, **m}
+
+    def moved(self, old, new):
+        """Profile `old` was deleted (its DB rows already moved): move the in-memory devices too."""
+        for m in self.meta.values():
+            if m["profile"] == old:
+                m["profile"] = new
 
     def seen(self, did, now=None):
         """Note a request from device did; persist last_seen at most every SEEN_EVERY s (off the loop)."""
@@ -175,7 +202,7 @@ class Devices:
         del self.pending[ph]  # single delivery: the token now exists only on the TV
         return "approved", e["token"]
 
-    def approve(self, code, name, now=None):
+    def approve(self, code, name, now=None, profile=DEFAULT):
         """Approve a pending code -> device dict, or None if no pending, unapproved code matches."""
         now = now or time.time()
         self._prune(now)
@@ -188,16 +215,16 @@ class Devices:
             return None
         token = secrets.token_urlsafe(32)
         h = _h(token)
-        cur = self.conn.execute("INSERT INTO devices (name, hash, created, last_seen) VALUES (?, ?, ?, NULL)",
-                                (name, h, now))
+        cur = self.conn.execute("INSERT INTO devices (name, hash, created, last_seen, profile_id) "
+                                "VALUES (?, ?, ?, NULL, ?)", (name, h, now, profile))
         self.conn.commit()
         did = cur.lastrowid
-        self.meta[did] = {"name": name, "created": now, "last_seen": None}
+        self.meta[did] = {"name": name, "created": now, "last_seen": None, "profile": profile}
         self.saved[did] = 0
         self.by_hash[h] = did
         hit.update(token=token, id=did, code="", exp=max(hit["exp"], now + COLLECT_GRACE))  # code single-use
-        log.info("device %s paired (%s)", did, name)
-        return {"id": did, "name": name, "created": now}
+        log.info("device %s paired (%s, profile %s)", did, name, profile)
+        return {"id": did, "name": name, "created": now, "profile": profile}
 
     # ---------- management ----------
     def list(self):
@@ -350,9 +377,12 @@ async def pair_approve(request):
     name = " ".join(name.split())[:NAME_MAX] if isinstance(name, str) else ""
     if not name:
         name = "TV"
+    profile = body.get("profile", DEFAULT)
+    if type(profile) is not int or not d.valid_profile(profile):
+        return _err("unknown profile", 400)
     if len(d.meta) >= MAX_DEVICES:
         return _err(f"device limit ({MAX_DEVICES}) reached: revoke one first", 409)
-    dev = d.approve(body.get("code"), name, now)
+    dev = d.approve(body.get("code"), name, now, profile)
     if dev is None:
         d.per_ip.fail(ip, now)
         d.glob.fail("*", now)
@@ -372,8 +402,19 @@ async def devices_list(request):
 
 
 async def device_one(request):
-    """DELETE /api/devices/<id>: revoke one."""
-    if not request.app.state.devices.revoke(request.path_params["did"]):
+    """DELETE /api/devices/<id>: revoke one. PUT {"profile": id}: tie it to another profile."""
+    d = request.app.state.devices
+    did = request.path_params["did"]
+    if request.method == "PUT":
+        body = await _json(request)
+        pid = body.get("profile") if isinstance(body, dict) else None
+        if type(pid) is not int or not d.valid_profile(pid):
+            return _err("unknown profile", 400)
+        dev = d.set_profile(did, pid)
+        if dev is None:
+            return _err("no such device", 404)
+        return JSONResponse({"device": dev}, headers=_NS)
+    if not d.revoke(did):
         return _err("no such device", 404)
     return Response(status_code=204)
 
@@ -388,10 +429,12 @@ async def device_me(request):
         d.revoke(did)
         return Response(status_code=204)
     m = d.meta[did]
-    return JSONResponse({"id": did, "name": m["name"], "created": m["created"]}, headers=_NS)
+    pr = d.profiles.rows.get(m["profile"]) if d.profiles is not None else None
+    return JSONResponse({"id": did, "name": m["name"], "created": m["created"], "profile": m["profile"],
+                         "profile_name": pr["name"] if pr else None}, headers=_NS)
 
 
 ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/poll", pair_poll, ["GET"]),
           ("/api/device/pair/approve", pair_approve, ["POST"]), ("/api/device/me", device_me, ["GET", "DELETE"]),
-          ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["DELETE"]))
+          ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]))
 OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no PIN session needed

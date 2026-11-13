@@ -29,6 +29,9 @@ import re
 import sqlite3
 import time
 
+from . import db as dbm
+from .profiles import DEFAULT
+
 log = logging.getLogger("zapp.playback")
 
 BODY_TTL = 3.0
@@ -48,8 +51,8 @@ WARM_EVERY = 600  # s between background TMDB fetches for popular titles without
 OVERVIEW = 280
 RESUME_SCHEMA = """
 CREATE TABLE IF NOT EXISTS resume (
-  kind TEXT, item INTEGER, sid INTEGER, name TEXT, pos REAL, dur REAL, updated REAL,
-  PRIMARY KEY (kind, item)) WITHOUT ROWID;
+  profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, item INTEGER NOT NULL, sid INTEGER, name TEXT, pos REAL,
+  dur REAL, updated REAL, PRIMARY KEY (profile_id, kind, item)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS resume_updated ON resume (updated);
 CREATE TABLE IF NOT EXISTS aerio_progress (
   kind TEXT, item INTEGER, sid INTEGER, season INTEGER, ep INTEGER, pos REAL, dur REAL, updated REAL,
@@ -164,14 +167,15 @@ class Playback:
         self.s = stats.s
         self.art: dict[tuple, dict] = {}  # (kind, id) -> artwork/meta, from local tables
         self.art_task = None
-        self.body: tuple[float, tuple[bytes, bytes] | None] = (0.0, None)  # (without, with popular)
+        self.body: dict = {}  # (scope, profile) -> (at, (without, with popular))
         self.backfilled = False
         self.chans: tuple[float, dict] = (-1.0, {})
         self.warm_task = None
         self.warm_at = 0.0
-        self.played_body = None  # GET /api/vod/played answer, dropped on any progress change
+        self.played_body: dict = {}  # profile id -> GET /api/vod/played answer, all dropped on any progress change
         with stats.dblock:
             stats.conn.executescript(RESUME_SCHEMA)
+            dbm.v2_indexes(stats.conn)
             stats.conn.commit()
 
     # ---------- local lookups (worker thread, stats.dblock held) ----------
@@ -244,7 +248,9 @@ class Playback:
             self.backfilled = False  # series index not built yet: try again later
 
     # ---------- play-log pass (background, TTL) ----------
-    def _pb(self):
+    def _pb(self, scope=DEFAULT):
+        """Play-log pass of one profile (scope = id) or of everyone ("all")."""
+        w, wa = ("profile_id = ? AND ", (scope,)) if scope != "all" else ("", ())
         now = time.time()
         lt = time.localtime(now)
         day0 = time.mktime(lt[:3] + (0, 0, 0, 0, 0, -1))
@@ -254,12 +260,13 @@ class Playback:
             q = self._q
             totals = {}
             for key, t in (("today", day0), ("week", now - 7 * 86400), ("month", since), ("all", 0)):
-                n, secs = q("SELECT COUNT(*), COALESCE(SUM(secs), 0) FROM plays WHERE start >= ?", t)[0]
+                n, secs = q(f"SELECT COUNT(*), COALESCE(SUM(secs), 0) FROM plays WHERE {w}start >= ?", *wa, t)[0]
                 totals[key] = {"plays": n, "secs": round(secs)}
-            month = q("SELECT kind, item, sid, name, start, secs FROM plays WHERE start >= ? ORDER BY start", since)
-            daily = q("SELECT start, secs FROM plays WHERE start >= ?", now - STREAK_DAYS * 86400)
-            recent = q("SELECT kind, item, sid, name, start, secs FROM plays ORDER BY start DESC LIMIT ?",
-                       RECENT_ROWS)
+            month = q(f"SELECT kind, item, sid, name, start, secs FROM plays WHERE {w}start >= ? ORDER BY start",
+                      *wa, since)
+            daily = q(f"SELECT start, secs FROM plays WHERE {w}start >= ?", *wa, now - STREAK_DAYS * 86400)
+            recent = q(f"SELECT kind, item, sid, name, start, secs FROM plays {'WHERE profile_id = ? ' if wa else ''}"
+                       "ORDER BY start DESC LIMIT ?", *wa, RECENT_ROWS)
             cat = {}
             for k, t in (("movies", "movies"), ("series", "series")):
                 r = q(f"SELECT COUNT(*), COUNT(tmdb_id) FROM {t}")
@@ -363,26 +370,29 @@ class Playback:
         return ("movie", int(item) if str(item).isdigit() else None, None)
 
     # ---------- resume positions (player reports) ----------
-    def report(self, kind, item, sid, pos, dur):
-        """One position report (worker thread). Name from the open source, else kept."""
+    def report(self, kind, item, sid, pos, dur, pid=DEFAULT):
+        """One position report of profile pid (worker thread). Name from the open source, else kept."""
         src = self.s.vod.sources.get(f"e{item}" if kind == "episode" else item)
         name = src.name if src is not None else None
         with self.st.dblock:
             self.st.conn.execute(
-                "INSERT INTO resume (kind, item, sid, name, pos, dur, updated) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (kind, item) DO UPDATE SET sid = COALESCE(excluded.sid, sid), "
+                "INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (profile_id, kind, item) DO UPDATE SET sid = COALESCE(excluded.sid, sid), "
                 "name = COALESCE(excluded.name, name), pos = excluded.pos, dur = excluded.dur, "
-                "updated = excluded.updated", (kind, item, sid, name, pos, dur, time.time()))
+                "updated = excluded.updated", (pid, kind, item, sid, name, pos, dur, time.time()))
             self.st.conn.commit()
         self._changed()
 
     def _changed(self):
-        self.st.pieces.pop("res", None)
-        self.body = (0.0, None)
-        self.played_body = None
+        for k in [k for k in self.st.pieces if k.startswith("res:")]:
+            self.st.pieces.pop(k, None)
+        self.body = {}
+        self.played_body = {}
 
     def set_aerio(self, rows):
-        """Replace the AerioTV progress rows (worker thread; sync.progress_of rows)."""
+        """Replace the AerioTV progress rows (worker thread; sync.progress_of rows). They count for the default
+        profile only (_merged)."""
         with self.st.dblock:
             c = self.st.conn
             c.execute("DELETE FROM aerio_progress")
@@ -391,22 +401,26 @@ class Playback:
             c.commit()
         self._changed()
 
-    def _merged(self, where="", *a):
+    def _merged(self, pid=DEFAULT, cond="", *a):
+        """Resume rows of profile pid (+ AerioTV progress for the default profile only), newest first.
+        cond: extra SQL condition on both tables (kind / item), args a."""
         q = self._q
-        return merged(q(f"SELECT kind, item, sid, name, pos, dur, updated FROM resume {where} "
-                        "ORDER BY updated DESC LIMIT 1000", *a),
-                      q(f"SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress {where}", *a))
+        local = q(f"SELECT kind, item, sid, name, pos, dur, updated FROM resume WHERE profile_id = ?"
+                  f"{' AND ' + cond if cond else ''} ORDER BY updated DESC LIMIT 1000", pid, *a)
+        aerio = q("SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress"
+                  f"{' WHERE ' + cond if cond else ''}", *a) if pid == DEFAULT else []
+        return merged(local, aerio)
 
-    def played(self) -> bytes:
+    def played(self, pid=DEFAULT) -> bytes:
         """{"m": {id: [f, updated, pos]}, "e": {id: [f, updated, sid, pos]}}; f = 1 when finished,
         else the watched share (from RES_MIN); pos = resume spot (s) when in progress, else 0
         (what /info resume would start at, for the Resume buttons). Worker thread, cached until a change."""
-        b = self.played_body
+        b = self.played_body.get(pid)
         if b is not None:
             return b
         out = {"m": {}, "e": {}}
         with self.st.dblock:
-            rows = self._merged()
+            rows = self._merged(pid)
         for r in rows:
             kind, item, sid, _n, pos, dur, upd, done, _s, _e = r
             at = round(pos) if in_progress(r) else 0
@@ -420,23 +434,23 @@ class Playback:
                 out["m"][item] = [f, int(upd), at]
             else:
                 out["e"][item] = [f, int(upd), sid, at]
-        b = self.played_body = json.dumps(out, separators=(",", ":")).encode()
+        b = self.played_body[pid] = json.dumps(out, separators=(",", ":")).encode()
         return b
 
-    def resume_of(self, kind, item):
-        """{"pos", "dur"} when the title is in progress, else None (worker thread)."""
+    def resume_of(self, kind, item, pid=DEFAULT):
+        """{"pos", "dur"} when the title is in progress for profile pid, else None (worker thread)."""
         with self.st.dblock:
-            r = self._merged("WHERE kind = ? AND item = ?", kind, item)
+            r = self._merged(pid, "kind = ? AND item = ?", kind, item)
         if r and in_progress(r[0]):
             return {"pos": round(r[0][4]), "dur": round(r[0][5])}
         return None
 
-    def _res(self):
+    def _res(self, pid=DEFAULT):
         now = time.time()
         with self.st.dblock:
             q = self._q
             q("DELETE FROM resume WHERE updated < ?", now - RES_KEEP)
-            rows = self._merged()
+            rows = self._merged(pid)
             shows = getattr(self.s, "shows", None)
             out, seen = [], set()
             for r in rows:
@@ -597,28 +611,30 @@ class Playback:
             for k in keys:
                 self.art[k] = self._resolve(k)
 
-    async def response_body(self, pop=False) -> bytes:
-        """pop: include the popular list (changes slowly; the page asks for it once a minute)."""
-        at, body = self.body
+    async def response_body(self, pop=False, scope=DEFAULT, pid=DEFAULT) -> bytes:
+        """pop: include the popular list (changes slowly; the page asks for it once a minute).
+        scope: play-log numbers of profile id | "all"; pid: whose Continue watching row (always one profile)."""
+        at, body = self.body.get((scope, pid)) or (0.0, None)
         if body is not None and time.time() - at < BODY_TTL:
             return body[1] if pop else body[0]
         st = self.st
-        st._kick("pb", self._pb)
+        kp, kr = f"pb:{scope}", f"res:{pid}"
+        st._kick(kp, lambda: self._pb(scope))
         st._kick("hero", self._popular)
-        st._kick("res", self._res)
+        st._kick(kr, lambda: self._res(pid))
         if self.s.channels.data is None:
             st._kick("ch", self.s.channels.get)  # channel names/logos: SQLite cache (or Dispatcharr) once
         playing, missing = self._playing()
         if missing and not (self.art_task and not self.art_task.done()):
             self.art_task = asyncio.create_task(asyncio.to_thread(self._resolve_many, missing))
-        pending = [t for t in (st.tasks.get("pb"), st.tasks.get("hero"), st.tasks.get("res"), self.art_task)
+        pending = [t for t in (st.tasks.get(kp), st.tasks.get("hero"), st.tasks.get(kr), self.art_task)
                    if t and not t.done()]
         if pending:
-            first = not all(k in st.pieces for k in ("pb", "hero", "res"))
+            first = not all(k in st.pieces for k in (kp, "hero", kr))
             await asyncio.wait(pending, timeout=1.5 if first else 0.2)
             if missing and self.art_task and self.art_task.done():
                 playing, _ = self._playing()
-        pb = (st.pieces.get("pb") or (0, None))[1] or {}
+        pb = (st.pieces.get(kp) or (0, None))[1] or {}
         chans = self._channels()
         for c in pb.get("recent_channels", ()) + pb.get("top_channels", ()):
             ch = chans.get(c["id"]) or {}
@@ -640,8 +656,10 @@ class Playback:
         idx = st._index()
         out = {"now": time.time(), "playing": playing, "ready": bool(pb), "index": idx,
                **{k: v for k, v in pb.items() if k != "catalog"}, "catalog": catalog,
-               "resume": (st.pieces.get("res") or (0, None))[1] or []}
+               "resume": (st.pieces.get(kr) or (0, None))[1] or [], "profile": scope}
         enc = lambda o: json.dumps(o, separators=(",", ":")).encode()  # noqa: E731
         body = (enc(out), enc({**out, "popular": hero.get("items") or []}))
-        self.body = (time.time(), body)
+        if len(self.body) > 40:
+            self.body.clear()
+        self.body[(scope, pid)] = (time.time(), body)
         return body[1] if pop else body[0]

@@ -3,6 +3,7 @@
   import Guide from './Guide.svelte';
   import Player from './Player.svelte';
   import SyncDot from './SyncDot.svelte';
+  import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
   import * as SK from './scrollkeep.js';
 
@@ -117,7 +118,7 @@
         <span>{n.label}</span>
       </a>
     {/each}
-    <SyncDot />
+    <div class="nfoot"><SyncDot /><ProfileSwitch /></div>
   </nav>
   <main bind:this={mainEl}>
     {#if route.page === 'live'}
@@ -226,6 +227,12 @@
     background: var(--surface);
     border-right: 1px solid var(--border);
   }
+  .nfoot {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
   .brand {
     text-align: center;
     font-weight: 700;
@@ -297,6 +304,9 @@
     }
     .brand {
       display: none;
+    }
+    .nfoot {
+      display: contents;
     }
     nav a {
       flex: 1;

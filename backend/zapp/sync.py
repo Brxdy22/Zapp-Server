@@ -14,7 +14,10 @@ add, so a TV and Zapp changing favourites at the same time keep both changes.
 Ids Zapp does not know (gone, not built yet) are kept, never dropped.
 
 Everything runs in background tasks with short timeouts; the star toggle only
-touches SQLite and marks the list dirty."""
+touches SQLite and marks the list dirty.
+
+Profiles (0.5): sync is tied to the default profile (PROFILE = 1) only. Its favourites are the two-way list and
+the pulled progress counts for it alone (playback._merged); other profiles never sync. The protocol is unchanged."""
 import asyncio
 import copy
 import hashlib
@@ -29,6 +32,7 @@ from datetime import datetime, timezone
 import httpx
 
 from . import __version__
+from .profiles import DEFAULT as PROFILE
 
 log = logging.getLogger("zapp.sync")
 
@@ -233,14 +237,16 @@ class FavSync:
         self._set_meta("aerio.base", json.dumps(ids))
 
     def local(self) -> list[int]:
-        return [r[0] for r in self.conn.execute("SELECT channel_id FROM favourites ORDER BY pos, channel_id")]
+        """The default profile's favourites: the only list AerioTV sync reads or writes (PROFILE)."""
+        return [r[0] for r in self.conn.execute(
+            "SELECT channel_id FROM favourites WHERE profile_id = ? ORDER BY pos, channel_id", (PROFILE,))]
 
     def _set_local(self, ids):
         if ids == self.local():
             return
-        self.conn.execute("DELETE FROM favourites")
-        self.conn.executemany("INSERT INTO favourites (channel_id, pos) VALUES (?, ?)",
-                              [(c, i) for i, c in enumerate(ids)])
+        self.conn.execute("DELETE FROM favourites WHERE profile_id = ?", (PROFILE,))
+        self.conn.executemany("INSERT INTO favourites (profile_id, channel_id, pos) VALUES (?, ?, ?)",
+                              [(PROFILE, c, i) for i, c in enumerate(ids)])
         self.conn.commit()
         self.rev += 1
 

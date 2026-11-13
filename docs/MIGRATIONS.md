@@ -13,14 +13,22 @@ file has not had yet, in order.
   (`CREATE ... IF NOT EXISTS` plus add-column-if-missing), so it also upgrades every older DB, which
   starts at version 0 whatever columns it already has.
 
+- **Version 2 (`_m2_profiles`, 0.5 profiles)** adds `profiles` with the Default profile (id 1) and a
+  `profile_id` on `favourites`, `watchlater`, `liked`, `resume` (part of the primary key: these tables are
+  rebuilt and every row copied into profile 1), `plays` and `devices` (new column, default 1), plus the indexes
+  `resume_profile (profile_id, updated)` and `plays_profile_start (profile_id, start)`. Dashboard layouts of
+  profile N (not 1) live in `meta` under `p<N>/dashboard.layout...`; profile 1 keeps the old keys. AerioTV
+  progress (`aerio_progress`) has no profile: it counts for profile 1 only. The v2 table shapes are frozen inside
+  `db.py` (`_V2_TABLES`), so later edits of the module schemas never change what v2 does.
+
 ## Add a migration
 
 1. Write a function at the end of the migrations block in `db.py`:
 
    ```python
-   def _m2_resume_profile(conn):
-       """0.5: resume points per profile."""
-       conn.execute("ALTER TABLE resume ADD COLUMN profile INTEGER NOT NULL DEFAULT 0")
+   def _m3_example(conn):
+       """0.6: an example column."""
+       conn.execute("ALTER TABLE resume ADD COLUMN extra INTEGER NOT NULL DEFAULT 0")
    ```
 
 2. Append it to `MIGRATIONS`. Never edit, reorder or remove an entry that has shipped in an image.

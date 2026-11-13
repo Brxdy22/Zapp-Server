@@ -43,6 +43,7 @@ import time
 from . import db as dbm
 from .body import Body, Lru
 from .playback import RES_MIN
+from .profiles import DEFAULT
 
 log = logging.getLogger("zapp.shelves")
 
@@ -58,6 +59,7 @@ RETRY = 600  # s before a failed TMDB recommendations fetch is tried again
 BODIES_MAX = 400  # shelf lists / page bodies kept (LRU each)
 WARM_DELAY = 2.0  # s after a catalog bump before the slow rows are rebuilt in the background
 LATER_MAX = 500  # titles kept in Watch later / Liked
+PER_PROFILE = ("because", "later", "liked")  # rows of one profile; all other rows are shared
 KINDS = ("movie", "series")
 CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
 
@@ -158,26 +160,38 @@ class Shelves:
         for cat in (getattr(state, "catalog", None), getattr(state, "series", None)):
             if cat is not None and isinstance(getattr(cat, "on_bump", None), list):
                 cat.on_bump.append(self._bumped)
-        self.seeds: tuple[float, list, frozenset] = (0.0, [], frozenset())
+        self.seeds: dict[int, tuple] = {}  # profile id -> (read at, seeds, seen)
         self.recs_gen = 0
         self.tried: dict[tuple, float] = {}  # (kind, tmdb id) -> last failed fetch
         self.task = None
-        self.later_gen = 0
-        self.later_body = None  # GET /api/vod/watchlater/ids answer, dropped on change
-        self.liked_gen = 0
-        self.liked_body = None  # GET /api/vod/liked/ids answer, dropped on change
+        # per profile: generation (bumped on change, part of the row stamp) and the cached ids Body
+        self.later_gen: dict[int, int] = {}
+        self.later_body: dict[int, Body] = {}  # GET /api/vod/watchlater/ids answers, dropped on change
+        self.liked_gen: dict[int, int] = {}
+        self.liked_body: dict[int, Body] = {}  # GET /api/vod/liked/ids answers, dropped on change
         self.svc = (None, {}, None)  # (stamp, {name: (movies, series)}, GET /api/vod/services Body)
 
     def _cat(self, kind):
         return self.s.series if kind == "series" else self.s.catalog
 
+    def changed(self, pid=None):
+        """Drop the per-profile copies (Watch later / Liked ids and rows, seeds) of pid, or of every profile."""
+        for d in (self.later_body, self.liked_body, self.seeds):
+            if pid is None:
+                d.clear()
+            else:
+                d.pop(pid, None)
+        for g in (self.later_gen, self.liked_gen):
+            for k in ([pid] if pid is not None else list(g)):
+                g[k] = g.get(k, 0) + 1
+
     # ---------- seeds (worker thread, stats connection) ----------
-    def _read_seeds(self):
+    def _read_seeds(self, pid=DEFAULT):
         pb, st = self.s.playback, self.s.stats
         with st.dblock:
-            plays = pb._q("SELECT kind, item, sid, start, secs FROM plays WHERE kind IN ('movie', 'episode') "
-                          "ORDER BY start DESC LIMIT 400")
-            rows = pb._merged()
+            plays = pb._q("SELECT kind, item, sid, start, secs FROM plays WHERE profile_id = ? "
+                          "AND kind IN ('movie', 'episode') ORDER BY start DESC LIMIT 400", pid)
+            rows = pb._merged(pid)
             keys, seen = pick_seeds(plays, rows)
             seeds = []
             for kind, i in keys:
@@ -187,12 +201,12 @@ class Shelves:
                     seeds.append((kind, i, r[0][0], r[0][1], r[0][2] or ""))
         return seeds, frozenset(seen)
 
-    async def _seeds(self):
-        at, seeds, seen = self.seeds
+    async def _seeds(self, pid=DEFAULT):
+        at, seeds, seen = self.seeds.get(pid) or (0.0, [], frozenset())
         if time.time() - at < SEED_TTL:
             return seeds, seen
-        seeds, seen = await asyncio.to_thread(self._read_seeds)
-        self.seeds = (time.time(), seeds, seen)
+        seeds, seen = await asyncio.to_thread(self._read_seeds, pid)
+        self.seeds[pid] = (time.time(), seeds, seen)
         return seeds, seen
 
     # ---------- TMDB recommendations (background) ----------
@@ -225,10 +239,10 @@ class Shelves:
 
     # ---------- Watch later / Liked (main connection, tiny PK queries) ----------
     # table: "watchlater" or "liked" (fixed names, never user input)
-    def _cards(self, table) -> list:
+    def _cards(self, table, pid=DEFAULT) -> list:
         db = dbm.reader(self.s.catalog.db)
-        rows = db.execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC LIMIT ?",
-                          (LATER_MAX,)).fetchall()
+        rows = db.execute(f"SELECT kind, id FROM {table} WHERE profile_id = ? ORDER BY added DESC, id DESC LIMIT ?",
+                          (pid, LATER_MAX)).fetchall()
         by = {}
         for kind in KINDS:
             ids = [i for k, i in rows if k == kind]
@@ -240,60 +254,65 @@ class Shelves:
             by.update({(kind, c["id"]): c for c in cat.cards(got)})
         return [by[k] for k in rows if k in by]
 
-    def _ids(self, table) -> Body:
+    def _ids(self, table, pid=DEFAULT) -> Body:
         out = {k: [] for k in KINDS}
-        for k, i in dbm.reader(self.s.catalog.db).execute(f"SELECT kind, id FROM {table} ORDER BY added DESC, id DESC"):
+        for k, i in dbm.reader(self.s.catalog.db).execute(
+                f"SELECT kind, id FROM {table} WHERE profile_id = ? ORDER BY added DESC, id DESC", (pid,)):
             if k in out:
                 out[k].append(i)
         return Body(out)
 
-    def _set(self, table, kind, i, on) -> bool:
+    def _set(self, table, kind, i, on, pid=DEFAULT) -> bool:
         if kind not in KINDS:
             return False
         db, cat = self.s.catalog.db, self._cat(kind)
         if on:
             if cat.ready and not db.execute(f"SELECT 1 FROM {cat.k.table} WHERE id = ?", (i,)).fetchone():
                 return False
-            db.execute(f"INSERT OR IGNORE INTO {table} (kind, id, added) VALUES (?, ?, ?)", (kind, i, time.time()))
-            db.execute(f"DELETE FROM {table} WHERE (kind, id) NOT IN "
-                       f"(SELECT kind, id FROM {table} ORDER BY added DESC, id DESC LIMIT ?)", (LATER_MAX,))
+            db.execute(f"INSERT OR IGNORE INTO {table} (profile_id, kind, id, added) VALUES (?, ?, ?, ?)",
+                       (pid, kind, i, time.time()))
+            db.execute(f"DELETE FROM {table} WHERE profile_id = ? AND (kind, id) NOT IN "
+                       f"(SELECT kind, id FROM {table} WHERE profile_id = ? ORDER BY added DESC, id DESC LIMIT ?)",
+                       (pid, pid, LATER_MAX))
         else:
-            db.execute(f"DELETE FROM {table} WHERE kind = ? AND id = ?", (kind, i))
+            db.execute(f"DELETE FROM {table} WHERE profile_id = ? AND kind = ? AND id = ?", (pid, kind, i))
         db.commit()
         return True
 
-    def later_cards(self) -> list:
-        """Watch later cards, newest first; titles gone from the library left out."""
-        return self._cards("watchlater")
+    def later_cards(self, pid=DEFAULT) -> list:
+        """Watch later cards of profile pid, newest first; titles gone from the library left out."""
+        return self._cards("watchlater", pid)
 
-    def later_ids(self) -> Body:
+    def later_ids(self, pid=DEFAULT) -> Body:
         """{"movie": [ids], "series": [ids]}: what the title page / preview buttons need."""
-        if self.later_body is None:
-            self.later_body = self._ids("watchlater")
-        return self.later_body
+        b = self.later_body.get(pid)
+        if b is None:
+            b = self.later_body[pid] = self._ids("watchlater", pid)
+        return b
 
-    def later_set(self, kind, i, on) -> bool:
+    def later_set(self, kind, i, on, pid=DEFAULT) -> bool:
         """Add / remove one title. False: unknown kind, or a title the (built) index does not have."""
-        if not self._set("watchlater", kind, i, on):
+        if not self._set("watchlater", kind, i, on, pid):
             return False
-        self.later_gen += 1
-        self.later_body = None
+        self.later_gen[pid] = self.later_gen.get(pid, 0) + 1
+        self.later_body.pop(pid, None)
         return True
 
-    def liked_cards(self) -> list:
-        """Liked cards, newest first; titles gone from the library left out."""
-        return self._cards("liked")
+    def liked_cards(self, pid=DEFAULT) -> list:
+        """Liked cards of profile pid, newest first; titles gone from the library left out."""
+        return self._cards("liked", pid)
 
-    def liked_ids(self) -> Body:
-        if self.liked_body is None:
-            self.liked_body = self._ids("liked")
-        return self.liked_body
+    def liked_ids(self, pid=DEFAULT) -> Body:
+        b = self.liked_body.get(pid)
+        if b is None:
+            b = self.liked_body[pid] = self._ids("liked", pid)
+        return b
 
-    def liked_set(self, kind, i, on) -> bool:
-        if not self._set("liked", kind, i, on):
+    def liked_set(self, kind, i, on, pid=DEFAULT) -> bool:
+        if not self._set("liked", kind, i, on, pid):
             return False
-        self.liked_gen += 1
-        self.liked_body = None
+        self.liked_gen[pid] = self.liked_gen.get(pid, 0) + 1
+        self.liked_body.pop(pid, None)
         return True
 
     # ---------- streaming services (category names, one grouped query per kind, cached per generation) ----------
@@ -337,12 +356,12 @@ class Shelves:
         return name, sort
 
     # ---------- shelves (built on the read pool, db.run: indexed SQL on per-thread read connections, cached) ----------
-    def _build(self, sid, seed_i, seeds, seen):
+    def _build(self, sid, seed_i, seeds, seen, pid=DEFAULT):
         m, s = self.s.catalog, self.s.series
         if sid == "later":
-            return self.later_cards(), None
+            return self.later_cards(pid), None
         if sid == "liked":
-            return self.liked_cards(), None
+            return self.liked_cards(pid), None
         if sid in ("new", "added", "popular"):
             return mix(m.shelf(sid, n=PER_KIND), s.shelf(sid, n=PER_KIND))[:CAP], None
         if sid.startswith("svc:"):
@@ -383,9 +402,10 @@ class Shelves:
         og = list(dict.fromkeys(x for g in gs for x in genre_names(g)))
         return mix(primary[:PER_KIND], oc.overlap(og, PER_KIND // 2, skip_o))[:CAP], seed
 
-    async def body(self, sid, page=0, seed_i=0):
+    async def body(self, sid, page=0, seed_i=0, pid=DEFAULT):
         """Body for one shelf page, None for an unknown id. A cached page answers on the loop; a cold row
-        (SQL + cards) and a View all page (cards query) are built on the read pool (db.run)."""
+        (SQL + cards) and a View all page (cards query) are built on the read pool (db.run).
+        because / later / liked are per profile (pid is part of their cache keys); every other row is shared."""
         if self.loop is None:
             self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
         if sid.startswith("svc:"):
@@ -395,17 +415,20 @@ class Shelves:
             return None
         stamp = (self.s.catalog.gen, self.s.series.gen, self.recs_gen)
         seeds, seen = (), frozenset()
+        own = sid in PER_PROFILE
         if sid == "because":
-            seeds, seen = await self._seeds()
+            seeds, seen = await self._seeds(pid)
             stamp += (tuple(x[:2] for x in seeds), seen)
         elif sid == "later":
             seed_i = 0
-            stamp += (self.later_gen,)
+            stamp += (self.later_gen.get(pid, 0),)
         elif sid == "liked":
             seed_i = 0
-            stamp += (self.liked_gen,)
+            stamp += (self.liked_gen.get(pid, 0),)
         else:
             seed_i = 0
+        if own:  # profile in the key: profiles never share these rows / pages
+            seed_i = (seed_i, pid)
         bk = (sid, page, seed_i)
         hit = self.bodies.get(bk)
         if hit and hit[0] == stamp:
@@ -416,7 +439,8 @@ class Shelves:
             fk = lk + (stamp,)
             f = self.building.get(fk)
             if f is None:
-                f = self.building[fk] = asyncio.ensure_future(dbm.run(self._build, sid, seed_i, seeds, seen))
+                f = self.building[fk] = asyncio.ensure_future(
+                    dbm.run(self._build, sid, seed_i[0] if own else seed_i, seeds, seen, pid))
                 f.add_done_callback(lambda _f, fk=fk: self.building.pop(fk, None))
             items, seed = await asyncio.shield(f)
             got = self.lists.put(lk, (stamp, items, seed))
@@ -449,16 +473,17 @@ class Shelves:
             self.warm_task = loop.create_task(self._warm())
 
     def _warm_ids(self):
-        """because (every seed) and the View all lists people opened (still kept)."""
-        out = [("because", i) for i in range(SEEDS)]
-        out += [k for k in list(self.lists.keys()) if _is_all(k[0])]
+        """(id, seed, profile): because (every seed of each profile with seeds read lately, else the default
+        profile) and the View all lists people opened (still kept)."""
+        out = [("because", i, p) for p in (list(self.seeds) or [DEFAULT]) for i in range(SEEDS)]
+        out += [(k[0], k[1], DEFAULT) for k in list(self.lists.keys()) if _is_all(k[0])]
         return out
 
     async def _warm(self):
         await asyncio.sleep(WARM_DELAY)
-        for sid, seed in self._warm_ids():
+        for sid, seed, pid in self._warm_ids():
             try:
-                await self.body(sid, 0, seed)
+                await self.body(sid, 0, seed, pid)
             except Exception as e:  # warm-up is best effort
                 log.debug("warm %s: %s", sid, type(e).__name__)
 

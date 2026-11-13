@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from zapp import catalog, db, devices, playback, settings, stats
+from zapp import catalog, db, settings
 
 # A 0.3-era DB: favourites without pos, plays without sid, movies without fname, no settings/devices/resume.
 OLD = """
@@ -19,6 +19,27 @@ INSERT INTO meta VALUES ('catalog_built', '123.0');
 INSERT INTO favourites VALUES (7), (3);
 INSERT INTO plays (kind, item, name, start, stop, secs) VALUES ('live', '7', 'News', 1, 100, 99);
 INSERT INTO movies (id, name, sname) VALUES (8, 'Amélie', 'amelie');
+"""
+
+
+# The v1 (0.5-dev12 / dev13) shape of the tables that v2 (profiles) changes, plus the rest of v1.
+V1 = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE favourites (channel_id INTEGER PRIMARY KEY, pos INTEGER);
+CREATE TABLE cache (key TEXT PRIMARY KEY, value TEXT, fetched REAL);
+CREATE TABLE watchlater (kind TEXT, id INTEGER, added REAL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+CREATE TABLE liked (kind TEXT, id INTEGER, added REAL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+CREATE TABLE devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+  hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL);
+CREATE TABLE plays (id INTEGER PRIMARY KEY, kind TEXT, item TEXT, name TEXT, start REAL, stop REAL, secs REAL,
+  sid INTEGER);
+CREATE INDEX plays_start ON plays (start);
+CREATE INDEX plays_kind_start ON plays (kind, start);
+CREATE TABLE resume (kind TEXT, item INTEGER, sid INTEGER, name TEXT, pos REAL, dur REAL, updated REAL,
+  PRIMARY KEY (kind, item)) WITHOUT ROWID;
+CREATE INDEX resume_updated ON resume (updated);
+CREATE TABLE aerio_progress (kind TEXT, item INTEGER, sid INTEGER, season INTEGER, ep INTEGER, pos REAL, dur REAL,
+  updated REAL, done INTEGER, PRIMARY KEY (kind, item)) WITHOUT ROWID;
 """
 
 
@@ -78,23 +99,76 @@ class Migrations(unittest.TestCase):
         self.assertEqual(c.execute("SELECT value FROM meta WHERE key='catalog_built'").fetchone()[0], "123.0")
         self.assertIn("settings", tables(c))
 
-    def test_live_shaped_db_without_version(self):
-        # a 0.5-dev12 DB: every table and column already there, user_version still 0
+    def _dev12(self, version):
+        """A 0.5-dev12 / dev13 DB (v1 shape: no profiles), user_version `version`, with some data."""
         c0 = sqlite3.connect(self.dir / "zapp.db")
-        for s in (db.SCHEMA, settings.SCHEMA, devices.SCHEMA, stats.SCHEMA, playback.RESUME_SCHEMA,
-                  catalog.SCHEMA, catalog.SCHEMA_SERIES):
+        c0.executescript(V1)
+        for s in (settings.SCHEMA, catalog.SCHEMA, catalog.SCHEMA_SERIES):
             c0.executescript(s)
-        c0.execute("ALTER TABLE favourites ADD COLUMN pos INTEGER")
         c0.execute("INSERT INTO favourites VALUES (5, 0), (2, 1)")
+        c0.execute("INSERT INTO watchlater VALUES ('movie', 10, 5.0), ('series', 20, 6.0)")
+        c0.execute("INSERT INTO liked VALUES ('movie', 11, 7.0)")
+        c0.execute("INSERT INTO resume VALUES ('episode', 30, 20, 'S · S1E1', 100, 1000, 9.0), "
+                   "('movie', 10, NULL, 'M', 50, 6000, 8.0)")
+        c0.execute("INSERT INTO plays (kind, item, name, start, stop, secs) VALUES ('live', '5', 'x', 1, 2, 1)")
+        c0.execute("INSERT INTO devices (name, hash, created) VALUES ('tv', 'h1', 1)")
         c0.execute("INSERT INTO settings VALUES ('maxTiles', '2')")
         c0.execute("INSERT INTO movies (id, name, sname, fname) VALUES (1, 'X', 'x', 'x')")
+        c0.execute(f"PRAGMA user_version = {version}")
         c0.commit()
-        self.assertEqual(uv(c0), 0)
         c0.close()
+
+    def test_live_shaped_db_without_version(self):
+        # a 0.5-dev12 DB: every table and column already there, user_version still 0
+        self._dev12(0)
         c = self.open()
         self.assertEqual(uv(c), db.VERSION)
         self.assertEqual(c.execute("SELECT channel_id FROM favourites ORDER BY pos").fetchall(), [(5,), (2,)])
         self.assertEqual(c.execute("SELECT value FROM settings").fetchall(), [("2",)])
+
+    def test_v2_profiles_from_v1(self):
+        # a dev13 DB (user_version 1): every row lands in the Default profile (id 1), keys include profile_id
+        self._dev12(1)
+        c = self.open()
+        self.assertEqual(uv(c), db.VERSION)
+        self.assertGreaterEqual(db.VERSION, 2)
+        self.assertEqual(c.execute("SELECT id, name FROM profiles").fetchall(), [(1, "Default")])
+        self.assertEqual(c.execute("SELECT profile_id, channel_id, pos FROM favourites ORDER BY pos").fetchall(),
+                         [(1, 5, 0), (1, 2, 1)])
+        self.assertEqual(c.execute("SELECT profile_id, kind, id, added FROM watchlater ORDER BY added").fetchall(),
+                         [(1, "movie", 10, 5.0), (1, "series", 20, 6.0)])
+        self.assertEqual(c.execute("SELECT profile_id, id FROM liked").fetchall(), [(1, 11)])
+        self.assertEqual(c.execute("SELECT profile_id, kind, item, sid, name, pos FROM resume ORDER BY item").fetchall(),
+                         [(1, "movie", 10, None, "M", 50.0), (1, "episode", 30, 20, "S · S1E1", 100.0)])
+        self.assertEqual(c.execute("SELECT profile_id, secs FROM plays").fetchall(), [(1, 1.0)])
+        self.assertEqual(c.execute("SELECT profile_id FROM devices").fetchall(), [(1,)])
+        for t, pk in (("favourites", ["profile_id", "channel_id"]), ("watchlater", ["profile_id", "kind", "id"]),
+                      ("liked", ["profile_id", "kind", "id"]), ("resume", ["profile_id", "kind", "item"])):
+            got = [r[1] for r in sorted(c.execute(f"PRAGMA table_info({t})"), key=lambda r: r[5]) if r[5]]
+            self.assertEqual(got, pk, t)
+        idx = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        self.assertTrue({"resume_profile", "resume_updated", "plays_profile_start", "plays_start"} <= idx, idx)
+        self.assertNotIn("favourites_v1", tables(c))
+        # the same profile may now hold the same title as another one
+        c.execute("INSERT INTO watchlater VALUES (2, 'movie', 10, 1.0)")
+        c.execute("INSERT INTO favourites VALUES (2, 5, 0)")
+        # plan uses the indexes (flat cost per profile)
+        plan = " ".join(r[3] for r in c.execute(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM plays WHERE profile_id = 1 AND start >= 0"))
+        self.assertIn("plays_profile_start", plan)
+        plan = " ".join(r[3] for r in c.execute(
+            "EXPLAIN QUERY PLAN SELECT kind FROM resume WHERE profile_id = 1 ORDER BY updated DESC LIMIT 10"))
+        self.assertIn("resume_profile", plan)
+
+    def test_v2_fresh_db_same_shape_as_migrated(self):
+        self._dev12(1)
+        m = self.open()
+        other = Path(self.tmp.name) / "fresh"
+        f = db.connect(other)
+        self.conns.append(f)
+        for t in ("favourites", "watchlater", "liked", "resume", "plays", "devices", "profiles"):
+            self.assertEqual(cols(m, t), cols(f, t), t)
+        self.assertEqual(f.execute("SELECT id, name FROM profiles").fetchall(), [(1, "Default")])
 
     def test_idempotent_restart(self):
         self.raw(OLD)

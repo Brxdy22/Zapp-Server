@@ -3,6 +3,8 @@
   // and Server (#/dashboard/server; the box system). Server polls /api/stats only while its tab is shown
   // and the page is visible.
   import { Layout } from './boxes.svelte.js';
+  import ProfileFilter from './ProfileFilter.svelte';
+  import { scopeQ } from './profiles.svelte.js';
   import { CAT_BOXES, CAT_DEFAULTS, SVC_BOXES, SVC_DEFAULTS, cachedServices, loadServices } from './catboxes.js';
   import BoxGrid from './BoxGrid.svelte';
   import LayoutBar from './LayoutBar.svelte';
@@ -20,6 +22,7 @@
 
   $effect(() => {
     if (tab !== 'server') return;
+    const q = scopeQ(); // usage filter: a change restarts the poll at once
     let timer = null;
     let ctl = null;
     let dead = false;
@@ -28,7 +31,7 @@
       if (dead || document.hidden) return;
       ctl = new AbortController();
       try {
-        const r = await fetch('/api/stats', { signal: ctl.signal });
+        const r = await fetch('/api/stats' + q, { signal: ctl.signal });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         s = await r.json();
         err = '';
@@ -435,6 +438,7 @@
               <h3>Index</h3>
               {@render bIndex()}
             {:else if id === 'usage'}
+              <ProfileFilter />
               {@render bWatch()}
               {#if usage}
                 <div class="cols">

@@ -1,3 +1,4 @@
+import { sfx } from './profiles.svelte.js';
 // Box layout engine shared by the Dashboard tabs (Server, Catalog): visible boxes in order, manual sizes,
 // lock, working copy in localStorage (instant first paint), saved copy on the server
 // (/api/dashboard/layout?tab=<tab>, shared by every browser). Nothing here runs on poll: layout changes
@@ -45,7 +46,7 @@ export class Layout {
     this.ids = Object.keys(boxes);
     this.defaults = defaults;
     this.tab = tab;
-    this.prefix = prefix;
+    this.prefix = prefix = prefix + sfx; // per profile: '' for Default (original keys), '.p<id>' otherwise
     this.keys = {
       order: `${prefix}.order`,
       boxes: `${prefix}.boxes`,

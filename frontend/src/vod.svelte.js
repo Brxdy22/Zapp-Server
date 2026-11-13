@@ -1,3 +1,4 @@
+import { sfx } from './profiles.svelte.js';
 // VOD player state shared by App, the title pages and the (lazy) player.
 // id + kind ('movie' | 'episode'): title playing (full page on its
 // #/vod/<kind>/<id>/play route, else the floating mini player); back: the
@@ -67,14 +68,14 @@ const playedEp = (sid) => {
 export function lastEp(sid) {
   let own = null;
   try {
-    own = JSON.parse(localStorage.getItem(`zapp.lastep.${sid}`) || 'null');
+    own = JSON.parse(localStorage.getItem(`zapp.lastep${sfx}.${sid}`) || 'null');
   } catch {}
   const pl = playedEp(sid);
   return pl && (!own || pl.t > (own.t || 0)) ? pl : own;
 }
 export function setLastEp(sid, e, done = false) {
   try {
-    localStorage.setItem(`zapp.lastep.${sid}`, JSON.stringify({ e, done, t: Math.floor(Date.now() / 1000) }));
+    localStorage.setItem(`zapp.lastep${sfx}.${sid}`, JSON.stringify({ e, done, t: Math.floor(Date.now() / 1000) }));
   } catch {}
 }
 

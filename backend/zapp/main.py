@@ -14,7 +14,8 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, state
+from . import auth, config, db, devices, profiles, state
+from .profiles import DEFAULT, of as _pid
 from .body import Body
 from .catalog import SORTS, Catalog
 from .channels import Channels
@@ -43,12 +44,14 @@ async def health(request):
 
 
 async def stats(request):
-    body = await request.app.state.stats.response_body()
+    """?profile=all|<id>: whose usage numbers (default: the active profile)."""
+    body = await request.app.state.stats.response_body(profiles.scope_param(request))
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
 async def playback(request):
-    body = await request.app.state.playback.response_body(request.query_params.get("pop") == "1")
+    body = await request.app.state.playback.response_body(request.query_params.get("pop") == "1",
+                                                          profiles.scope_param(request), _pid(request))
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
@@ -78,20 +81,30 @@ async def guide(request):
 
 
 async def favourites(request):
-    return JSONResponse(request.app.state.sync.local(), headers={"Cache-Control": "no-store"})
+    """The active profile's favourite channel ids, in order (default profile: the AerioTV-synced list)."""
+    pid = _pid(request)
+    if pid == DEFAULT:
+        ids = request.app.state.sync.local()
+    else:
+        ids = [r[0] for r in request.app.state.db.execute(
+            "SELECT channel_id FROM favourites WHERE profile_id = ? ORDER BY pos, channel_id", (pid,))]
+    return JSONResponse(ids, headers={"Cache-Control": "no-store"})
 
 
 async def favourite(request):
-    """Star toggle: SQLite first (instant), AerioTV push follows in the background."""
+    """Star toggle: SQLite first (instant); for the default profile the AerioTV push follows in the background."""
     conn = request.app.state.db
     cid = request.path_params["cid"]
+    pid = _pid(request)
     if request.method == "PUT":
-        conn.execute("INSERT OR IGNORE INTO favourites (channel_id, pos) "
-                     "VALUES (?, (SELECT COALESCE(MAX(pos), -1) + 1 FROM favourites))", (cid,))
+        conn.execute("INSERT OR IGNORE INTO favourites (profile_id, channel_id, pos) "
+                     "VALUES (?, ?, (SELECT COALESCE(MAX(pos), -1) + 1 FROM favourites WHERE profile_id = ?))",
+                     (pid, cid, pid))
     else:
-        conn.execute("DELETE FROM favourites WHERE channel_id=?", (cid,))
+        conn.execute("DELETE FROM favourites WHERE profile_id = ? AND channel_id = ?", (pid, cid))
     conn.commit()
-    request.app.state.sync.changed()
+    if pid == DEFAULT:  # AerioTV sync is the default profile's list only
+        request.app.state.sync.changed()
     return Response(status_code=204)
 
 
@@ -118,6 +131,7 @@ def _vid(request):
 async def live_playlist(request):
     ch = await _channel(request)
     body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"])
+    request.app.state.stats.note("l:" + ch["uuid"], _pid(request))  # play log row for this profile
     if body is None:
         return JSONResponse(why, status_code=502, headers={"Cache-Control": "no-store"})
     dt = devices.dt_of(request)
@@ -260,7 +274,7 @@ async def vod_shelf(request):
     seed = _int(q.get("seed") or 0, 0, 2)
     if page is None or seed is None:
         return JSONResponse({"error": "bad page"}, status_code=400)
-    b = await request.app.state.shelves.body(sid, page, seed)
+    b = await request.app.state.shelves.body(sid, page, seed, _pid(request))
     if b is None:
         return JSONResponse({"error": "unknown shelf"}, status_code=404)
     return b.response(request)
@@ -278,36 +292,38 @@ async def vod_services(request):
 
 async def vod_later(request):
     """Watch later list (local only): lean cards, newest first."""
-    return JSONResponse({"items": request.app.state.shelves.later_cards()}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"items": request.app.state.shelves.later_cards(_pid(request))},
+                        headers={"Cache-Control": "no-store"})
 
 
 async def vod_later_ids(request):
     """Saved title ids per kind, for the Watch later buttons (one small cached body)."""
-    return request.app.state.shelves.later_ids().response(request)
+    return request.app.state.shelves.later_ids(_pid(request)).response(request)
 
 
 async def vod_later_one(request):
     """PUT adds, DELETE removes. 204; 404 for an unknown kind or title."""
     pp = request.path_params
-    if not request.app.state.shelves.later_set(pp["kind"], pp["id"], request.method == "PUT"):
+    if not request.app.state.shelves.later_set(pp["kind"], pp["id"], request.method == "PUT", _pid(request)):
         return JSONResponse({"error": "unknown title"}, status_code=404)
     return Response(status_code=204)
 
 
 async def vod_liked(request):
     """Liked titles (local only, never synced): lean cards, newest first."""
-    return JSONResponse({"items": request.app.state.shelves.liked_cards()}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"items": request.app.state.shelves.liked_cards(_pid(request))},
+                        headers={"Cache-Control": "no-store"})
 
 
 async def vod_liked_ids(request):
     """Liked title ids per kind, for the thumbs-up buttons (one small cached body)."""
-    return request.app.state.shelves.liked_ids().response(request)
+    return request.app.state.shelves.liked_ids(_pid(request)).response(request)
 
 
 async def vod_liked_one(request):
     """PUT likes, DELETE unlikes. 204; 404 for an unknown kind or title."""
     pp = request.path_params
-    if not request.app.state.shelves.liked_set(pp["kind"], pp["id"], request.method == "PUT"):
+    if not request.app.state.shelves.liked_set(pp["kind"], pp["id"], request.method == "PUT", _pid(request)):
         return JSONResponse({"error": "unknown title"}, status_code=404)
     return Response(status_code=204)
 
@@ -335,7 +351,7 @@ async def vod_info(request):
         return JSONResponse({"error": "upstream error"}, status_code=502)
     ep = isinstance(mid, str)
     res = await asyncio.to_thread(request.app.state.playback.resume_of, "episode" if ep else "movie",
-                                  int(mid[1:]) if ep else mid)
+                                  int(mid[1:]) if ep else mid, _pid(request))
     if res:
         info = {**info, "resume": res}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
@@ -344,7 +360,8 @@ async def vod_info(request):
 async def vod_played(request):
     """Played marks for cards and episode lists (Zapp positions + AerioTV progress), cached until a change."""
     pb = request.app.state.playback
-    body = pb.played_body or await asyncio.to_thread(pb.played)
+    pid = _pid(request)
+    body = pb.played_body.get(pid) or await asyncio.to_thread(pb.played, pid)
     return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
@@ -369,7 +386,7 @@ async def vod_resume(request):
         return JSONResponse({"error": "bad report"}, status_code=400)
     sid = d.get("sid") if d["kind"] == "episode" else None
     await asyncio.to_thread(request.app.state.playback.report, d["kind"], d["id"], sid,
-                            float(min(d["pos"], d["dur"])), float(d["dur"]))
+                            float(min(d["pos"], d["dur"])), float(d["dur"]), _pid(request))
     return Response(status_code=204)
 
 
@@ -444,6 +461,7 @@ async def vod_play(request):
         return JSONResponse({"error": "upstream error"}, status_code=502)
     if mode == "auto":
         mode = info["auto"]
+    request.app.state.stats.note(f"v:{mid}", _pid(request))  # play log row for this profile
     if mode == "direct":
         return await _byte_proxy(request, mid, True)
     vod.touch(mid)
@@ -544,8 +562,9 @@ async def lifespan(app):
     app.state.shelves = Shelves(app.state)
     app.state.search = Search(app.state)
     app.state.settings = Settings(app.state.db)
+    app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db)
-    app.state.devices = devices.Devices(app.state.db)
+    app.state.devices = devices.Devices(app.state.db, app.state.profiles)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -569,13 +588,14 @@ _layout = zsettings.clean_layout
 
 
 async def dashboard_layout(request):
-    """Saved dashboard layout per tab (?tab=server|catalog|svc:<Service>, default server), shared by every browser.
-    GET -> {"layout": ... | null}; PUT stores it; DELETE drops it."""
+    """Saved dashboard layout per tab (?tab=server|catalog|svc:<Service>, default server) of the active profile,
+    shared by that profile's browsers. GET -> {"layout": ... | null}; PUT stores it; DELETE drops it."""
     conn = request.app.state.db
     h = {"Cache-Control": "no-store"}
     key = zsettings.layout_key(request.query_params.get("tab") or "server")
     if key is None:
         return JSONResponse({"error": "bad tab"}, status_code=400)
+    key = profiles.layout_prefix(_pid(request)) + key
     if request.method == "DELETE":  # Settings tab reset: back to the default boxes
         conn.execute("DELETE FROM meta WHERE key=?", (key,))
         conn.commit()
@@ -626,7 +646,7 @@ async def settings_action(request):
     fn = zsettings.ACTIONS.get(request.path_params["name"])
     if fn is None:
         return JSONResponse({"error": "unknown action"}, status_code=404)
-    return JSONResponse(await fn(request.app.state), headers={"Cache-Control": "no-store"})
+    return JSONResponse(await fn(request.app.state, _pid(request)), headers={"Cache-Control": "no-store"})
 
 
 app = Starlette(
@@ -635,6 +655,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
@@ -708,13 +729,19 @@ async def app(scope, receive, send):  # noqa: F811
             if devices.denied(path):
                 return await devices.reject(send, scope_err=True)  # settings, PIN, pairing, devices: web only
             dv.seen(did)
-            scope.setdefault("state", {})["device"] = did
+            st = scope.setdefault("state", {})
+            st["device"] = did
+            st["profile"] = dv.profile_of(did)  # the token's profile wins
         else:
             a = getattr(_inner.state, "auth", None)  # PIN lock: in-memory HMAC check, only when on
             if a is not None and a.pin is not None and not path.startswith(auth.OPEN) and not path.startswith(
                 devices.OPEN
             ) and not a.check(auth.cookie_of(scope)):
                 return await auth.deny(send)
+            pr = getattr(_inner.state, "profiles", None)  # active profile: header / cookie + one dict lookup
+            if pr is not None:
+                st = scope.setdefault("state", {})
+                st["profile"], st["chosen"] = pr.resolve(scope)
     if path.startswith("/api/vod/src/") or devices.is_media(path):
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)

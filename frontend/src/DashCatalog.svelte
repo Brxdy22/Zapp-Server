@@ -9,6 +9,8 @@
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
   import { lift } from './lift.js';
+  import ProfileFilter from './ProfileFilter.svelte';
+  import { scopeQ } from './profiles.svelte.js';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -19,6 +21,7 @@
   let clock = $state(Date.now() / 1000); // 1 s tick for the hero progress between polls
 
   $effect(() => {
+    const q = scopeQ('&'); // activity filter: a change restarts the poll at once
     let timer = null;
     let ctl = null;
     let dead = false;
@@ -30,7 +33,7 @@
       ctl = new AbortController();
       try {
         const pop = !d?.popular || Date.now() - popAt > POP_EVERY;
-        const r = await fetch(pop ? '/api/playback?pop=1' : '/api/playback', { signal: ctl.signal });
+        const r = await fetch(pop ? '/api/playback?pop=1' + q : '/api/playback' + (q && '?' + q.slice(1)), { signal: ctl.signal });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const j = await r.json();
         skew = j.now - Date.now() / 1000;
@@ -351,6 +354,7 @@
       <p class="pad idle"><span class="muted">Nothing playing right now.</span> <a href="#/live">Live TV</a> · <a href="#/movies">Movies</a> · <a href="#/series">Series</a></p>
     {/if}
   {:else if id === 'tiles'}
+    <ProfileFilter />
     {#if totals}
       <div class="tiles">
         {#each [['Today', totals.today], ['This week', totals.week], ['30 days', totals.month], ['All time', totals.all]] as [l, t] (l)}

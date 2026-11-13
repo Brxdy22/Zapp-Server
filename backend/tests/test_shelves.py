@@ -426,9 +426,9 @@ class Because(Base):
             self.assertIs(self.sh.warm_task, t)
             await t
         stamp = (self.m.gen, self.s.gen, self.sh.recs_gen)
-        got = self.sh.lists.get(("because", 0))
+        got = self.sh.lists.get(("because", (0, 1)))  # per-profile row: (seed, profile) in the key
         self.assertEqual(got[0][:3], stamp)  # rebuilt for the new generation before anyone asked
-        hit = self.sh.bodies.get(("because", 0, 0))
+        hit = self.sh.bodies.get(("because", 0, (0, 1)))
         self.assertIs(await self.sh.body("because", 0, 0), hit[1])
 
     async def test_tmdb_off(self):

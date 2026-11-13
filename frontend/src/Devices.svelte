@@ -4,6 +4,7 @@
   //  - #/pair?code=XXXXXX page (the TV's QR opens it): code prefilled, approve only (page = true).
   // Nothing runs until this chunk mounts; the device list is fetched once on mount (Settings only).
   import { t } from './i18n.svelte.js';
+  import { P } from './profiles.svelte.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -19,6 +20,9 @@
   let confirmAll = $state(false);
   let tick = 0;
   let nameEl;
+  let prof = $state(P.active); // profile the new TV signs in as (select shown with 2+ profiles)
+  const multi = $derived(P.list.length > 1);
+  const pname = (id) => P.list.find((p) => p.id === id)?.name || '';
 
   $effect(() => {
     if (!page) load();
@@ -48,12 +52,12 @@
       const r = await fetch('/api/device/pair/approve', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, name: name.trim() || 'TV' }),
+        body: JSON.stringify({ code, name: name.trim() || 'TV', ...(multi ? { profile: prof } : {}) }),
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok) {
         bad = false;
-        msg = t('devices.paired', { name: d.device.name });
+        msg = t('devices.paired', { name: d.device.name }) + (multi ? ' ' + t('profiles.deviceAs', { name: pname(d.device.profile) }) : '');
         code = name = '';
         if (!page) list = [d.device, ...(list || [])];
       } else {
@@ -79,8 +83,17 @@
     confirmAll = false;
   }
 
-  const fmt = (t) =>
-    t ? new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : t('devices.never');
+  async function setProf(d, id) {
+    const r = await fetch(`/api/devices/${d.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: id }),
+    }).catch(() => null);
+    if (r && r.ok) list = list.map((x) => (x.id === d.id ? { ...x, profile: id } : x));
+  }
+
+  const fmt = (ts) =>
+    ts ? new Date(ts * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : t('devices.never');
 </script>
 
 {#snippet form()}
@@ -88,6 +101,11 @@
     <input class="code" aria-label={t('devices.codeAria')} placeholder={t('devices.codePlaceholder')} autocomplete="off" autocapitalize="characters"
       spellcheck="false" maxlength="7" bind:value={code} oninput={() => (code = clean(code))} />
     <input bind:this={nameEl} aria-label={t('devices.nameAria')} placeholder={t('devices.namePlaceholder')} maxlength="40" bind:value={name} />
+    {#if multi}
+      <select aria-label={t('profiles.deviceProfile')} title={t('profiles.deviceProfile')} bind:value={prof}>
+        {#each P.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+      </select>
+    {/if}
     <button class="btn pri" type="submit" disabled={busy || wait > 0 || code.length !== 6}>
       {busy ? t('devices.pairing') : t('devices.pair')}
     </button>
@@ -126,6 +144,12 @@
               <div class="dn">
                 <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
               </div>
+              {#if multi}
+                <select aria-label={t('profiles.deviceProfileOf', { name: d.name })} value={d.profile || 1}
+                  onchange={(e) => setProf(d, Number(e.currentTarget.value))}>
+                  {#each P.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                </select>
+              {/if}
               <button class="btn danger" onclick={() => revoke(d.id)}>{t('devices.revoke')}</button>
             </li>
           {/each}
@@ -231,6 +255,20 @@
     max-width: 100%;
     box-sizing: border-box;
   }
+  select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--block);
+    color: var(--text);
+    max-width: 100%;
+  }
+  .pair select {
+    font-size: 1rem;
+    padding: 10px 12px;
+  }
   input.code {
     width: 7.5em;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -306,6 +344,7 @@
   }
   li {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px 16px;
@@ -317,6 +356,7 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    flex: 1 1 200px;
   }
   .dn b {
     overflow: hidden;

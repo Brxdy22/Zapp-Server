@@ -1,13 +1,22 @@
 """State export / import (Settings > Data): the user's own data as one JSON file.
 
-In the file: favourites (ordered channel ids), watch later, liked, Zapp resume points, settings, dashboard
-layouts. Never in it: the PIN hash, the cookie secret, device tokens, the play log, AerioTV progress, caches.
+In the file: settings (shared) and per profile its name / colour / emoji, favourites (ordered channel ids),
+watch later, liked, Zapp resume points and dashboard layouts. Never in it: the PIN hash, the cookie secret,
+device tokens, the play log, AerioTV progress, caches.
 
-GET  /api/state/export          -> the file (attachment).
-POST /api/state/import?mode=merge|replace[&dry=1]
-                                -> {"counts": {...}, "exported", "zapp", "mode"[, "applied": true]}.
-     dry=1 only validates and counts (the preview). The real import is one transaction (all or nothing).
+GET  /api/state/export?scope=active|all   -> the file (attachment): the active profile (default) or every one.
+POST /api/state/import?mode=merge|replace[&dry=1][&to=<profile id>|all][&src=<n>]
+     -> {"counts": {...}, "profiles": [{"name", "default", "counts"}], "exported", "zapp", "mode", "version"
+         [, "applied": true]}.
+     to=<id> (default: the active profile): file profile number src (default 0) goes into that profile.
+     to=all: every file profile by name (the file's default profile -> Default, unknown names created).
+     replace empties the target profiles' lists and layouts (and the settings) first. dry=1 only validates and
+     counts (the preview). The real import is one transaction (all or nothing).
 PIN session required when the lock is on (main.app middleware); device tokens are refused (devices.DENY).
+
+Format v2 (0.5 profiles): data = {"settings": {...}, "profiles": [{"name", "color", "emoji", "default",
+"favourites", "watchlater", "liked", "resume", "layouts"}]}. v1 files (one set of lists in data, from 0.5-dev13)
+are still read: they are one profile, the default one.
 """
 import asyncio
 import json
@@ -19,9 +28,11 @@ from starlette.responses import JSONResponse, Response
 from . import __version__
 from . import settings as zsettings
 from .settings import clean_layout, layout_key
+from . import profiles as zprof
+from .profiles import DEFAULT, layout_prefix
 
 FORMAT = "zapp-state"
-VERSION = 1  # file format version; bump on a breaking change, keep reading older ones
+VERSION = 2  # file format version; bump on a breaking change, keep reading older ones (1: no profiles)
 MAX_BODY = 4 * 1024 * 1024
 MAX_ROWS = 5000  # per list
 KINDS = ("movie", "series")
@@ -47,36 +58,55 @@ def _ts(x, now):
 
 
 # ---------- export ----------
-def export(conn) -> dict:
-    """The whole file as a dict. `conn` must be used by this thread only (stats.conn under stats.dblock)."""
-    q = lambda sql: conn.execute(sql).fetchall()  # noqa: E731
-    data = {
-        "favourites": [r[0] for r in q("SELECT channel_id FROM favourites ORDER BY pos, channel_id")],
-        "watchlater": [{"kind": k, "id": i, "added": a}
-                       for k, i, a in q("SELECT kind, id, added FROM watchlater ORDER BY added DESC, id DESC")],
-        "liked": [{"kind": k, "id": i, "added": a}
-                  for k, i, a in q("SELECT kind, id, added FROM liked ORDER BY added DESC, id DESC")],
+LISTS = ("favourites", "watchlater", "liked", "resume", "layouts")
+
+
+def _profile_data(conn, pid) -> dict:
+    q = lambda sql: conn.execute(sql, (pid,)).fetchall()  # noqa: E731
+    out = {
+        "favourites": [r[0] for r in q("SELECT channel_id FROM favourites WHERE profile_id = ? "
+                                       "ORDER BY pos, channel_id")],
+        "watchlater": [{"kind": k, "id": i, "added": a} for k, i, a in q(
+            "SELECT kind, id, added FROM watchlater WHERE profile_id = ? ORDER BY added DESC, id DESC")],
+        "liked": [{"kind": k, "id": i, "added": a} for k, i, a in q(
+            "SELECT kind, id, added FROM liked WHERE profile_id = ? ORDER BY added DESC, id DESC")],
         "resume": [{"kind": k, "id": i, "sid": s, "name": n, "pos": p, "dur": d, "updated": u}
                    for k, i, s, n, p, d, u in q("SELECT kind, item, sid, name, pos, dur, updated FROM resume "
-                                                "ORDER BY updated DESC")],
-        "settings": {},
+                                                "WHERE profile_id = ? ORDER BY updated DESC")],
         "layouts": {},
     }
-    for k, raw in q("SELECT key, value FROM settings"):
+    pre = layout_prefix(pid)
+    for k, raw in conn.execute("SELECT key, value FROM meta WHERE key = ? OR key LIKE ?",
+                               (pre + "dashboard.layout", pre + "dashboard.layout.%")):
+        try:
+            lay = clean_layout(json.loads(raw))
+        except ValueError:
+            lay = None
+        tab = layout_tab(k[len(pre):])
+        if lay is not None and tab:
+            out["layouts"][tab] = lay
+    return out
+
+
+def export(conn, pids=None) -> dict:
+    """The whole file as a dict: profiles pids (default: the default profile), in id order. `conn` must be used by
+    this thread only (stats.conn under stats.dblock)."""
+    pids = [DEFAULT] if pids is None else pids
+    data = {"settings": {}, "profiles": []}
+    for k, raw in conn.execute("SELECT key, value FROM settings"):
         try:
             v = json.loads(raw)
         except ValueError:
             continue
         if zsettings.clean({k: v}) == {k: v}:
             data["settings"][k] = v
-    for k, raw in q("SELECT key, value FROM meta WHERE key = 'dashboard.layout' OR key LIKE 'dashboard.layout.%'"):
-        try:
-            lay = clean_layout(json.loads(raw))
-        except ValueError:
-            lay = None
-        tab = layout_tab(k)
-        if lay is not None and tab:
-            data["layouts"][tab] = lay
+    rows = {i: (n, c, e) for i, n, c, e in conn.execute("SELECT id, name, color, emoji FROM profiles")}
+    for pid in sorted(pids):
+        if pid not in rows:
+            continue
+        n, c, e = rows[pid]
+        data["profiles"].append({"name": n, "color": c or zprof.DEFAULT_COLOR, "emoji": e or "",
+                                 "default": pid == DEFAULT, **_profile_data(conn, pid)})
     return {"format": FORMAT, "version": VERSION, "zapp": __version__, "exported": time.time(), "data": data}
 
 
@@ -87,36 +117,20 @@ def layout_tab(key: str):
 
 
 # ---------- import ----------
-def parse(raw: bytes) -> dict:
-    """Validate a file: {"meta": {...}, "data": clean lists/dicts}. Raises Bad. Bad rows are a Bad file,
-    unknown top-level / data keys are ignored (a newer minor writer), a newer format version is refused."""
-    try:
-        d = json.loads(raw)
-    except (ValueError, UnicodeDecodeError):
-        raise Bad("not JSON")
-    if not isinstance(d, dict) or d.get("format") != FORMAT:
-        raise Bad("not a Zapp export")
-    v = d.get("version")
-    if type(v) is not int or v < 1:
-        raise Bad("bad version")
-    if v > VERSION:
-        raise Bad("file is from a newer Zapp (format %d)" % v)
-    src = d.get("data")
-    if not isinstance(src, dict):
-        raise Bad("no data")
-    now = time.time()
-
+def _lists(src, now) -> dict:
+    """Clean per-profile lists of one file profile (v2 entry or v1 data). Raises Bad."""
     def lst(name):
         x = src.get(name, [])
         if not isinstance(x, list) or len(x) > MAX_ROWS:
             raise Bad("bad " + name)
         return x
 
-    favs = []
+    favs, fseen = [], set()
     for c in lst("favourites"):
         if not _id(c):
             raise Bad("bad favourites")
-        if c not in favs:
+        if c not in fseen:
+            fseen.add(c)
             favs.append(c)
 
     def titles(name):
@@ -144,14 +158,6 @@ def parse(raw: bytes) -> dict:
             resume.append((r["kind"], r["id"], sid, r.get("name"), float(min(r["pos"], r["dur"])),
                            float(r["dur"]), _ts(r.get("updated"), now)))
 
-    st = src.get("settings", {})
-    if not isinstance(st, dict):
-        raise Bad("bad settings")
-    sett = {}
-    for k, x in st.items():  # keys this Zapp does not know (or bad values) are skipped, not fatal
-        if zsettings.clean({k: x}) == {k: x}:
-            sett[k] = x
-
     ls = src.get("layouts", {})
     if not isinstance(ls, dict) or len(ls) > 100:
         raise Bad("bad layouts")
@@ -161,52 +167,143 @@ def parse(raw: bytes) -> dict:
         lay = clean_layout(lay)
         if key and lay is not None:
             lays[key] = lay
+    return {"favourites": favs, "watchlater": titles("watchlater"), "liked": titles("liked"), "resume": resume,
+            "layouts": lays}
 
-    data = {"favourites": favs, "watchlater": titles("watchlater"), "liked": titles("liked"), "resume": resume,
-            "settings": sett, "layouts": lays}
+
+def parse(raw: bytes) -> dict:
+    """Validate a file: {"meta": {...}, "settings": {...}, "profiles": [{"name", "color", "emoji", "default",
+    "data": clean lists}]}. Raises Bad. Bad rows are a Bad file, unknown top-level / data keys are ignored (a newer
+    minor writer), a newer format version is refused. A v1 file is one profile, the default one."""
+    try:
+        d = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        raise Bad("not JSON")
+    if not isinstance(d, dict) or d.get("format") != FORMAT:
+        raise Bad("not a Zapp export")
+    v = d.get("version")
+    if type(v) is not int or v < 1:
+        raise Bad("bad version")
+    if v > VERSION:
+        raise Bad("file is from a newer Zapp (format %d)" % v)
+    src = d.get("data")
+    if not isinstance(src, dict):
+        raise Bad("no data")
+    now = time.time()
+
+    st = src.get("settings", {})
+    if not isinstance(st, dict):
+        raise Bad("bad settings")
+    sett = {}
+    for k, x in st.items():  # keys this Zapp does not know (or bad values) are skipped, not fatal
+        if zsettings.clean({k: x}) == {k: x}:
+            sett[k] = x
+
+    if v == 1:
+        profs = [{"name": "Default", "color": zprof.DEFAULT_COLOR, "emoji": "", "default": True,
+                  "data": _lists(src, now)}]
+    else:
+        ps = src.get("profiles", [])
+        if not isinstance(ps, list) or len(ps) > zprof.MAX:
+            raise Bad("bad profiles")
+        profs, names = [], set()
+        for p in ps:
+            if not isinstance(p, dict):
+                raise Bad("bad profiles")
+            meta = zprof.clean_meta({k: p[k] for k in ("name", "color", "emoji") if k in p}, False)
+            if isinstance(meta, str):
+                raise Bad("bad profile " + meta[4:])
+            if meta["name"].casefold() in names:
+                raise Bad("bad profiles")
+            names.add(meta["name"].casefold())
+            profs.append({**meta, "default": p.get("default") is True, "data": _lists(p, now)})
+        if sum(p["default"] for p in profs) > 1:
+            raise Bad("bad profiles")
     meta = {"exported": d.get("exported") if _num(d.get("exported")) else None,
             "zapp": d.get("zapp") if isinstance(d.get("zapp"), str) else None, "version": v}
-    return {"meta": meta, "data": data}
+    return {"meta": meta, "settings": sett, "profiles": profs}
 
 
-def counts(data) -> dict:
-    return {k: len(v) for k, v in data.items()}
+def counts(data, settings=None) -> dict:
+    out = {k: len(data[k]) for k in LISTS}
+    if settings is not None:
+        out["settings"] = len(settings)
+    return out
 
 
-def apply(conn, data, mode) -> None:
-    """Write `data` (parse()d) in one transaction. merge: keep what is there, add what is new (favourites at the
-    end, newest resume point wins, imported settings/layouts win). replace: those tables/keys emptied first.
-    The play log, AerioTV progress, PIN, secret and devices are never touched."""
+def plan(p, to, src, rows) -> dict:
+    """Which file profile goes where: {"settings", "targets": [(profile id | None (new), file profile)]}.
+    rows = the existing profiles {id: {"name", ...}}. Raises Bad."""
+    profs = p["profiles"]
+    if to == "all":
+        by = {r["name"].casefold(): i for i, r in rows.items()}
+        targets = []
+        for fp in profs:
+            pid = DEFAULT if fp["default"] else by.get(fp["name"].casefold())
+            targets.append((pid, fp))
+        if len(rows) + sum(1 for pid, _ in targets if pid is None) > zprof.MAX:
+            raise Bad(f"profile limit ({zprof.MAX}) reached")
+        return {"settings": p["settings"], "targets": targets}
+    if not profs:
+        return {"settings": p["settings"], "targets": []}
+    if not (0 <= src < len(profs)):
+        raise Bad("bad src")
+    return {"settings": p["settings"], "targets": [(to, profs[src])]}
+
+
+def apply(conn, data, mode) -> list:
+    """Write a plan() in one transaction. merge: keep what is there, add what is new (favourites at the end, newest
+    resume point wins, imported settings/layouts win). replace: the target profiles' lists and layouts and the
+    settings emptied first. The play log, AerioTV progress, PIN, secret and devices are never touched.
+    Returns the profiles created [(id, meta)]."""
     if conn.in_transaction:
         conn.commit()
     conn.execute("BEGIN IMMEDIATE")
+    made = []
     try:
         if mode == "replace":
-            for t in ("favourites", "watchlater", "liked", "resume", "settings"):
-                conn.execute(f"DELETE FROM {t}")
-            conn.execute("DELETE FROM meta WHERE key = 'dashboard.layout' OR key LIKE 'dashboard.layout.%'")
-        have = {r[0] for r in conn.execute("SELECT channel_id FROM favourites")}
-        base = conn.execute("SELECT COALESCE(MAX(pos), -1) + 1 FROM favourites").fetchone()[0]
-        new = [c for c in data["favourites"] if c not in have]
-        conn.executemany("INSERT INTO favourites (channel_id, pos) VALUES (?, ?)",
-                         [(c, base + i) for i, c in enumerate(new)])
-        for t in ("watchlater", "liked"):
-            conn.executemany(f"INSERT OR IGNORE INTO {t} (kind, id, added) VALUES (?, ?, ?)", data[t])
-            conn.execute(f"DELETE FROM {t} WHERE (kind, id) NOT IN "
-                         f"(SELECT kind, id FROM {t} ORDER BY added DESC, id DESC LIMIT ?)", (LATER_MAX,))
-        conn.executemany(
-            "INSERT INTO resume (kind, item, sid, name, pos, dur, updated) VALUES (?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (kind, item) DO UPDATE SET sid = COALESCE(excluded.sid, sid), "
-            "name = COALESCE(excluded.name, name), pos = excluded.pos, dur = excluded.dur, updated = excluded.updated "
-            "WHERE excluded.updated > updated", data["resume"])
+            conn.execute("DELETE FROM settings")
+        for pid, fp in data["targets"]:
+            if pid is None:
+                cur = conn.execute("INSERT INTO profiles (name, color, emoji, created) VALUES (?, ?, ?, ?)",
+                                   (fp["name"], fp["color"], fp["emoji"], time.time()))
+                pid = cur.lastrowid
+                made.append((pid, {k: fp[k] for k in ("name", "color", "emoji")}))
+            _apply_one(conn, pid, fp["data"], mode)
         conn.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                          [(k, json.dumps(v)) for k, v in data["settings"].items()])
-        conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-                         [(k, json.dumps(v)) for k, v in data["layouts"].items()])
     except BaseException:
         conn.rollback()
         raise
     conn.commit()
+    return made
+
+
+def _apply_one(conn, pid, data, mode):
+    pre = layout_prefix(pid)
+    if mode == "replace":
+        for t in ("favourites", "watchlater", "liked", "resume"):
+            conn.execute(f"DELETE FROM {t} WHERE profile_id = ?", (pid,))
+        conn.execute("DELETE FROM meta WHERE key = ? OR key LIKE ?", (pre + "dashboard.layout",
+                                                                       pre + "dashboard.layout.%"))
+    have = {r[0] for r in conn.execute("SELECT channel_id FROM favourites WHERE profile_id = ?", (pid,))}
+    base = conn.execute("SELECT COALESCE(MAX(pos), -1) + 1 FROM favourites WHERE profile_id = ?", (pid,)).fetchone()[0]
+    new = [c for c in data["favourites"] if c not in have]
+    conn.executemany("INSERT INTO favourites (profile_id, channel_id, pos) VALUES (?, ?, ?)",
+                     [(pid, c, base + i) for i, c in enumerate(new)])
+    for t in ("watchlater", "liked"):
+        conn.executemany(f"INSERT OR IGNORE INTO {t} (profile_id, kind, id, added) VALUES (?, ?, ?, ?)",
+                         [(pid, *r) for r in data[t]])
+        conn.execute(f"DELETE FROM {t} WHERE profile_id = ? AND (kind, id) NOT IN "
+                     f"(SELECT kind, id FROM {t} WHERE profile_id = ? ORDER BY added DESC, id DESC LIMIT ?)",
+                     (pid, pid, LATER_MAX))
+    conn.executemany(
+        "INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (profile_id, kind, item) DO UPDATE SET sid = COALESCE(excluded.sid, sid), "
+        "name = COALESCE(excluded.name, name), pos = excluded.pos, dur = excluded.dur, updated = excluded.updated "
+        "WHERE excluded.updated > updated", [(pid, *r) for r in data["resume"]])
+    conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                     [(pre + k, json.dumps(v)) for k, v in data["layouts"].items()])
 
 
 # ---------- routes ----------
@@ -222,48 +319,76 @@ def _locked(state, fn, *a):
     return asyncio.to_thread(run)
 
 
+def _rows(s):
+    pr = getattr(s, "profiles", None)
+    return pr.rows if pr is not None else {DEFAULT: {"id": DEFAULT, "name": "Default"}}
+
+
 async def export_route(request):
-    d = await _locked(request.app.state, export)
+    s = request.app.state
+    scope = request.query_params.get("scope") or "active"
+    if scope not in ("active", "all"):
+        return JSONResponse({"error": "bad scope"}, status_code=400)
+    pids = sorted(_rows(s)) if scope == "all" else [zprof.of(request)]
+    d = await _locked(s, export, pids)
     name = "zapp-export-%s.json" % time.strftime("%Y%m%d-%H%M%S", time.localtime(d["exported"]))
     return Response(json.dumps(d, separators=(",", ":")), media_type="application/json",
                     headers={**NC, "Content-Disposition": f'attachment; filename="{name}"'})
 
 
 async def import_route(request):
-    mode = request.query_params.get("mode") or "merge"
+    qp = request.query_params
+    mode = qp.get("mode") or "merge"
     if mode not in ("merge", "replace"):
         return JSONResponse({"error": "bad mode"}, status_code=400)
-    dry = request.query_params.get("dry") in ("1", "true")
+    dry = qp.get("dry") in ("1", "true")
+    s = request.app.state
+    rows = _rows(s)
+    to = qp.get("to") or str(zprof.of(request))
+    if to != "all":
+        to = int(to) if to.isdigit() and len(to) < 12 else None
+        if to not in rows:
+            return JSONResponse({"error": "unknown profile"}, status_code=400)
+    src = qp.get("src") or "0"
+    if not (src.isdigit() and len(src) < 4):
+        return JSONResponse({"error": "bad src"}, status_code=400)
     raw = await request.body()
     if len(raw) > MAX_BODY:
         return JSONResponse({"error": "too large"}, status_code=413)
     try:
         p = await asyncio.to_thread(parse, raw)
+        pl = plan(p, to, int(src), rows)
     except Bad as e:
         return JSONResponse({"error": str(e)}, status_code=400)
-    out = {"counts": counts(p["data"]), "mode": mode, **p["meta"]}
+    tot = {k: 0 for k in LISTS}
+    for _pid, fp in pl["targets"]:
+        for k, n in counts(fp["data"]).items():
+            tot[k] += n
+    tot["settings"] = len(p["settings"])
+    out = {"counts": tot, "mode": mode, **p["meta"],
+           "profiles": [{"name": fp["name"], "default": fp["default"], "counts": counts(fp["data"])}
+                        for fp in p["profiles"]]}
     if dry:
         return JSONResponse(out, headers=NC)
-    s = request.app.state
-    await _locked(s, apply, p["data"], mode)
-    refresh(s)
+    made = await _locked(s, apply, pl, mode)
+    pr = getattr(s, "profiles", None)
+    if pr is not None:
+        for pid, m in made:
+            pr.rows[pid] = {"id": pid, **m, "created": time.time()}
+    refresh(s, [pid for pid, _ in pl["targets"] if pid is not None])
     return JSONResponse({**out, "applied": True}, headers=NC)
 
 
-def refresh(s):
+def refresh(s, pids=()):
     """Drop every in-memory copy of what an import changed."""
     sh = getattr(s, "shelves", None)
     if sh is not None:
-        sh.later_gen += 1
-        sh.later_body = None
-        sh.liked_gen += 1
-        sh.liked_body = None
-        sh.seeds = (0.0, [], frozenset())
+        sh.changed()
     pb = getattr(s, "playback", None)
     if pb is not None:
         pb._changed()
     sy = getattr(s, "sync", None)
-    if sy is not None:
+    if sy is not None and DEFAULT in pids:
         sy.rev += 1
         sy.changed()  # favourites: push to AerioTV like a star toggle (no-op when sync is off)
 

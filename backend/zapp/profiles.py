@@ -1,0 +1,284 @@
+"""Profiles (0.5): who is watching. Favourites, watch later, liked, resume points, the play log and dashboard
+layouts belong to one profile; the catalog, search, settings, PIN and devices list are shared.
+
+Table `profiles` (id, name, color, emoji, created). Profile 1 ("Default") always exists and cannot be deleted:
+the data from before profiles lives there, and AerioTV sync (favourites two-way, progress read-only) only ever
+reads / writes profile 1.
+
+Active profile per request (main.app middleware, resolve()): a device token's profile wins; else the
+X-Zapp-Profile header, else the zapp_p cookie (the browser's choice, set by the picker); unknown or missing ->
+DEFAULT. All rows are held in memory, so this is a header scan + one dict lookup, no DB hit.
+Handlers read it with of(request).
+
+GET    /api/profiles              -> {"profiles": [...], "active", "chosen", "default", "max", "device"}
+POST   /api/profiles {name, color, emoji}         -> {"profile"}; 400 bad, 409 limit / name taken
+PUT    /api/profiles/<id> {name?, color?, emoji?} -> {"profile"}; 404, 400, 409
+DELETE /api/profiles/<id>         -> {"deleted", "rows"}; 400 for the default profile. Removes the profile's
+       rows everywhere (one transaction); its paired devices move to the default profile.
+Device tokens: GET answers with the device's own profile only; changes are 403.
+"""
+import asyncio
+import json
+import logging
+import re
+import time
+
+from starlette.responses import JSONResponse
+
+log = logging.getLogger("zapp.profiles")
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY, name TEXT NOT NULL, color TEXT,
+emoji TEXT, created REAL)"""
+DEFAULT = 1
+MAX = 10
+NAME_MAX = 24
+EMOJI_MAX = 8
+DEFAULT_COLOR = "#3b82f6"
+COOKIE = "zapp_p"
+HEADER = b"x-zapp-profile"
+_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
+# per-profile tables (all keyed by profile_id); favourites first: AerioTV sync only touches profile 1's rows
+TABLES = ("favourites", "watchlater", "liked", "resume", "plays")
+_NS = {"Cache-Control": "no-store"}
+
+
+def layout_prefix(pid) -> str:
+    """meta key prefix of a profile's dashboard layouts: '' for the default profile (the original keys)."""
+    return "" if pid == DEFAULT else f"p{pid}/"
+
+
+def _pid(raw):
+    """Profile id from a header / cookie value, or None."""
+    if not raw or len(raw) > 12 or not raw.isdigit():
+        return None
+    return int(raw)
+
+
+def cookie_pid(cookie: str):
+    for part in cookie.split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == COOKIE:
+            return _pid(v.strip())
+    return None
+
+
+def clean_meta(body, partial):
+    """Validated {name, color, emoji} subset of a body, or an error string."""
+    if not isinstance(body, dict):
+        return "bad body"
+    out = {}
+    if "name" in body or not partial:
+        n = body.get("name")
+        n = " ".join(n.split()) if isinstance(n, str) else ""
+        if not n or len(n) > NAME_MAX:
+            return "bad name"
+        out["name"] = n
+    if "color" in body or not partial:
+        c = body.get("color", DEFAULT_COLOR)
+        if not isinstance(c, str) or not _COLOR.match(c):
+            return "bad color"
+        out["color"] = c.lower()
+    if "emoji" in body or not partial:
+        e = body.get("emoji", "")
+        e = e.strip() if isinstance(e, str) else None
+        if e is None or len(e) > EMOJI_MAX:
+            return "bad emoji"
+        out["emoji"] = e
+    return out
+
+
+class Profiles:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.execute(SCHEMA)
+        if conn.execute("SELECT 1 FROM profiles WHERE id = ?", (DEFAULT,)).fetchone() is None:
+            conn.execute("INSERT INTO profiles (id, name, color, emoji, created) VALUES (?, 'Default', ?, '', ?)",
+                         (DEFAULT, DEFAULT_COLOR, time.time()))
+        conn.commit()
+        self.rows = {}  # id -> {"id", "name", "color", "emoji", "created"} (the hot-path dict)
+        for i, name, color, emoji, created in conn.execute("SELECT id, name, color, emoji, created FROM profiles"):
+            self.rows[i] = {"id": i, "name": name, "color": color or DEFAULT_COLOR, "emoji": emoji or "",
+                            "created": created}
+
+    # ---------- hot path ----------
+    def resolve(self, scope):
+        """(profile id, chosen) for a request scope without a device token: X-Zapp-Profile, else cookie zapp_p.
+        chosen = the request named a profile that exists."""
+        cookie = None
+        for k, v in scope.get("headers") or ():
+            if k == HEADER:
+                p = _pid(v.decode("latin-1").strip())
+                if p in self.rows:
+                    return p, True
+            elif k == b"cookie":
+                cookie = v
+        if cookie is not None and b"zapp_p=" in cookie:
+            p = cookie_pid(cookie.decode("latin-1"))
+            if p in self.rows:
+                return p, True
+        return DEFAULT, False
+
+    def valid(self, pid) -> bool:
+        return pid in self.rows
+
+    # ---------- management ----------
+    def list(self):
+        return [dict(self.rows[i]) for i in sorted(self.rows)]
+
+    def _taken(self, name, skip=None):
+        f = name.casefold()
+        return any(r["name"].casefold() == f for i, r in self.rows.items() if i != skip)
+
+    def add(self, body):
+        """-> (profile, None) | (None, (error, status))."""
+        v = clean_meta(body, False)
+        if isinstance(v, str):
+            return None, (v, 400)
+        if len(self.rows) >= MAX:
+            return None, (f"profile limit ({MAX}) reached", 409)
+        if self._taken(v["name"]):
+            return None, ("name taken", 409)
+        now = time.time()
+        cur = self.conn.execute("INSERT INTO profiles (name, color, emoji, created) VALUES (?, ?, ?, ?)",
+                                (v["name"], v["color"], v["emoji"], now))
+        self.conn.commit()
+        p = self.rows[cur.lastrowid] = {"id": cur.lastrowid, **v, "created": now}
+        log.info("profile %s added", p["id"])
+        return dict(p), None
+
+    def update(self, pid, body):
+        if pid not in self.rows:
+            return None, ("no such profile", 404)
+        v = clean_meta(body, True)
+        if isinstance(v, str):
+            return None, (v, 400)
+        if "name" in v and self._taken(v["name"], pid):
+            return None, ("name taken", 409)
+        if v:
+            sets = ", ".join(f"{k} = ?" for k in v)
+            self.conn.execute(f"UPDATE profiles SET {sets} WHERE id = ?", (*v.values(), pid))
+            self.conn.commit()
+            self.rows[pid].update(v)
+        return dict(self.rows[pid]), None
+
+
+def delete_rows(conn, pid) -> int:
+    """Remove profile pid and all its rows in one transaction (worker thread, stats.conn under stats.dblock).
+    Its devices move to the default profile. Returns the number of data rows removed."""
+    if pid == DEFAULT:
+        raise ValueError("default profile")
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        n = 0
+        for t in TABLES:
+            n += conn.execute(f"DELETE FROM {t} WHERE profile_id = ?", (pid,)).rowcount
+        n += conn.execute("DELETE FROM meta WHERE key LIKE ? ESCAPE '\\'", (layout_prefix(pid) + "%",)).rowcount
+        conn.execute("UPDATE devices SET profile_id = ? WHERE profile_id = ?", (DEFAULT, pid))
+        conn.execute("DELETE FROM profiles WHERE id = ?", (pid,))
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+    return n
+
+
+# ---------- request helpers ----------
+def of(request) -> int:
+    """The active profile of a request (set by main.app's middleware; DEFAULT outside it, e.g. tests)."""
+    return request.scope.get("state", {}).get("profile", DEFAULT)
+
+
+def scope_param(request):
+    """?profile=all|<id> of the Dashboard polls: "all", a valid profile id, else the active profile."""
+    v = request.query_params.get("profile")
+    if v == "all":
+        return "all"
+    p = _pid(v or "")
+    pr = getattr(request.app.state, "profiles", None)
+    return p if p is not None and pr is not None and pr.valid(p) else of(request)
+
+
+def _device(request):
+    return request.scope.get("state", {}).get("device")
+
+
+def forget(state, pid):
+    """Drop every in-memory copy of profile pid (after a delete or an import into it)."""
+    sh = getattr(state, "shelves", None)
+    if sh is not None:
+        sh.changed(pid)
+    pb = getattr(state, "playback", None)
+    if pb is not None:
+        pb._changed()
+    st = getattr(state, "stats", None)
+    if st is not None and hasattr(st, "pieces"):
+        from .stats import drop
+
+        drop(st.pieces, "use")
+        drop(st.pieces, "pb")
+
+
+async def _body(request):
+    raw = await request.body()
+    if len(raw) > 2048:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+async def profiles_route(request):
+    pr = request.app.state.profiles
+    st = request.scope.get("state", {})
+    if request.method == "POST":
+        if _device(request) is not None:
+            return JSONResponse({"error": "not allowed for devices"}, status_code=403, headers=_NS)
+        p, err = pr.add(await _body(request))
+        if err:
+            return JSONResponse({"error": err[0]}, status_code=err[1], headers=_NS)
+        return JSONResponse({"profile": p}, headers=_NS)
+    active = st.get("profile", DEFAULT)
+    if _device(request) is not None:
+        rows = [dict(pr.rows[active])] if active in pr.rows else []
+        return JSONResponse({"profiles": rows, "active": active, "chosen": True, "default": DEFAULT, "max": MAX,
+                             "device": True}, headers=_NS)
+    return JSONResponse({"profiles": pr.list(), "active": active, "chosen": bool(st.get("chosen")),
+                         "default": DEFAULT, "max": MAX, "device": False}, headers=_NS)
+
+
+async def profile_one(request):
+    if _device(request) is not None:
+        return JSONResponse({"error": "not allowed for devices"}, status_code=403, headers=_NS)
+    s = request.app.state
+    pr = s.profiles
+    pid = request.path_params["pid"]
+    if request.method == "PUT":
+        p, err = pr.update(pid, await _body(request))
+        if err:
+            return JSONResponse({"error": err[0]}, status_code=err[1], headers=_NS)
+        return JSONResponse({"profile": p}, headers=_NS)
+    if pid == DEFAULT:
+        return JSONResponse({"error": "default profile"}, status_code=400, headers=_NS)
+    if pid not in pr.rows:
+        return JSONResponse({"error": "no such profile"}, status_code=404, headers=_NS)
+    stats = s.stats
+
+    def run():
+        with stats.dblock:
+            return delete_rows(stats.conn, pid)
+
+    n = await asyncio.to_thread(run)
+    pr.rows.pop(pid, None)
+    dv = getattr(s, "devices", None)
+    if dv is not None:
+        dv.moved(pid, DEFAULT)
+    forget(s, pid)
+    log.info("profile %s deleted (%d rows)", pid, n)
+    return JSONResponse({"deleted": pid, "rows": n}, headers=_NS)
+
+
+ROUTES = (("/api/profiles", profiles_route, ["GET", "POST"]),
+          ("/api/profiles/{pid:int}", profile_one, ["PUT", "DELETE"]))

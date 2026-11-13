@@ -11,7 +11,7 @@ Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcha
 - **My Zapp:** Continue watching, Watch later, Liked titles and Favourite channels in one place, each with a View all page.
 - **Resume:** movies and episodes remember where you stopped; Resume or Play from start.
 - **Watch later and Liked:** add from a title page or the hover preview.
-- **AerioTV sync:** favourite channels sync both ways with AerioTV through Dispatcharr App Data (per Dispatcharr user). AerioTV watch progress is read only: it fills Continue watching and played marks.
+- **AerioTV sync:** favourite channels sync both ways with AerioTV through Dispatcharr App Data (per Dispatcharr user). AerioTV watch progress is read only: it fills Continue watching and played marks. With profiles, AerioTV sync uses the Default profile only.
 - **Settings tab:** player (max multiview tiles, live latency preset, skip step, auto next), layout (guide wide mode, reset dashboard and floating player) and data (reindex, TMDB refill, clear poster cache, clear history). Stored on the server.
 
 **Working**

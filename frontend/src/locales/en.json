@@ -73,17 +73,17 @@
       "postersConfirm": "Clear all cached images?",
       "postersDone": "Removed {count} cached images. They reload on demand.",
       "continue": "Continue watching",
-      "continueHint": "Zapp's resume points. Progress synced from AerioTV stays.",
-      "continueConfirm": "Forget all resume points?",
+      "continueHint": "This profile's resume points. Progress synced from AerioTV stays.",
+      "continueConfirm": "Forget this profile's resume points?",
       "continueDone": "Cleared {count} resume points.",
       "history": "Watch history",
-      "historyHint": "Play log behind usage stats and \"because you watched\" rows.",
-      "historyConfirm": "Delete the whole play log?",
+      "historyHint": "This profile's play log behind usage stats and \"because you watched\" rows.",
+      "historyConfirm": "Delete this profile's play log?",
       "historyDone": "Cleared {count} plays.",
       "state": {
         "title": "Backup / restore",
         "export": "Export data",
-        "exportHint": "Favourites, watch later, liked, resume points and settings as a JSON file. No PIN, secrets or device tokens.",
+        "exportHint": "Favourites, watch later, liked, resume points, layouts and settings as a JSON file. No PIN, secrets or device tokens.",
         "import": "Import data",
         "importHint": "Pick a Zapp export file.",
         "preview": "File from {date}, Zapp {version}",
@@ -99,12 +99,30 @@
         "exporting": "Exporting...",
         "importing": "Importing...",
         "counts": {
-          "favourites": { "one": "{count} favourite channel", "other": "{count} favourite channels" },
-          "watchlater": { "one": "{count} watch later title", "other": "{count} watch later titles" },
-          "liked": { "one": "{count} liked title", "other": "{count} liked titles" },
-          "resume": { "one": "{count} resume point", "other": "{count} resume points" },
-          "settings": { "one": "{count} setting", "other": "{count} settings" },
-          "layouts": { "one": "{count} dashboard layout", "other": "{count} dashboard layouts" }
+          "favourites": {
+            "one": "{count} favourite channel",
+            "other": "{count} favourite channels"
+          },
+          "watchlater": {
+            "one": "{count} watch later title",
+            "other": "{count} watch later titles"
+          },
+          "liked": {
+            "one": "{count} liked title",
+            "other": "{count} liked titles"
+          },
+          "resume": {
+            "one": "{count} resume point",
+            "other": "{count} resume points"
+          },
+          "settings": {
+            "one": "{count} setting",
+            "other": "{count} settings"
+          },
+          "layouts": {
+            "one": "{count} dashboard layout",
+            "other": "{count} dashboard layouts"
+          }
         }
       }
     }
@@ -202,5 +220,41 @@
       "help": "Show this help",
       "close": "Close it"
     }
+  },
+  "profiles": {
+    "title": "Profiles",
+    "who": "Who's watching?",
+    "manage": "Manage profiles",
+    "switchTitle": "Profile: {name}. Switch profile",
+    "hint": "Each profile has its own favourites, watch later, liked, resume points, history and dashboard layouts. Search and the catalog are shared. The PIN lock covers all profiles.",
+    "aerio": "AerioTV sync (favourites and watch progress) uses the Default profile only.",
+    "default": "Default",
+    "current": "This browser",
+    "name": "Profile name",
+    "colour": "Colour",
+    "emoji": "Icon",
+    "noEmoji": "First letter",
+    "add": "Add",
+    "addProfile": "Add profile",
+    "save": "Save",
+    "edit": "Edit",
+    "delete": "Delete",
+    "yesDelete": "Yes, delete",
+    "deleteConfirm": "Delete \"{name}\"? Its favourites, watch later, liked, resume points, history and layouts are removed. Its TVs move to Default.",
+    "added": "Added \"{name}\".",
+    "saved": "Saved.",
+    "deleted": "Deleted \"{name}\".",
+    "limit": "Profile limit reached.",
+    "deviceProfile": "Profile for this TV",
+    "deviceProfileOf": "Profile of {name}",
+    "deviceAs": "Profile: {name}.",
+    "exportScope": "What to export",
+    "thisProfile": "This profile",
+    "allProfiles": "All profiles",
+    "importTo": "Import into",
+    "importAll": "All profiles (match by name)",
+    "importFrom": "Profile from the file",
+    "usage": "Activity of",
+    "usageAll": "All profiles"
   }
 }

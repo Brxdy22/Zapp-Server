@@ -1,5 +1,6 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
+import { boot } from './profiles.svelte.js';
 
 const target = document.getElementById('app');
 // PIN lock: index.html already asked /api/auth/status. Locked -> lazy lock screen only (no app, no flash).
@@ -23,5 +24,10 @@ function watch401() {
 st.then((s) => {
   if (s && s.enabled && !s.ok) return import('./Lock.svelte').then((M) => mount(M.default, { target }));
   if (s && s.enabled) watch401();
-  mount(App, { target });
+  // Profiles: "Who's watching?" (lazy chunk) when several exist and this browser has not picked one
+  return boot().then((b) => {
+    if (b === 'reload') return location.reload();
+    if (b === 'picker') return import('./ProfilePicker.svelte').then((M) => mount(M.default, { target }));
+    mount(App, { target });
+  });
 });

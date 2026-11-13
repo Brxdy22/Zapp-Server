@@ -8,8 +8,8 @@ Zapp keeps that on the server. A TV gets its own revocable token by pairing.
 1. TV: `POST /api/device/pair/start` (no auth). Show `code` big on screen and a QR code of `approve_url`.
 2. TV: poll `GET /api/device/pair/poll?poll_id=<poll_id>` every `interval` seconds (3).
 3. User: scans the QR with a phone (opens `<zapp>/#/pair?code=XXXXXX`, code prefilled) or types the code in
-   Zapp web > Settings > Devices, names the TV, presses **Pair device**. If the PIN lock is on, the browser
-   must be unlocked first (the lock screen shows, then the pair page).
+   Zapp web > Settings > Devices, names the TV, picks the **profile** the TV watches as, presses **Pair device**.
+   If the PIN lock is on, the browser must be unlocked first (the lock screen shows, then the pair page).
 4. TV: the next poll answers `approved` with `token`. The token is sent **once**, then the server forgets it.
    Store it safely (e.g. EncryptedSharedPreferences).
 5. TV: send `Authorization: Bearer <token>` on every request.
@@ -24,10 +24,11 @@ within the code window (at least 2 minutes after approval) is dropped and the de
 |---|---|---|---|
 | POST | `/api/device/pair/start` | none | `{code, poll_id, approve_url, expires_in, interval}`; 429 + `Retry-After` when rate limited |
 | GET | `/api/device/pair/poll?poll_id=` | none | `{"status":"pending"}` / `{"status":"approved","token":"..."}` (once) / `{"status":"expired"}` |
-| POST | `/api/device/pair/approve` `{code, name}` | web (PIN session if lock on); never a device token | `{"device":{id,name,created}}`; 404 bad code; 429 backoff; 409 device limit (50) |
-| GET | `/api/device/me` | device token | `{id, name, created}`; 401 if the token is unknown/revoked |
+| POST | `/api/device/pair/approve` `{code, name, profile?}` | web (PIN session if lock on); never a device token | `{"device":{id,name,created,profile}}`; 400 unknown profile; 404 bad code; 429 backoff; 409 device limit (50) |
+| GET | `/api/device/me` | device token | `{id, name, created, profile, profile_name}`; 401 if the token is unknown/revoked |
 | DELETE | `/api/device/me` | device token | 204; the TV unpairs itself ("Sign out") |
-| GET | `/api/devices` | web | `{"devices":[{id,name,created,last_seen}]}` |
+| GET | `/api/devices` | web | `{"devices":[{id,name,created,last_seen,profile}]}` |
+| PUT | `/api/devices/<id>` `{profile}` | web | `{"device":{...}}` tie the TV to another profile; 400 unknown profile; 404 unknown |
 | DELETE | `/api/devices/<id>` | web | 204 revoke one; 404 unknown |
 | DELETE | `/api/devices` | web | `{"revoked": n}` revoke all |
 
@@ -52,12 +53,32 @@ the public name.
   (`{"error":"bad device token"}`, `WWW-Authenticate: Bearer error="invalid_token"`): drop it and pair again.
   Do not send the header to the pairing endpoints.
 
+## Profile claim
+
+Zapp has profiles (who is watching). Favourites, watch later, liked, resume points / played marks, the play log
+(Dashboard activity, "because you watched") and dashboard layouts belong to one profile. Channels, guide, catalog,
+search, settings and the PIN are shared.
+
+- A device token is tied to **one profile**, chosen at approve time (`profile`, default 1 = Default). It can be
+  changed later in Settings > Devices (`PUT /api/devices/<id>`) without pairing again: the next request already
+  uses the new profile.
+- **The token's profile always wins.** A device cannot pick another profile: `X-Zapp-Profile` and the `zapp_p`
+  cookie are ignored for device tokens. `GET /api/profiles` answers with the device's own profile only
+  (`"device": true`); creating, editing or deleting profiles is 403 for devices.
+- `GET /api/device/me` tells the TV its profile (`profile`, `profile_name`), e.g. to show "Watching as Kids".
+- When a profile is deleted, its TVs move to the Default profile (they keep working).
+- Web browsers choose with the cookie `zapp_p=<id>` (or header `X-Zapp-Profile: <id>`); unknown or missing means
+  the Default profile.
+- AerioTV sync (favourites two-way, watch progress read-only) is tied to the **Default profile (id 1) only**. A TV
+  on another profile does not see AerioTV progress in its resume points / played marks, and its favourites never
+  sync to AerioTV.
+
 ## Scopes
 
 A device token may: browse (channels, guide, logos, movies, series, search, shelves, details, images), play
 (live HLS, VOD play/HLS/direct, release), favourites, watch later, liked, resume/progress
 (`/api/vod/resume`, `/api/vod/played`), stats/playback reporting (`/api/stats`, `/api/playback`),
-`/api/device/me`.
+`/api/device/me`, `GET /api/profiles` (its own profile). All per-profile data is the token's profile.
 
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
 (PIN), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.

@@ -6,6 +6,7 @@
   import { fitTiles } from './player.svelte.js';
   import AuthSettings from './AuthSettings.svelte';
   import StateIO from './StateIO.svelte';
+  import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
 
   const TILES = [1, 2, 4];
@@ -64,12 +65,15 @@
     'clear-posters': async () => t('settings.data.postersDone', { count: (await post('clear-posters')).files }),
     'clear-continue': async () => {
       const d = await post('clear-continue');
-      lsDrop((k) => k.startsWith('zapp.lastep.'));
+      lsDrop((k) => (sfx ? k.startsWith(`zapp.lastep${sfx}.`) : /^zapp\.lastep\.\d+$/.test(k))); // this profile's
       return t('settings.data.continueDone', { count: d.rows });
     },
     'clear-history': async () => t('settings.data.historyDone', { count: (await post('clear-history')).rows }),
     boxes: async () => {
-      lsDrop((k) => k.startsWith('zapp.dashboard.') || k.startsWith('zapp.dashcat.'));
+      lsDrop((k) => ['zapp.dashboard', 'zapp.dashcat'].some((p) => {
+        const pre = p + sfx + '.';
+        return k.startsWith(pre) && !/^p\d+\./.test(k.slice(pre.length)); // this profile's keys only
+      }));
       const rs = await Promise.all(
         ['/api/dashboard/layout', '/api/dashboard/layout?tab=catalog'].map((u) => fetch(u, { method: 'DELETE' }))
       );
@@ -169,7 +173,7 @@
 
 <div class="set">
   <h1>{t('settings.title')}</h1>
-
+  {#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}
 
   <section>
     <h2>{t('settings.player.title')}</h2>

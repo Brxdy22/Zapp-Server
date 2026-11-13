@@ -19,10 +19,13 @@ log = logging.getLogger("zapp.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE IF NOT EXISTS favourites (channel_id INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS favourites (profile_id INTEGER NOT NULL DEFAULT 1, channel_id INTEGER NOT NULL, pos INTEGER,
+  PRIMARY KEY (profile_id, channel_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT, fetched REAL);
-CREATE TABLE IF NOT EXISTS watchlater (kind TEXT, id INTEGER, added REAL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS liked (kind TEXT, id INTEGER, added REAL, PRIMARY KEY (kind, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS watchlater (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, id INTEGER NOT NULL,
+  added REAL, PRIMARY KEY (profile_id, kind, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS liked (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, id INTEGER NOT NULL,
+  added REAL, PRIMARY KEY (profile_id, kind, id)) WITHOUT ROWID;
 """
 
 READ_THREADS = 4  # heavy catalog reads in flight at once (one reader connection each)
@@ -115,10 +118,51 @@ def _m1_baseline(conn):
             conn.executemany(f"UPDATE {table} SET fname=? WHERE id=?", [(fold(n), i) for i, n in todo])
 
 
+# v2 shapes, frozen here (the module schemas may change later; a shipped migration must not)
+_V2_TABLES = {
+    "favourites": ("CREATE TABLE favourites (profile_id INTEGER NOT NULL DEFAULT 1, channel_id INTEGER NOT NULL, "
+                   "pos INTEGER, PRIMARY KEY (profile_id, channel_id)) WITHOUT ROWID", "channel_id, pos"),
+    "watchlater": ("CREATE TABLE watchlater (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, "
+                   "id INTEGER NOT NULL, added REAL, PRIMARY KEY (profile_id, kind, id)) WITHOUT ROWID",
+                   "kind, id, added"),
+    "liked": ("CREATE TABLE liked (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, id INTEGER NOT NULL, "
+              "added REAL, PRIMARY KEY (profile_id, kind, id)) WITHOUT ROWID", "kind, id, added"),
+    "resume": ("CREATE TABLE resume (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, item INTEGER NOT NULL, "
+               "sid INTEGER, name TEXT, pos REAL, dur REAL, updated REAL, PRIMARY KEY (profile_id, kind, item)) "
+               "WITHOUT ROWID", "kind, item, sid, name, pos, dur, updated"),
+}
+V2_INDEXES = ("CREATE INDEX IF NOT EXISTS resume_updated ON resume (updated)",
+              "CREATE INDEX IF NOT EXISTS resume_profile ON resume (profile_id, updated)",
+              "CREATE INDEX IF NOT EXISTS plays_profile_start ON plays (profile_id, start)")
+
+
+def _m2_profiles(conn):
+    """0.5 profiles: table `profiles` with the Default profile (id 1); profile_id on favourites, watch later,
+    liked, resume (part of the primary key: tables rebuilt, rows copied into profile 1), plays and devices
+    (added column, default 1). Tables made by m1 on this version already have the column and are kept."""
+    from . import profiles
+
+    conn.execute(profiles.SCHEMA)
+    conn.execute("INSERT OR IGNORE INTO profiles (id, name, color, emoji, created) VALUES (?, 'Default', ?, '', "
+                 "CAST(strftime('%s', 'now') AS REAL))", (profiles.DEFAULT, profiles.DEFAULT_COLOR))
+    for table, (create, cols) in _V2_TABLES.items():
+        if "profile_id" in _cols(conn, table):
+            continue
+        conn.execute(f"ALTER TABLE {table} RENAME TO {table}_v1")
+        conn.execute(create)
+        conn.execute(f"INSERT OR IGNORE INTO {table} (profile_id, {cols}) SELECT 1, {cols} FROM {table}_v1")
+        conn.execute(f"DROP TABLE {table}_v1")
+    _add_col(conn, "plays", "profile_id", "INTEGER NOT NULL DEFAULT 1")
+    _add_col(conn, "devices", "profile_id", "INTEGER NOT NULL DEFAULT 1")
+    for st in V2_INDEXES:
+        conn.execute(st)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
     _m1_baseline,
+    _m2_profiles,
 ]
 VERSION = len(MIGRATIONS)
 
@@ -145,6 +189,15 @@ def migrate(conn, migrations=None) -> int:
         conn.commit()
         log.info("database migrated to v%d (%s)", n, ms[n - 1].__name__)
     return len(ms)
+
+
+def v2_indexes(conn):
+    """The v2 profile indexes, for module schemas run on bare connections (tests); no-op once migrated."""
+    for st in V2_INDEXES:
+        try:
+            conn.execute(st)
+        except sqlite3.OperationalError:
+            pass  # table not there (yet) on this connection
 
 
 def connect(data_dir: Path) -> sqlite3.Connection:

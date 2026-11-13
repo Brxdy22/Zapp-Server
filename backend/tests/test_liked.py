@@ -83,7 +83,7 @@ class Liked(Base):
 
     async def test_table_in_schema(self):
         cols = [r[1] for r in self.conn.execute("PRAGMA table_info(liked)")]
-        self.assertEqual(cols, ["kind", "id", "added"])
+        self.assertEqual(cols, ["profile_id", "kind", "id", "added"])
 
 
 if __name__ == "__main__":

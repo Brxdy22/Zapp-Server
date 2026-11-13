@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from starlette.testclient import TestClient
 
-from zapp import auth, db, devices, main, state
+from zapp import auth, db, devices, main, profiles, state
 from zapp.settings import Settings
 
 
@@ -31,7 +31,7 @@ class FakeSync:
 
 
 class Api(unittest.TestCase):
-    KEYS = ("db", "settings", "auth", "devices", "stats", "shelves", "playback", "sync")
+    KEYS = ("db", "settings", "auth", "devices", "stats", "shelves", "playback", "sync", "profiles")
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -40,18 +40,22 @@ class Api(unittest.TestCase):
         st.db = c
         st.settings = Settings(c)
         st.auth = self.a = auth.Auth(c)
-        st.devices = devices.Devices(c)
+        st.profiles = self.pr = profiles.Profiles(c)
+        st.devices = devices.Devices(c, self.pr)
         st.stats = self.st = FakeStats(Path(self.tmp.name) / "zapp.db")
-        st.shelves = self.sh = SimpleNamespace(later_gen=0, later_body=1, liked_gen=0, liked_body=1, seeds=None)
+        self.sh_changed = []
+        st.shelves = self.sh = SimpleNamespace(changed=lambda pid=None: self.sh_changed.append(pid))
         self.changed = []
         st.playback = SimpleNamespace(_changed=lambda: self.changed.append(1))
         st.sync = self.sy = FakeSync()
         self.c = TestClient(main.app)
         now = time.time()
         c.executemany("INSERT INTO favourites (channel_id, pos) VALUES (?, ?)", [(5, 0), (2, 1)])
-        c.executemany("INSERT INTO watchlater VALUES (?, ?, ?)", [("movie", 10, now - 5), ("series", 20, now)])
-        c.execute("INSERT INTO liked VALUES ('movie', 11, ?)", (now,))
-        c.execute("INSERT INTO resume VALUES ('episode', 30, 20, 'S1E1', 100, 1000, ?)", (now - 100,))
+        c.executemany("INSERT INTO watchlater (kind, id, added) VALUES (?, ?, ?)",
+                      [("movie", 10, now - 5), ("series", 20, now)])
+        c.execute("INSERT INTO liked (kind, id, added) VALUES ('movie', 11, ?)", (now,))
+        c.execute("INSERT INTO resume (kind, item, sid, name, pos, dur, updated) "
+                  "VALUES ('episode', 30, 20, 'S1E1', 100, 1000, ?)", (now - 100,))
         c.execute("INSERT INTO settings VALUES ('maxTiles', '2')")
         c.execute("INSERT INTO meta VALUES ('dashboard.layout', ?)", (json.dumps({"order": ["a"], "sizes": {}}),))
         c.execute("INSERT INTO plays (kind, item, name, start, stop, secs) VALUES ('live', '5', 'x', 1, 2, 1)")
@@ -85,12 +89,14 @@ class Api(unittest.TestCase):
         self.assertEqual(r.headers["cache-control"], "no-store")
         d = r.json()
         self.assertEqual((d["format"], d["version"]), ("zapp-state", state.VERSION))
-        x = d["data"]
+        self.assertEqual(d["data"]["settings"], {"maxTiles": 2})
+        self.assertEqual(len(d["data"]["profiles"]), 1)
+        x = d["data"]["profiles"][0]
+        self.assertEqual((x["name"], x["default"]), ("Default", True))
         self.assertEqual(x["favourites"], [5, 2])
         self.assertEqual([(w["kind"], w["id"]) for w in x["watchlater"]], [("series", 20), ("movie", 10)])
         self.assertEqual([w["id"] for w in x["liked"]], [11])
         self.assertEqual(x["resume"][0]["sid"], 20)
-        self.assertEqual(x["settings"], {"maxTiles": 2})
         self.assertEqual(x["layouts"]["server"]["order"], ["a"])
         txt = r.text
         pin = self.conn.execute("SELECT value FROM meta WHERE key=?", (auth.PIN_KEY,)).fetchone()[0]
@@ -101,7 +107,7 @@ class Api(unittest.TestCase):
     def test_roundtrip_replace_and_preview(self):
         d = self.export().json()
         self.conn.execute("DELETE FROM favourites")
-        self.conn.execute("INSERT INTO favourites VALUES (99, 0)")
+        self.conn.execute("INSERT INTO favourites (channel_id, pos) VALUES (99, 0)")
         self.conn.execute("DELETE FROM liked")
         self.conn.commit()
         p = self.imp(d, "replace", dry=True)
@@ -116,7 +122,7 @@ class Api(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT channel_id FROM favourites ORDER BY pos").fetchall(), [(5,), (2,)])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM liked").fetchone()[0], 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plays").fetchone()[0], 1)  # play log untouched
-        self.assertEqual((self.sh.later_body, self.sh.liked_body), (None, None))
+        self.assertEqual(self.sh_changed, [None])
         self.assertEqual((self.changed, self.sy.n), ([1], 1))
 
     def test_merge(self):
@@ -142,8 +148,16 @@ class Api(unittest.TestCase):
         self.assertIsNotNone(self.conn.execute("SELECT 1 FROM meta WHERE key='dashboard.layout.catalog'").fetchone())
 
     def test_validation(self):
-        good = self.export().json()
-        cases = [b"nope", b"[]", {"format": "other", "version": 1, "data": {}},
+        good = {**self.export().json(), "version": 1}  # v1 shape: lists straight in data
+        g2 = self.export().json()
+        p0 = g2["data"]["profiles"][0]
+        cases = [{**g2, "data": {"profiles": [{**p0, "name": ""}]}},
+                 {**g2, "data": {"profiles": [p0, {**p0, "default": False}]}},  # same name twice
+                 {**g2, "data": {"profiles": [p0, {**p0, "name": "B"}]}},  # two defaults
+                 {**g2, "data": {"profiles": [{**p0, "color": "red"}]}},
+                 {**g2, "data": {"profiles": [{**p0, "favourites": ["x"]}]}},
+                 {**g2, "data": {"profiles": "x"}},
+                 b"nope", b"[]", {"format": "other", "version": 1, "data": {}},
                  {**good, "version": state.VERSION + 1}, {**good, "version": "1"}, {**good, "data": []},
                  {**good, "data": {"favourites": ["x"]}}, {**good, "data": {"favourites": [-1]}},
                  {**good, "data": {"watchlater": [{"kind": "show", "id": 1}]}},
@@ -159,7 +173,7 @@ class Api(unittest.TestCase):
 
     def test_atomic(self):
         d = self.export().json()
-        d["data"]["favourites"] = [8, 9]
+        d["data"]["profiles"][0]["favourites"] = [8, 9]
         orig = state.apply
 
         def boom(conn, data, mode):
@@ -188,6 +202,83 @@ class Api(unittest.TestCase):
         h = {"Authorization": f"Bearer {tok}"}
         self.assertEqual(other.get("/api/state/export", headers=h).status_code, 403)
         self.assertEqual(other.post("/api/state/import", headers=h, content=b"{}").status_code, 403)
+
+    # ---------- profiles (format v2) ----------
+    def add(self, name, **kw):
+        r = self.c.post("/api/profiles", json={"name": name, **kw})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()["profile"]["id"]
+
+    def test_export_active_or_all(self):
+        b = self.add("Kids", color="#ff0000", emoji="K")
+        self.conn.execute("INSERT INTO watchlater (profile_id, kind, id, added) VALUES (?, 'movie', 77, 1)", (b,))
+        self.conn.execute("INSERT INTO meta VALUES (?, ?)", (f"p{b}/dashboard.layout.catalog",
+                                                            json.dumps({"order": ["k"], "sizes": {}})))
+        self.conn.commit()
+        hb = {"X-Zapp-Profile": str(b)}
+        one = self.c.get("/api/state/export", headers=hb).json()["data"]["profiles"]
+        self.assertEqual([(p["name"], p["color"], p["emoji"], p["default"]) for p in one],
+                         [("Kids", "#ff0000", "K", False)])
+        self.assertEqual([w["id"] for w in one[0]["watchlater"]], [77])
+        self.assertEqual(one[0]["layouts"]["catalog"]["order"], ["k"])
+        self.assertEqual(one[0]["favourites"], [])
+        allp = self.c.get("/api/state/export", params={"scope": "all"}).json()["data"]["profiles"]
+        self.assertEqual([p["name"] for p in allp], ["Default", "Kids"])
+        self.assertEqual([w["id"] for w in allp[0]["watchlater"]], [20, 10])
+        self.assertEqual(self.c.get("/api/state/export", params={"scope": "x"}).status_code, 400)
+
+    def test_import_into_chosen_profile(self):
+        b = self.add("Kids")
+        d = self.export().json()  # the Default profile's lists
+        r = self.imp(d, "replace", dry=True)
+        self.assertEqual(r.json()["profiles"], [{"name": "Default", "default": True, "counts": {
+            "favourites": 2, "watchlater": 2, "liked": 1, "resume": 1, "layouts": 1}}])
+        r = self.c.post("/api/state/import", params={"mode": "merge", "to": str(b)}, content=json.dumps(d))
+        self.assertEqual(r.status_code, 200, r.text)
+        q = lambda sql, *a: self.conn.execute(sql, a).fetchall()  # noqa: E731
+        self.assertEqual(q("SELECT channel_id FROM favourites WHERE profile_id = ? ORDER BY pos", b), [(5,), (2,)])
+        self.assertEqual(q("SELECT COUNT(*) FROM watchlater WHERE profile_id = ?", b), [(2,)])
+        self.assertEqual(q("SELECT COUNT(*) FROM resume WHERE profile_id = ?", b), [(1,)])
+        self.assertIsNotNone(q("SELECT 1 FROM meta WHERE key = ?", f"p{b}/dashboard.layout"))
+        self.assertEqual(q("SELECT COUNT(*) FROM favourites WHERE profile_id = 1"), [(2,)])  # Default untouched
+        self.assertEqual(self.sy.n, 0)  # not the synced profile: no AerioTV push
+        # replace into b leaves the Default lists alone
+        d["data"]["profiles"][0]["favourites"] = [9]
+        self.c.post("/api/state/import", params={"mode": "replace", "to": str(b)}, content=json.dumps(d))
+        self.assertEqual(q("SELECT channel_id FROM favourites WHERE profile_id = ?", b), [(9,)])
+        self.assertEqual(q("SELECT channel_id FROM favourites WHERE profile_id = 1 ORDER BY pos"), [(5,), (2,)])
+        self.assertEqual(self.c.post("/api/state/import", params={"to": "99"}, content=json.dumps(d)).status_code, 400)
+        self.assertEqual(self.c.post("/api/state/import", params={"src": "3"}, content=json.dumps(d)).status_code, 400)
+
+    def test_import_all_maps_by_name(self):
+        b = self.add("Kids")
+        self.conn.execute("INSERT INTO liked (profile_id, kind, id, added) VALUES (?, 'movie', 5, 1)", (b,))
+        self.conn.commit()
+        d = self.c.get("/api/state/export", params={"scope": "all"}).json()
+        d["data"]["profiles"].append({"name": "Guest", "color": "#00ff00", "emoji": "", "favourites": [4],
+                                      "watchlater": [], "liked": [], "resume": [], "layouts": {}})
+        self.conn.execute("DELETE FROM liked")
+        self.conn.commit()
+        r = self.c.post("/api/state/import", params={"to": "all"}, content=json.dumps(d))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["counts"]["favourites"], 3)
+        g = [i for i, p in self.pr.rows.items() if p["name"] == "Guest"]
+        self.assertEqual(len(g), 1)  # created, in memory too
+        q = lambda sql, *a: self.conn.execute(sql, a).fetchall()  # noqa: E731
+        self.assertEqual(q("SELECT channel_id FROM favourites WHERE profile_id = ?", g[0]), [(4,)])
+        self.assertEqual(q("SELECT id FROM liked WHERE profile_id = ?", b), [(5,)])
+        self.assertEqual(q("SELECT id FROM liked WHERE profile_id = 1"), [(11,)])
+        self.assertEqual(self.sy.n, 1)  # the Default profile changed: favourites pushed
+
+    def test_v1_file_into_other_profile(self):
+        b = self.add("Kids")
+        v1 = {"format": "zapp-state", "version": 1, "data": {"favourites": [3], "settings": {"skipStep": 20}}}
+        r = self.c.post("/api/state/import", params={"to": str(b)}, content=json.dumps(v1))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["profiles"][0]["name"], "Default")
+        self.assertEqual(self.conn.execute("SELECT channel_id FROM favourites WHERE profile_id = ?",
+                                           (b,)).fetchall(), [(3,)])
+        self.assertEqual(self.conn.execute("SELECT value FROM settings WHERE key='skipStep'").fetchone()[0], "20")
 
 
 if __name__ == "__main__":

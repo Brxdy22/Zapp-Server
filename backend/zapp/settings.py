@@ -109,7 +109,7 @@ def layout_key(tab):
 
 
 # ---------- Data/Server actions (Settings tab) ----------
-async def reindex(state) -> dict:
+async def reindex(state, pid=1) -> dict:
     """Rebuild the movie + series index now and refresh channels + guide on their next request."""
     started = [c.reindex() for c in (state.catalog, state.series)]
     state.channels.fetched = 0  # stale: next request answers from cache and refreshes in the background
@@ -117,13 +117,13 @@ async def reindex(state) -> dict:
     return {"started": any(started)}
 
 
-async def refill(state) -> dict:
+async def refill(state, pid=1) -> dict:
     """TMDB fill now, failed titles included (normally retried after a day)."""
     started = [c.refill() for c in (state.catalog, state.series)]
     return {"started": any(started), "on": state.tmdb.on}
 
 
-async def clear_posters(state) -> dict:
+async def clear_posters(state, pid=1) -> dict:
     """Drop the poster + episode still caches (memory and disk); they refetch on demand."""
     n = 0
     for lg in (state.posters, state.stills):
@@ -132,29 +132,32 @@ async def clear_posters(state) -> dict:
     return {"files": n}
 
 
-def _clear_rows(state, table) -> int:
+def _clear_rows(state, table, pid) -> int:
     st = state.stats
     with st.dblock:
-        n = st.conn.execute(f"DELETE FROM {table}").rowcount
+        n = st.conn.execute(f"DELETE FROM {table} WHERE profile_id = ?", (pid,)).rowcount
         st.conn.commit()
     return n
 
 
-async def clear_continue(state) -> dict:
-    """Zapp's own resume points (Continue watching). AerioTV progress is synced read-only and stays."""
-    n = await asyncio.to_thread(_clear_rows, state, "resume")
+async def clear_continue(state, pid=1) -> dict:
+    """Zapp's own resume points (Continue watching) of the active profile. AerioTV progress is synced
+    read-only and stays."""
+    n = await asyncio.to_thread(_clear_rows, state, "resume", pid)
     state.playback._changed()
-    state.shelves.seeds = (0.0, [], frozenset())
+    state.shelves.seeds.pop(pid, None)
     return {"rows": n}
 
 
-async def clear_history(state) -> dict:
-    """The play log (Server tab usage numbers, 'because you watched' seeds)."""
-    n = await asyncio.to_thread(_clear_rows, state, "plays")
-    state.stats.pieces.pop("db", None)
-    state.stats.pieces.pop("pb", None)
+async def clear_history(state, pid=1) -> dict:
+    """The active profile's play log (Dashboard usage numbers, 'because you watched' seeds)."""
+    n = await asyncio.to_thread(_clear_rows, state, "plays", pid)
+    from .stats import drop  # lazy import
+
+    drop(state.stats.pieces, "use")
+    drop(state.stats.pieces, "pb")
     state.playback._changed()
-    state.shelves.seeds = (0.0, [], frozenset())
+    state.shelves.seeds.pop(pid, None)
     return {"rows": n}
 
 

@@ -109,10 +109,10 @@ class Actions(Base):
                   (time.time(),))
         c.commit()
         self.play("movie", 1, None, time.time() - 100, 60)
-        self.sh.seeds = (time.time(), ["stale"], frozenset())
+        self.sh.seeds[1] = (time.time(), ["stale"], frozenset())
         self.assertEqual(await settings.clear_continue(self.state), {"rows": 1})
         self.assertEqual(c.execute("SELECT COUNT(*) FROM resume").fetchone()[0], 0)
-        self.assertEqual(self.sh.seeds[0], 0.0)
+        self.assertNotIn(1, self.sh.seeds)
         self.assertEqual(c.execute("SELECT COUNT(*) FROM plays").fetchone()[0], 1)  # history kept
         self.assertEqual(await settings.clear_history(self.state), {"rows": 1})
         self.assertEqual(c.execute("SELECT COUNT(*) FROM plays").fetchone()[0], 0)

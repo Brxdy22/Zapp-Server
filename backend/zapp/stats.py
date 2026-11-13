@@ -20,12 +20,15 @@ import time
 from pathlib import Path
 
 from . import __version__
+from . import db as dbm
+from .profiles import DEFAULT
 
 log = logging.getLogger("zapp.stats")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS plays (
-  id INTEGER PRIMARY KEY, kind TEXT, item TEXT, name TEXT, start REAL, stop REAL, secs REAL, sid INTEGER);
+  id INTEGER PRIMARY KEY, kind TEXT, item TEXT, name TEXT, start REAL, stop REAL, secs REAL, sid INTEGER,
+  profile_id INTEGER NOT NULL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS plays_start ON plays (start);
 CREATE INDEX IF NOT EXISTS plays_kind_start ON plays (kind, start);
 """
@@ -35,7 +38,7 @@ MIN_PLAY = 15  # shorter plays (zapping through) are not logged
 KEEP_DAYS = 365  # play log retention; pruned at most once a day, on a write (worker thread)
 CAT_TTL = 60.0  # catalogue counts (COUNT DISTINCT + tmdb_id subquery) change only on index/fill runs
 BODY_TTL = 2.0
-TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "ch": 60.0, "pb": 15.0, "hero": 60.0, "res": 15.0}
+TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "use": 20.0, "ch": 60.0, "pb": 15.0, "hero": 60.0, "res": 15.0}
 DC_TIMEOUT = 4.0
 GPU_TIMEOUT = 3.0
 GPU_Q = "name,utilization.gpu,utilization.encoder,utilization.decoder,memory.used,memory.total,temperature.gpu"
@@ -56,6 +59,12 @@ def _num(s):
         return None
 
 
+def drop(pieces, name):
+    """Forget piece `name` for every profile scope ("use:3", "pb:all" ...)."""
+    for k in [k for k in pieces if k == name or k.startswith(name + ":")]:
+        pieces.pop(k, None)
+
+
 class Stats:
     def __init__(self, state, data_dir: Path, tmp_root: Path):
         self.s = state  # app.state: live, vod, channels, catalog, series, dc
@@ -63,12 +72,14 @@ class Stats:
         self.conn = sqlite3.connect(data_dir / "zapp.db", check_same_thread=False, timeout=10)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        dbm.v2_indexes(self.conn)
         self.dblock = threading.Lock()  # one thread at a time on self.conn
-        self.open: dict[str, list] = {}  # key -> [kind, item, name, start, last, series id]
+        self.open: dict[str, list] = {}  # key -> [kind, item, name, start, last, series id, {profile ids}]
+        self.owner: dict[str, set] = {}  # key -> profiles that asked for this stream (note()), one log row each
         self.uuids: tuple[float, dict] = (-1.0, {})  # channels.fetched -> {uuid: channel id}
         self.pieces: dict[str, tuple[float, object]] = {}
         self.tasks: dict[str, asyncio.Task] = {}
-        self.body: tuple[float, bytes | None] = (0.0, None)
+        self.body: dict = {}  # scope (profile id | "all") -> (at, body)
         self.cpu_prev = None
         self.gpu_bin = shutil.which("nvidia-smi")
         self.started = time.time()
@@ -77,6 +88,15 @@ class Stats:
         self.sampler = asyncio.create_task(self._sample_loop())
 
     # ---------- play log ----------
+    def note(self, key, pid):
+        """A profile asked for stream key ("l:<uuid>" live playlist, "v:<mid>" VOD play): O(1), on the loop."""
+        o = self.owner.get(key)
+        if o is None:
+            if len(self.owner) > 500:  # never unbounded (keys are dropped when their play ends)
+                self.owner.clear()
+            o = self.owner[key] = set()
+        o.add(pid)
+
     def _chan_id(self, uuid: str):
         ch = self.s.channels
         if self.uuids[0] != ch.fetched:
@@ -101,31 +121,38 @@ class Stats:
         for k, p in list(self.open.items()):
             if k in cur:
                 p[4] = max(p[4], cur[k][4])
+                if k in self.owner:
+                    p[6] |= self.owner[k]
             else:
                 ended.append(self.open.pop(k))
+                self.owner.pop(k, None)
         for k, v in cur.items():
             if k not in self.open:
                 sid = None
                 if v[0] == "episode":  # in-memory lookup: the episode was just opened, its series info is loaded
                     sid = (getattr(self.s, "shows", None) and self.s.shows.eps.get(int(v[1])) or {}).get("sid")
-                self.open[k] = [v[0], v[1], v[2], min(v[3], now), v[4], sid]
+                self.open[k] = [v[0], v[1], v[2], min(v[3], now), v[4], sid, set(self.owner.get(k) or (DEFAULT,))]
         return ended
 
     def _write(self, rows):
-        rows = [(r[0], r[1], r[2], r[3], r[4], r[4] - r[3], r[5] if len(r) > 5 else None)
-                for r in rows if r[4] - r[3] >= MIN_PLAY]
+        rows = [(r[0], r[1], r[2], r[3], r[4], r[4] - r[3], r[5] if len(r) > 5 else None, pid)
+                for r in rows if r[4] - r[3] >= MIN_PLAY
+                for pid in sorted(r[6] if len(r) > 6 and r[6] else (DEFAULT,))]
         if not rows:
             return
         with self.dblock:
-            self.conn.executemany("INSERT INTO plays (kind, item, name, start, stop, secs, sid) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                                  rows)
+            self.conn.executemany("INSERT INTO plays (kind, item, name, start, stop, secs, sid, profile_id) "
+                                  "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", rows)
             now = time.time()
             if now - self.pruned > 86400:  # indexed range delete on plays_start: cheap
                 self.pruned = now
                 self.conn.execute("DELETE FROM plays WHERE start < ?", (now - KEEP_DAYS * 86400,))
             self.conn.commit()
-        self.pieces.pop("db", None)  # fresh usage numbers on the next poll
-        self.pieces.pop("pb", None)  # and on the Catalog tab
+        self.drop("use")  # fresh usage numbers on the next poll
+        self.drop("pb")  # and on the Catalog tab
+
+    def drop(self, name):
+        drop(self.pieces, name)
 
     async def _sample_loop(self):
         while True:
@@ -295,8 +322,7 @@ class Stats:
     def _db(self):
         q = lambda sql, *a: self.conn.execute(sql, a).fetchall()  # noqa: E731
         now = time.time()
-        day0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
-        out = {"catalog": {}, "usage": {}}
+        out = {"catalog": {}}
         with self.dblock:
             cat_at, cat = self.cat
             fresh = now - cat_at < CAT_TTL
@@ -315,24 +341,35 @@ class Stats:
                     out["catalog"][kind] = None  # index not built yet
             if not fresh:
                 self.cat = (now, dict(out["catalog"]))  # None (not built) is retried on the next poll
-            u = out["usage"]
+        return out
+
+    def _usage(self, scope):
+        """Server tab usage numbers of one profile (scope = id) or of everyone ("all"). Indexed on
+        plays_profile_start / plays_start."""
+        q = lambda sql, *a: self.conn.execute(sql, a).fetchall()  # noqa: E731
+        w, a = ("profile_id = ? AND ", (scope,)) if scope != "all" else ("", ())
+        now = time.time()
+        day0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        u = {}
+        with self.dblock:
             for key, since in (("today", day0), ("week", now - 7 * 86400), ("all", 0)):
-                n, secs = q("SELECT COUNT(*), COALESCE(SUM(secs), 0) FROM plays WHERE start >= ?", since)[0]
+                n, secs = q(f"SELECT COUNT(*), COALESCE(SUM(secs), 0) FROM plays WHERE {w}start >= ?", *a, since)[0]
                 u[key] = {"plays": n, "secs": round(secs)}
             since = now - 30 * 86400
             u["top_channels"] = [{"id": r[0], "name": r[1], "plays": r[2], "secs": round(r[3])} for r in q(
-                "SELECT item, MAX(name), COUNT(*), SUM(secs) s FROM plays WHERE kind = 'live' AND start >= ? "
-                "GROUP BY item ORDER BY s DESC LIMIT 10", since)]
+                f"SELECT item, MAX(name), COUNT(*), SUM(secs) s FROM plays WHERE {w}kind = 'live' AND start >= ? "
+                "GROUP BY item ORDER BY s DESC LIMIT 10", *a, since)]
             u["top_titles"] = [{"kind": r[0], "id": r[1], "name": r[2], "plays": r[3], "secs": round(r[4])} for r in q(
-                "SELECT kind, item, MAX(name), COUNT(*), SUM(secs) s FROM plays WHERE kind != 'live' AND start >= ? "
-                "GROUP BY kind, item ORDER BY s DESC LIMIT 10", since)]
+                f"SELECT kind, item, MAX(name), COUNT(*), SUM(secs) s FROM plays WHERE {w}kind != 'live' AND start >= ? "
+                "GROUP BY kind, item ORDER BY s DESC LIMIT 10", *a, since)]
             u["recent"] = [{"kind": r[0], "id": r[1], "name": r[2], "start": r[3], "secs": round(r[4])} for r in q(
-                "SELECT kind, item, name, start, secs FROM plays ORDER BY start DESC LIMIT 15")]
-        return out
+                f"SELECT kind, item, name, start, secs FROM plays {'WHERE profile_id = ? ' if a else ''}"
+                "ORDER BY start DESC LIMIT 15", *a)]
+        return u
 
     def _kick(self, name, fn):
         hit = self.pieces.get(name)
-        if hit and time.time() - hit[0] < TTL[name]:
+        if hit and time.time() - hit[0] < TTL[name.split(":", 1)[0]]:
             return
         t = self.tasks.get(name)
         if t and not t.done():
@@ -348,17 +385,18 @@ class Stats:
 
         self.tasks[name] = asyncio.create_task(run())
 
-    async def _refresh(self):
+    async def _refresh(self, scope):
         self._kick("sys", self._sys)
         self._kick("gpu", self._gpu)
         self._kick("dc", self._dc)
         self._kick("db", self._db)
+        self._kick(f"use:{scope}", lambda: self._usage(scope))
         if self.s.channels.data is None:
             self._kick("ch", self.s.channels.get)  # loads its SQLite cache (or Dispatcharr) once
         pending = [t for t in self.tasks.values() if not t.done()]
         if pending:
             # first poll (nothing yet) waits briefly; later polls show the last values
-            await asyncio.wait(pending, timeout=1.5 if not self.pieces else 0.05)
+            await asyncio.wait(pending, timeout=1.5 if not self.pieces or f"use:{scope}" not in self.pieces else 0.05)
 
     # ---------- live (in memory, every request) ----------
     def _live(self):
@@ -447,11 +485,12 @@ class Stats:
                          "filling": bool(fs.get("running")), "rate": fs.get("rate")}
         return out
 
-    async def response_body(self) -> bytes:
-        at, body = self.body
+    async def response_body(self, scope=DEFAULT) -> bytes:
+        """scope: profile id or "all" (the usage numbers; everything else is shared)."""
+        at, body = self.body.get(scope) or (0.0, None)
         if body is not None and time.time() - at < BODY_TTL:
             return body
-        await self._refresh()
+        await self._refresh(scope)
         p = {k: v[1] for k, v in self.pieces.items() if k != "ch"}
         dbp = p.get("db") or {}
         ch = self.s.channels.data
@@ -471,8 +510,11 @@ class Stats:
             "system": {**(p.get("sys") or {}), "gpu": p.get("gpu")},
             "index": self._index(),
             "catalog": catalog,
-            "usage": dbp.get("usage"),
+            "usage": p.get(f"use:{scope}"),
+            "usage_profile": scope,
         }
         body = json.dumps(out, separators=(",", ":")).encode()
-        self.body = (time.time(), body)
+        if len(self.body) > 20:
+            self.body.clear()
+        self.body[scope] = (time.time(), body)
         return body

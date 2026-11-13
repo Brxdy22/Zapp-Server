@@ -2,6 +2,7 @@
   // Settings > Backup / restore: export = plain download link (the server sends the file), import = pick a file,
   // server preview (dry run: validation + counts), merge / replace, confirm, then one atomic import + reload.
   import { t, tp, locale } from './i18n.svelte.js';
+  import { P } from './profiles.svelte.js';
 
   const KEYS = ['favourites', 'watchlater', 'liked', 'resume', 'settings', 'layouts'];
   let file = $state(null); // raw text of the picked file
@@ -12,16 +13,24 @@
   let msg = $state('');
   let bad = $state(false);
   let input;
+  // profiles: export this one or all; import into one (file profile src) or all (matched by name)
+  let scope = $state('active');
+  let to = $state(P.active);
+  let src = $state(0);
+  const multi = $derived(P.list.length > 1);
+  const fprofs = $derived(prev?.profiles || []);
 
   function reset() {
     file = prev = null;
     arm = busy = false;
     mode = 'merge';
+    to = P.active;
+    src = 0;
     if (input) input.value = '';
   }
 
   async function send(dry) {
-    const r = await fetch(`/api/state/import?mode=${mode}${dry ? '&dry=1' : ''}`, {
+    const r = await fetch(`/api/state/import?mode=${mode}&to=${to}&src=${src}${dry ? '&dry=1' : ''}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: file,
@@ -47,6 +56,17 @@
     }
   }
 
+  // target / source changed: fresh preview counts for that pick
+  async function repick() {
+    arm = false;
+    try {
+      prev = await send(true);
+    } catch (err) {
+      bad = true;
+      msg = t('settings.data.state.failed', { error: err.message });
+    }
+  }
+
   async function go() {
     if (mode === 'replace' && !arm) return (arm = true);
     busy = true;
@@ -69,7 +89,13 @@
   <h2>{t('settings.data.state.title')}</h2>
   <div class="row">
     <div class="lbl"><b>{t('settings.data.state.export')}</b><small>{t('settings.data.state.exportHint')}</small></div>
-    <a class="btn" href="/api/state/export" download>{t('settings.data.state.export')}</a>
+    {#if multi}
+      <select aria-label={t('profiles.exportScope')} bind:value={scope}>
+        <option value="active">{t('profiles.thisProfile')}</option>
+        <option value="all">{t('profiles.allProfiles')}</option>
+      </select>
+    {/if}
+    <a class="btn" href={`/api/state/export?scope=${scope}`} download>{t('settings.data.state.export')}</a>
   </div>
   <div class="row">
     <div class="lbl"><b>{t('settings.data.state.import')}</b><small>{t('settings.data.state.importHint')}</small></div>
@@ -80,6 +106,25 @@
     {#if prev}
       <div class="prev">
         <small>{t('settings.data.state.preview', { date: when(prev.exported), version: prev.zapp || '?' })}</small>
+        {#if multi || fprofs.length > 1}
+          <div class="pick">
+            <label>
+              <small>{t('profiles.importTo')}</small>
+              <select bind:value={to} disabled={busy} onchange={repick}>
+                {#each P.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                {#if fprofs.length > 1}<option value="all">{t('profiles.importAll')}</option>{/if}
+              </select>
+            </label>
+            {#if fprofs.length > 1 && to !== 'all'}
+              <label>
+                <small>{t('profiles.importFrom')}</small>
+                <select bind:value={src} disabled={busy} onchange={repick}>
+                  {#each fprofs as fp, i (i)}<option value={i}>{fp.name}</option>{/each}
+                </select>
+              </label>
+            {/if}
+          </div>
+        {/if}
         <ul>
           {#each KEYS as k (k)}<li>{tp(`settings.data.state.counts.${k}`, prev.counts[k] || 0)}</li>{/each}
         </ul>
@@ -103,6 +148,28 @@
 </section>
 
 <style>
+  .pick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin: 6px 0;
+  }
+  .pick label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 100%;
+  }
+  select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--block);
+    color: var(--text);
+    max-width: 100%;
+  }
   section {
     background: var(--surface);
     border: 1px solid var(--border);
