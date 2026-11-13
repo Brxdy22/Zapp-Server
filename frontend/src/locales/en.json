@@ -181,6 +181,31 @@
     "confirmAll": "Sign out every device?",
     "yesAll": "Yes, revoke all"
   },
+  "tracks": {
+    "button": "Audio and subtitles",
+    "audio": "Audio",
+    "subs": "Subtitles",
+    "off": "Off",
+    "track": "Track {n}",
+    "default": "default",
+    "forced": "forced",
+    "cc": "Closed captions",
+    "ccHint": "Shown when the channel sends them.",
+    "noAudio": "Only one audio track.",
+    "noSubs": "No subtitles in this title.",
+    "noCc": "No captions in this stream yet.",
+    "loading": "Loading tracks…",
+    "liveNote": "Changing audio restarts the channel for everyone watching it.",
+    "settings": {
+      "audio": "Audio language",
+      "audioHint": "Picked first when a stream has more than one audio track. Changes when you pick a track in the player.",
+      "audioAuto": "Stream default",
+      "subs": "Subtitles",
+      "subsHint": "Shown at the start of playback when the stream has them. Changes when you pick a track in the player.",
+      "subsOff": "Off",
+      "subsAny": "On (any language)"
+    }
+  },
   "keys": {
     "title": "Keyboard shortcuts",
     "typing": "Keys do nothing while you type in a search box.",

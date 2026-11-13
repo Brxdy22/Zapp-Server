@@ -4,7 +4,13 @@
 
 const KEY = 'zapp.settings';
 export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false };
+// Track language prefs (tracks.js): '' = stream default / subtitles off
+DEFAULTS.audioLang = '';
+DEFAULTS.subLang = '';
+const LANG = /^[a-z]{2,3}$/;
 const OK = {
+  audioLang: (v) => v === '' || (typeof v === 'string' && LANG.test(v)),
+  subLang: (v) => v === '' || v === 'on' || (typeof v === 'string' && LANG.test(v)),
   maxTiles: (v) => [1, 2, 4].includes(v),
   liveLatency: (v) => ['low', 'normal', 'safe'].includes(v),
   skipStep: (v) => [10, 15, 20, 30].includes(v),

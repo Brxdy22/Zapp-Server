@@ -27,6 +27,17 @@ class Clean(unittest.TestCase):
                     {"guideWide": "yes"}, {"liveLatency": "fast"}, [], "x", None):
             self.assertIsNone(clean(bad), bad)
 
+    def test_lang_keys(self):
+        self.assertEqual(DEFAULTS["audioLang"], "")
+        self.assertEqual(DEFAULTS["subLang"], "")
+        good = {"audioLang": "eng", "subLang": "on"}
+        self.assertEqual(clean(good), good)
+        for v in ("", "en", "deu"):
+            self.assertEqual(clean({"audioLang": v, "subLang": v}), {"audioLang": v, "subLang": v})
+        for bad in ({"audioLang": "e1"}, {"audioLang": "EN"}, {"audioLang": "e"}, {"audioLang": "engl"},
+                    {"audioLang": None}, {"subLang": "o"}, {"subLang": "en "}, {"subLang": 1}):
+            self.assertIsNone(clean(bad), bad)
+
 
 class Api(unittest.TestCase):
     def setUp(self):

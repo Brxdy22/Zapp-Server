@@ -45,9 +45,48 @@ _AUDIO_DESC = {0x6A, 0x7A, 0x7B}  # AC3, EAC3, DTS inside stream_type 0x06
 AAC_ADTS = 0x0F
 
 
+# ISO 639-1 -> ISO 639-2 codes (T and B forms) for language matching
+_ISO = {
+    "en": ("eng",), "es": ("spa",), "de": ("deu", "ger"), "fr": ("fra", "fre"), "it": ("ita",),
+    "pt": ("por",), "nl": ("nld", "dut"), "sv": ("swe",), "no": ("nor", "nob", "nno"), "da": ("dan",),
+    "fi": ("fin",), "is": ("isl", "ice"), "pl": ("pol",), "cs": ("ces", "cze"), "sk": ("slk", "slo"),
+    "hu": ("hun",), "ro": ("ron", "rum"), "bg": ("bul",), "el": ("ell", "gre"), "tr": ("tur",),
+    "ru": ("rus",), "uk": ("ukr",), "sr": ("srp",), "hr": ("hrv",), "sl": ("slv",), "bs": ("bos",),
+    "sq": ("sqi", "alb"), "mk": ("mkd", "mac"), "lt": ("lit",), "lv": ("lav",), "et": ("est",),
+    "ar": ("ara",), "he": ("heb",), "fa": ("fas", "per"), "hi": ("hin",), "ur": ("urd",),
+    "bn": ("ben",), "pa": ("pan",), "ta": ("tam",), "te": ("tel",), "zh": ("zho", "chi"),
+    "ja": ("jpn",), "ko": ("kor",), "th": ("tha",), "vi": ("vie",), "id": ("ind",), "ms": ("msa", "may"),
+    "tl": ("tgl",), "ca": ("cat",), "eu": ("eus", "baq"), "gl": ("glg",), "cy": ("cym", "wel"),
+    "ga": ("gle",), "af": ("afr",), "sw": ("swa",),
+}
+_ISO_ALL = {}
+for _k, _v in _ISO.items():
+    _ISO_ALL[_k] = _ISO_ALL.get(_k, set()) | {_k, *_v}
+    for _c in _v:
+        _ISO_ALL[_c] = _ISO_ALL.get(_c, set()) | {_k, *_v}
+
+
+def lang_match(a: str, b: str) -> bool:
+    """Same language, 2- or 3-letter ISO 639 code ('en' == 'eng', 'de' == 'ger' == 'deu')."""
+    a, b = (a or "").lower(), (b or "").lower()
+    if not a or not b:
+        return False
+    return a == b or b in _ISO_ALL.get(a, ())
+
+
 def ts_audio_type(buf: bytes) -> int | None:
-    """Stream type of the first audio stream in the TS PMT, or None if not
-    found (yet). Only single-packet PAT/PMT sections are parsed."""
+    """Stream type of the first audio stream in the TS PMT, 0 if the PMT has
+    no audio, None if not found (yet)."""
+    tracks = ts_audio_tracks(buf)
+    if tracks is None:
+        return None
+    return tracks[0]["type"] if tracks else 0
+
+
+def ts_audio_tracks(buf: bytes) -> list[dict] | None:
+    """Audio streams of the TS PMT in order: [{"type": stream_type, "lang": "eng" or ""}];
+    [] if the PMT has no audio, None if not found (yet). Only single-packet
+    PAT/PMT sections are parsed."""
     start = buf.find(b"\x47")
     while start >= 0 and start + 188 * 2 < len(buf) and buf[start + 188] != 0x47:
         start = buf.find(b"\x47", start + 1)
@@ -79,20 +118,25 @@ def ts_audio_type(buf: bytes) -> int | None:
                     break
         elif pmt_pid is not None and pid == pmt_pid and table == 2:
             j = i + 12 + (((p[i + 10] & 0x0F) << 8) | p[i + 11])
+            out = []
             while j + 5 <= end:
                 st = p[j]
                 ilen = ((p[j + 3] & 0x0F) << 8) | p[j + 4]
                 desc = p[j + 5:j + 5 + ilen]
-                if st in _AUDIO_TYPES:
-                    return st
-                if st == 0x06:
-                    k = 0
-                    while k + 2 <= len(desc):
-                        if desc[k] in _AUDIO_DESC:
-                            return st
-                        k += 2 + desc[k + 1]
+                audio = st in _AUDIO_TYPES
+                lang = ""
+                k = 0
+                while k + 2 <= len(desc):
+                    tag, dlen = desc[k], desc[k + 1]
+                    if st == 0x06 and tag in _AUDIO_DESC:
+                        audio = True
+                    elif tag == 0x0A and dlen >= 3 and k + 5 <= len(desc):
+                        lang = bytes(desc[k + 2:k + 5]).decode("latin-1").strip().lower()
+                    k += 2 + dlen
+                if audio:
+                    out.append({"type": st, "lang": "" if lang == "und" or not lang.isalpha() else lang})
                 j += 5 + ilen
-            return 0  # PMT seen, no audio
+            return out  # PMT seen ([] = no audio)
     return None
 
 
@@ -107,8 +151,12 @@ def _reason(status: int, body: bytes) -> dict:
 
 
 class Remux:
-    def __init__(self, dc, uuid: str, root: Path, name: str = ""):
+    def __init__(self, dc, uuid: str, root: Path, name: str = "", audio: int | None = None, lang: str = ""):
         self.dc = dc
+        self.want_audio = audio  # requested audio index (None: pick by lang, else first)
+        self.lang = lang
+        self.audio = None  # audio index in use, set after the probe
+        self.tracks = None  # PMT audio tracks, set after the probe
         self.uuid = uuid
         self.name = name or uuid
         self.dir = root / f"{uuid}-{time.time_ns()}-{uuidlib.uuid4().hex[:6]}"
@@ -138,7 +186,7 @@ class Remux:
             # streams are known by then; checked with AAC and AC3 sources)
             "-probesize", "1M", "-analyzeduration", "1M",
             "-fflags", "+genpts", "-i", "pipe:0",
-            "-map", "0:v:0", "-map", "0:a:0?",
+            "-map", "0:v:0", "-map", f"0:a:{self.audio or 0}?",
             "-c:v", "copy", *audio,
             "-f", "hls", "-hls_time", "2", "-hls_list_size", str(LIST_SIZE),
             "-start_number", str(self.start_seq),
@@ -186,17 +234,20 @@ class Remux:
                         if self.proc is None:
                             buf = bytearray()
                             t0 = time.time()
-                            kind = None
+                            tracks = None
                             async for chunk in it:
                                 buf += chunk
-                                kind = ts_audio_type(bytes(buf))
-                                if kind is not None or len(buf) >= PROBE_BYTES or time.time() - t0 > PROBE_SECS:
+                                tracks = ts_audio_tracks(bytes(buf))
+                                if tracks is not None or len(buf) >= PROBE_BYTES or time.time() - t0 > PROBE_SECS:
                                     break
                             if not buf:
                                 raise EOFError
+                            self.tracks = tracks
+                            self.audio = self._pick(tracks or [])
+                            kind = tracks[self.audio]["type"] if tracks else (None if tracks is None else 0)
                             copy = AUDIO_COPY and kind == AAC_ADTS
                             await self._spawn(copy)
-                            log.info("%s: started (audio %s)", self.name, "copy" if copy else f"aac from 0x{kind or 0:02x}")
+                            log.info("%s: started (audio %s)", self.name, ("copy" if copy else f"aac from 0x{kind or 0:02x}") + f" #{self.audio}")
                             await self._write(bytes(buf))
                             got_data = True
                         t_ok = time.time()
@@ -231,6 +282,16 @@ class Remux:
                     self.proc.stdin.close()
                 except Exception:
                     pass
+
+    def _pick(self, tracks: list) -> int:
+        a = self.want_audio
+        if a is not None and 0 <= a < len(tracks):
+            return a
+        if self.lang:
+            for n, t in enumerate(tracks):
+                if lang_match(self.lang, t["lang"]):
+                    return n
+        return 0
 
     @property
     def alive(self) -> bool:
@@ -411,14 +472,21 @@ class Live:
                 else:
                     _prune(job)
 
-    async def job(self, uuid: str, name: str = "") -> Remux:
+    async def job(self, uuid: str, name: str = "", audio: int | None = None, lang: str = "") -> Remux:
         async with self.lock:
             job = self.jobs.get(uuid)
             if job and not job.alive:
                 self._drop(job)
                 job = None
+            if (job and audio is not None and job.tracks and audio != job.audio
+                    and 0 <= audio < len(job.tracks)):
+                # audio switch: the one shared job restarts (upstream closed before the new one opens)
+                log.info("%s: audio track %s -> %s", job.name, job.audio, audio)
+                del self.jobs[uuid]
+                await job.stop()
+                job = None
             if not job:
-                job = Remux(self.dc, uuid, self.root, name)
+                job = Remux(self.dc, uuid, self.root, name, audio, lang)
                 await job.start()
                 self.jobs[uuid] = job
             return job
@@ -439,7 +507,8 @@ class Live:
             job.caught_up = True
         return job.caught_up
 
-    async def playlist(self, uuid: str, vid: str | None = None, name: str = "") -> tuple[bytes | None, dict | None]:
+    async def playlist(self, uuid: str, vid: str | None = None, name: str = "", audio: int | None = None,
+                       lang: str = "") -> tuple[bytes | None, dict | None]:
         """(playlist, None) or (None, {"reason": busy|upstream|no data, ...})."""
         old = self.jobs.get(uuid)
         if old and not old.alive:
@@ -447,7 +516,7 @@ class Live:
         hit = self.busy.get(uuid)
         if hit and time.time() - hit[0] < BUSY_HOLD and uuid not in self.jobs:
             return None, hit[1]
-        job = await self.job(uuid, name)
+        job = await self.job(uuid, name, audio, lang)
         job.touch_viewer(vid)
         f = job.dir / "index.m3u8"
         t0 = time.time()
@@ -465,6 +534,12 @@ class Live:
                 return None, job.fail or {"reason": "no data"}
             await asyncio.sleep(0.2)
         return None, {"reason": "no data"}
+
+    def tracks(self, uuid: str) -> dict:
+        job = self.jobs.get(uuid)
+        if not job or job.tracks is None:
+            return {"audio": None, "tracks": None}
+        return {"audio": job.audio, "tracks": job.tracks}
 
     def release(self, uuid: str, vid: str):
         job = self.jobs.get(uuid)

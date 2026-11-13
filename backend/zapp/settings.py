@@ -4,6 +4,7 @@ Also the Data/Server actions (reindex, TMDB refill, cache and history clears).""
 import asyncio
 import json
 import logging
+import re
 
 log = logging.getLogger("zapp.settings")
 
@@ -16,13 +17,18 @@ DEFAULTS = {
     "skipStep": 10,  # seconds, VOD + live DVR skip buttons
     "autoNext": True,  # play the next episode after a short countdown
     "guideWide": False,  # Live page: full-width player
+    "audioLang": "",  # preferred audio language (ISO 639 code), "" = source default
+    "subLang": "",  # subtitles: "" off, "on" any track, or an ISO 639 code
 }
+_LANG = re.compile(r"[a-z]{2,3}")
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
     "liveLatency": lambda v: v in LATENCY,
     "skipStep": lambda v: type(v) is int and v in (10, 15, 20, 30),
     "autoNext": lambda v: type(v) is bool,
     "guideWide": lambda v: type(v) is bool,
+    "audioLang": lambda v: v == "" or (type(v) is str and bool(_LANG.fullmatch(v))),
+    "subLang": lambda v: v in ("", "on") or (type(v) is str and bool(_LANG.fullmatch(v))),
 }
 MAX_BODY = 4096
 
