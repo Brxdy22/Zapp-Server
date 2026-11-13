@@ -8,6 +8,7 @@
 // Settings the full build loads instead (its CEA-608/708 captions).
 import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
+import { t as tt } from './i18n.svelte.js';
 
 let Hls = null;
 let hlsP = null;
@@ -244,9 +245,9 @@ function stopHls(i) {
 // Server 502 body {reason, status, detail} -> overlay text
 function reasonText(why) {
   if (!why?.reason) return '';
-  if (why.reason === 'busy') return 'Provider busy: all connections are in use. Close another stream, then retry.';
-  if (why.reason === 'no data') return 'No video from the source. Try again in a moment.';
-  return `Source error${why.status ? ` (HTTP ${why.status})` : ''}${why.detail ? `: ${why.detail}` : ''}`;
+  if (why.reason === 'busy') return tt('player.err.busy');
+  if (why.reason === 'no data') return tt('player.err.noData');
+  return (why.status ? tt('player.err.sourceHttp', { status: why.status }) : tt('player.err.source')) + (why.detail ? `: ${why.detail}` : '');
 }
 function serverReason(d) {
   try {
@@ -280,7 +281,7 @@ export function playIn(i, ch, rebuild = false) {
         if (i !== P.active && !(P.dockEl && !P.floating)) return;
         playIn(i, ch, rebuild);
       },
-      () => r.pend === ch && (T[i].error = 'Could not load the player. Reload the page.')
+      () => r.pend === ch && (T[i].error = tt('player.err.load'))
     );
     return;
   }
@@ -353,7 +354,7 @@ export function playIn(i, ch, rebuild = false) {
         if (my !== r.token) return;
         const err = video.error;
         if (r.tries++ < 3) return setTimeout(() => my === r.token && playIn(i, ch, true), 1500 * r.tries);
-        T[i].error = `Playback failed${err ? ` (media error ${err.code}${err.message ? `: ${err.message}` : ''})` : ''}`;
+        T[i].error = err ? tt('player.err.media', { code: err.code, msg: err.message ? `: ${err.message}` : '' }) : tt('player.failed');
       },
       { signal: ac.signal }
     );

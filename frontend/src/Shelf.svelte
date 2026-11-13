@@ -23,6 +23,7 @@
 </script>
 
 <script>
+  import { smooth } from './motion.js';
   // One Netflix-style row. Server mode (id): fetched lazily when within ~800px of the viewport, next
   // page when the end is within ~2 tiles, capped at MAX tiles. Static mode (items): renders the given
   // tiles ({key, href, onclick?, play?, info?, name, kind, id, backdrop?, poster, meta?, prog?, tag?}), no
@@ -34,6 +35,7 @@
   import { lift } from './lift.js';
   import { LT } from './later.svelte.js';
   import { LK } from './liked.svelte.js';
+  import { t } from './i18n.svelte.js';
 
   let {
     id = '',
@@ -49,7 +51,7 @@
     virtual = false, // grid with a server total (svc:<name>:allnew|allpop): only the rows near the viewport
     // are in the DOM, pages fetched for what is shown (any scroll depth, no 500 cap)
     all = '', // href of this row's View all page (link beside the title)
-    empty = 'None in library',
+    empty = null, // default: t('shelf.empty')
     oncount = null,
   } = $props();
 
@@ -81,7 +83,8 @@
   const asked = new Set(); // pages loaded or in flight
   let vraf = 0;
   const tiles = $derived(virtual ? cells : items ?? (isLater && lst.ready ? list.filter((c) => lst.has(c.kind, c.id)) : list));
-  const head = $derived(title || (id === 'because' && seedName ? `Because you watched ${seedName}` : ''));
+  const head = $derived(title || (id === 'because' && seedName ? t('shelf.because', { name: seedName }) : ''));
+  const untitled = $derived(t('shelf.untitled'));
   const hasHead = $derived(!!title || id === 'because');
   const isVoid = $derived((status === 'ok' || status === 'err') && !tiles.length);
   const keyOf = (c) => c.key ?? `${c.kind}:${c.id}`;
@@ -283,22 +286,22 @@
     const t = s?.querySelector('.t');
     if (!t) return;
     const step = t.offsetWidth + parseFloat(getComputedStyle(s).columnGap || '0');
-    s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: 'smooth' });
+    s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: smooth() });
   }
 </script>
 
 {#snippet badges(c, k)}
   {@const r = rankOf(c, k)}
-  {#if r && r <= 10 && !rank}<span class="top" aria-label={`Top 10, number ${r}`}>TOP<b>10</b></span>{/if}
+  {#if r && r <= 10 && !rank}<span class="top" aria-label={t('shelf.top10', { n: r })}>TOP<b>10</b></span>{/if}
   {#if c.tag}<span class="tag">{c.tag}</span>{/if}
   {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
 {/snippet}
 
 {#snippet tile(c, k)}
   {@const src = portrait ? c.poster || c.backdrop : c.backdrop || c.poster}
-  <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
+  <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || untitled}, ${c.meta}` : c.name || untitled}>
     <div class="art lift-art" class:noart={!src} class:poster={portrait ? !c.poster : !c.backdrop}>
-      <span class="ph" aria-hidden="true">{c.name || 'Untitled'}</span>
+      <span class="ph" aria-hidden="true">{c.name || untitled}</span>
       {#if src}
         <img {src} alt="" loading="lazy" decoding="async" onerror={hide} />
         {#if !portrait || !c.poster}<span class="nm" aria-hidden="true">{c.name || ''}</span>{/if}
@@ -311,12 +314,12 @@
 
 <div class="shelf" class:compact class:rank class:portrait class:grid class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
   {#if isVoid}
-    {#if !hideEmpty}<p class="none">{status === 'err' ? 'Could not load this row.' : empty}</p>{/if}
+    {#if !hideEmpty}<p class="none">{status === 'err' ? t('shelf.error') : (empty ?? t('shelf.empty'))}</p>{/if}
   {:else}
     {#if hasHead}
       <div class="hd">
         <h3 aria-hidden={head ? undefined : 'true'}>{head || ' '}</h3>
-        {#if all && tiles.length}<a class="all" href={all}>View all</a>{/if}
+        {#if all && tiles.length}<a class="all" href={all}>{t('shelf.viewAll')}</a>{/if}
       </div>
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions (arrow state refresh on hover) -->
@@ -341,7 +344,7 @@
         {:else if status === 'ok'}
           {#each tiles as c, k (keyOf(c))}
             {#if rank}
-              <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={`${k + 1}. ${c.name || 'Untitled'}`}>
+              <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={`${k + 1}. ${c.name || untitled}`}>
                 <span class="num" aria-hidden="true">{k + 1}</span>
                 <div class="art post lift-art">
                   <span class="ph" aria-hidden="true">{c.name || '?'}</span>
@@ -361,10 +364,10 @@
         {/if}
       </div>
       {#if status === 'ok'}
-        <button type="button" class="nav l" class:on={canL} tabindex="-1" aria-label="Scroll row left" onclick={() => page1(-1)}>
+        <button type="button" class="nav l" class:on={canL} tabindex="-1" aria-label={t('catalog.scrollL')} onclick={() => page1(-1)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
-        <button type="button" class="nav r" class:on={canR} tabindex="-1" aria-label="Scroll row right" onclick={() => page1(1)}>
+        <button type="button" class="nav r" class:on={canR} tabindex="-1" aria-label={t('catalog.scrollR')} onclick={() => page1(1)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
         </button>
       {/if}

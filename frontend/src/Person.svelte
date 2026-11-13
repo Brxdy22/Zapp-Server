@@ -6,18 +6,20 @@
   // Cast page (own lazy chunk): photo, bio, and the person's movies and series
   // that are in the user's catalogue (matched server-side by tmdb id).
   import { seed, back } from './vod.svelte.js';
+  import { t } from './i18n.svelte.js';
 
   let { id } = $props();
 
   // svelte-ignore state_referenced_locally (App remounts this page per id)
   let d = $state.raw(cache.get(id) ?? null);
-  let error = $state('');
+  let err = $state(0); // 0 | 404 | 1 (other)
+  const error = $derived(!err ? '' : t(err === 404 ? 'person.notFound' : 'person.error'));
   let more = $state(false);
 
   $effect(() => {
     if (cache.has(id)) return;
     let alive = true;
-    let t = 0;
+    let tm = 0;
     let tries = 0;
     const get = () =>
       fetch(`/api/vod/person/${id}`)
@@ -26,29 +28,29 @@
           if (!alive) return;
           d = x;
           if (x.ready) cache.set(id, x);
-          else if (!x.error && tries++ < 60) t = setTimeout(get, 3000); // catalogue index still building
+          else if (!x.error && tries++ < 60) tm = setTimeout(get, 3000); // catalogue index still building
         })
-        .catch((e) => alive && (error = e === 404 ? 'Person not found.' : 'Could not load this person.'));
+        .catch((e) => alive && (err = e === 404 ? 404 : 1));
     get();
     return () => {
       alive = false;
-      clearTimeout(t);
+      clearTimeout(tm);
     };
   });
 
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
   const date = (s) => {
-    const t = s && new Date(s + 'T00:00:00');
-    return t && !isNaN(t) ? t.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+    const dt = s && new Date(s + 'T00:00:00');
+    return dt && !isNaN(dt) ? dt.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
   };
   const born = $derived(
-    d ? [d.birthday && `Born ${date(d.birthday)}`, d.place, d.deathday && `Died ${date(d.deathday)}`].filter(Boolean).join(' · ') : '',
+    d ? [d.birthday && t('person.born', { date: date(d.birthday) }), d.place, d.deathday && t('person.died', { date: date(d.deathday) })].filter(Boolean).join(' · ') : '',
   );
 </script>
 
 <div class="page">
-  <button class="back" onclick={() => back()} aria-label="Back">
-    <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg> Back
+  <button class="back" onclick={() => back()} aria-label={t('title.back')}>
+    <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg> {t('title.back')}
   </button>
 
   <header>
@@ -56,16 +58,16 @@
       {#if d?.photo}<img src={img('profile', d.photo)} alt="" decoding="async" />{/if}
     </div>
     <div class="info">
-      <h1>{d?.name ?? (error ? '' : 'Loading…')}</h1>
+      <h1>{d?.name ?? (error ? '' : t('vodfilter.loading'))}</h1>
       {#if d?.dept}<div class="meta">{d.dept}</div>{/if}
       {#if born}<div class="meta">{born}</div>{/if}
       {#if d?.bio}
         <p class="bio" class:open={more}>{d.bio}</p>
         {#if d.bio.length > 420}
-          <button class="more" onclick={() => (more = !more)}>{more ? 'Less' : 'More'}</button>
+          <button class="more" onclick={() => (more = !more)}>{more ? t('person.less') : t('person.more')}</button>
         {/if}
       {/if}
-      {#if error || d?.error}<p class="meta">{error || 'Movie details are not available (TMDB).'}</p>{/if}
+      {#if error || d?.error}<p class="meta">{error || t('person.noTmdb')}</p>{/if}
     </div>
   </header>
 
@@ -85,20 +87,20 @@
 
   {#if d && !d.error}
     <h2>
-      Movies in your library
+      {t('person.movies')}
       <span class="count">
-        {#if d.ready}{d.items.length} of {d.credits} movies{:else}matching your catalogue…{/if}
+        {#if d.ready}{t('person.moviesOf', { n: d.items.length, total: d.credits })}{:else}{t('person.matching')}{/if}
       </span>
     </h2>
     {@render grid(d.items, 'movie')}
-    {#if d.ready && !d.items.length}<p class="meta">None of their movies are in your catalogue.</p>{/if}
+    {#if d.ready && !d.items.length}<p class="meta">{t('person.noMovies')}</p>{/if}
     {#if d.series?.length || (d.ready && d.tv_credits)}
       <h2 class="second">
-        Series in your library
-        <span class="count">{d.series.length} of {d.tv_credits} series</span>
+        {t('person.series')}
+        <span class="count">{t('person.seriesOf', { n: d.series.length, total: d.tv_credits })}</span>
       </h2>
       {@render grid(d.series, 'series')}
-      {#if !d.series.length}<p class="meta">None of their series are in your catalogue.</p>{/if}
+      {#if !d.series.length}<p class="meta">{t('person.noSeries')}</p>{/if}
     {/if}
   {/if}
 </div>

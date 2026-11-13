@@ -7,11 +7,12 @@
   import { V, play, playHash } from './vod.svelte.js';
   import { D, loadData } from './data.svelte.js';
   import Shelf from './Shelf.svelte';
+  import { t } from './i18n.svelte.js';
   loadData();
 
   // row: '' = My Zapp home, else the View all page of continue | later | liked | channels
   let { row = '' } = $props();
-  const ROWS = { continue: 'Continue watching', later: 'Watch later', liked: 'Liked titles', channels: 'Favourite channels' };
+  const ROWS = $derived({ continue: t('catalog.box.continue'), later: t('title.later'), liked: t('mine.liked'), channels: t('mine.favs') });
   const view = $derived(ROWS[row] ? row : '');
 
   let d = $state.raw(null);
@@ -59,13 +60,13 @@
     if (on) return void (hadPlayer = true);
     if (!hadPlayer) return;
     hadPlayer = false;
-    const t = setTimeout(async () => {
+    const tm = setTimeout(async () => {
       try {
         const r = await fetch('/api/playback');
         if (r.ok) d = await r.json();
       } catch {}
     }, 1500);
-    return () => clearTimeout(t);
+    return () => clearTimeout(tm);
   });
 
   const dur = (s) => {
@@ -74,13 +75,13 @@
       m = Math.floor((s % 3600) / 60);
     return h ? `${h}h ${m}m` : m ? `${m}m` : `${s}s`;
   };
-  const ago = (t) => {
-    if (!t || !d) return '';
-    const s = d.now - t;
-    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
-    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  const ago = (at) => {
+    if (!at || !d) return '';
+    const s = d.now - at;
+    if (s < 3600) return t('mine.agoMin', { n: Math.max(1, Math.round(s / 60)) });
+    if (s < 86400) return t('mine.agoH', { n: Math.round(s / 3600) });
     const n = Math.round(s / 86400);
-    return n === 1 ? 'yesterday' : `${n} days ago`;
+    return n === 1 ? t('mine.yesterday') : t('mine.agoDays', { n });
   };
   const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
   const infoOf = (c) =>
@@ -111,7 +112,7 @@
       poster: r.poster,
       backdrop: thumbOf(r.backdrop),
       prog: r.dur ? Math.min(1, Math.max(0, r.pos / r.dur)) : null,
-      meta: [r.kind === 'episode' && r.sub ? r.sub : '', r.dur ? `${dur(r.dur - r.pos)} left` : ''].filter(Boolean).join(' · ') || 'Movie',
+      meta: [r.kind === 'episode' && r.sub ? r.sub : '', r.dur ? t('catalog.left', { time: dur(r.dur - r.pos) }) : ''].filter(Boolean).join(' · ') || t('mine.movie'),
     }));
     for (const c of d.recent_titles || []) {
       if (c.id == null || seen.has(`${c.kind}:${c.id}`)) continue;
@@ -138,6 +139,8 @@
   const chNum = (n) => (n == null ? '' : String(Number.isInteger(n) ? n : +n.toFixed(1)));
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 
+  // Live link inside translated sentences ({@html}: catalogue text is bundled, not user input)
+  const liveLink = $derived(`<a href="#/live">${t('catalog.live')}</a>`);
   const contDone = $derived(!!d || err);
   const favDone = $derived(D.loaded || !!D.error);
   const allEmpty = $derived(contDone && favDone && !cont.length && laterN === 0 && likedN === 0 && !favs.length);
@@ -146,38 +149,38 @@
 <div class="my">
   {#if view}
     <div class="vh">
-      <a class="bk" href="#/myzapp" aria-label="Back to My Zapp">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg> My Zapp
+      <a class="bk" href="#/myzapp" aria-label={t('mine.back')}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg> {t('mine.title')}
       </a>
       <h1>{ROWS[view]}</h1>
     </div>
     {#key view}
       {#if view === 'continue'}
-        {#if cont.length}<Shelf items={cont} grid />{:else if contDone}<p class="muted">Nothing here yet.</p>{/if}
+        {#if cont.length}<Shelf items={cont} grid />{:else if contDone}<p class="muted">{t('mine.nothing')}</p>{/if}
       {:else if view === 'later'}
-        <Shelf id="later" grid empty="Nothing saved yet. Use + Watch later on a title page." />
+        <Shelf id="later" grid empty={t('mine.noLater')} />
       {:else if view === 'liked'}
-        <Shelf id="liked" grid empty="Nothing liked yet. Use the thumbs up on a title page." />
+        <Shelf id="liked" grid empty={t('mine.noLiked')} />
       {:else if favs.length}
         <div class="scroller wrapall">
           {@render chans(favs)}
         </div>
       {:else if favDone}
-        <p class="muted">No favourite channels yet. Star channels in <a href="#/live">Live</a>.</p>
+        <p class="muted">{@html t('mine.noFavs', { live: liveLink })}</p>
       {/if}
     {/key}
   {:else}
-    <h1>My Zapp</h1>
+    <h1>{t('mine.title')}</h1>
 
     {#if cont.length}
-      <section><Shelf items={cont} title="Continue watching" all="#/myzapp/continue" /></section>
+      <section><Shelf items={cont} title={ROWS.continue} all="#/myzapp/continue" /></section>
     {/if}
-    <section><Shelf id="later" title="Watch later" all="#/myzapp/later" hideEmpty oncount={(n) => (laterN = n)} /></section>
-    <section><Shelf id="liked" title="Liked titles" all="#/myzapp/liked" hideEmpty oncount={(n) => (likedN = n)} /></section>
+    <section><Shelf id="later" title={ROWS.later} all="#/myzapp/later" hideEmpty oncount={(n) => (laterN = n)} /></section>
+    <section><Shelf id="liked" title={ROWS.liked} all="#/myzapp/liked" hideEmpty oncount={(n) => (likedN = n)} /></section>
 
     {#if favs.length}
       <section class="chs">
-        <div class="hd"><h3>Favourite channels</h3><a class="all" href="#/myzapp/channels">View all</a></div>
+        <div class="hd"><h3>{ROWS.channels}</h3><a class="all" href="#/myzapp/channels">{t('shelf.viewAll')}</a></div>
         <div class="scroller">
           {@render chans(favs)}
         </div>
@@ -186,12 +189,11 @@
 
     {#if allEmpty}
       <div class="empty">
-        <p class="big">Your Zapp is empty for now.</p>
+        <p class="big">{t('mine.empty')}</p>
         <p class="muted">
-          Start a movie or series to see it under Continue watching. Use <b>+ Watch later</b> or the thumbs up on a title
-          to save it here, and star channels in <a href="#/live">Live</a> to keep them close.
+          {@html t('mine.emptyHint', { later: `<b>${t('title.laterAdd')}</b>`, live: liveLink })}
         </p>
-        <p><a class="go" href="#/movies">Browse movies</a> <a class="go" href="#/series">Browse series</a></p>
+        <p><a class="go" href="#/movies">{t('catalog.wall.movies')}</a> <a class="go" href="#/series">{t('catalog.wall.series')}</a></p>
       </div>
     {/if}
   {/if}
@@ -371,7 +373,7 @@
     color: var(--muted);
     line-height: 1.5;
   }
-  .empty a {
+  .empty :global(a) {
     color: var(--accent);
   }
   .go {

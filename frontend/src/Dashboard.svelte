@@ -5,7 +5,8 @@
   import { Layout } from './boxes.svelte.js';
   import ProfileFilter from './ProfileFilter.svelte';
   import { scopeQ } from './profiles.svelte.js';
-  import { CAT_BOXES, CAT_DEFAULTS, SVC_BOXES, SVC_DEFAULTS, cachedServices, loadServices } from './catboxes.js';
+  import { CAT_BOXES, CAT_DEFAULTS, SVC_BOXES, SVC_DEFAULTS, cachedServices, loadServices, tx } from './catboxes.js';
+  import { t, tp } from './i18n.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import LayoutBar from './LayoutBar.svelte';
   import CatSearch from './CatSearch.svelte';
@@ -13,8 +14,8 @@
   // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All; all: View all page of its new|pop row
   let { tab = 'catalog', svc = null, all = null } = $props();
   const TABS = [
-    { id: 'catalog', label: 'Catalog', href: '#/dashboard' },
-    { id: 'server', label: 'Server', href: '#/dashboard/server' },
+    { id: 'catalog', key: 'dash.tabCatalog', href: '#/dashboard' },
+    { id: 'server', key: 'dash.tabServer', href: '#/dashboard/server' },
   ];
   const POLL = 3000;
   let s = $state(null);
@@ -69,7 +70,7 @@
     return h ? `${h}h ${m}m` : m ? `${m}m` : `${sec}s`;
   };
   const since = (t) => (s && t ? dur(s.now - t) : '–');
-  const ago = (t) => (s && t ? `${dur(s.now - t)} ago` : 'never');
+  const ago = (x) => (s && x ? t('dash.ago', { d: dur(s.now - x) }) : t('dash.never'));
   const pct = (a, b) => (b ? Math.min(100, Math.round((100 * a) / b)) : 0);
   const n = (x) => (x == null ? '–' : x.toLocaleString());
   const href = (p) =>
@@ -82,28 +83,28 @@
   const st = $derived(s?.streams || { source: 'zapp', live: s?.playing.live || [], vod: s?.playing.vod || [] });
   const nowPlaying = $derived(s ? st.live.length + st.vod.length : 0);
   // Short client label from a user agent: "SomeApp/1.2 (Android ...)" -> "SomeApp"
-  const app = (c) => (c.zapp ? 'Zapp' : (c.ua || '').split(/[\s/(]/)[0] || 'client');
+  const app = (c) => (c.zapp ? 'Zapp' : (c.ua || '').split(/[\s/(]/)[0] || t('dash.client'));
 
   // Box catalogue. The first four are the original panels and the default view; the rest can be added.
   // small: lower default height and narrower flex basis.
   const BOXES = {
-    live: { title: 'Live status', desc: 'What plays now plus provider connections' },
-    health: { title: 'Server health', desc: 'CPU, RAM, disk, GPU and index state' },
-    usage: { title: 'Usage', desc: 'Watch time, top channels and titles, recent plays' },
-    catalog: { title: 'Catalog', desc: 'Library counts and TMDB match rates' },
-    playing: { title: 'Now playing', desc: 'Live channels and VOD playing in Dispatcharr, Zapp marked' },
-    providers: { title: 'Provider connections', desc: 'Used and free slots per provider' },
-    cpuram: { title: 'CPU and RAM', desc: 'Host CPU and memory, Zapp share, load', small: true },
-    gpu: { title: 'GPU', desc: 'Utilisation, encoder, decoder, memory, temperature', small: true },
-    disk: { title: 'Segment disk', desc: 'Space used by the segment tmp folder', small: true },
-    index: { title: 'Index and TMDB fill', desc: 'Index build state and TMDB fill progress', small: true },
-    library: { title: 'Library', desc: 'Channel, movie and series counts', small: true },
-    watch: { title: 'Watch time', desc: 'Hours and plays today, 7 days, all time', small: true },
-    topch: { title: 'Top channels', desc: 'Most watched live channels, 30 days' },
-    toptitles: { title: 'Top titles', desc: 'Most watched movies and episodes, 30 days' },
-    recent: { title: 'Recent plays', desc: 'Last plays longer than 15 s' },
-    link: { title: 'Dispatcharr link', desc: 'Reachability, response time, live and VOD load', small: true },
-    about: { title: 'Zapp', desc: 'Version, uptime and start time', small: true },
+    live: tx('dash.box.live', 'dash.box.liveDesc'),
+    health: tx('dash.box.health', 'dash.box.healthDesc'),
+    usage: tx('dash.box.usage', 'dash.box.usageDesc'),
+    catalog: tx('dash.box.catalog', 'dash.box.catalogDesc'),
+    playing: tx('dash.box.playing', 'dash.box.playingDesc'),
+    providers: tx('dash.box.providers', 'dash.box.providersDesc'),
+    cpuram: tx('dash.box.cpuram', 'dash.box.cpuramDesc', { small: true }),
+    gpu: tx('dash.box.gpu', 'dash.box.gpuDesc', { small: true }),
+    disk: tx('dash.box.disk', 'dash.box.diskDesc', { small: true }),
+    index: tx('dash.box.index', 'dash.box.indexDesc', { small: true }),
+    library: tx('dash.box.library', 'dash.box.libraryDesc', { small: true }),
+    watch: tx('dash.box.watch', 'dash.box.watchDesc', { small: true }),
+    topch: tx('dash.box.topch', 'dash.box.topchDesc'),
+    toptitles: tx('dash.box.toptitles', 'dash.box.toptitlesDesc'),
+    recent: tx('dash.box.recent', 'dash.box.recentDesc'),
+    link: tx('dash.box.link', 'dash.box.linkDesc', { small: true }),
+    about: tx('dash.box.about', 'dash.box.aboutDesc', { small: true }),
   };
   const PANEL_IDS = ['live', 'health', 'usage', 'catalog'];
 
@@ -172,15 +173,15 @@
 
 <div class="dash" bind:this={dashEl}>
   <header>
-    <h1>Dashboard</h1>
-    <nav class="tabs" aria-label="Dashboard sections">
-      {#each TABS as t (t.id)}
-        <a href={t.href} class:on={tab === t.id} aria-current={tab === t.id ? 'page' : undefined}>{t.label}</a>
+    <h1>{t('dash.title')}</h1>
+    <nav class="tabs" aria-label={t('dash.sections')}>
+      {#each TABS as tb (tb.id)}
+        <a href={tb.href} class:on={tab === tb.id} aria-current={tab === tb.id ? 'page' : undefined}>{t(tb.key)}</a>
       {/each}
     </nav>
     {#if tab === 'server'}
-      {#if s}<span class="sub">Zapp {s.version} · up {dur(s.uptime)}</span>{/if}
-      {#if err}<span class="err">Update failed: {err}</span>{/if}
+      {#if s}<span class="sub">{t('dash.sub', { v: s.version, d: dur(s.uptime) })}</span>{/if}
+      {#if err}<span class="err">{t('dash.updateFailed', { error: err })}</span>{/if}
     {/if}
     {#if lay && (tab !== 'server' || s)}<LayoutBar L={lay} />{/if}
   </header>
@@ -188,8 +189,8 @@
   {#if tab === 'catalog'}<CatSearch />{/if}
 
   {#if tab === 'catalog' && svcNames.length}
-    <nav class="subtabs" aria-label="Streaming services" bind:this={subBar}>
-      <a href={subHref(null)} class:on={!svcOn && !svcWait} aria-current={!svcOn && !svcWait ? 'page' : undefined}>All</a>
+    <nav class="subtabs" aria-label={t('dash.services')} bind:this={subBar}>
+      <a href={subHref(null)} class:on={!svcOn && !svcWait} aria-current={!svcOn && !svcWait ? 'page' : undefined}>{t('dash.all')}</a>
       {#each svcNames as n (n)}
         <a href={subHref(n)} class:on={svcOn === n} aria-current={svcOn === n ? 'page' : undefined}>{n}</a>
       {/each}
@@ -209,11 +210,11 @@
   {:else}
 
   {#if !s}
-    <p class="muted">{err ? 'Stats unavailable.' : 'Loading…'}</p>
+    <p class="muted">{err ? t('dash.statsOff') : t('dash.loading')}</p>
   {:else}
-    {#snippet loading()}<p class="muted">Loading…</p>{/snippet}
+    {#snippet loading()}<p class="muted">{t('dash.loading')}</p>{/snippet}
 
-    {#snippet zbadge()}<span class="tag zapp" title="Played through Zapp">Zapp</span>{/snippet}
+    {#snippet zbadge()}<span class="tag zapp" title={t('dash.zappTag')}>Zapp</span>{/snippet}
 
     {#snippet clientLine(c)}
       <div class="cl" title={c.ua || ''}>
@@ -223,7 +224,7 @@
 
     {#snippet bPlaying()}
       {#if st.source !== 'dispatcharr' && dc}
-        <p class="muted small notice">Dispatcharr not reachable · showing Zapp's own streams only.</p>
+        <p class="muted small notice">{t('dash.dcOffNotice')}</p>
       {/if}
       {#if nowPlaying}
         <ul class="list streams">
@@ -231,17 +232,17 @@
             {@const cnt = j.clients?.length || j.viewers || 0}
             <li>
               <div class="row1">
-                <span class="tag live">Live</span>
+                <span class="tag live">{t('catalog.live')}</span>
                 {#if j.id != null}<a href={`#/live/${j.id}`}>{j.name}</a>{:else}<span>{j.name}</span>{/if}
                 {#if j.zapp}{@render zbadge()}{/if}
               </div>
               <div class="row2 meta">
-                {since(j.since)} · {cnt} client{cnt === 1 ? '' : 's'}{j.provider ? ` · ${j.provider}` : ''}{j.res
+                {since(j.since)} · {tp('dash.clients', cnt)}{j.provider ? ` · ${j.provider}` : ''}{j.res
                   ? ` · ${j.res}`
                   : ''}{j.codec ? ` ${j.codec}` : ''}{j.fps ? ` ${Math.round(j.fps)} fps` : ''}{j.kbps
                   ? ` · ${(j.kbps / 1000).toFixed(1)} Mb/s`
-                  : ''}{j.zapp && j.viewers != null ? ` · ${j.viewers} in Zapp` : ''}
-                {#if j.fail}· <span class="bad">{j.fail}</span>{:else if j.ready === false}· starting{:else if j.idle > 6}· stalled{/if}
+                  : ''}{j.zapp && j.viewers != null ? ` · ${t('dash.inZapp', { n: j.viewers })}` : ''}
+                {#if j.fail}· <span class="bad">{j.fail}</span>{:else if j.ready === false}· {t('dash.starting')}{:else if j.idle > 6}· {t('dash.stalled')}{/if}
               </div>
               {#each j.clients || [] as c, k (k)}{@render clientLine(c)}{/each}
             </li>
@@ -249,16 +250,16 @@
           {#each st.vod as j, i (i)}
             <li>
               <div class="row1">
-                <span class="tag">{j.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+                <span class="tag">{j.kind === 'episode' ? t('dash.episode') : t('dash.movie')}</span>
                 {#if j.id != null && href(j)}<a href={href(j)}>{j.name}</a>{:else}<span title={j.name}>{j.name}</span>{/if}
                 {#if j.zapp}{@render zbadge()}{/if}
               </div>
               <div class="row2 meta">
-                {since(j.since)}{j.pos != null ? ` · at ${dur(j.pos)}${j.dur ? ` / ${dur(j.dur)}` : ''}` : ''}{j.provider
+                {since(j.since)}{j.pos != null ? ` · ${t('dash.at', { pos: dur(j.pos) })}${j.dur ? ` / ${dur(j.dur)}` : ''}` : ''}{j.provider
                   ? ` · ${j.provider}`
-                  : ''}{j.mode ? ` · ${j.mode}${j.enc ? ` (${j.enc})` : ''}` : ''}{j.paused ? ' · buffered ahead' : ''}{j.idle >
+                  : ''}{j.mode ? ` · ${j.mode}${j.enc ? ` (${j.enc})` : ''}` : ''}{j.paused ? ` · ${t('dash.buffered')}` : ''}{j.idle >
                 30
-                  ? ` · idle ${dur(j.idle)}`
+                  ? ` · ${t('dash.idle', { d: dur(j.idle) })}`
                   : ''}
               </div>
               {#if j.ua || j.ip}{@render clientLine(j)}{/if}
@@ -266,7 +267,7 @@
           {/each}
         </ul>
       {:else}
-        <p class="muted">{st.source === 'dispatcharr' ? 'Nothing playing in Dispatcharr.' : 'Nothing playing in Zapp.'}</p>
+        <p class="muted">{st.source === 'dispatcharr' ? t('dash.nothingDc') : t('dash.nothingZapp')}</p>
       {/if}
     {/snippet}
 
@@ -282,17 +283,20 @@
                 </span>
                 <span class="meta">{p.used} / {p.limit}</span>
               {:else}
-                <span class="meta">{p.used} in use</span>
+                <span class="meta">{t('dash.inUse', { n: p.used })}</span>
               {/if}
             </li>
           {/each}
         </ul>
         <p class="muted small">
-          Dispatcharr: {n(dc.live_channels)} live channel{dc.live_channels === 1 ? '' : 's'} ({n(dc.live_clients)} clients),
-          {n(dc.vod_connections)} VOD connection{dc.vod_connections === 1 ? '' : 's'}
+          {t('dash.dcLine', {
+            live: tp('dash.liveCh', dc.live_channels, { n: n(dc.live_channels) }),
+            clients: n(dc.live_clients),
+            vod: tp('dash.vodConn', dc.vod_connections, { n: n(dc.vod_connections) }),
+          })}
         </p>
       {:else}
-        <p class="muted">{dc && !dc.ok ? 'Dispatcharr not reachable.' : 'Loading…'}</p>
+        <p class="muted">{dc && !dc.ok ? t('dash.dcOff') : t('dash.loading')}</p>
       {/if}
     {/snippet}
 
@@ -307,53 +311,53 @@
     {/snippet}
 
     {#snippet bLoad()}
-      {#if sys.load}<p class="muted small">Load {sys.load.join(' · ')} on {sys.cores} cores</p>{/if}
+      {#if sys.load}<p class="muted small">{t('dash.load', { load: sys.load.join(' · '), cores: sys.cores })}</p>{/if}
     {/snippet}
 
     {#snippet bDisk()}
       {#if sys.tmp}
-        {@render meter('Segments tmp', sys.tmp.used, sys.tmp.total, `${bytes(sys.tmp.used)} / ${bytes(sys.tmp.total)}`)}
+        {@render meter(t('dash.segTmp'), sys.tmp.used, sys.tmp.total, `${bytes(sys.tmp.used)} / ${bytes(sys.tmp.total)}`)}
       {:else}
-        <p class="muted small">No disk info.</p>
+        <p class="muted small">{t('dash.noDisk')}</p>
       {/if}
     {/snippet}
 
     {#snippet bGpu()}
       {#each sys.gpu || [] as g, i (i)}
         {@render meter(`GPU ${g.name}`, g.util, 100,
-          `${g.util ?? '–'}% · enc ${g.enc ?? '–'}% · dec ${g.dec ?? '–'}% · ${g.temp ?? '–'}°C`)}
-        {@render meter('GPU memory', g.mem_used, g.mem_total, `${n(g.mem_used)} / ${n(g.mem_total)} MiB`)}
+          t('dash.gpuLine', { util: g.util ?? '–', enc: g.enc ?? '–', dec: g.dec ?? '–', temp: g.temp ?? '–' }))}
+        {@render meter(t('dash.gpuMem'), g.mem_used, g.mem_total, `${n(g.mem_used)} / ${n(g.mem_total)} MiB`)}
       {:else}
-        <p class="muted small">No GPU found.</p>
+        <p class="muted small">{t('dash.noGpu')}</p>
       {/each}
     {/snippet}
 
     {#snippet bIndex()}
-      {#each [['Movies', s.index.movies, s.catalog.movies], ['Series', s.index.series, s.catalog.series]] as [label, ix, c] (label)}
+      {#each [[t('dash.movies'), s.index.movies, s.catalog.movies], [t('dash.series'), s.index.series, s.catalog.series]] as [label, ix, c] (label)}
         {#if c && c.tmdb_ids}
-          {@render meter(`${label} TMDB fill`, c.filled, c.tmdb_ids,
+          {@render meter(t('dash.tmdbFill', { label }), c.filled, c.tmdb_ids,
             `${pct(c.filled, c.tmdb_ids)}% (${n(c.filled)} / ${n(c.tmdb_ids)})${ix.filling ? ` · ${ix.rate || 0}/s` : ''}`)}
         {/if}
         <p class="muted small">
-          {label}: {ix.building ? 'building index…' : ix.ready ? `indexed ${ago(ix.built_at)}` : 'not indexed yet'}
+          {ix.building ? t('dash.idxBuilding', { label }) : ix.ready ? t('dash.indexed', { label, ago: ago(ix.built_at) }) : t('dash.idxNone', { label })}
         </p>
       {/each}
     {/snippet}
 
     {#snippet bLibrary()}
       <div class="kpis">
-        <div><b>{n(s.catalog.channels)}</b><span>channels</span></div>
-        <div><b>{n(s.catalog.movies?.count)}</b><span>movies</span></div>
-        <div><b>{n(s.catalog.series?.count)}</b><span>series</span></div>
+        <div><b>{n(s.catalog.channels)}</b><span>{t('dash.kChannels')}</span></div>
+        <div><b>{n(s.catalog.movies?.count)}</b><span>{t('dash.kMovies')}</span></div>
+        <div><b>{n(s.catalog.series?.count)}</b><span>{t('dash.kSeries')}</span></div>
       </div>
     {/snippet}
 
     {#snippet bWatch()}
       {#if usage}
         <div class="kpis">
-          <div><b>{dur(usage.today.secs)}</b><span>today · {usage.today.plays} plays</span></div>
-          <div><b>{dur(usage.week.secs)}</b><span>7 days · {usage.week.plays} plays</span></div>
-          <div><b>{dur(usage.all.secs)}</b><span>all time · {usage.all.plays} plays</span></div>
+          <div><b>{dur(usage.today.secs)}</b><span>{t('dash.kToday', { n: usage.today.plays })}</span></div>
+          <div><b>{dur(usage.week.secs)}</b><span>{t('dash.kWeek', { n: usage.week.plays })}</span></div>
+          <div><b>{dur(usage.all.secs)}</b><span>{t('dash.kAll', { n: usage.all.plays })}</span></div>
         </div>
       {:else}{@render loading()}{/if}
     {/snippet}
@@ -366,7 +370,7 @@
             <li><a href={`#/live/${c.id}`}>{c.name}</a><span class="meta">{dur(c.secs)}</span></li>
           {/each}
         </ol>
-      {:else}<p class="muted small">No plays yet.</p>{/if}
+      {:else}<p class="muted small">{t('dash.noPlays')}</p>{/if}
     {/snippet}
 
     {#snippet bTopTitles()}
@@ -380,7 +384,7 @@
             </li>
           {/each}
         </ol>
-      {:else}<p class="muted small">No plays yet.</p>{/if}
+      {:else}<p class="muted small">{t('dash.noPlays')}</p>{/if}
     {/snippet}
 
     {#snippet bRecent()}
@@ -389,25 +393,28 @@
         <ul class="list">
           {#each usage.recent as r, i (i)}
             <li>
-              <span class="tag" class:live={r.kind === 'live'}>{r.kind === 'live' ? 'Live' : r.kind === 'episode' ? 'Episode' : 'Movie'}</span>
+              <span class="tag" class:live={r.kind === 'live'}>{r.kind === 'live' ? t('catalog.live') : r.kind === 'episode' ? t('dash.episode') : t('dash.movie')}</span>
               {#if href(r)}<a href={href(r)}>{r.name}</a>{:else}<span>{r.name}</span>{/if}
               <span class="meta">{ago(r.start)} · {dur(r.secs)}</span>
             </li>
           {/each}
         </ul>
-      {:else}<p class="muted small">Plays longer than 15 s show up here.</p>{/if}
+      {:else}<p class="muted small">{t('dash.recentNone')}</p>{/if}
     {/snippet}
 
     {#snippet bLink()}
       {#if dc}
-        <p><span class="pill" class:on={dc.ok} class:down={!dc.ok}>{dc.ok ? 'Connected' : 'Not reachable'}</span></p>
+        <p><span class="pill" class:on={dc.ok} class:down={!dc.ok}>{dc.ok ? t('dash.connected') : t('dash.notReachable')}</span></p>
         <p class="muted small">
-          Checked {ago(dc.checked)}{dc.ms != null ? ` · ${dc.ms} ms` : ''}
+          {t('dash.checked', { ago: ago(dc.checked) })}{dc.ms != null ? ` · ${dc.ms} ms` : ''}
         </p>
         {#if dc.ok}
           <p class="muted small">
-            {n(dc.live_channels)} live channel{dc.live_channels === 1 ? '' : 's'} · {n(dc.live_clients)} clients ·
-            {n(dc.vod_connections)} VOD
+            {t('dash.linkLoad', {
+              live: tp('dash.liveCh', dc.live_channels, { n: n(dc.live_channels) }),
+              clients: n(dc.live_clients),
+              vod: n(dc.vod_connections),
+            })}
           </p>
         {/if}
       {:else}{@render loading()}{/if}
@@ -415,27 +422,27 @@
 
     {#snippet bAbout()}
       <div class="kpis two">
-        <div><b>{s.version}</b><span>version</span></div>
-        <div><b>{dur(s.uptime)}</b><span>uptime</span></div>
+        <div><b>{s.version}</b><span>{t('dash.kVersion')}</span></div>
+        <div><b>{dur(s.uptime)}</b><span>{t('dash.kUptime')}</span></div>
       </div>
-      <p class="muted small">Started {new Date((s.now - s.uptime) * 1000).toLocaleString()}</p>
+      <p class="muted small">{t('dash.started', { date: new Date((s.now - s.uptime) * 1000).toLocaleString() })}</p>
     {/snippet}
 
     {#snippet boxHead(id)}
-      {#if id === 'live' || id === 'playing'}<span class="pill" class:on={nowPlaying}>{nowPlaying} playing</span>{/if}
+      {#if id === 'live' || id === 'playing'}<span class="pill" class:on={nowPlaying}>{t('dash.playing', { n: nowPlaying })}</span>{/if}
     {/snippet}
 
     {#snippet boxBody(id)}
             {#if id === 'live'}
               {@render bPlaying()}
-              <h3>Provider connections</h3>
+              <h3>{t('dash.box.providers')}</h3>
               {@render bProviders()}
             {:else if id === 'health'}
               {@render bCpuRam()}
               {#if sys.tmp}{@render bDisk()}{/if}
               {@render bGpu()}
               {@render bLoad()}
-              <h3>Index</h3>
+              <h3>{t('dash.index')}</h3>
               {@render bIndex()}
             {:else if id === 'usage'}
               <ProfileFilter />
@@ -443,24 +450,24 @@
               {#if usage}
                 <div class="cols">
                   <div>
-                    <h3>Top channels <span class="muted small">30 days</span></h3>
+                    <h3>{t('dash.box.topch')} <span class="muted small">{t('catalog.box.days30')}</span></h3>
                     {@render bTopCh()}
                   </div>
                   <div>
-                    <h3>Top titles <span class="muted small">30 days</span></h3>
+                    <h3>{t('dash.box.toptitles')} <span class="muted small">{t('catalog.box.days30')}</span></h3>
                     {@render bTopTitles()}
                   </div>
                 </div>
-                <h3>Recent</h3>
+                <h3>{t('dash.recent')}</h3>
                 {@render bRecent()}
               {/if}
             {:else if id === 'catalog'}
               {@render bLibrary()}
-              {#each [['Movies', s.catalog.movies, s.index.movies], ['Series', s.catalog.series, s.index.series]] as [label, c, ix] (label)}
+              {#each [[t('dash.movies'), s.catalog.movies, s.index.movies], [t('dash.series'), s.catalog.series, s.index.series]] as [label, c, ix] (label)}
                 {#if c}
-                  {@render meter(`${label} with TMDB id`, c.with_tmdb, c.count, `${pct(c.with_tmdb, c.count)}% (${n(c.with_tmdb)})`)}
-                  {@render meter(`${label} TMDB details`, c.matched, c.tmdb_ids, `${pct(c.matched, c.tmdb_ids)}% (${n(c.matched)})`)}
-                  <p class="muted small">Last index: {ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : 'never'}</p>
+                  {@render meter(t('dash.withTmdb', { label }), c.with_tmdb, c.count, `${pct(c.with_tmdb, c.count)}% (${n(c.with_tmdb)})`)}
+                  {@render meter(t('dash.tmdbDetails', { label }), c.matched, c.tmdb_ids, `${pct(c.matched, c.tmdb_ids)}% (${n(c.matched)})`)}
+                  <p class="muted small">{t('dash.lastIndex', { date: ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : t('dash.never') })}</p>
                 {/if}
               {/each}
             {:else if id === 'playing'}{@render bPlaying()}

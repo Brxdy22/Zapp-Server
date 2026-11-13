@@ -1,16 +1,17 @@
 <script>
   // Header buttons for a Layout (boxes.svelte.js): hint, lock, Add box, Reset layout, Save layout.
+  import { t } from './i18n.svelte.js';
   let { L } = $props();
 </script>
 
-<span class="hint">{L.locked ? 'Layout locked' : 'Drag a box title to reorder, its corner to resize'}</span>
+<span class="hint">{L.locked ? t('layout.locked') : t('layout.hint')}</span>
 <button
   class="reset lock"
   class:on={L.locked}
   type="button"
   aria-pressed={L.locked}
-  aria-label="Lock layout"
-  title={L.locked ? 'Layout locked · click to unlock and edit' : 'Lock layout (no drag, resize, add or remove)'}
+  aria-label={t('layout.lock')}
+  title={L.locked ? t('layout.lockedTitle') : t('layout.lockTitle')}
   onclick={() => L.setLocked(!L.locked)}
 >
   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -26,20 +27,20 @@
 </button>
 {#if !L.locked}
   <button class="reset" type="button" aria-expanded={L.picker} onclick={() => (L.picker = !L.picker)}>
-    {L.picker ? 'Done' : 'Add box'}
+    {L.picker ? t('layout.done') : t('layout.add')}
   </button>
-  <button class="reset" type="button" disabled={L.isDefault} onclick={() => L.resetLayout()}>Reset layout</button>
+  <button class="reset" type="button" disabled={L.isDefault} onclick={() => L.resetLayout()}>{t('layout.reset')}</button>
 {/if}
 <button
   class="reset save"
   type="button"
   disabled={!L.dirty || L.saving}
-  title={L.dirty ? 'Save this layout for every browser' : 'Layout matches the saved one'}
+  title={L.dirty ? t('layout.saveTitle') : t('layout.savedTitle')}
   onclick={() => L.saveLayout()}
 >
-  {#if L.dirty && !L.saving}<i class="dot" aria-hidden="true"></i>{/if}{L.saving ? 'Saving…' : L.dirty ? 'Save layout' : 'Saved'}
+  {#if L.dirty && !L.saving}<i class="dot" aria-hidden="true"></i>{/if}{L.saving ? t('layout.saving') : L.dirty ? t('layout.save') : t('layout.saved')}
 </button>
-{#if L.saveErr}<span class="err">Save failed: {L.saveErr}</span>{/if}
+{#if L.saveErr}<span class="err">{t('layout.saveFailed', { error: L.saveErr })}</span>{/if}
 
 <style>
   .hint {

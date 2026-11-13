@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl
 
 from starlette.responses import JSONResponse, Response
 
+from . import edge
 from .auth import Limiter, _ip, _json, _locked_out
 from .profiles import DEFAULT
 
@@ -311,13 +312,15 @@ _HOST = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?
 
 
 def base_url(request) -> str:
-    """Public base for approve_url: ZAPP_PUBLIC_URL env, else X-Forwarded-Proto/-Host, else the Host header."""
+    """Public base for approve_url: ZAPP_PUBLIC_URL env, else X-Forwarded-Proto/-Host (trusted proxy only),
+    else the Host header + scheme."""
     env = os.environ.get("ZAPP_PUBLIC_URL", "").strip().rstrip("/")
     if env:
         return env
     h = request.headers
-    proto = (h.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip().lower()
-    host = (h.get("x-forwarded-host") or h.get("host") or "").split(",")[0].strip()
+    fwd = edge.proxied(request)
+    proto = ((fwd and h.get("x-forwarded-proto")) or request.url.scheme or "http").split(",")[0].strip().lower()
+    host = ((fwd and h.get("x-forwarded-host")) or h.get("host") or "").split(",")[0].strip()
     if proto not in ("http", "https"):
         proto = "http"
     if not _HOST.match(host):

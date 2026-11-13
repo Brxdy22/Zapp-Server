@@ -1,4 +1,5 @@
 <script>
+  import { smooth } from './motion.js';
   // Dashboard Catalog tab: one row of wide landscape cards (Apple TV style), used by Continue watching and
   // Live TV. items: [{key, href, onclick?, img?, logo?, hue?, name, label?, pill?, live?, prog (0..1)|null}].
   // img: backdrop art (cover); logo: channel logo centred on a tinted ground (hue) when there is no img.
@@ -31,7 +32,7 @@
     const c = s?.querySelector('.w');
     if (!c) return;
     const step = c.offsetWidth + parseFloat(getComputedStyle(s).columnGap || '0');
-    s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: 'smooth' });
+    s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: smooth() });
   }
   // D-pad / arrow keys: previous / next card in the row
   function key(e) {

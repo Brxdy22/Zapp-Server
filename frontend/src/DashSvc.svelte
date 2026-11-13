@@ -6,6 +6,7 @@
   import SvcBillboard from './SvcBillboard.svelte';
   import Shelf from './Shelf.svelte';
   import BoxGrid from './BoxGrid.svelte';
+  import { t } from './i18n.svelte.js';
 
   let { L, name, info = null } = $props();
 
@@ -21,7 +22,7 @@
 {/key}
 
 {#snippet boxHead(id)}
-  {#if id === 'new' || id === 'pop'}<a class="va" href={all(id)}>View all</a>{/if}
+  {#if id === 'new' || id === 'pop'}<a class="va" href={all(id)}>{t('catalog.svc.viewAll')}</a>{/if}
 {/snippet}
 
 {#snippet box(id)}
@@ -30,11 +31,11 @@
   {:else if id === 'browse'}
     {#if info?.movies || info?.series}
       <p class="browse">
-        <span>All on {name}:</span>
-        {#if info.movies}<a href={`#/movies?${q(name)}`}>{n(info.movies)} movies</a>{/if}
-        {#if info.series}<a href={`#/series?${q(name)}`}>{n(info.series)} series</a>{/if}
+        <span>{t('catalog.svc.allOn', { name })}</span>
+        {#if info.movies}<a href={`#/movies?${q(name)}`}>{t('catalog.svc.movies', { n: n(info.movies) })}</a>{/if}
+        {#if info.series}<a href={`#/series?${q(name)}`}>{t('catalog.svc.series', { n: n(info.series) })}</a>{/if}
       </p>
-    {:else}<p class="browse">No titles listed yet.</p>{/if}
+    {:else}<p class="browse">{t('catalog.svc.none')}</p>{/if}
   {:else if id === 'new'}
     <Shelf id={`svc:${name}:new`} />
   {:else if id === 'pop'}
