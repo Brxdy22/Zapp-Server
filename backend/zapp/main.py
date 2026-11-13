@@ -578,6 +578,10 @@ async def spa(request):
         # Vite puts content-hashed files in assets/: safe to cache forever
         cc = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
         return _static(request, target, cc)
+    if path.startswith("assets/") or path in ("sw.js", "manifest.webmanifest", "favicon.svg"):
+        # a file the build no longer has (an old tab's chunk after a deploy): 404, never index.html (the
+        # page would then try to run HTML as a module and the service worker would cache it as that file)
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
     index = root / "index.html"
     if index.is_file():
         return _static(request, index, "no-cache")

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { route, oldCaches, PREFIX } from './sw-rules.js';
+import { route, oldCaches, keep, PREFIX } from './sw-rules.js';
 
 const S = 'https://h/';
 const pre = (scope) => new Set(['./', 'manifest.webmanifest', 'icons/icon-192.png'].map((f) => new URL(f, scope).href));
@@ -60,4 +60,13 @@ test('base path scope works', () => {
   // outside the scope: not ours
   assert.equal(route(get('https://h/assets/index-1.js'), Z, pre(Z)), null);
   assert.equal(route(get('https://h/other/', 'navigate'), Z, pre(Z)), null);
+});
+
+test('only real files are kept', () => {
+  assert.equal(keep(true, 'text/javascript; charset=utf-8'), true);
+  assert.equal(keep(true, 'text/css'), true);
+  assert.equal(keep(true, null), true);
+  assert.equal(keep(false, 'text/javascript'), false); // 404 / 500
+  assert.equal(keep(true, 'text/html; charset=utf-8'), false); // app page sent for a missing chunk
+  assert.equal(keep(true, 'TEXT/HTML'), false);
 });

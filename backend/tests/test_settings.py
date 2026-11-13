@@ -204,3 +204,11 @@ class Spa(unittest.TestCase):
         self.assertEqual(r.headers["cache-control"], "no-cache")
         self.assertIn("immutable", self.c.get("/assets/index-abc.js").headers["cache-control"])
         self.assertEqual(self.c.get("/live/5").text, "<!doctype html>")
+
+    def test_missing_asset_is_404_not_index(self):
+        # an old tab asks for a chunk the new build dropped: a real 404 lets it reload, HTML would be cached as JS
+        r = self.c.get("/assets/Title-old.js")
+        self.assertEqual(r.status_code, 404)
+        self.assertNotIn("doctype", r.text)
+        self.assertEqual(r.headers["cache-control"], "no-store")
+        self.assertEqual(self.c.get("/vod/movie/5").text, "<!doctype html>")  # app routes still get the shell

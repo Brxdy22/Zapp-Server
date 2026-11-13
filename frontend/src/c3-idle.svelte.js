@@ -10,7 +10,16 @@ import { RM, startReminders } from './reminders.svelte.js';
 export function start(L) {
   L.t = t;
   if (import.meta.env.PROD && 'serviceWorker' in navigator && isSecureContext) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    // a tab left open checks for a new build when it comes back (at most every 10 min): the new worker
+    // takes over at once (skipWaiting + clients.claim), old caches go
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      let at = Date.now();
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible' || Date.now() - at < 600000) return;
+        at = Date.now();
+        reg.update().catch(() => {});
+      });
+    }, () => {});
     // notification click (sw.js) on an open window: go to the channel
     navigator.serviceWorker.addEventListener('message', (e) => {
       const h = e.data?.zapp === 'open' && e.data.hash;

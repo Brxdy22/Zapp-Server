@@ -48,7 +48,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(fetch(q).catch(() => caches.open(CACHE).then((c) => c.match(INDEX)).then((h) => h || Response.error())));
   } else if (r === 'cache') {
     e.respondWith(caches.open(CACHE).then((c) => c.match(q).then((h) => h || fetch(q).then((res) => {
-      if (res.ok) c.put(q, res.clone());
+      if (keep(res.ok, res.headers.get('content-type'))) c.put(q, res.clone());
       return res;
     }))));
   }

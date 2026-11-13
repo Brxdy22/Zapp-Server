@@ -18,6 +18,12 @@ export function route(req, scope, pre) {
   return null;
 }
 
+// Store a cache-first answer? Only a real file: never an error, never HTML (an old server answering a
+// missing chunk with the app page would otherwise be kept as that chunk for good).
+export function keep(ok, type) {
+  return !!ok && !/^text\/html/i.test(type || '');
+}
+
 // Caches from older builds to delete on activate.
 export function oldCaches(keys, current) {
   return keys.filter((k) => k.startsWith(PREFIX) && k !== current);

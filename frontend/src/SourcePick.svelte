@@ -3,7 +3,8 @@
   //  - title page (page): before Play, for the movie / the episode Play starts; list fetched once the
   //    browser is idle (cached a minute in sources.js, so the player's picker then opens at once);
   //  - player: in the top bar, a second after the player shows (Shift+P opens it).
-  // Shows only when the title sits at two or more providers. Auto = Settings > Providers order, then best;
+  // Player: shows only when the title sits at two or more providers. Title page: always once the list is in
+  // (one provider = a disabled button with "Only one source", so the picker is never a mystery). Auto = Settings > Providers order, then best;
   // a pick is kept until Auto or a restart (an episode's pick holds for its series).
   // onpick(source) (optional) does the switch itself (the player: stops the old stream first) and throws
   // on failure; without it the pick is POSTed here. Arrows/Home/End move, Enter/Space pick, Esc closes;
@@ -22,13 +23,17 @@
   let msgT = 0;
   $effect(() => () => clearTimeout(msgT));
 
+  let retry = 0;
   async function load(fresh = false) {
     try {
       d = await cached(base, fresh);
     } catch {
       if (!d) d = null;
+      // title page: a slow or failed upstream answer gets one more try a few seconds later
+      if (page && !d && !retry) retry = setTimeout(() => load(true), 4000);
     }
   }
+  $effect(() => () => clearTimeout(retry));
   $effect(() => {
     base;
     d = peek(base);
@@ -41,14 +46,16 @@
     return () => clearTimeout(tm);
   });
 
-  const many = $derived((d?.sources?.length ?? 0) > 1);
+  const n = $derived(d?.sources?.length ?? 0);
+  const many = $derived(n > 1);
+  const one = $derived(page && n === 1); // title page, single provider: shown, not pickable
   // first one not failed = what Auto plays
   const autoSrc = $derived(d?.sources?.find((s) => !s.failed) ?? d?.sources?.[0] ?? null);
   const cur = $derived(acct ?? d?.current ?? (page ? (d?.pick ?? autoSrc?.account) : null) ?? null);
   const curSrc = $derived(d?.sources?.find((s) => s.account === cur) ?? null);
   const label = $derived(
     curSrc
-      ? `${page && d?.pick == null ? `${t('providers.auto')} · ` : ''}${curSrc.name}${page ? [curSrc.ext, curSrc.quality].filter(Boolean).map((x) => ` · ${x}`).join('') : ''}`
+      ? `${page && many && d?.pick == null ? `${t('providers.auto')} · ` : ''}${curSrc.name}${page ? [curSrc.ext, curSrc.quality].filter(Boolean).map((x) => ` · ${x}`).join('') : ''}`
       : '',
   );
 
@@ -136,19 +143,21 @@
 
 <svelte:window onpointerdown={outside} onresize={() => open && place()} />
 
-{#if many}
+{#if many || one}
   <span class="sp" class:page>
     <button
       bind:this={btn}
       class="b"
       aria-haspopup="menu"
       aria-expanded={open}
-      title={t(page ? 'providers.pageTitle' : 'providers.buttonTitle')}
+      disabled={one}
+      title={t(one ? 'providers.onlyOne' : page ? 'providers.pageTitle' : 'providers.buttonTitle')}
       onclick={() => (open = !open)}
       onkeydown={(e) => e.key === ' ' && e.stopPropagation()}
     >
-      {t('providers.button')}{label ? `: ${label}` : ''}{#if page}<span class="car" aria-hidden="true">▾</span>{/if}
+      {t('providers.button')}{label ? `: ${label}` : ''}{#if page && !one}<span class="car" aria-hidden="true">▾</span>{/if}
     </button>
+    {#if one}<span class="one">{t('providers.onlyOne')}</span>{/if}
     {#if open}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
       <div class="m" style={pos || null} role="menu" tabindex="-1" aria-label={t('providers.menu')} bind:this={menu} onkeydown={menuKey}>
@@ -217,8 +226,17 @@
     color: var(--text);
     background: color-mix(in srgb, var(--text) 14%, transparent);
   }
-  .page .b:hover {
+  .page .b:hover:not(:disabled) {
     background: color-mix(in srgb, var(--text) 22%, transparent);
+  }
+  .page .b:disabled {
+    cursor: default;
+    opacity: 0.75;
+  }
+  .one {
+    margin-left: 8px;
+    font-size: 0.8rem;
+    color: var(--muted, rgba(127, 127, 127, 0.9));
   }
   .page .b:focus-visible {
     outline: 2px solid var(--accent);

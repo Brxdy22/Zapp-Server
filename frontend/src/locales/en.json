@@ -292,6 +292,7 @@
     "autoHint": "Settings order, then the best match",
     "autoNow": "Settings order, then the best match (now: {name})",
     "pageTitle": "Pick the provider Play uses (Auto: Settings order)",
+    "onlyOne": "Only one source",
     "switching": "Switching source…",
     "notUsed": "{name} could not play this title: another source plays instead.",
     "failedNext": "{name} would not play: trying the next source.",
