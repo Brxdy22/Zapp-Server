@@ -107,12 +107,34 @@
     els[j].focus();
   }
 
+  // page mode sits inside an overflow:hidden hero: place the menu with fixed coords so it is never clipped
+  let pos = $state('');
+  function place() {
+    if (!page || !btn) return (pos = '');
+    const r = btn.getBoundingClientRect();
+    const w = Math.min(320, innerWidth - 32);
+    const left = Math.max(16, Math.min(r.left, innerWidth - w - 16));
+    const below = innerHeight - r.bottom - 12;
+    pos = below >= 180 || below >= r.top
+      ? `left:${left}px;top:${r.bottom + 6}px;max-height:${Math.max(120, below - 6)}px`
+      : `left:${left}px;bottom:${innerHeight - r.top + 6}px;max-height:${Math.max(120, r.top - 18)}px`;
+  }
+  $effect(() => {
+    if (!open || !page) return;
+    place();
+    const close = (e) => {
+      if (!menu?.contains(e.target)) open = false; // fixed menu would drift from its button
+    };
+    addEventListener('scroll', close, true);
+    return () => removeEventListener('scroll', close, true);
+  });
+
   function outside(e) {
     if (open && menu && !menu.contains(e.target) && !btn?.contains(e.target)) open = false;
   }
 </script>
 
-<svelte:window onpointerdown={outside} />
+<svelte:window onpointerdown={outside} onresize={() => open && place()} />
 
 {#if many}
   <span class="sp" class:page>
@@ -129,7 +151,7 @@
     </button>
     {#if open}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
-      <div class="m" role="menu" tabindex="-1" aria-label={t('providers.menu')} bind:this={menu} onkeydown={menuKey}>
+      <div class="m" style={pos || null} role="menu" tabindex="-1" aria-label={t('providers.menu')} bind:this={menu} onkeydown={menuKey}>
         {#each items as s (s.account ?? 'auto')}
           <button
             role="menuitemradio"
@@ -225,7 +247,10 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   }
   .page .m {
-    z-index: 20;
+    position: fixed;
+    top: auto;
+    left: auto;
+    z-index: 60;
     background: var(--panel, #1b1b1b);
     border-color: var(--border, rgba(127, 127, 127, 0.3));
   }
