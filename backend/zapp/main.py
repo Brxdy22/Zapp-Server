@@ -33,7 +33,7 @@ from .playback import Playback
 from .stats import Stats
 from .sync import FavSync
 from .tmdb import IMG_CC, Tmdb
-from .vod import MODES, Vod
+from .vod import MAX_AUDIO, MODES, Vod
 
 _log = logging.getLogger("zapp")
 
@@ -129,9 +129,25 @@ def _vid(request):
     return v[:64] if v.isalnum() else None
 
 
+def _aidx(request, hi):
+    """?a= audio track index: int 0..hi, None when absent, ValueError when bad."""
+    a = request.query_params.get("a")
+    if a is None:
+        return None
+    if not a.isdigit() or int(a) > hi:
+        raise ValueError(a)
+    return int(a)
+
+
 async def live_playlist(request):
     ch = await _channel(request)
-    body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"])
+    try:
+        a = _aidx(request, 15)
+    except ValueError:
+        a = None
+    al = request.query_params.get("al", "")
+    al = al if zsettings._LANG.fullmatch(al) else ""
+    body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"], a, al)
     request.app.state.stats.note("l:" + ch["uuid"], _pid(request))  # play log row for this profile
     if body is None:
         return JSONResponse(why, status_code=502, headers={"Cache-Control": "no-store"})
@@ -148,6 +164,11 @@ async def live_release(request):
     if vid:
         request.app.state.live.release((await _channel(request))["uuid"], vid)
     return Response(status_code=204)
+
+
+async def live_tracks(request):
+    return JSONResponse(request.app.state.live.tracks((await _channel(request))["uuid"]),
+                        headers={"Cache-Control": "no-store"})
 
 
 async def live_segment(request):
@@ -456,23 +477,31 @@ async def vod_play(request):
     if mode not in MODES and mode != "auto":
         raise HTTPException(400)
     try:
+        a = _aidx(request, MAX_AUDIO) or 0
+    except ValueError:
+        raise HTTPException(400)
+    try:
         info = await vod.info(mid)
     except Exception:
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
     if mode == "auto":
         mode = info["auto"]
+    if a >= len((info.get("tracks") or {}).get("audio") or ()):
+        a = 0
+    if mode == "direct" and a:
+        mode = "remux"  # direct play cannot pick an audio track
     request.app.state.stats.note(f"v:{mid}", _pid(request))  # play log row for this profile
     if mode == "direct":
         return await _byte_proxy(request, mid, True)
     vod.touch(mid)
     try:
-        await vod.hls_start(mid, mode, info, 0)  # warm start: first segment is usually wanted next
+        await vod.hls_start(mid, mode, info, 0, a)  # warm start: first segment is usually wanted next
     except Exception:
         _log.warning("vod hls start %s %s failed", mid, mode, exc_info=True)
         return JSONResponse({"error": "stream start failed"}, status_code=502)
     dt = devices.dt_of(request)
-    pl = vod.playlist(info, mode)
+    pl = vod.playlist(info, mode, a)
     return Response(devices.tag_playlist(pl, dt) if dt else pl, media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
 
@@ -482,7 +511,11 @@ async def vod_segment(request):
     if mode not in ("remux", "transcode"):
         raise HTTPException(404)
     try:
-        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"])
+        a = _aidx(request, MAX_AUDIO) or 0
+    except ValueError:
+        raise HTTPException(400)
+    try:
+        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a)
     except Exception:
         f = None
     if f is None:
@@ -492,6 +525,14 @@ async def vod_segment(request):
     except OSError:
         raise HTTPException(404)
     return Response(data, media_type="video/mp2t", headers={"Cache-Control": "no-cache"})
+
+
+async def vod_subs(request):
+    """New WebVTT cue blocks of text subtitle n of the running job (?o= byte offset, ?j= job id)."""
+    o = request.query_params.get("o", "0")
+    o = int(o) if o.isdigit() else 0
+    r = await request.app.state.vod.subs(_key(request), request.path_params["n"], o, request.query_params.get("j", ""))
+    return JSONResponse(r, headers={"Cache-Control": "no-store"})
 
 
 async def vod_src(request):
@@ -679,6 +720,7 @@ app = Starlette(
         Route("/api/live/{cid:int}/index.m3u8", live_playlist),
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
+        Route("/api/live/{cid:int}/tracks", live_tracks),
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),
         Route("/api/vod/movies", vod_movies),
@@ -701,6 +743,7 @@ app = Starlette(
         Route("/api/vod/image/{kind}/{name}", vod_image),
         Route("/api/vod/movies/{mid:int}/play", vod_play),
         Route("/api/vod/movies/{mid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
+        Route("/api/vod/movies/{mid:int}/subs/{n:int}", vod_subs),
         Route("/api/vod/movies/{mid:int}/release", vod_release, methods=["POST"]),
         Route("/api/vod/movies/{mid:int}", vod_release, methods=["DELETE"]),
         Route("/api/vod/series", vod_series),
@@ -710,6 +753,7 @@ app = Starlette(
         Route("/api/vod/episodes/{eid:int}/info", vod_info),
         Route("/api/vod/episodes/{eid:int}/play", vod_play),
         Route("/api/vod/episodes/{eid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
+        Route("/api/vod/episodes/{eid:int}/subs/{n:int}", vod_subs),
         Route("/api/vod/episodes/{eid:int}/release", vod_release, methods=["POST"]),
         Route("/api/vod/episodes/{eid:int}", vod_release, methods=["DELETE"]),
         Route("/api/vod/src/{key}", vod_src),

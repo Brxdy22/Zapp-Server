@@ -56,6 +56,35 @@ MODES = ("direct", "remux", "transcode")
 VIDEO_TYPES = {"mp4": "video/mp4", "m4v": "video/mp4", "mkv": "video/x-matroska", "webm": "video/webm"}
 TRANSCODE_MAXRATE = os.environ.get("VOD_MAXRATE", "8M")
 VOD_GPU = os.environ.get("VOD_GPU", "auto")  # auto | off
+TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
+MAX_SUBS = 8  # text subtitle tracks written as WebVTT sidecars per job
+MAX_AUDIO = 31  # highest audio index a client may ask for (?a=)
+
+
+def _lang(s: dict) -> str:
+    t = {k.lower(): v for k, v in (s.get("tags") or {}).items()}
+    lang = str(t.get("language") or "").strip().lower()
+    return "" if lang == "und" else lang
+
+
+def tracks_of(streams: list) -> dict:
+    """ffprobe streams -> {"audio": [...], "subs": [...]}; "i" = index within its type (0:a:N / 0:s:N)."""
+    audio, subs = [], []
+    for s in streams:
+        kind = s.get("codec_type")
+        if kind not in ("audio", "subtitle"):
+            continue
+        d = s.get("disposition") or {}
+        title = str({k.lower(): v for k, v in (s.get("tags") or {}).items()}.get("title") or "")
+        codec = s.get("codec_name") or ""
+        if kind == "audio":
+            audio.append({"i": len(audio), "codec": codec, "channels": s.get("channels"), "lang": _lang(s),
+                          "title": title, "default": bool(d.get("default"))})
+        else:
+            subs.append({"i": len(subs), "codec": codec, "lang": _lang(s), "title": title,
+                         "default": bool(d.get("default")), "forced": bool(d.get("forced")),
+                         "text": codec in TEXT_SUBS})
+    return {"audio": audio, "subs": subs}
 
 
 def pick_mode(info: dict) -> str:
@@ -147,8 +176,9 @@ class Source:
 
 
 class HlsJob:
-    def __init__(self, vod, src: Source, mode: str, info: dict, start: int):
+    def __init__(self, vod, src: Source, mode: str, info: dict, start: int, audio: int = 0):
         self.vod = vod
+        self.audio = audio
         self.src = src
         self.mid = src.mid
         self.mode = mode
@@ -173,7 +203,7 @@ class HlsJob:
             # remux: snap to the keyframe before (copy cannot cut elsewhere);
             # transcode: exact start, so keyframes land on segment edges
             cmd += ["-ss", str(self.start * SEG)] + (["-noaccurate_seek"] if self.mode == "remux" else [])
-        cmd += ["-i", url, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
+        cmd += ["-i", url, "-map", "0:v:0", "-map", f"0:a:{self.audio}?", "-sn", "-dn"]
         if self.mode == "remux":
             cmd += ["-c:v", "copy"]
         else:
@@ -194,6 +224,11 @@ class HlsJob:
                 "-start_number", str(self.start), "-hls_flags", "temp_file",
                 "-hls_segment_type", "mpegts",
                 "-hls_segment_filename", str(self.dir / "%d.ts"), str(self.dir / "out.m3u8")]
+        # text subtitles: WebVTT sidecars from the same job (one upstream); cue times follow -copyts
+        subs = [t for t in ((self.info.get("tracks") or {}).get("subs") or []) if t.get("text")][:MAX_SUBS]
+        for t in subs:
+            cmd += ["-map", f"0:s:{t['i']}", "-c:s", "webvtt", "-flush_packets", "1",
+                    "-f", "webvtt", str(self.dir / f"s{t['i']}.vtt")]
         return cmd
 
     async def run(self):
@@ -481,7 +516,8 @@ class Vod:
         self.touch(mid)
         if not refresh:
             hit = self._cached_info(mid)
-            if hit and (self.choose is None or await self._fits(mid, hit)):
+            # older rows lack tracks (probe again once); older rows lack acct (= the auto-best source)
+            if hit and "tracks" in hit and (self.choose is None or await self._fits(mid, hit)):
                 return hit
         fut = self.probing.get(mid)
         if fut:
@@ -519,7 +555,8 @@ class Vod:
         t0 = time.time()
         proc = await asyncio.create_subprocess_exec(
             "ffprobe", "-v", "error", "-show_entries",
-            "format=format_name,duration,bit_rate:stream=codec_type,codec_name,profile,pix_fmt,channels,width,height",
+            "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
+            ":stream_tags=language,title:stream_disposition=default,forced",
             "-of", "json", url, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), PROBE_TIMEOUT)
@@ -548,6 +585,7 @@ class Vod:
             "video": v and {"codec": v.get("codec_name"), "profile": v.get("profile"), "pix_fmt": v.get("pix_fmt"),
                             "width": v.get("width"), "height": v.get("height")},
             "audio": a and {"codec": a.get("codec_name"), "profile": a.get("profile"), "channels": a.get("channels")},
+            "tracks": tracks_of(streams),
             "probe_ms": int((time.time() - t0) * 1000), "probed": int(time.time()),
             "acct": rel.get("account"),
         }
@@ -574,24 +612,25 @@ class Vod:
 
     # ---------- HLS ----------
     @staticmethod
-    def playlist(info: dict, mode: str) -> bytes:
+    def playlist(info: dict, mode: str, audio: int = 0) -> bytes:
         dur = float(info.get("duration") or 0)
         n = max(1, math.ceil(dur / SEG))
+        q = f"?a={audio}" if audio > 0 else ""
         out = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG + 4}",
                "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-MEDIA-SEQUENCE:0"]
         for k in range(n):
             d = min(SEG, dur - k * SEG) if dur else SEG
             out.append(f"#EXTINF:{max(d, 0.1):.3f},")
-            out.append(f"hls/{mode}/{k}.ts")
+            out.append(f"hls/{mode}/{k}.ts{q}")
         out.append("#EXT-X-ENDLIST")
         return ("\n".join(out) + "\n").encode()
 
-    async def hls_start(self, mid, mode: str, info: dict, k: int = 0) -> HlsJob:
+    async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0) -> HlsJob:
         """Job for mode at segment k: reuse the running one when k is close."""
         src = await self.source(mid)
         async with self.lock:
             job = self.jobs.get(mid)
-            if job and job.mode == mode and (job.running or job.finished):
+            if job and job.mode == mode and job.audio == audio and (job.running or job.finished):
                 p = job.produced()
                 if job.start <= k <= p + NEAR or (job.finished and job.start <= k <= p):
                     job.wanted(k)
@@ -602,15 +641,15 @@ class Vod:
                 await job.stop()
             if src.closed:
                 raise RuntimeError("stopped")
-            job = HlsJob(self, src, mode, info, k)
+            job = HlsJob(self, src, mode, info, k, audio)
             self.jobs[mid] = job
             await job.run()
             return job
 
-    async def segment(self, mid, mode: str, k: int) -> Path | None:
+    async def segment(self, mid, mode: str, k: int, audio: int = 0) -> Path | None:
         self.touch(mid)
         info = await self.info(mid)
-        job = await self.hls_start(mid, mode, info, k)
+        job = await self.hls_start(mid, mode, info, k, audio)
         f = job.dir / f"{k}.ts"
         t0 = time.time()
         while time.time() - t0 < SEG_WAIT:
@@ -626,7 +665,33 @@ class Vod:
             await asyncio.sleep(0.15)
         return None
 
+    async def subs(self, mid, i: int, offset: int = 0, jid: str = "") -> dict:
+        """New complete WebVTT cue blocks of text subtitle i from the current job, read from byte
+        offset (from 0 when jid is not the current job's id). Never touches upstream."""
+        job = self.jobs.get(mid)
+        cur = job.dir.name if job else ""
+        if jid != cur:
+            offset = 0
+        offset = max(0, offset)
+        done = bool(job and job.finished)
+        if not job:
+            return {"job": "", "text": "", "next": offset, "done": False}
+        data = await asyncio.to_thread(_read_from, job.dir / f"s{i}.vtt", offset)
+        if not done:
+            cut = data.rfind(b"\n\n")
+            data = data[:cut + 2] if cut >= 0 else b""
+        return {"job": cur, "text": data.decode("utf-8", "replace"), "next": offset + len(data), "done": done}
+
     async def close(self):
         self.reaper.cancel()
         for mid in list(self.sources) + list(self.jobs):
             await self._stop(mid, "shutdown")
+
+
+def _read_from(f: Path, offset: int) -> bytes:
+    try:
+        with open(f, "rb") as fh:
+            fh.seek(offset)
+            return fh.read()
+    except OSError:
+        return b""

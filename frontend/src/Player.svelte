@@ -279,6 +279,10 @@
             <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
           </button>
         {/if}
+        {#if act && t.ch && !t.error}
+          <!-- audio/subtitle menu (lazy chunk) -->
+          <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}</span>
+        {/if}
         {#if !docked && act && t.ch && !t.error}
           <SeekBar />
         {/if}
@@ -475,6 +479,25 @@
   }
   .screen:hover .exit,
   .exit:focus-visible {
+    opacity: 1;
+  }
+  .trk {
+    position: absolute;
+    top: 0;
+    right: 38px;
+    z-index: 3;
+    opacity: 0;
+    transition: opacity 0.15s;
+  }
+  .multi .trk {
+    top: 32px;
+    right: 4px;
+  }
+  .trk.fl {
+    right: 4px;
+  }
+  .screen:hover .trk,
+  .trk:focus-within {
     opacity: 1;
   }
   .grab span {

@@ -4,19 +4,30 @@
 // P.ch / P.paused mirror the active tile for the rest of the app.
 // hls.js/light: no subtitles/alt audio/DRM, not used by live TS. Own chunk,
 // kept off page load: fetched on first play, or prefetched once the page is
-// idle (after load) so the first play is still instant.
+// idle (after load) so the first play is still instant. With subtitles on in
+// Settings the full build loads instead (its CEA-608/708 captions).
 import { S, LATENCY } from './settings.svelte.js';
+import { liveQuery } from './livetracks.js';
 
 let Hls = null;
 let hlsP = null;
-export function loadHls() {
-  return (hlsP ??= import('hls.js/light').then(
-    (m) => (Hls = m.default),
+let full = false; // Hls is the full build
+let pFull = false; // hlsP loads the full build
+export const hlsFull = () => full;
+export function loadHls(want = !!S.subLang) {
+  if (hlsP && (pFull || !want)) return hlsP;
+  pFull = want;
+  const p = (hlsP = (want ? import('hls.js') : import('hls.js/light')).then(
+    (m) => {
+      if (want || !full) (full = want), (Hls = m.default); // a late light build never replaces the full one
+      return Hls;
+    },
     (e) => {
-      hlsP = null; // let the next play retry the fetch
+      if (hlsP === p) hlsP = null; // let the next play retry the fetch
       throw e;
     }
   ));
+  return p;
 }
 if (typeof window !== 'undefined') {
   const idle = () =>
@@ -147,6 +158,8 @@ export function attach(i, el) {
   const r = R[i];
   r.video = el;
   applyAudio(i);
+  // captions/subtitles the player exposes: shown per the Settings pref (lazy module)
+  el.textTracks?.addEventListener('addtrack', () => import('./livetext.js').then((m) => m.applyText(el)));
   el.addEventListener('volumechange', () => {
     if (i !== P.active) return;
     if (T[i].autoMuted) {
@@ -254,7 +267,7 @@ export function playIn(i, ch, rebuild = false) {
   const video = r.video;
   if (!video) return;
   P.off = false;
-  if (!Hls) {
+  if (!Hls || (S.subLang && !full)) {
     // Very first start before the player chunk arrived (usually a few ms)
     r.pend = ch;
     T[i].ch = ch;
@@ -286,7 +299,7 @@ export function playIn(i, ch, rebuild = false) {
   r.wasPaused = false;
   const my = ++r.token;
   r.attempts = 0;
-  const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}`;
+  const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}${liveQuery(ch.id)}`;
   applyAudio(i);
   if (Hls.isSupported()) {
     const small = i !== P.active;

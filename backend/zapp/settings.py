@@ -4,6 +4,7 @@ Also the Data/Server actions (reindex, TMDB refill, cache and history clears).""
 import asyncio
 import json
 import logging
+import re
 
 from .sources import ok_order
 
@@ -22,7 +23,10 @@ DEFAULTS = {
     "guideWide": False,  # Live page: full-width player
     "providerOrder": [],  # VOD source order (account ids, first preferred); empty = auto-best (sources.py)
     "accent": "",  # UI accent colour preset
+    "audioLang": "",  # preferred audio language (ISO 639 code), "" = source default
+    "subLang": "",  # subtitles: "" off, "on" any track, or an ISO 639 code
 }
+_LANG = re.compile(r"[a-z]{2,3}")
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
     "liveLatency": lambda v: v in LATENCY,
@@ -31,6 +35,8 @@ _OK = {
     "guideWide": lambda v: type(v) is bool,
     "providerOrder": lambda v: ok_order(v),
     "accent": lambda v: type(v) is str and v in ACCENTS,
+    "audioLang": lambda v: v == "" or (type(v) is str and bool(_LANG.fullmatch(v))),
+    "subLang": lambda v: v in ("", "on") or (type(v) is str and bool(_LANG.fullmatch(v))),
 }
 MAX_BODY = 4096
 

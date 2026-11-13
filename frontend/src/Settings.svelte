@@ -9,6 +9,7 @@
   import C3Settings from './C3Settings.svelte';
   import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
+  import { LANGS, langName, langOptions } from './tracks.js';
 
   const TILES = [1, 2, 4];
   const LAT = ['low', 'normal', 'safe']; // labels: settings.player.lat.<v> / <v>Hint
@@ -204,6 +205,16 @@
       <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
       {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
     </div>
+    {#each [['audioLang', 'audio', [['', 'audioAuto']]], ['subLang', 'subs', [['', 'subsOff'], ['on', 'subsAny']]]] as [k, n, fixed] (k)}
+      <div class="row">
+        <div class="lbl"><b>{t(`tracks.settings.${n}`)}</b><small>{t(`tracks.settings.${n}Hint`)}</small></div>
+        <select aria-label={t(`tracks.settings.${n}`)} value={S[k]} onchange={(e) => setSetting(k, e.currentTarget.value)}>
+          {#each fixed as [v, l] (v)}<option value={v}>{t(`tracks.settings.${l}`)}</option>{/each}
+          {#if S[k] && S[k] !== 'on' && !LANGS.includes(S[k])}<option value={S[k]}>{langName(S[k], locale())}</option>{/if}
+          {#each langOptions(locale()) as o (o.code)}<option value={o.code}>{o.name}</option>{/each}
+        </select>
+      </div>
+    {/each}
   </section>
 
   {#await import('./ProviderOrder.svelte') then M}<M.default />{/await}

@@ -19,6 +19,7 @@
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt } from './i18n.svelte.js';
+  import { VodTracks } from './vodtracks.svelte.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -43,6 +44,8 @@
   let drag = $state(null);
   let idle = $state(false);
   let hls = null;
+  // svelte-ignore state_referenced_locally
+  const tr = new VodTracks(base); // audio / subtitle choice (tracks menu)
   let t0 = 0;
   let token = 0;
   let ended = $state(false);
@@ -133,6 +136,7 @@
 
   function teardown() {
     token++;
+    tr.detach();
     hls?.destroy();
     hls = null;
     if (video) {
@@ -161,12 +165,13 @@
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
       }
-      const use = m === 'auto' ? info.auto : m;
+      tr.init(info);
+      const use = tr.mode(m === 'auto' ? info.auto : m);
       used = use;
       status = 'Starting…';
       video.volume = P.volume;
       video.muted = P.muted;
-      const src = `${base}/play?mode=${use}`;
+      const src = `${base}/play?mode=${use}${tr.q()}`;
       if (use === 'direct') {
         video.src = src;
       } else {
@@ -207,6 +212,7 @@
           h.attachMedia(video);
         } else video.src = src; // Safari native HLS
       }
+      tr.attach(video, use);
       video.play().catch((e) => {
         if (e?.name === 'NotAllowedError') {
           video.muted = true;
@@ -285,6 +291,7 @@
     if (video && video.currentTime > 5) (resumeAt = video.currentTime), (quiet = true);
     teardown();
     info = null;
+    tr.reset(); // new source = new probe = new track lists
     mode = 'auto';
     start('auto');
   }
@@ -630,6 +637,7 @@
             </button>
           {/if}
           <span class="grow"></span>
+          {#if info && tr.has}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tr.ctl(() => pickMode(mode), () => used)} />{/await}{/if}
           <button onclick={() => (video.muted = !video.muted)} aria-label="Mute">{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
           <input
             type="range"

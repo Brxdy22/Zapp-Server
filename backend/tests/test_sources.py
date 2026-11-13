@@ -1,6 +1,7 @@
 """Provider picker (0.5 C2): source order, player pick, failure fallback, the Settings key, the routes,
 and the Vod hooks (_meta choice, probe cache per source). No network: a fake Dispatcharr."""
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -311,6 +312,49 @@ class VodHooks(unittest.TestCase):
                 info = await v.info(5)
                 self.assertEqual(tried, [1, 2])
                 self.assertEqual(info["acct"], 2)
+            finally:
+                await v.close()
+                conn.close()
+                tmp.cleanup()
+
+        asyncio.run(go())
+
+    def test_cache_needs_tracks_and_acct(self):
+        """Cached probe: rows without tracks re-probe once; rows without acct count as the auto-best source."""
+        async def go():
+            tmp = tempfile.TemporaryDirectory()
+            conn = db.connect(Path(tmp.name))
+            st = Settings(conn)
+            dc = FakeDc({"/api/vod/movies/5/": {"id": 5, "uuid": "u5", "name": "A Movie"},
+                         "/api/vod/movies/5/providers/": [rel(1), rel(2)]})
+            v = zvod.Vod(dc, conn, Path(tmp.name) / "vod", 0)
+            probes = []
+
+            async def probe(mid):
+                _, r = await v._meta(mid)
+                probes.append(r["account"])
+                info = {"id": mid, "acct": r["account"], "auto": "direct", "tracks": {"audio": [], "subs": []}}
+                conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, 0)",
+                             (f"vodinfo:{mid}", json.dumps(info)))
+                return info
+
+            def put(row):
+                conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, 0)",
+                             ("vodinfo:5", json.dumps(row)))
+
+            v._probe = probe
+            try:
+                s = Sources(dc, st, FakeShows({}), v)
+                put({"id": 5, "acct": 1, "auto": "direct"})  # C2 row, no tracks: probe once
+                await v.info(5)
+                await v.info(5)
+                self.assertEqual(probes, [1])
+                put({"id": 5, "auto": "direct", "tracks": {}})  # no acct = auto-best (1): cache hit
+                self.assertNotIn("acct", await v.info(5))
+                self.assertEqual(probes, [1])
+                await s.set_pick(5, 2)  # another source now: the acct-less row does not fit
+                self.assertEqual((await v.info(5))["acct"], 2)
+                self.assertEqual(probes, [1, 2])
             finally:
                 await v.close()
                 conn.close()

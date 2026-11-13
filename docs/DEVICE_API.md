@@ -107,5 +107,7 @@ curl -s -H "Authorization: Bearer $T" $Z/api/device/me
 curl -s -H "Authorization: Bearer $T" $Z/api/channels
 curl -s "$Z/api/live/<channel id>/index.m3u8?v=<viewer id>&dt=$T"   # playlist; segment URLs carry dt
 curl -s -X POST -H "Authorization: Bearer $T" "$Z/api/live/<channel id>/release?v=<viewer id>"   # stop watching
+curl -s -H "Authorization: Bearer $T" $Z/api/live/<channel id>/tracks   # {"audio": n, "tracks": [...]}; pick: index.m3u8?a=<n> (or al=<lang>)
+curl -s -H "Authorization: Bearer $T" "$Z/api/vod/movies/<id>/subs/<n>?o=<offset>&j=<job>"   # WebVTT cues; VOD audio: .../play?a=<n>
 curl -s -X DELETE -H "Authorization: Bearer $T" $Z/api/device/me   # sign out
 ```

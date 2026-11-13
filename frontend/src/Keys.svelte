@@ -33,6 +33,7 @@
         [['Shift+N'], 'vod.next'],
         [['Esc'], 'vod.toMini'],
         [['P'], '@pip.key'],
+        [['Shift+P'], '@providers.key'],
       ],
       note: true,
     },
