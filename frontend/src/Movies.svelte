@@ -10,13 +10,15 @@
     k.genres = null;
     k.cats = null;
   }
-  const DEF = { sort: 'year', q: '', c: '', yf: '', yt: '', r: '', g: [], gm: 'all', t: false };
+  const DEF = { sort: 'added', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all', t: false };
 </script>
 
 <script>
   import { untrack } from 'svelte';
   import { seed, PL, loadPlayed } from './vod.svelte.js';
   import { lift } from './lift.js';
+  import { t } from './i18n.svelte.js';
+  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch } from './vodfilter.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -30,33 +32,24 @@
   const movies = K.page === 'movie';
   if (movies) loadPlayed();
   const SS = K.ss;
-  const SORTS = [
-    ['year', 'Year: newest'],
-    ['year_asc', 'Year: oldest'],
-    ['name', 'Name A-Z'],
-    ['rating', 'Rating: high'],
-    ['rating_asc', 'Rating: low'],
-    ['added', 'Recently added'],
-    ['popular', 'Popular'],
-  ];
+  const noun = $derived(t(`vodfilter.noun.${K.noun}`));
 
   function fromHash() {
     const i = location.hash.indexOf('?');
     if (i < 0) {
       try {
         const s = JSON.parse(sessionStorage.getItem(SS) || 'null');
-        if (s) return { ...DEF, ...s };
+        if (s) return { ...DEF, ...s, sort: okSort(s.sort), r: okRating(s.r), ws: okWatch(s.ws) };
       } catch {}
       return { ...DEF };
     }
     const p = new URLSearchParams(location.hash.slice(i + 1));
     return {
-      sort: p.get('sort') || DEF.sort,
+      ...parseRefine(p), // sort, r (minr, or r on old links), ws
       q: p.get('q') || '',
       c: p.get('c') || '',
       yf: p.get('yf') || '',
       yt: p.get('yt') || '',
-      r: p.get('r') || '',
       g: (p.get('g') || '').split(',').filter(Boolean),
       gm: p.get('gm') === 'any' ? 'any' : 'all',
       t: p.get('t') === '1',
@@ -72,7 +65,7 @@
   let idx = $state(true); // false: index still building, Dispatcharr fallback (search only)
   let genres = $state.raw(K.genres || []);
   let cats = $state.raw(K.cats || []);
-  let catRow;
+  let catRow = $state();
   let instant = false; // a category tap reloads at once (no typing debounce)
   let fill = $state(null);
   let open = $state(false); // filter panel on phones
@@ -86,12 +79,11 @@
   // API query (without page) and the hash query, both from the filter state
   function api() {
     const p = new URLSearchParams();
-    if (f.sort !== 'year') p.set('sort', f.sort);
+    refineApi(p, f);
     if (f.q.trim()) p.set('q', f.q.trim());
     if (f.c) p.set('category', f.c);
     if (yr(f.yf)) p.set('year_from', yr(f.yf));
     if (yr(f.yt)) p.set('year_to', yr(f.yt));
-    if (f.r) p.set('min_rating', f.r);
     if (f.g.length) p.set('genre', f.g.join(','));
     if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
     if (f.t) p.set('tmdb', '1');
@@ -99,12 +91,11 @@
   }
   function hashQ() {
     const p = new URLSearchParams();
-    if (f.sort !== DEF.sort) p.set('sort', f.sort);
+    refineHash(p, f);
     if (f.q.trim()) p.set('q', f.q.trim());
     if (f.c) p.set('c', f.c);
     if (yr(f.yf)) p.set('yf', yr(f.yf));
     if (yr(f.yt)) p.set('yt', yr(f.yt));
-    if (f.r) p.set('r', f.r);
     if (f.g.length) p.set('g', f.g.join(','));
     if (f.gm === 'any') p.set('gm', 'any');
     if (f.t) p.set('t', '1');
@@ -112,8 +103,32 @@
   }
   const key = $derived(api());
   const active = $derived(
-    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + (f.r ? 1 : 0) + f.g.length + (f.t ? 1 : 0),
+    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length + (f.t ? 1 : 0),
   );
+  const refined = $derived(refineCount(f));
+
+  // Refine menu: own lazy chunk, fetched on first hover/focus/open of a pill
+  let Menu = $state(null);
+  let menuAt = $state(null); // anchor pill while open
+  let sortBtn = $state();
+  let refBtn = $state();
+  let menuP = null;
+  const warm = () => (menuP ||= import('./VodMenu.svelte').then((m) => (Menu = m.default)));
+  function toggleMenu(el) {
+    if (menuAt === el) return (menuAt = null);
+    warm();
+    menuAt = el;
+  }
+  function closeMenu(focus) {
+    const el = menuAt;
+    menuAt = null;
+    if (focus) el?.focus();
+  }
+  function setRefine(field, v) {
+    if (f[field] === v) return;
+    instant = true; // a menu pick reloads at once
+    f[field] = v;
+  }
 
   async function load(reset) {
     const k = key;
@@ -136,14 +151,14 @@
       items = reset ? d.items : [...items, ...d.items];
       keep.key = k;
     } catch {
-      if (my === gen) error = `Could not load ${K.noun}.`;
+      if (my === gen) error = t('vodfilter.error', { noun });
     } finally {
       if (my === gen) loading = false;
     }
   }
 
   // Filter change: hash + session updated, first page again (debounced for typing)
-  let t = 0;
+  let tmr = 0;
   let first = true;
   $effect(() => {
     const k = key;
@@ -162,8 +177,8 @@
         else load(true);
         return;
       }
-      clearTimeout(t);
-      t = setTimeout(
+      clearTimeout(tmr);
+      tmr = setTimeout(
         () => {
           box.scrollTop = 0;
           load(true);
@@ -171,7 +186,7 @@
         instant ? 0 : 220,
       );
       instant = false;
-      return () => clearTimeout(t);
+      return () => clearTimeout(tmr);
     });
   });
 
@@ -237,64 +252,91 @@
     f.g = f.g.includes(name) ? f.g.filter((x) => x !== name) : [...f.g, name];
   }
   function reset() {
-    Object.assign(f, { ...DEF, q: f.q, sort: f.sort, c: f.c });
+    Object.assign(f, { ...DEF, q: f.q, sort: f.sort, c: f.c, r: f.r, ws: f.ws });
   }
   function pick(c) {
     if (f.c === c) return;
     instant = true;
     f.c = c;
   }
-  const filling = $derived(fill && fill.on && fill.pct < 100 ? `TMDB data filling ${Math.floor(fill.pct)}%` : '');
+  const filling = $derived(fill && fill.on && fill.pct < 100 ? t('vodfilter.filling', { pct: Math.floor(fill.pct) }) : '');
 </script>
 
 <svelte:window onclick={(e) => gOpen && !e.target.closest?.('.genres') && (gOpen = false)} />
 
+{#if Menu && menuAt}
+  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} onset={setRefine} onclose={closeMenu} />
+{/if}
+
 <div class="vod" bind:this={box}>
   <header>
     <div class="top">
-      <input type="search" placeholder={`Search ${K.noun}`} bind:value={f.q} aria-label={`Search ${K.noun}`} />
-      <select bind:value={f.sort} aria-label="Sort" disabled={!idx}>
-        {#each SORTS as [v, l] (v)}<option value={v}>{l}</option>{/each}
-      </select>
+      <input type="search" placeholder={t('vodfilter.search', { noun })} bind:value={f.q} aria-label={t('vodfilter.search', { noun })} />
+      <div class="pills">
+        <button
+          class="pill"
+          bind:this={sortBtn}
+          aria-haspopup="menu"
+          aria-expanded={menuAt === sortBtn}
+          aria-label={t('vodfilter.sortAria', { sort: t(`vodfilter.sort.${f.sort}`) })}
+          disabled={!idx}
+          onpointerenter={warm}
+          onfocus={warm}
+          onclick={() => toggleMenu(sortBtn)}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M4 8h8M6 12h4" /></svg>
+          <b>{t(`vodfilter.pill.${f.sort}`)}</b>
+        </button>
+        <button
+          class="pill"
+          class:on={refined}
+          bind:this={refBtn}
+          aria-haspopup="menu"
+          aria-expanded={menuAt === refBtn}
+          onpointerenter={warm}
+          onfocus={warm}
+          onclick={() => toggleMenu(refBtn)}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h7M12 4.5h2M2 11.5h2M7 11.5h7" /><circle cx="10.5" cy="4.5" r="1.6" /><circle cx="5.5" cy="11.5" r="1.6" /></svg>
+          <b>{t('vodfilter.refine')}{refined ? ` (${refined})` : ''}</b>
+          <svg class="cv" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5" /></svg>
+        </button>
+      </div>
       <button class="ftoggle" class:on={active} onclick={() => (open = !open)} aria-expanded={open}>
-        Filters{active ? ` (${active})` : ''}
+        {t('vodfilter.filters')}{active ? ` (${active})` : ''}
       </button>
     </div>
     <div class="filters" class:open>
       <label class="years">
-        <span>Year</span>
-        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder="from" bind:value={f.yf} disabled={!idx} />
+        <span>{t('vodfilter.year')}</span>
+        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder={t('vodfilter.from')} bind:value={f.yf} disabled={!idx} />
         <span>–</span>
-        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder="to" bind:value={f.yt} disabled={!idx} />
+        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder={t('vodfilter.to')} bind:value={f.yt} disabled={!idx} />
       </label>
-      <select bind:value={f.r} aria-label="Minimum rating" disabled={!idx}>
-        <option value="">Any rating</option>
-        {#each [5, 6, 7, 7.5, 8] as n (n)}<option value={String(n)}>★ {n}+</option>{/each}
-      </select>
       <details class="genres" bind:open={gOpen}>
-        <summary class:on={f.g.length}>Genres{f.g.length ? ` (${f.g.length})` : ''}</summary>
+        <summary class:on={f.g.length}>{t('vodfilter.genres')}{f.g.length ? ` (${f.g.length})` : ''}</summary>
         <div class="pop">
           {#if f.g.length > 1}
             <div class="gm">
-              <button class:on={f.gm === 'all'} onclick={() => (f.gm = 'all')}>Match all</button>
-              <button class:on={f.gm === 'any'} onclick={() => (f.gm = 'any')}>Match any</button>
+              <button class:on={f.gm === 'all'} onclick={() => (f.gm = 'all')}>{t('vodfilter.matchAll')}</button>
+              <button class:on={f.gm === 'any'} onclick={() => (f.gm = 'any')}>{t('vodfilter.matchAny')}</button>
             </div>
           {/if}
           <div class="chips">
             {#each genres as g (g.name)}
               <button class="chip" class:on={f.g.includes(g.name)} onclick={() => toggleGenre(g.name)}>{g.name}</button>
             {:else}
-              <span class="muted">No genres yet.</span>
+              <span class="muted">{t('vodfilter.noGenres')}</span>
             {/each}
           </div>
         </div>
       </details>
-      <label class="check"><input type="checkbox" bind:checked={f.t} disabled={!idx} /> Has TMDB</label>
-      {#if active}<button class="link" onclick={reset}>Reset</button>{/if}
+      <label class="check"><input type="checkbox" bind:checked={f.t} disabled={!idx} /> {t('vodfilter.hasTmdb')}</label>
+      {#if active}<button class="link" onclick={reset}>{t('vodfilter.reset')}</button>{/if}
     </div>
     {#if cats.length && idx}
-      <div class="cats" bind:this={catRow} role="toolbar" aria-label="Categories">
-        <button class="chip" class:on={!f.c} onclick={() => pick('')}>All</button>
+      <div class="cats" bind:this={catRow} role="toolbar" aria-label={t('vodfilter.categories')}>
+        <button class="chip" class:on={!f.c} onclick={() => pick('')}>{t('vodfilter.all')}</button>
         {#each cats as c (c.name)}
           <button class="chip" class:on={f.c === c.name} onclick={() => pick(c.name)}
             >{c.name}<small>{c.count.toLocaleString()}</small></button
@@ -303,9 +345,9 @@
       </div>
     {/if}
     <div class="count">
-      {count ? `${count.toLocaleString()} ${K.noun}` : ''}
-      {#if !idx}<span> · building index, sort and filters soon</span>{/if}
-      {#if filling}<span title="Genres and popularity come in slowly in the background"> · {filling}</span>{/if}
+      {count ? `${count.toLocaleString()} ${noun}` : ''}
+      {#if !idx}<span> · {t('vodfilter.building')}</span>{/if}
+      {#if filling}<span title={t('vodfilter.fillingTip')}> · {filling}</span>{/if}
     </div>
   </header>
 
@@ -315,7 +357,7 @@
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster lift-art">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
-          {#if pm}{#if pm[0] >= 1}<span class="pl" title="Watched">✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
+          {#if pm}{#if pm[0] >= 1}<span class="pl" title={t('vodfilter.watch.watched')}>✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
         </div>
         <div class="name">{m.name}</div>
         <div class="meta">{m.year ?? ''}{m.rating ? ` · ★ ${m.rating}` : ''}</div>
@@ -323,8 +365,8 @@
     {/each}
   </div>
   {#if error}<p class="msg">{error}</p>{/if}
-  {#if loading}<p class="msg">Loading…</p>{/if}
-  {#if !loading && !items.length && !error}<p class="msg">No {K.noun}.</p>{/if}
+  {#if loading}<p class="msg">{t('vodfilter.loading')}</p>{/if}
+  {#if !loading && !items.length && !error}<p class="msg">{t('vodfilter.none', { noun })}</p>{/if}
   <div bind:this={sentinel} class="sentinel"></div>
 </div>
 
@@ -350,14 +392,13 @@
   }
   .top {
     flex: 1 1 360px;
-    max-width: 640px;
+    max-width: 780px;
   }
   .top input {
     flex: 1;
     min-width: 0;
   }
   input,
-  select,
   summary,
   .ftoggle {
     padding: 7px 10px;
@@ -368,8 +409,7 @@
     font: inherit;
     font-size: 0.85rem;
   }
-  input:disabled,
-  select:disabled {
+  input:disabled {
     opacity: 0.5;
   }
   .years {
@@ -393,6 +433,68 @@
   .ftoggle {
     display: none;
     cursor: pointer;
+  }
+  .pills {
+    display: flex;
+    gap: 8px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s;
+  }
+  .pill b {
+    font-weight: 600;
+  }
+  .pill:hover:not(:disabled),
+  .pill[aria-expanded='true'] {
+    background: var(--hover);
+  }
+  .pill:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .pill:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .pill.on {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .pill svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+  }
+  .pill .cv {
+    width: 12px;
+    height: 12px;
+    opacity: 0.7;
+    transition: transform 0.15s;
+  }
+  .pill[aria-expanded='true'] .cv {
+    transform: rotate(180deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pill,
+    .pill .cv {
+      transition: none;
+    }
   }
   .ftoggle.on,
   summary.on {
@@ -574,6 +676,9 @@
   }
   @media (max-width: 700px) {
     .top {
+      flex-basis: 100%;
+    }
+    .top input {
       flex-basis: 100%;
     }
     .ftoggle {

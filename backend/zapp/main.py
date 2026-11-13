@@ -17,7 +17,7 @@ from starlette.routing import Route
 from . import auth, config, db, devices, profiles, state
 from .profiles import DEFAULT, of as _pid
 from .body import Body
-from .catalog import SORTS, Catalog
+from .catalog import SORTS, WATCH, Catalog
 from .channels import Channels
 from .dispatcharr import Dispatcharr
 from .guide import Guide
@@ -248,6 +248,12 @@ async def _vod_list(request, kind):
                   min_rating=rating if 0 < rating <= 10 else None, genres=genres,
                   all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
                   category=(q.get("category") or "").strip()[:200])
+        ws = q.get("ws", "")
+        pb = getattr(request.app.state, "playback", None)
+        if ws in WATCH and pb:  # profile-scoped played marks (memo until a progress change)
+            pid = _pid(request)
+            marks = pb.marks_memo.get(pid) or await asyncio.to_thread(pb.watch_marks, pid)
+            kw.update(ws=ws, marks=marks[kind])
         b = await cat.alist(**kw)  # memo hit on the loop, cold build on the read pool
         # warm this page's posters (12 at once) now; the next page (body + posters) after the answer
         posters = request.app.state.posters

@@ -403,5 +403,68 @@
       "movies": "Browse movies",
       "series": "Browse series"
     }
+  },
+  "vodfilter": {
+    "noun": {
+      "movies": "movies",
+      "series": "series"
+    },
+    "search": "Search {noun}",
+    "menu": "Sort and refine",
+    "sortBy": "Sort by",
+    "sortAria": "Sort: {sort}",
+    "refine": "Refine",
+    "sort": {
+      "added": "Date added (latest first)",
+      "added_asc": "Date added (oldest first)",
+      "name": "Name A-Z",
+      "name_desc": "Name Z-A",
+      "rating": "Top rated",
+      "rating_asc": "Lowest rated first",
+      "popular": "Most popular",
+      "year": "Release year (newest)",
+      "year_asc": "Release year (oldest)"
+    },
+    "pill": {
+      "added": "Newest",
+      "added_asc": "Oldest",
+      "name": "A-Z",
+      "name_desc": "Z-A",
+      "rating": "Top rated",
+      "rating_asc": "Lowest rated",
+      "popular": "Popular",
+      "year": "Year, newest",
+      "year_asc": "Year, oldest"
+    },
+    "rating": {
+      "title": "Minimum rating",
+      "any": "Any rating",
+      "min": "★ {n}+"
+    },
+    "watch": {
+      "title": "Watch status",
+      "all": "All",
+      "unwatched": "Unwatched",
+      "progress": "In progress",
+      "watched": "Watched"
+    },
+    "filters": "Filters",
+    "year": "Year",
+    "from": "from",
+    "to": "to",
+    "genres": "Genres",
+    "matchAll": "Match all",
+    "matchAny": "Match any",
+    "noGenres": "No genres yet.",
+    "hasTmdb": "Has TMDB",
+    "reset": "Reset",
+    "categories": "Categories",
+    "all": "All",
+    "building": "building index, sort and filters soon",
+    "filling": "TMDB data filling {pct}%",
+    "fillingTip": "Genres and popularity come in slowly in the background",
+    "loading": "Loading…",
+    "none": "No {noun}.",
+    "error": "Could not load {noun}."
   }
 }

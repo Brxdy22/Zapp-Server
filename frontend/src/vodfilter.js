@@ -1,0 +1,76 @@
+// Movies/Series sort + Refine menu: pure helpers (no Svelte, unit-tested in vodfilter.test.js).
+// Sort keys are the backend's (catalog._sorts); `year`/`year_asc` stay valid for old links.
+
+export const DEF_SORT = 'added';
+// menu order; labels: vodfilter.sort.<key> (menu), vodfilter.pill.<key> (pill)
+export const SORTS = ['added', 'added_asc', 'name', 'name_desc', 'rating', 'rating_asc', 'popular', 'year', 'year_asc'];
+export const RATINGS = ['', '5', '6', '7', '8'];
+export const WATCH = ['', 'unwatched', 'progress', 'watched'];
+
+export const okSort = (s) => (SORTS.includes(s) ? s : DEF_SORT);
+export const okWatch = (s) => (WATCH.includes(s) ? s : '');
+// min rating: 0 < r <= 10, as written ('7.5' from old links kept)
+export function okRating(v) {
+  const n = Number(v);
+  return v && Number.isFinite(n) && n > 0 && n <= 10 ? String(v) : '';
+}
+
+// Filter state from a hash query (URLSearchParams). minr = new name, r = old links.
+export function parseRefine(p) {
+  return {
+    sort: okSort(p.get('sort') || DEF_SORT),
+    r: okRating(p.get('minr') || p.get('r') || ''),
+    ws: okWatch(p.get('ws') || ''),
+  };
+}
+
+// Hash query side (defaults left out)
+export function refineHash(p, f) {
+  if (f.sort !== DEF_SORT) p.set('sort', f.sort);
+  if (f.r) p.set('minr', f.r);
+  if (f.ws) p.set('ws', f.ws);
+}
+
+// API side: backend default sort is `year`, so `added` is always sent
+export function refineApi(p, f) {
+  if (f.sort !== 'year') p.set('sort', f.sort);
+  if (f.r) p.set('min_rating', f.r);
+  if (f.ws) p.set('ws', f.ws);
+}
+
+// Count of Refine filters on (the pill badge)
+export const refineCount = (f) => (f.r ? 1 : 0) + (f.ws ? 1 : 0);
+
+// Menu keyboard: index of the next focusable row (wraps), -1 = key not handled
+export function menuMove(key, i, n) {
+  if (!n) return -1;
+  if (key === 'ArrowDown') return i < 0 ? 0 : (i + 1) % n;
+  if (key === 'ArrowUp') return i < 0 ? n - 1 : (i - 1 + n) % n;
+  if (key === 'Home') return 0;
+  if (key === 'End') return n - 1;
+  return -1;
+}
+
+// Fixed placement of a w x h box under (or above) anchor rect r, inside the viewport (16px gutter).
+// align 'end': right edges line up (the Refine pill sits on the right).
+export function placeBox(r, w, h, vw, vh, align = 'end') {
+  const g = 16;
+  w = Math.min(w, vw - 2 * g);
+  let left = align === 'end' ? r.right - w : r.left;
+  left = Math.max(g, Math.min(left, vw - w - g));
+  const below = vh - r.bottom - 12;
+  const up = below < Math.min(h, 240) && r.top > below;
+  const max = Math.max(120, up ? r.top - 18 : below - 6);
+  return up ? { left, bottom: vh - r.top + 6, w, max } : { left, top: r.bottom + 6, w, max };
+}
+
+// Flyout beside a menu row: right of the menu if it fits, else left, else null (open inline instead)
+export function placeSide(menu, row, w, vw, vh) {
+  const g = 8;
+  let left;
+  if (menu.right + 4 + w <= vw - g) left = menu.right + 4;
+  else if (menu.left - 4 - w >= g) left = menu.left - 4 - w;
+  else return null;
+  const top = Math.max(g, Math.min(row.top - 6, vh - 260));
+  return { left, top, w };
+}

@@ -173,6 +173,7 @@ class Playback:
         self.warm_task = None
         self.warm_at = 0.0
         self.played_body: dict = {}  # profile id -> GET /api/vod/played answer, all dropped on any progress change
+        self.marks_memo: dict = {}  # profile id -> watch_marks() answer, dropped with played_body
         with stats.dblock:
             stats.conn.executescript(RESUME_SCHEMA)
             dbm.v2_indexes(stats.conn)
@@ -389,6 +390,7 @@ class Playback:
             self.st.pieces.pop(k, None)
         self.body = {}
         self.played_body = {}
+        self.marks_memo = {}
 
     def set_aerio(self, rows):
         """Replace the AerioTV progress rows (worker thread; sync.progress_of rows). They count for the default
@@ -436,6 +438,25 @@ class Playback:
                 out["e"][item] = [f, int(upd), sid, at]
         b = self.played_body[pid] = json.dumps(out, separators=(",", ":")).encode()
         return b
+
+    def watch_marks(self, pid=DEFAULT) -> dict:
+        """Movies/Series grid watch-status filter (?ws=): {"movie": json, "series": json}, JSON objects for
+        SQLite json_each. movie: {id: 1 finished | 0 in progress} (same rule as the card check mark);
+        series: {series id: finished episodes} (key = any episode started). Built from played(), cached until
+        a progress change (worker thread)."""
+        hit = self.marks_memo.get(pid)
+        if hit is not None:
+            return hit
+        d = json.loads(self.played(pid))
+        m = {k: 1 if v[0] >= 1 else 0 for k, v in d["m"].items()}
+        s = {}
+        for v in d["e"].values():
+            sid = v[2]
+            if sid:  # finished, or past the near-end mark (no resume spot): counts as watched
+                s[str(sid)] = s.get(str(sid), 0) + (1 if v[0] >= 1 or not v[3] else 0)
+        out = {"movie": json.dumps(m, separators=(",", ":")), "series": json.dumps(s, separators=(",", ":"))}
+        self.marks_memo[pid] = out
+        return out
 
     def resume_of(self, kind, item, pid=DEFAULT):
         """{"pos", "dur"} when the title is in progress for profile pid, else None (worker thread)."""

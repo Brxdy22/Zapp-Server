@@ -93,6 +93,8 @@ BODIES_MAX = 400  # grid list bodies kept (LRU)
 def _sorts(yc):
     return {
         "name": "sname, id",
+        "name_desc": "sname DESC, id DESC",
+        "added_asc": "added IS NULL, added, id",
         "year": "year DESC, sname, id",  # SQLite: NULLs last in DESC
         "year_asc": "year IS NULL, year, sname, id",
         "rating": "few, rating DESC, sname, id",
@@ -107,6 +109,7 @@ def _sorts(yc):
 
 
 SORTS = _sorts("year")
+WATCH = ("unwatched", "progress", "watched")  # list(ws=)
 ARTICLE = re.compile(r"^(the|a|an)\s+", re.I)
 LEAD = re.compile(r"^[\W_]+")
 
@@ -526,8 +529,10 @@ class Catalog:
     # build on the read pool (db.run), so a slow query never stalls the event loop.
     @staticmethod
     def _list_key(sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-                  tmdb=False, page=1, category=""):
-        return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}"
+                  tmdb=False, page=1, category="", ws="", marks="{}"):
+        # ws: keyed by the marks too (profile + progress scoped); len + hash keeps the key short
+        w = f"|{ws}|{len(marks)}:{hash(marks)}" if ws else ""
+        return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}{w}"
 
     async def alist(self, **kw) -> Body:
         return await self._memo(self._list_key(**kw), self.list, **kw)
@@ -543,9 +548,12 @@ class Catalog:
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
     def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-             tmdb=False, page=1, category="") -> Body:
+             tmdb=False, page=1, category="", ws="", marks="{}") -> Body:
+        """ws: watch status filter (unwatched | progress | watched) over marks, Playback.watch_marks JSON
+        of this kind (movie: id -> 1 finished / 0 in progress; series: id -> finished episodes)."""
         k = self.k
-        key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category)
+        key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category,
+                             ws, marks)
         hit = self.bodies.get(key)
         if hit:
             return hit
@@ -573,6 +581,17 @@ class Catalog:
             args += [f"|{x}|" for x in genres]
         if tmdb:
             where.append("tmdb_id IS NOT NULL")
+        if ws in WATCH:
+            ids = "SELECT CAST(key AS INTEGER) FROM json_each(?)"
+            # series done = finished episodes reach its episode count (unknown count: never done)
+            done = (f"(COALESCE(eps, 0) > 0 AND eps <= json_extract(?, '$.\"' || id || '\"'))" if k.extra == "eps"
+                    else "(json_extract(?, '$.\"' || id || '\"') >= 1)")
+            if ws == "unwatched":
+                where.append(f"id NOT IN ({ids})")
+                args.append(marks)
+            else:
+                where.append(f"id IN ({ids}) AND {'' if ws == 'watched' else 'NOT '}{done}")
+                args += [marks, marks]
         w = (" WHERE " + " AND ".join(where)) if where else ""
         count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
         rows = rd.execute(
