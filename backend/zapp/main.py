@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import config, db
+from . import auth, config, db
 from .body import Body
 from .catalog import SORTS, Catalog
 from .channels import Channels
@@ -540,6 +540,7 @@ async def lifespan(app):
     app.state.shelves = Shelves(app.state)
     app.state.search = Search(app.state)
     app.state.settings = Settings(app.state.db)
+    app.state.auth = auth.Auth(app.state.db)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -654,6 +655,7 @@ async def settings_action(request):
 app = Starlette(
     routes=[
         Route("/api/health", health),
+        *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
@@ -716,6 +718,11 @@ _gzip = GZipMiddleware(_inner, minimum_size=1024)
 
 async def app(scope, receive, send):  # noqa: F811
     path = scope.get("path", "") if scope["type"] == "http" else ""
+    a = getattr(_inner.state, "auth", None)  # PIN lock: in-memory HMAC check, only when on
+    if a is not None and a.pin is not None and path.startswith("/api/") and not path.startswith(auth.OPEN) and (
+        not a.check(auth.cookie_of(scope))
+    ):
+        return await auth.deny(send)
     if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/src/",
                         "/api/vod/still/")) or (
         path.startswith(("/api/vod/movies/", "/api/vod/episodes/")) and ("/play" in path or "/hls/" in path)

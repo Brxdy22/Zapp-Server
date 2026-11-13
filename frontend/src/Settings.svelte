@@ -4,6 +4,7 @@
   // destructive ones ask in the page first. TMDB status polls only while a job runs and the tab is visible.
   import { S, UI, setSetting } from './settings.svelte.js';
   import { fitTiles } from './player.svelte.js';
+  import AuthSettings from './AuthSettings.svelte';
 
   const TILES = [1, 2, 4];
   const LAT = [
@@ -238,6 +239,8 @@
       {@render act('clear-history', 'Clear', true, 'Delete the whole play log?')}
     </div>
   </section>
+
+  <AuthSettings />
 </div>
 
 <style>
