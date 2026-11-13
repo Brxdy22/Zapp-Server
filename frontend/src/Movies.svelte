@@ -441,9 +441,9 @@
   .years select:hover:not(:disabled) {
     background-color: var(--hover);
   }
-  .years select:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+  .years select:focus {
+    outline: none; /* like the pills: no ring on click; the filled background shows it is active */
+    background-color: var(--hover);
   }
   .ftoggle {
     display: none;
