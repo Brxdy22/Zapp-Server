@@ -28,6 +28,7 @@ from . import settings as zsettings
 from .settings import Settings
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
+from .sources import ROUTES as SOURCE_ROUTES, Sources
 from .playback import Playback
 from .stats import Stats
 from .sync import FavSync
@@ -562,6 +563,7 @@ async def lifespan(app):
     app.state.shelves = Shelves(app.state)
     app.state.search = Search(app.state)
     app.state.settings = Settings(app.state.db)
+    app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
@@ -636,6 +638,9 @@ async def settings_get_put(request):
             patch = None
         if patch is None:
             return JSONResponse({"error": "bad settings"}, status_code=400)
+        if "providerOrder" in patch and hasattr(request.app.state, "vod"):  # next play of a title re-picks
+            v = request.app.state.vod
+            v.meta = {k: x for k, x in v.meta.items() if k in v.sources}  # what plays now keeps its source
         return JSONResponse(s.put(patch) if patch else s.get(), headers=h)
     return JSONResponse(s.get(), headers=h)
 
@@ -656,6 +661,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),

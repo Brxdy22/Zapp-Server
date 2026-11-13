@@ -5,6 +5,8 @@ import asyncio
 import json
 import logging
 
+from .sources import ok_order
+
 log = logging.getLogger("zapp.settings")
 
 SCHEMA = "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)"
@@ -16,6 +18,7 @@ DEFAULTS = {
     "skipStep": 10,  # seconds, VOD + live DVR skip buttons
     "autoNext": True,  # play the next episode after a short countdown
     "guideWide": False,  # Live page: full-width player
+    "providerOrder": [],  # VOD source order (account ids, first preferred); empty = auto-best (sources.py)
 }
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
@@ -23,6 +26,7 @@ _OK = {
     "skipStep": lambda v: type(v) is int and v in (10, 15, 20, 30),
     "autoNext": lambda v: type(v) is bool,
     "guideWide": lambda v: type(v) is bool,
+    "providerOrder": lambda v: ok_order(v),
 }
 MAX_BODY = 4096
 

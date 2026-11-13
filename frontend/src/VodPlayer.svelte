@@ -51,6 +51,8 @@
   let resumed = $state(0); // > 0: started from a saved spot (Start over shown for a while)
   let resumedT = 0;
   let quiet = false; // resumeAt is a mode switch's spot: no Start over prompt
+  let srcOpen = $state(false); // Source picker (SourcePick.svelte, lazy)
+  let srcTries = 0; // automatic source fallbacks for this title
   let lastRep = 0;
   let lastSent = -1;
   // svelte-ignore state_referenced_locally
@@ -152,7 +154,7 @@
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
-        if (d.resume?.pos > 0 && !fromStart()) resumeAt = Math.max(0, d.resume.pos - 3);
+        if (d.resume?.pos > 0 && !fromStart() && !quiet) resumeAt = Math.max(0, d.resume.pos - 3);
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
       }
@@ -196,6 +198,7 @@
             if (!d.fatal || h !== hls) return;
             if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
             error = `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`;
+            if (d.type === Hls.ErrorTypes.NETWORK_ERROR) srcFail();
           });
           h.loadSource(src);
           h.attachMedia(video);
@@ -214,8 +217,10 @@
 
   function onError() {
     if (!video?.error || !used) return;
-    if (used === 'direct')
+    if (used === 'direct') {
       error = `Direct play failed (media error ${video.error.code}). Try remux.`;
+      if (video.error.code === 2) srcFail(); // network: another source, not another mode
+    }
     else if (!hls) error = `Playback failed (media error ${video.error.code})`;
   }
 
@@ -272,6 +277,22 @@
     start(m);
   }
 
+  // Another source (provider) for this title: fresh probe (its own codecs), same spot, auto mode
+  function reSource() {
+    if (video && video.currentTime > 5) (resumeAt = video.currentTime), (quiet = true);
+    teardown();
+    info = null;
+    mode = 'auto';
+    start('auto');
+  }
+  // The playing source failed upstream: the server skips it and picks the next one (if any)
+  async function srcFail() {
+    if (srcTries >= 3 || !info) return;
+    srcTries++;
+    const { failed } = await import('./sources.js');
+    if (await failed(base, info?.acct)) reSource();
+  }
+
   // Seek bar drag
   let track;
   const at = (e) => {
@@ -318,6 +339,7 @@
     else if (k === 'm') video.muted = !video.muted;
     else if (k === 'Escape' && !document.fullscreenElement) collapse();
     else if (k === 'N' && info?.next) goNext();
+    else if (k === 'P' && info) srcOpen = !srcOpen;
     else return;
     e.preventDefault();
     wake();
@@ -560,6 +582,7 @@
         <span class="title">{name}{info?.year && !ep ? ` (${info.year})` : ''}</span>
         {#if resumed}<button class="exit" onclick={startOver} title={`Resumed at ${fmt(resumed)}`}>⟲ Start over</button>{/if}
         <button class="exit" onclick={leave} title="Exit (stop the movie)">✕ Exit</button>
+        {#if info}{#await import('./SourcePick.svelte') then M}<M.default {base} acct={info.acct} bind:open={srcOpen} onswitch={reSource} />{/await}{/if}
         <span class="chip" title="Playback debug">
           <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
             {#each ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
