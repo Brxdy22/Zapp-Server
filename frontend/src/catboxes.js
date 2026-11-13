@@ -39,7 +39,12 @@ export const SVC_BOXES = {
   new: { title: 'Latest', desc: 'Newest titles on the service', plain: true },
   pop: { title: 'Popular', desc: 'Most popular titles on the service', plain: true },
 };
-export const SVC_DEFAULTS = ['hero', 'browse', 'new', 'pop'];
+// Genre rows of the service (shelf svc:<name>:g:<Genre>, same genre list as the All tab); a genre the
+// service has no titles in hides when the layout is locked (.shelf-void).
+for (const g of [...MOVIE_GENRES, ...TV_GENRES]) {
+  SVC_BOXES[`g:${g}`] = { title: g, desc: `Genre row: ${g} titles on the service`, plain: true };
+}
+export const SVC_DEFAULTS = ['hero', 'browse', 'new', 'pop', ...['Action', 'Comedy', 'Drama', 'Thriller'].map((g) => `g:${g}`)];
 
 // Streaming services (Catalog sub tabs, #/dashboard/svc/<name>): GET /api/vod/services (Dispatcharr VOD
 // categories named per service, in tab order). The last answer is kept in localStorage so the sub tab bar

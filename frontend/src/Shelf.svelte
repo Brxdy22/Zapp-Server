@@ -314,7 +314,7 @@
   {:else}
     {#if hasHead}
       <div class="hd">
-        <h3>{head || ' '}</h3>
+        <h3 aria-hidden={head ? undefined : 'true'}>{head || ' '}</h3>
         {#if all && tiles.length}<a class="all" href={all}>View all</a>{/if}
       </div>
     {/if}

@@ -766,7 +766,12 @@ class Catalog:
         empty = (None, None, "", [])
         return [slide(self.k.kind, r, art.get(f"tmdb:{tk}:{r[5]}", empty), cut, cur) for r in rows]
 
-    def _cat_rows(self, name, sort, n):
+    def cat_genre(self, name, genres, n=20) -> list:
+        """Genre row of one streaming service (shelves.py svc:<name>:g:<Genre>): titles of the category
+        with any of `genres`, in the service's Popular order, as lean cards."""
+        return self.cards(self._cat_rows(name, "pop", n, genres))
+
+    def _cat_rows(self, name, sort, n, genres=()):
         k = self.k
         yc = "ryear" if k.ryear else "year"
         if sort == "new":
@@ -776,8 +781,9 @@ class Catalog:
             order = k.sorts["popular"].removesuffix(", id") + ", few, rating DESC, added DESC, id DESC"
         else:
             return []
+        gw = (" AND (" + " OR ".join("instr(genres, ?) > 0" for _ in genres) + ")") if genres else ""
         rows = self.rd().execute(
             f"SELECT {self._ccols()} FROM {k.table} WHERE id IN (SELECT mc.{k.col} FROM {k.link} mc "
-            f"JOIN {k.cats} c ON c.id = mc.cat WHERE c.name = ? AND c.enabled = 1) ORDER BY {order} LIMIT ?",
-            (name, n)).fetchall()
+            f"JOIN {k.cats} c ON c.id = mc.cat WHERE c.name = ? AND c.enabled = 1){gw} ORDER BY {order} LIMIT ?",
+            (name, *[f"|{g}|" for g in genres], n)).fetchall()
         return rows

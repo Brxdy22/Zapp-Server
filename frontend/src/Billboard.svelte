@@ -171,7 +171,7 @@
           <div class="shade"></div>
           <div class="txt">
             <div class="eyebrow">{s.eyebrow}</div>
-            <h3>{s.name}</h3>
+            <h2>{s.name}</h2>
             {#if s.sub}<p class="sub">{s.sub}</p>{/if}
             {#if s.meta?.length}<p class="meta">{#each s.meta as m, j (j)}<span>{m}</span>{/each}</p>{/if}
             {#if s.overview}<p class="ov">{s.overview}</p>{/if}
@@ -311,7 +311,7 @@
     text-transform: uppercase;
     color: var(--muted);
   }
-  h3 {
+  h2 {
     margin: 6px 0 10px;
     font-size: clamp(28px, 4.4vw, 60px);
     font-weight: 800;

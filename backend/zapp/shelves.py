@@ -25,6 +25,8 @@ named per service; services() lists the enabled categories with titles (movie + 
 the non-service ones (NOT_SERVICE, "... Kids", fewer than SVC_MIN titles), in SVC_FIRST order then
 alphabetical (rebuilt per index build). Only those names are valid shelf ids. Rows: same list / body cache
 and stamp as the other rows.
+svc:<Service>:g:<Genre>: genre row of one service (any of genre_names(Genre)), the service's Popular
+order; same list / body cache as the other rows (one indexed category query per kind, cold build only).
 svc:<Service>:hero: the service box billboard: up to HERO_N Spotlight slides (playback.slide shape, + overview)
 from the first HERO_POOL titles per kind of the pop row, titles with a backdrop first (pop order kept
 otherwise), movies and series alternating; one page, local cache rows only (never TMDB per request).
@@ -77,6 +79,11 @@ PAGES_MAX = 2 * ALL_CAP // PAGE_ALL  # highest page GET /api/vod/shelf accepts (
 def is_service(name):
     n = name.strip().casefold()
     return bool(n) and n not in NOT_SERVICE and not n.endswith(" kids") and n != "kids" and ":" not in name
+
+
+def _is_all(sid):
+    """A View all row id (svc:<name>:allnew|allpop)."""
+    return sid.startswith("svc:") and sid[4:].partition(":")[2] in SVC_ALL
 
 
 def service_order(names):
@@ -319,11 +326,13 @@ class Shelves:
         return await dbm.run(self._services)
 
     def _svc_id(self, sid):
-        """svc:<name>:new|pop|hero -> (name, sort) for a listed service, else None."""
+        """svc:<name>:new|pop|hero|allnew|allpop|g:<Genre> -> (name, sort) for a listed service, else None
+        (service names never hold a colon: is_service)."""
         if not sid.startswith("svc:"):
             return None
-        name, _, sort = sid[4:].rpartition(":")
-        if (sort not in SVC_SORTS and sort not in SVC_ALL) or name not in self._services()[1]:
+        name, _, sort = sid[4:].partition(":")
+        ok = sort in SVC_SORTS or sort in SVC_ALL or (sort.startswith("g:") and 2 < len(sort) <= 40)
+        if not ok or name not in self._services()[1]:
             return None
         return name, sort
 
@@ -342,6 +351,9 @@ class Shelves:
                 srt = SVC_ALL[sort]
                 return mix([(m, r) for r in m._cat_rows(name, srt, ALL_CAP)],
                            [(s, r) for r in s._cat_rows(name, srt, ALL_CAP)]), None
+            if sort.startswith("g:"):
+                gs = genre_names(sort[2:])
+                return mix(m.cat_genre(name, gs, PER_KIND), s.cat_genre(name, gs, PER_KIND))[:CAP], None
             if sort == "hero":
                 art = lambda xs: [x for x in xs if x["backdrop"]] + [x for x in xs if not x["backdrop"]]  # noqa: E731
                 return mix(art(m.cat_slides(name, HERO_POOL)), art(s.cat_slides(name, HERO_POOL)))[:HERO_N], None
@@ -409,9 +421,9 @@ class Shelves:
             items, seed = await asyncio.shield(f)
             got = self.lists.put(lk, (stamp, items, seed))
         items = got[1]
-        if sid.startswith("svc:") and sid.rpartition(":")[2] in SVC_ALL:
+        if _is_all(sid):
             with self.lists.lock:  # most recent last; only ALL_KEEP View all lists kept
-                olds = [k for k in self.lists if k[0].startswith("svc:") and k[0].rpartition(":")[2] in SVC_ALL]
+                olds = [k for k in self.lists if _is_all(k[0])]
                 for k in olds[:-ALL_KEEP]:
                     del self.lists[k]
             b = Body({"items": await dbm.run(self._all_page, items, page), "page": page,
@@ -439,7 +451,7 @@ class Shelves:
     def _warm_ids(self):
         """because (every seed) and the View all lists people opened (still kept)."""
         out = [("because", i) for i in range(SEEDS)]
-        out += [k for k in list(self.lists.keys()) if k[0].startswith("svc:") and k[0].rpartition(":")[2] in SVC_ALL]
+        out += [k for k in list(self.lists.keys()) if _is_all(k[0])]
         return out
 
     async def _warm(self):

@@ -1,7 +1,7 @@
 <script>
   // Catalog sub tab for one streaming service (#/dashboard/svc/<name>): its billboard, Latest and Popular
   // rows, full width, plus links into the Movies / Series pages filtered by the service's category.
-  // Fetches only its own shelves (svc:<name>:hero|new|pop, shared Shelf page cache: switching back and
+  // Fetches only its own shelves (svc:<name>:hero|new|pop|g:<Genre>, genre rows lazy per Shelf, shared Shelf page cache: switching back and
   // forth refetches nothing). Boxes in a per-service Layout (boxes.svelte.js), no poll.
   import SvcBillboard from './SvcBillboard.svelte';
   import Shelf from './Shelf.svelte';
@@ -39,6 +39,8 @@
     <Shelf id={`svc:${name}:new`} />
   {:else if id === 'pop'}
     <Shelf id={`svc:${name}:pop`} />
+  {:else if id.startsWith('g:')}
+    <Shelf id={`svc:${name}:${id}`} />
   {/if}
 {/snippet}
 

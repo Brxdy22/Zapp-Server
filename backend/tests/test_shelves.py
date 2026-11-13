@@ -232,6 +232,22 @@ class Services(Base):
         pv = await self.get("svc:Prime Video:pop")  # nothing has popularity: never empty
         self.assertEqual([x["id"] for x in pv["items"]], [17, 16, 15, 14, 13, 12])
 
+    async def test_genre_rows(self):
+        d = await self.get("svc:Netflix:g:Action")  # Action + its TV twin, service Popular order, kinds mixed
+        self.assertEqual([(x["kind"], x["id"]) for x in d["items"]],
+                         [("movie", 2), ("series", 10), ("movie", 4), ("movie", 3), ("movie", 5)])
+        self.assertEqual(set(d["items"][0]), set(shelves.CARD_KEYS))
+        h = await self.get("svc:Hulu:g:Action")  # only the service's own titles
+        self.assertEqual([(x["kind"], x["id"]) for x in h["items"]], [("movie", 2), ("movie", 4), ("movie", 5)])
+        self.assertEqual((await self.get("svc:Netflix:g:Western"))["items"], [])
+        self.assertIsNone(await self.sh.body("svc:Netflix:g:", 0, 0))
+        self.assertIsNone(await self.sh.body("svc:Nope:g:Action", 0, 0))
+        self.assertIsNone(await self.sh.body("svc:Netflix Kids:g:Action", 0, 0))
+        b = await self.sh.body("svc:Netflix:g:Action", 0, 0)
+        self.assertIs(await self.sh.body("svc:Netflix:g:Action", 0, 0), b)  # cached body
+        self.assertTrue(shelves._is_all("svc:Netflix:allnew"))
+        self.assertFalse(shelves._is_all("svc:Netflix:g:Drama"))
+
     async def test_view_all_pages(self):
         row = await self.get("svc:Netflix:new")
         d = await self.get("svc:Netflix:allnew")
