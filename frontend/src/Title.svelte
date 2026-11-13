@@ -350,11 +350,17 @@
   }
   .actions {
     margin-top: 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
   }
   .play {
     display: inline-flex;
     align-items: center;
     gap: 8px;
+    box-sizing: border-box;
+    min-height: 44px;
     padding: 10px 26px 10px 20px;
     font: inherit;
     font-weight: 600;
@@ -368,7 +374,6 @@
     filter: brightness(1.1);
   }
   .play.ghost {
-    margin-left: 10px;
     color: var(--text);
     background: color-mix(in srgb, var(--text) 14%, transparent);
   }
@@ -389,7 +394,9 @@
     visibility: hidden;
   }
   .like {
-    padding: 10px;
+    padding: 0;
+    width: 44px;
+    justify-content: center;
     border-radius: 50%;
   }
   .play.like svg {
@@ -404,7 +411,6 @@
     fill: currentColor;
   }
   .actions .muted {
-    margin-left: 12px;
     font-size: 0.85rem;
   }
   .play svg {

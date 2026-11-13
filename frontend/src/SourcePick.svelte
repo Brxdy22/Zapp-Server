@@ -220,12 +220,15 @@
     white-space: nowrap;
   }
   .page {
-    display: inline-block;
-    vertical-align: middle;
-    margin: 10px 0 0 10px;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0;
   }
   .page .b {
     max-width: min(22em, calc(100vw - 48px));
+    box-sizing: border-box;
+    min-height: 44px;
     padding: 10px 18px;
     border-radius: 999px;
     font-size: inherit;
@@ -274,6 +277,7 @@
   .page .msg {
     position: static; /* the hero clips overflow: shown in flow under the button */
     display: block;
+    flex-basis: 100%;
     margin-top: 6px;
   }
   .page .m {
