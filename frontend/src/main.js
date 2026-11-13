@@ -1,6 +1,7 @@
 import { mount } from 'svelte';
 import App from './App.svelte';
 import { boot } from './profiles.svelte.js';
+import { startC3 } from './c3.svelte.js'; // accent, PWA prompt, Backspace / P keys; rest lazy on idle
 
 const target = document.getElementById('app');
 // PIN lock: index.html already asked /api/auth/status. Locked -> lazy lock screen only (no app, no flash).
@@ -29,5 +30,6 @@ st.then((s) => {
     if (b === 'reload') return location.reload();
     if (b === 'picker') return import('./ProfilePicker.svelte').then((M) => mount(M.default, { target }));
     mount(App, { target });
+    startC3();
   });
 });

@@ -16,6 +16,9 @@
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
+  import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
+  import { pipOk, PIP, togglePip } from './pip.svelte.js';
+  import { t as tt } from './i18n.svelte.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -527,6 +530,7 @@
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={video}
+      use:vodMedia={name}
       playsinline
       onclick={toggle}
       ondblclick={full ? fullscreen : expand}
@@ -639,6 +643,7 @@
             }}
             aria-label="Volume"
           />
+          {#if pipOk}<button onclick={() => togglePip(video)} aria-label={tt(PIP.on ? 'pip.exit' : 'pip.enter')} title={tt(PIP.on ? 'pip.exit' : 'pip.enter')}>⧉</button>{/if}
           <button onclick={fullscreen} aria-label="Fullscreen">⛶</button>
         </div>
       {:else}
