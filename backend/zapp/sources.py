@@ -1,7 +1,8 @@
 """Provider picker for movies and series episodes (0.5 stage C2).
 
 A title can sit at several M3U accounts (one Dispatcharr relation per account). Which one plays:
-  1. the source picked in the player for this title (memory only: until restart or "Auto"),
+  1. the source picked for this title on its page or in the player (memory only: until restart or "Auto");
+     an episode's pick is kept for its whole series (the next episode stays on that provider),
   2. else the Settings > Providers order (setting `providerOrder`, account ids, first = preferred),
   3. else auto-best: mp4 first (best chance of direct play), ties keep Dispatcharr's order (priority).
 A source that fails (probe error, or the player reports an upstream refusal) is skipped for FAIL_TTL
@@ -67,7 +68,8 @@ class Sources:
         self.settings = settings
         self.shows = shows
         self.vod = vod
-        self.pick: dict = {}  # player key -> account id (picked in the player)
+        self.pick: dict = {}  # movie key / "s<series id>" -> account id (picked on the title page or in the player)
+        self.epsid: dict = {}  # episode key -> series id (pick lookups)
         self.failed: dict = {}  # player key -> {account: failed at}
         self.lists: dict = {}  # player key -> (fetched, [sources])
         self.series: dict = {}  # series id -> (fetched, [{account, name, rel}])
@@ -79,6 +81,24 @@ class Sources:
     def order(self) -> list:
         v = self.settings.stored().get("providerOrder")
         return v if ok_order(v) else []
+
+    async def _pkey(self, key):
+        """Where a pick is kept: the movie itself, or an episode's series ("s<id>")."""
+        if not isinstance(key, str):
+            return key
+        sid = self.epsid.get(key)
+        if sid is None:
+            e = await self.shows.episode(int(key[1:]))
+            sid = e and e.get("sid")
+            if sid is None:
+                return key
+            if len(self.epsid) > 20000:
+                self.epsid.clear()
+            self.epsid[key] = sid
+        return f"s{sid}"
+
+    async def _pick(self, key):
+        return self.pick.get(await self._pkey(key)) if self.pick else None
 
     def _failed(self, key) -> set:
         f = self.failed.get(key)
@@ -167,7 +187,7 @@ class Sources:
         auto = {**auto, "auto": auto.get("account")}
         if rels is not None:
             self._keep(key, [x for x in map(norm, rels) if x])
-        order, pick, failed = self.order(), self.pick.get(key), self._failed(key)
+        order, pick, failed = self.order(), await self._pick(key), self._failed(key)
         if pick is None and not failed:
             if not order or order[0] == auto.get("account"):
                 return auto  # the default path: nothing to look up
@@ -196,27 +216,39 @@ class Sources:
 
     async def fallback(self, key, account=None) -> bool:
         """Mark the source that plays key (or `account`) failed and forget the title's stream + choice.
-        True if another source is left to try."""
+        True if another source is left to try. A report for a source that no longer plays (the player
+        switched away meanwhile) only marks it: the stream and probe of the new source stay."""
         m = self.vod.meta.get(key)
         acct = account if account is not None else (m and m[1].get("account"))
         lst = await self.list(key)
         if acct is None or len(lst) < 2:
             return False
         self.failed.setdefault(key, {})[acct] = time.time()
-        if self.pick.get(key) == acct:
-            self.pick.pop(key, None)
+        if not isinstance(key, str) and self.pick.get(key) == acct:
+            self.pick.pop(key, None)  # (a series pick stays: other episodes may play fine there)
         left = [s for s in lst if s["account"] not in self._failed(key)]
         log.info("%s: source %s failed, %d left", key, acct, len(left))
-        await self.vod.forget(key)
+        if m is None or m[1].get("account") == acct:
+            await self.vod.forget(key)
         return bool(left)
 
     async def set_pick(self, key, account):
-        """Player choice: an account id, or None = back to the Settings order / auto-best."""
+        """Title page / player choice: an account id, or None = back to the Settings order / auto-best.
+        An episode's choice counts for its series: the other episodes' cached choices are dropped
+        (not one that plays: the player switches that one itself)."""
+        pk = await self._pkey(key)
         if account is None:
-            self.pick.pop(key, None)
+            self.pick.pop(pk, None)
         else:
-            self.pick[key] = account
+            self.pick[pk] = account
         self.failed.pop(key, None)  # a manual choice retries everything
+        if isinstance(pk, str) and pk != key:
+            playing = getattr(self.vod, "sources", {})
+            for k in [k for k in self.vod.meta if isinstance(k, str) and k != key]:
+                if await self._pkey(k) == pk:
+                    self.failed.pop(k, None)
+                    if k not in playing:
+                        self.vod.meta.pop(k, None)
         await self.vod.forget(key)
 
     async def state(self, key) -> dict:
@@ -225,9 +257,16 @@ class Sources:
         cur = m[1].get("account") if m else None
         failed = self._failed(key)
         order = rank(lst, self.order())
-        return {"sources": [{"account": s["account"], "name": s["name"], "ext": s["ext"], "quality": s["quality"],
-                             "failed": s["account"] in failed} for s in order],
-                "current": cur, "pick": self.pick.get(key)}
+        exts = {}
+        if isinstance(key, str):  # episode: extensions already looked up for other sources (no new request)
+            sid, eid = self.epsid.get(key), int(key[1:])
+            for s in order:
+                hit = sid is not None and self.eplists.get((sid, s["account"]))
+                if hit and hit[1]:
+                    exts[s["account"]] = hit[1].get(eid) or ""
+        return {"sources": [{"account": s["account"], "name": s["name"], "ext": s["ext"] or exts.get(s["account"], ""),
+                             "quality": s["quality"], "failed": s["account"] in failed} for s in order],
+                "current": cur, "pick": await self._pick(key)}
 
     async def accounts(self) -> list:
         """Active M3U accounts for Settings > Providers: [{id, name}] (Dispatcharr priority order)."""

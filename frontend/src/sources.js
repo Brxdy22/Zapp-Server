@@ -1,5 +1,6 @@
-// VOD source (provider) helpers for the player (0.5 C2). Plain module, loaded only when a source fails or
-// the picker opens: nothing on the play path. Server side: backend/zapp/sources.py.
+// VOD source (provider) helpers for the title page and the player (0.5 C2). Plain module, loaded lazily
+// (title page idle, player picker, a failed source): nothing on the play path. Server side:
+// backend/zapp/sources.py. An episode's pick holds for its whole series.
 
 const call = async (base, body) => {
   const r = await fetch(`${base}/sources`, body ? {
@@ -14,12 +15,41 @@ const call = async (base, body) => {
 
 // {sources: [{account, name, ext, quality, failed}] in play order, current, pick}
 export const list = (base) => call(base);
+
+// Lists by title base, kept a minute: the title page fetches once, the player's picker opens at once.
+const TTL = 60000;
+const C = new Map(); // base -> {at, p: promise, d: answer once in}
+const keep = (base, d) => {
+  if (base.includes('/episodes/')) for (const k of [...C.keys()]) k.includes('/episodes/') && C.delete(k); // series-wide pick
+  C.set(base, { at: Date.now(), p: Promise.resolve(d), d });
+  if (C.size > 40) C.delete(C.keys().next().value);
+  return d;
+};
+export function cached(base, fresh = false) {
+  const h = C.get(base);
+  if (!fresh && h && Date.now() - h.at < TTL) return h.p;
+  const e = { at: Date.now(), p: null, d: h?.d ?? null };
+  e.p = list(base).then(
+    (d) => ((e.d = d), d),
+    (err) => {
+      if (C.get(base) === e) C.delete(base);
+      throw err;
+    },
+  );
+  C.set(base, e);
+  return e.p;
+}
+// Last known answer (or null), no request
+export const peek = (base) => C.get(base)?.d ?? null;
+export const nameOf = (base, account) => peek(base)?.sources?.find((s) => s.account === account)?.name ?? '';
 // account id, or null = Auto (Settings order, then best)
-export const pick = (base, account) => call(base, { account });
+export const pick = async (base, account) => keep(base, await call(base, { account }));
 // The playing source would not play: the server marks it and picks the next. True if one is left.
 export async function failed(base, account) {
   try {
-    return !!(await call(base, { failed: account ?? null })).left;
+    const d = await call(base, { failed: account ?? null });
+    keep(base, d);
+    return !!d.left;
   } catch {
     return false;
   }

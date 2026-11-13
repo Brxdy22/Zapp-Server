@@ -349,7 +349,9 @@ class Vod:
         self.fallback = None  # set by sources.py: async key -> True if another source is left
         self.lists: dict[str, tuple[float, object]] = {}
         self.lock = asyncio.Lock()
-        self.probing: dict[int, asyncio.Future] = {}
+        self.probing: dict = {}  # key -> [generation, future] of the probe running now
+        self.gen: dict = {}  # key -> bumped per source change: an older probe is not shared and does not fall back
+        self.procs: dict = {}  # key -> running ffprobe (killed on a source change)
         self._enc = None
         self.reaper = asyncio.create_task(self._reap())
 
@@ -449,7 +451,17 @@ class Vod:
             await self._stop(mid, "released")
 
     async def forget(self, mid):
-        """Another source for this title: stop its stream and drop the chosen relation (next play re-picks)."""
+        """Another source for this title: stop its stream, its probe, and drop the chosen relation
+        (next play re-picks)."""
+        self.gen[mid] = self.gen.get(mid, 0) + 1
+        if len(self.gen) > 5000:
+            self.gen = {mid: self.gen[mid]}
+        p = self.procs.pop(mid, None)
+        if p is not None and p.returncode is None:
+            try:
+                p.kill()
+            except ProcessLookupError:
+                pass
         async with self.lock:
             await self._stop(mid, "source change")
             self.meta.pop(mid, None)
@@ -512,28 +524,47 @@ class Vod:
         row = self.db.execute("SELECT value FROM cache WHERE key=?", (f"vodinfo:{mid}",)).fetchone()
         return json.loads(row[0]) if row else None
 
+    async def _hit(self, mid):
+        """The cached probe of the source that plays now: the title's last probe, else (after a switch
+        back) that source's own row. Rows without tracks probe again once."""
+        hit = self._cached_info(mid)
+        hit = hit if hit and "tracks" in hit else None
+        if self.choose is None:
+            return hit
+        if hit and await self._fits(mid, hit):
+            return hit
+        a = (await self._meta(mid))[1].get("account")
+        if a is None:
+            return None
+        alt = self._cached_info(f"{mid}@{a}")
+        return alt if alt and "tracks" in alt and alt.get("acct") == a else None
+
     async def info(self, mid, refresh: bool = False) -> dict:
         self.touch(mid)
         if not refresh:
-            hit = self._cached_info(mid)
-            # older rows lack tracks (probe again once); older rows lack acct (= the auto-best source)
-            if hit and "tracks" in hit and (self.choose is None or await self._fits(mid, hit)):
+            hit = await self._hit(mid)
+            if hit:
                 return hit
-        fut = self.probing.get(mid)
-        if fut:
-            return await asyncio.shield(fut)
-        fut = self.probing[mid] = asyncio.get_running_loop().create_future()
+        g = self.gen.get(mid, 0)
+        run = self.probing.get(mid)
+        if run and run[0] == g:  # same source: share the running probe (an older one is for another source)
+            return await asyncio.shield(run[1])
+        fut = asyncio.get_running_loop().create_future()
+        run = self.probing[mid] = [g, fut]
         try:
-            for _ in range(3):  # a source that will not probe: the next one (sources.py order)
+            for i in range(4):  # a source that will not probe: the next one (sources.py order)
+                acct = None
                 try:
+                    acct = (await self._meta(mid))[1].get("account")
                     res = await self._probe(mid)
                     break
                 except Exception:
-                    if not (self.fallback and await self.fallback(mid)):
+                    if self.gen.get(mid, 0) != run[0]:
+                        raise  # stopped by a source change: not this source's fault, nothing to mark
+                    if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
                         raise
+                    run[0] = self.gen.get(mid, 0)  # our own fallback moved the generation
                     log.info("%s: probe failed, trying the next source", mid)
-            else:
-                res = await self._probe(mid)
             fut.set_result(res)
             return res
         except Exception as e:
@@ -541,7 +572,8 @@ class Vod:
             fut.exception()  # mark retrieved
             raise
         finally:
-            self.probing.pop(mid, None)
+            if self.probing.get(mid) is run:
+                self.probing.pop(mid, None)
 
     async def _fits(self, mid, hit) -> bool:
         """A cached probe is for the source that plays now (older entries: the auto-best one)."""
@@ -558,6 +590,7 @@ class Vod:
             "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
             ":stream_tags=language,title:stream_disposition=default,forced",
             "-of", "json", url, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        self.procs[mid] = proc
         try:
             out, err = await asyncio.wait_for(proc.communicate(), PROBE_TIMEOUT)
         except asyncio.TimeoutError:
@@ -565,6 +598,8 @@ class Vod:
             await proc.wait()
             raise RuntimeError("probe timeout")
         finally:
+            if self.procs.get(mid) is proc:
+                self.procs.pop(mid, None)
             await src._drop_cur()
         if proc.returncode:
             msg = err.decode(errors="replace").replace(url, "source").strip()[-200:]
@@ -590,8 +625,12 @@ class Vod:
             "acct": rel.get("account"),
         }
         info["auto"] = pick_mode(info)
+        row, now = json.dumps(info), time.time()
         self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
-                        (f"vodinfo:{mid}", json.dumps(info), time.time()))
+                        (f"vodinfo:{mid}", row, now))
+        if rel.get("account") is not None:  # per source too: switching back needs no new probe
+            self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
+                            (f"vodinfo:{mid}@{rel['account']}", row, now))
         self.db.commit()
         log.info("%s: probed %s %s/%s -> %s (%d ms)", m.get("name"), info["format"],
                  v and v.get("codec_name"), a and a.get("codec_name"), info["auto"], info["probe_ms"])

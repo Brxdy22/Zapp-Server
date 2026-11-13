@@ -1,35 +1,56 @@
 <script>
-  // Player > Source (lazy chunk, loaded once the title's info is in: never on the start path). Shows only
-  // when the title sits at two or more providers. Auto = Settings > Providers order, then best; a pick is
-  // kept for this title until Auto or a restart. Shift+P (player) opens it; arrows/Home/End move,
-  // Enter/Space pick, Esc closes. The list is one small GET, a second after the player shows.
+  // Source (provider) picker, lazy chunk. Two places:
+  //  - title page (page): before Play, for the movie / the episode Play starts; list fetched once the
+  //    browser is idle (cached a minute in sources.js, so the player's picker then opens at once);
+  //  - player: in the top bar, a second after the player shows (Shift+P opens it).
+  // Shows only when the title sits at two or more providers. Auto = Settings > Providers order, then best;
+  // a pick is kept until Auto or a restart (an episode's pick holds for its series).
+  // onpick(source) (optional) does the switch itself (the player: stops the old stream first) and throws
+  // on failure; without it the pick is POSTed here. Arrows/Home/End move, Enter/Space pick, Esc closes;
+  // keys inside the menu never reach the player's shortcuts.
   import { tick } from 'svelte';
   import { t } from './i18n.svelte.js';
-  import { list, pick, nextIndex } from './sources.js';
+  import { cached, peek, pick, nextIndex } from './sources.js';
 
-  let { base, acct = null, open = $bindable(false), onswitch } = $props();
+  let { base, acct = null, open = $bindable(false), onpick, page = false } = $props();
 
-  let d = $state(null); // {sources, current, pick}
+  let d = $state.raw(null); // {sources, current, pick}; set from the cache by the effect below
   let busy = $state(false);
   let msg = $state('');
   let menu = $state();
   let btn = $state();
+  let msgT = 0;
+  $effect(() => () => clearTimeout(msgT));
 
-  async function load() {
+  async function load(fresh = false) {
     try {
-      d = await list(base);
+      d = await cached(base, fresh);
     } catch {
-      d = null;
+      if (!d) d = null;
     }
   }
   $effect(() => {
-    const tm = setTimeout(load, 1000);
+    base;
+    d = peek(base);
+    const idle = globalThis.requestIdleCallback;
+    if (page && idle) {
+      const h = idle(() => load(), { timeout: 1500 });
+      return () => cancelIdleCallback(h);
+    }
+    const tm = setTimeout(load, page ? 300 : 1000);
     return () => clearTimeout(tm);
   });
 
   const many = $derived((d?.sources?.length ?? 0) > 1);
-  const cur = $derived(acct ?? d?.current ?? null);
-  const curName = $derived(d?.sources?.find((s) => s.account === cur)?.name ?? '');
+  // first one not failed = what Auto plays
+  const autoSrc = $derived(d?.sources?.find((s) => !s.failed) ?? d?.sources?.[0] ?? null);
+  const cur = $derived(acct ?? d?.current ?? (page ? (d?.pick ?? autoSrc?.account) : null) ?? null);
+  const curSrc = $derived(d?.sources?.find((s) => s.account === cur) ?? null);
+  const label = $derived(
+    curSrc
+      ? `${page && d?.pick == null ? `${t('providers.auto')} · ` : ''}${curSrc.name}${page ? [curSrc.ext, curSrc.quality].filter(Boolean).map((x) => ` · ${x}`).join('') : ''}`
+      : '',
+  );
 
   // items: Auto + each source
   const items = $derived(d ? [{ account: null }, ...d.sources] : []);
@@ -38,6 +59,7 @@
   $effect(() => {
     if (!open) return;
     if (!d) load();
+    msg = '';
     tick().then(() => {
       const el = menu?.querySelector('[aria-checked="true"]') || menu?.querySelector('[role="menuitemradio"]');
       el?.focus();
@@ -49,21 +71,31 @@
     busy = true;
     msg = '';
     try {
-      d = await pick(base, s.account);
-      open = false;
-      btn?.focus();
-      onswitch?.();
+      if (onpick) {
+        open = false;
+        btn?.focus();
+        await onpick(s);
+        d = peek(base) ?? d;
+      } else {
+        d = await pick(base, s.account);
+        open = false;
+        btn?.focus();
+      }
     } catch (e) {
-      msg = t('providers.error', { error: e.message || e });
+      open = false;
+      msg = t('providers.error', { error: e?.message || e });
+      clearTimeout(msgT);
+      msgT = setTimeout(() => (msg = ''), 6000);
+      d = peek(base) ?? d;
     } finally {
       busy = false;
     }
   }
 
   function menuKey(e) {
-    if (e.key === 'Escape') {
+    e.stopPropagation(); // Space/arrows here pick and move, they do not pause or seek the player
+    if (e.key === 'Escape' || e.key === 'P') {
       e.preventDefault();
-      e.stopPropagation();
       open = false;
       btn?.focus();
       return;
@@ -72,7 +104,6 @@
     const j = nextIndex(e.key, els.indexOf(document.activeElement), els.length);
     if (j < 0) return;
     e.preventDefault();
-    e.stopPropagation();
     els[j].focus();
   }
 
@@ -84,16 +115,17 @@
 <svelte:window onpointerdown={outside} />
 
 {#if many}
-  <span class="sp">
+  <span class="sp" class:page>
     <button
       bind:this={btn}
       class="b"
       aria-haspopup="menu"
       aria-expanded={open}
-      title={t('providers.buttonTitle')}
+      title={t(page ? 'providers.pageTitle' : 'providers.buttonTitle')}
       onclick={() => (open = !open)}
+      onkeydown={(e) => e.key === ' ' && e.stopPropagation()}
     >
-      {t('providers.button')}{curName ? `: ${curName}` : ''}
+      {t('providers.button')}{label ? `: ${label}` : ''}{#if page}<span class="car" aria-hidden="true">▾</span>{/if}
     </button>
     {#if open}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
@@ -109,20 +141,20 @@
             <span class="dot" aria-hidden="true">{isOn(s) ? '●' : ''}</span>
             {#if s.account === null}
               <span class="nm">{t('providers.auto')}</span>
-              <small>{t('providers.autoHint')}</small>
+              <small>{autoSrc ? t('providers.autoNow', { name: autoSrc.name }) : t('providers.autoHint')}</small>
             {:else}
               <span class="nm">{s.name}</span>
               <small>
-                {[s.ext, s.quality, s.account === cur ? t('providers.playing') : '', s.failed ? t('providers.failed') : '']
+                {[s.ext, s.quality, !page && s.account === cur ? t('providers.playing') : '', s.failed ? t('providers.failed') : '']
                   .filter(Boolean)
                   .join(' · ')}
               </small>
             {/if}
           </button>
         {/each}
-        {#if msg}<p role="status">{msg}</p>{/if}
       </div>
     {/if}
+    {#if msg}<span class="msg" role="alert">{msg}</span>{/if}
   </span>
 {/if}
 
@@ -149,6 +181,31 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .page {
+    display: inline-block;
+    vertical-align: middle;
+    margin: 10px 0 0 10px;
+  }
+  .page .b {
+    max-width: min(22em, calc(100vw - 48px));
+    padding: 10px 18px;
+    border-radius: 999px;
+    font-size: inherit;
+    font-weight: 600;
+    color: var(--text);
+    background: color-mix(in srgb, var(--text) 14%, transparent);
+  }
+  .page .b:hover {
+    background: color-mix(in srgb, var(--text) 22%, transparent);
+  }
+  .page .b:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .car {
+    margin-left: 6px;
+    opacity: 0.7;
+  }
   .m {
     position: absolute;
     top: calc(100% + 6px);
@@ -167,6 +224,17 @@
     border-radius: 10px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
   }
+  .page .m {
+    z-index: 20;
+    background: var(--panel, #1b1b1b);
+    border-color: var(--border, rgba(127, 127, 127, 0.3));
+  }
+  .page .m button {
+    color: var(--text);
+  }
+  .page .m button:hover:not(:disabled) {
+    background: var(--hover, rgba(127, 127, 127, 0.15));
+  }
   .m button {
     display: grid;
     grid-template-columns: 1.1em 1fr;
@@ -182,6 +250,9 @@
   .m button.on {
     background: rgba(255, 255, 255, 0.1);
   }
+  .page .m button.on {
+    background: var(--accent-soft, rgba(127, 127, 127, 0.2));
+  }
   .nm {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -195,9 +266,17 @@
   .dot {
     font-size: 0.6rem;
   }
-  p {
-    margin: 4px 6px;
+  .msg {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 4;
+    width: max-content;
+    max-width: min(320px, calc(100vw - 32px));
+    padding: 6px 10px;
+    border-radius: 8px;
     font-size: 0.75rem;
-    color: #ff8a80;
+    color: #fff;
+    background: rgba(140, 30, 30, 0.95);
   }
 </style>

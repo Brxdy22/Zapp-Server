@@ -363,5 +363,171 @@ class VodHooks(unittest.TestCase):
         asyncio.run(go())
 
 
+class Switching(unittest.TestCase):
+    """Switching sources while a probe or the previous stream is still busy (live test: "switch does not
+    seem to work sometimes")."""
+
+    def setup(self, eps=None, data=None):
+        tmp = tempfile.TemporaryDirectory()
+        conn = db.connect(Path(tmp.name))
+        st = Settings(conn)
+        dc = FakeDc(data or {"/api/vod/movies/5/": {"id": 5, "uuid": "u5", "name": "A Movie"},
+                             "/api/vod/movies/5/providers/": [rel(1), rel(2), rel(3)]})
+        v = zvod.Vod(dc, conn, Path(tmp.name) / "vod", 0)
+        s = Sources(dc, st, FakeShows(eps or {}), v)
+        return s, v, conn, tmp
+
+    def test_switch_while_probing(self):
+        """A pick during a slow probe: the new source probes at once (not the old probe's result or error),
+        and the old probe stopped by the switch marks nothing failed and keeps the pick."""
+        async def go():
+            s, v, conn, tmp = self.setup()
+            gate = asyncio.Event()
+            tried = []
+
+            async def probe(mid):
+                _, r = await v._meta(mid)
+                tried.append(r["account"])
+                if r["account"] == 1:
+                    await gate.wait()  # slow source, then cut off by the switch
+                    raise RuntimeError("probe failed: source stopped")
+                return {"id": mid, "acct": r["account"], "auto": "direct", "tracks": {}}
+
+            v._probe = probe
+            try:
+                old = asyncio.create_task(v.info(5))
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                self.assertEqual(tried, [1])
+                await s.set_pick(5, 2)
+                new = await asyncio.wait_for(v.info(5), 2)
+                self.assertEqual(new["acct"], 2)
+                gate.set()
+                with self.assertRaises(RuntimeError):
+                    await old
+                self.assertEqual(s._failed(5), set())  # the switch's own stop is no source failure
+                self.assertEqual(s.pick.get(5), 2)
+                self.assertEqual(v.meta[5][1]["account"], 2)
+                self.assertEqual(tried, [1, 2])
+            finally:
+                await v.close()
+                conn.close()
+                tmp.cleanup()
+
+        asyncio.run(go())
+
+    def test_late_failure_report_keeps_new_source(self):
+        """The old stream errors after the switch (player reports it): that source is marked, the new
+        source's stream and choice stay."""
+        async def go():
+            s, v, conn, tmp = self.setup()
+            try:
+                await s.set_pick(5, 2)
+                await v._meta(5)
+                g = v.gen.get(5, 0)
+                self.assertTrue(await s.fallback(5, 1))  # report for the source played before the switch
+                self.assertEqual(v.meta[5][1]["account"], 2)
+                self.assertEqual(v.gen.get(5, 0), g)  # nothing forgotten
+                self.assertEqual(s.pick.get(5), 2)
+                self.assertTrue(await s.fallback(5, 2))  # the one playing now: forgotten, next plays
+                self.assertNotIn(5, v.meta)
+                self.assertEqual((await v._meta(5))[1]["account"], 3)
+            finally:
+                await v.close()
+                conn.close()
+                tmp.cleanup()
+
+        asyncio.run(go())
+
+    def test_switch_back_uses_cache(self):
+        async def go():
+            s, v, conn, tmp = self.setup()
+            probes = []
+
+            async def probe(mid):
+                _, r = await v._meta(mid)
+                probes.append(r["account"])
+                info = {"id": mid, "acct": r["account"], "auto": "direct", "tracks": {"audio": [], "subs": []}}
+                for k in (f"vodinfo:{mid}", f"vodinfo:{mid}@{r['account']}"):
+                    conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, 0)",
+                                 (k, json.dumps(info)))
+                return info
+
+            v._probe = probe
+            try:
+                self.assertEqual((await v.info(5))["acct"], 1)
+                await s.set_pick(5, 2)
+                self.assertEqual((await v.info(5))["acct"], 2)
+                await s.set_pick(5, None)
+                self.assertEqual((await v.info(5))["acct"], 1)  # back: cached row of source 1
+                await s.set_pick(5, 2)
+                self.assertEqual((await v.info(5))["acct"], 2)
+                self.assertEqual(probes, [1, 2])
+            finally:
+                await v.close()
+                conn.close()
+                tmp.cleanup()
+
+        asyncio.run(go())
+
+    def test_forget_kills_probe(self):
+        async def go():
+            s, v, conn, tmp = self.setup()
+            killed = []
+            v.procs[5] = SimpleNamespace(returncode=None, kill=lambda: killed.append(1))
+            try:
+                await v.forget(5)
+                self.assertEqual(killed, [1])
+                self.assertNotIn(5, v.procs)
+            finally:
+                await v.close()
+                conn.close()
+                tmp.cleanup()
+
+        asyncio.run(go())
+
+
+class SeriesPick(unittest.TestCase):
+    """An episode pick (title page or player) holds for the whole series."""
+
+    def test_pick_holds_for_series(self):
+        eps = {7: {"id": 7, "sid": 3, "account": 1, "ext": "mkv"}, 8: {"id": 8, "sid": 3, "account": 1, "ext": "mkv"}}
+        data = {
+            "/api/vod/series/3/providers/": [{"id": 31, "m3u_account": {"id": 1, "name": "A"}},
+                                             {"id": 32, "m3u_account": {"id": 2, "name": "B"}}],
+            ("/api/vod/series/3/provider-info/", 32): {"episodes": {"1": [{"id": 7, "container_extension": "mp4"},
+                                                                          {"id": 8, "container_extension": "mp4"}]}},
+        }
+        ep_auto = {"account": 1, "stream_id": None, "ext": "mkv", "exts": ["mkv"]}
+        s, v, st, tmp, conn = make(data, eps)
+        run = asyncio.run
+        v.meta["e8"] = ({}, ep_auto)  # cached choice of another episode: dropped by the pick
+        run(s.set_pick("e7", 2))
+        self.assertEqual(s.pick, {"s3": 2})
+        self.assertNotIn("e8", v.meta)
+        self.assertEqual(run(s.choose("e7", None, ep_auto))["account"], 2)
+        self.assertEqual(run(s.choose("e8", None, ep_auto))["account"], 2)  # next episode: same provider
+        st_ = run(s.state("e8"))
+        self.assertEqual(st_["pick"], 2)
+        self.assertEqual([(x["account"], x["ext"]) for x in st_["sources"]], [(1, "mkv"), (2, "mp4")])
+        run(s.fallback("e7", 2))
+        self.assertEqual(s.pick, {"s3": 2})  # one episode failing keeps the series pick
+        run(s.set_pick("e8", None))
+        self.assertEqual(s.pick, {})
+        conn.close(), tmp.cleanup()
+
+    def test_pick_route_for_episode(self):
+        eps = {7: {"id": 7, "sid": 3, "account": 1, "ext": "mkv"}}
+        data = {"/api/vod/series/3/providers/": [{"id": 31, "m3u_account": {"id": 1, "name": "A"}},
+                                                 {"id": 32, "m3u_account": {"id": 2, "name": "B"}}]}
+        s, v, st, tmp, conn = make(data, eps)
+        app = Starlette(routes=[Route(p, f, methods=m) for p, f, m in sources.ROUTES])
+        app.state.sources = s
+        c = TestClient(app)
+        self.assertEqual(c.post("/api/vod/episodes/7/sources", json={"account": 2}).json()["pick"], 2)
+        self.assertEqual(c.get("/api/vod/episodes/7/sources").json()["pick"], 2)
+        conn.close(), tmp.cleanup()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,7 @@
 // node --test frontend/src/sources.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nextIndex, failed, pick, list } from './sources.js';
+import { nextIndex, failed, pick, list, cached, peek, nameOf } from './sources.js';
 
 test('menu keys wrap and jump', () => {
   assert.equal(nextIndex('ArrowDown', 0, 3), 1);
@@ -37,4 +37,31 @@ test('requests', async () => {
     ['/api/vod/episodes/7/sources', 'POST', '{"failed":2}'],
     ['/api/vod/episodes/7/sources', 'POST', '{"failed":null}'],
   ]);
+});
+
+test('cached list: one request, pick updates it, errors are not kept', async () => {
+  let n = 0;
+  let fail = false;
+  globalThis.fetch = async (url, opt) => {
+    n++;
+    if (fail) return { ok: false, status: 502, json: async () => ({ error: 'upstream error' }) };
+    const b = opt?.body ? JSON.parse(opt.body) : {};
+    return { ok: true, status: 200, json: async () => ({ sources: [{ account: 1, name: 'One' }, { account: 2, name: 'Two' }], pick: b.account ?? null }) };
+  };
+  const a = cached('/api/vod/movies/8');
+  const b = cached('/api/vod/movies/8');
+  assert.equal(a, b); // in flight: shared
+  await a;
+  assert.equal(n, 1);
+  assert.equal(nameOf('/api/vod/movies/8', 2), 'Two');
+  await pick('/api/vod/movies/8', 2);
+  assert.equal((await cached('/api/vod/movies/8')).pick, 2); // the pick answer, no new GET
+  assert.equal(n, 2);
+  await cached('/api/vod/episodes/3');
+  await pick('/api/vod/episodes/4', 1); // series-wide: other episodes' lists dropped
+  assert.equal(peek('/api/vod/episodes/3'), null);
+  fail = true;
+  await assert.rejects(cached('/api/vod/movies/9'), /upstream error/);
+  fail = false;
+  assert.equal((await cached('/api/vod/movies/9')).sources.length, 2); // retried, not a kept error
 });

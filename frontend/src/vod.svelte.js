@@ -18,6 +18,11 @@ export const nav = { prev: '' };
 // its saved spot (no resume / seeks to 0). n bumps per request so a mounted player sees repeats.
 export const FS = $state({ key: '', n: 0 });
 
+// Source picked on a title page while that title plays: the player switches (it stops the old stream
+// first, then posts the pick). key '<kind>:<id>', acct = account id or null (Auto), n bumps per request,
+// done(error?) is called by the player once the pick is in.
+export const SRC = $state({ key: '', acct: null, n: 0, done: null });
+
 export const playHash = (kind, id) => `#/vod/${kind}/${id}/play`;
 // Plain play resumes an in-progress title (the player reads /info resume); fromStart starts at 0
 export function play(kind, id, fromStart = false) {

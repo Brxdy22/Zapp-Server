@@ -7,7 +7,7 @@
   // Movie / series title page (own lazy chunk): backdrop, poster, facts, plot,
   // Play, cast row; series add seasons + episodes (own lazy chunk). Renders
   // the grid card data first (seed), details fill in.
-  import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock } from './vod.svelte.js';
+  import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock, SRC } from './vod.svelte.js';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
   import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
 
@@ -75,6 +75,20 @@
   function playMain(fromStart = false) {
     if (target) play(target.kind, target.id, fromStart);
   }
+  // Source (provider) for what Play starts: the list loads when the browser is idle (lazy chunk)
+  const srcBase = $derived(target ? `/api/vod/${target.kind === 'episode' ? 'episodes' : 'movies'}/${target.id}` : '');
+  // the title plays now: the player switches itself (old stream stopped first, error shown there)
+  const srcPick = $derived(
+    playing && target
+      ? (s) =>
+          new Promise((ok, no) => {
+            SRC.key = `${target.kind}:${target.id}`;
+            SRC.acct = s.account;
+            SRC.done = (err) => (err ? no(err) : ok());
+            SRC.n++;
+          })
+      : undefined,
+  );
 
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
   const name = $derived(d?.name ?? s?.name ?? '');
@@ -152,6 +166,11 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
           </button>
           {#if series && d && !eps.length}<span class="muted">No episodes yet.</span>{/if}
+          {#if srcBase && d}
+            {#await import('./SourcePick.svelte') then M}
+              {#key srcBase}<M.default base={srcBase} page onpick={srcPick} />{/key}
+            {/await}
+          {/if}
         </div>
         {#if d?.directors?.length}
           <p class="crew">

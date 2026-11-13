@@ -14,7 +14,7 @@
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { P, save, exit as exitLive } from './player.svelte.js';
-  import { V, FS, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
+  import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
@@ -59,6 +59,16 @@
   let quiet = false; // resumeAt is a mode switch's spot: no Start over prompt
   let srcOpen = $state(false); // Source picker (SourcePick.svelte, lazy)
   let srcTries = 0; // automatic source fallbacks for this title
+  let srcOn = $state(false); // picker mounted (stays through a source switch's new probe)
+  let want = $state.raw(null); // {account, name} just picked: told when another source plays instead
+  let switching = false; // a pick is being posted: the old stream's errors are not source failures
+  let note = $state(''); // short notice (source switch / fallback)
+  let noteT = 0;
+  function showNote(m) {
+    note = m;
+    clearTimeout(noteT);
+    noteT = setTimeout(() => (note = ''), 6000);
+  }
   let lastRep = 0;
   let lastSent = -1;
   // svelte-ignore state_referenced_locally
@@ -136,6 +146,7 @@
 
   function teardown() {
     token++;
+    used = ''; // a late error event of the old stream is ignored (onError)
     tr.detach();
     hls?.destroy();
     hls = null;
@@ -164,6 +175,11 @@
         if (d.resume?.pos > 0 && !fromStart() && !quiet) resumeAt = Math.max(0, d.resume.pos - 3);
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
+        srcOn = true;
+        if (want) {
+          if (d.acct != null && d.acct !== want.account) showNote(tt('providers.notUsed', { name: want.name || `#${want.account}` }));
+          want = null;
+        }
       }
       tr.init(info);
       const use = tr.mode(m === 'auto' ? info.auto : m);
@@ -295,13 +311,49 @@
     mode = 'auto';
     start('auto');
   }
+  // Picked in the Source menu (or on the title page): the old stream stops BEFORE the pick is posted
+  // (else its cut-off connection reads as a failed source), then the new source probes and plays at the
+  // same spot. Throws when the server refused (the picker shows it; the old source plays on).
+  async function switchTo(s) {
+    const sm = await import('./sources.js');
+    if (video && video.currentTime > 5) (resumeAt = video.currentTime), (quiet = true);
+    switching = true;
+    teardown();
+    status = tt('providers.switching');
+    try {
+      await sm.pick(base, s.account);
+    } catch (e) {
+      switching = false;
+      start(info ? mode : 'auto');
+      throw e;
+    }
+    switching = false;
+    want = s.account == null ? null : { account: s.account, name: s.name || sm.nameOf(base, s.account) };
+    srcTries = 0;
+    reSource();
+  }
   // The playing source failed upstream: the server skips it and picks the next one (if any)
   async function srcFail() {
-    if (srcTries >= 3 || !info) return;
+    if (switching || srcTries >= 3 || !info) return;
+    const my = token;
+    const acct = info.acct;
     srcTries++;
-    const { failed } = await import('./sources.js');
-    if (await failed(base, info?.acct)) reSource();
+    const sm = await import('./sources.js');
+    if (my !== token || !(await sm.failed(base, acct)) || my !== token) return; // switched meanwhile: stale
+    showNote(tt('providers.failedNext', { name: sm.nameOf(base, acct) || `#${acct}` }));
+    want = null;
+    reSource();
   }
+  // A pick on the title page while this title plays
+  $effect(() => {
+    SRC.n;
+    untrack(() => {
+      const done = SRC.done;
+      if (!done || SRC.key !== fsKey) return;
+      SRC.done = null;
+      switchTo({ account: SRC.acct }).then(() => done(), (e) => done(e || new Error('failed')));
+    });
+  });
 
   // Seek bar drag
   let track;
@@ -349,7 +401,7 @@
     else if (k === 'm') video.muted = !video.muted;
     else if (k === 'Escape' && !document.fullscreenElement) collapse();
     else if (k === 'N' && info?.next) goNext();
-    else if (k === 'P' && info) srcOpen = !srcOpen;
+    else if (k === 'P' && srcOn) srcOpen = !srcOpen;
     else return;
     e.preventDefault();
     wake();
@@ -372,6 +424,7 @@
       removeEventListener('keydown', key);
       clearTimeout(idleT);
       clearTimeout(resumedT);
+      clearTimeout(noteT);
       clearInterval(cdT);
       if (!ended) report();
       teardown();
@@ -560,6 +613,7 @@
     {#if status || buffering}
       <div class="center">{status || 'Buffering…'}</div>
     {/if}
+    {#if note}<div class="note" role="status">{note}</div>{/if}
     {#if ended && info?.next && !error}
       <div class="err nextup">
         <p>Up next: {nextText}</p>
@@ -593,7 +647,7 @@
         <span class="title">{name}{info?.year && !ep ? ` (${info.year})` : ''}</span>
         {#if resumed}<button class="exit" onclick={startOver} title={`Resumed at ${fmt(resumed)}`}>⟲ Start over</button>{/if}
         <button class="exit" onclick={leave} title="Exit (stop the movie)">✕ Exit</button>
-        {#if info}{#await import('./SourcePick.svelte') then M}<M.default {base} acct={info.acct} bind:open={srcOpen} onswitch={reSource} />{/await}{/if}
+        {#if srcOn}{#await import('./SourcePick.svelte') then M}<M.default {base} acct={info?.acct ?? want?.account ?? null} bind:open={srcOpen} onpick={switchTo} />{/await}{/if}
         <span class="chip" title="Playback debug">
           <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
             {#each ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
@@ -710,6 +764,21 @@
     object-fit: contain;
   }
   .center,
+  .note {
+    position: absolute;
+    top: 64px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    max-width: calc(100% - 32px);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(20, 20, 20, 0.92);
+    color: #fff;
+    font-size: 0.85rem;
+    text-align: center;
+    pointer-events: none;
+  }
   .err {
     position: absolute;
     inset: 0;
