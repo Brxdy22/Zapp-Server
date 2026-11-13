@@ -425,8 +425,25 @@
     color: var(--muted);
   }
   .years select {
-    width: 5.6em;
-    padding-inline: 6px;
+    appearance: none;
+    -webkit-appearance: none;
+    padding: 7px 30px 7px 14px;
+    border-radius: 999px;
+    font-weight: 600;
+    cursor: pointer;
+    background-color: var(--surface);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23999' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.5L8 10l3.5-3.5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    background-size: 14px;
+    transition: background-color 0.12s;
+  }
+  .years select:hover:not(:disabled) {
+    background-color: var(--hover);
+  }
+  .years select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .ftoggle {
     display: none;
