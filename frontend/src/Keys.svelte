@@ -18,6 +18,8 @@
         [['↑', '↓'], 'live.volume'],
         [['1', '2', '3', '4'], 'live.tile'],
         [['Esc'], 'live.closeMini'],
+        [['P'], '@pip.key'],
+        [['Backspace'], '@recent.lastKey'],
       ],
     },
     {
@@ -30,6 +32,7 @@
         [['F'], 'live.full'],
         [['Shift+N'], 'vod.next'],
         [['Esc'], 'vod.toMini'],
+        [['P'], '@pip.key'],
       ],
       note: true,
     },
@@ -41,6 +44,7 @@
         [['Esc'], 'guide.clear'],
         [['←', '→', '↑', '↓'], 'guide.move'],
         [['Enter'], 'guide.play'],
+        [['R'], '@reminders.key'],
       ],
     },
     { id: 'any', keys: [[['?'], 'any.help'], [['Esc'], 'any.close']] },
@@ -85,7 +89,7 @@
           <dl>
             {#each g.keys as [ks, what] (what + ks.join())}
               <dt>{#each ks as k (k)}<kbd>{kn(k)}</kbd>{/each}</dt>
-              <dd>{t('keys.' + what)}</dd>
+              <dd>{t(what[0] === '@' ? what.slice(1) : 'keys.' + what)}</dd>
             {/each}
           </dl>
           {#if g.note}<p class="note">{t(`keys.${g.id}.note`)}</p>{/if}

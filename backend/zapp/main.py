@@ -510,6 +510,10 @@ async def vod_release(request):
     return Response(status_code=204)
 
 
+# PWA manifest: not in every mimetypes table
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+
+
 def _static(request, target, cc):
     # Build step leaves target.gz next to big text files: send that as-is
     gz = target.with_name(target.name + ".gz")

@@ -1,5 +1,6 @@
 """Settings tab: /api/settings validation + storage, the Data/Server actions, dashboard layout reset. No network."""
 import asyncio
+import dataclasses
 import tempfile
 import time
 import unittest
@@ -21,10 +22,13 @@ class Clean(unittest.TestCase):
         self.assertEqual(clean({"maxTiles": 2, "skipStep": 30, "autoNext": False, "foo": 1}),
                          {"maxTiles": 2, "skipStep": 30, "autoNext": False})
         self.assertEqual(clean({}), {})
+        for a in ("", "teal", "violet"):
+            self.assertEqual(clean({"accent": a}), {"accent": a})
 
     def test_bad(self):
         for bad in ({"maxTiles": 3}, {"maxTiles": "2"}, {"maxTiles": True}, {"skipStep": 11}, {"autoNext": 1},
-                    {"guideWide": "yes"}, {"liveLatency": "fast"}, [], "x", None):
+                    {"guideWide": "yes"}, {"liveLatency": "fast"},
+                    {"accent": "lime"}, {"accent": "#ff0000"}, {"accent": None}, {"accent": 1}, [], "x", None):
             self.assertIsNone(clean(bad), bad)
 
 
@@ -159,3 +163,33 @@ class Actions(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Spa(unittest.TestCase):
+    """PWA files from the built frontend: manifest type, service worker never cached long."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        (d / "index.html").write_text("<!doctype html>")
+        (d / "manifest.webmanifest").write_text('{"name": "Zapp"}')
+        (d / "sw.js").write_text("self.addEventListener('fetch', () => {});")
+        (d / "assets").mkdir()
+        (d / "assets" / "index-abc.js").write_text("x")
+        self.old = main.cfg
+        main.cfg = dataclasses.replace(main.cfg, dist_dir=d)
+        self.c = TestClient(Starlette(routes=[Route("/{path:path}", main.spa)]))
+
+    def tearDown(self):
+        main.cfg = self.old
+        self.tmp.cleanup()
+
+    def test_manifest_and_sw(self):
+        r = self.c.get("/manifest.webmanifest")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["content-type"].split(";")[0], "application/manifest+json")
+        r = self.c.get("/sw.js")
+        self.assertIn("javascript", r.headers["content-type"])
+        self.assertEqual(r.headers["cache-control"], "no-cache")
+        self.assertIn("immutable", self.c.get("/assets/index-abc.js").headers["cache-control"])
+        self.assertEqual(self.c.get("/live/5").text, "<!doctype html>")

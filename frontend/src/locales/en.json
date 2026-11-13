@@ -256,5 +256,59 @@
     "importFrom": "Profile from the file",
     "usage": "Activity of",
     "usageAll": "All profiles"
+  },
+  "pip": {
+    "enter": "Picture in picture (P)",
+    "exit": "Leave picture in picture (P)",
+    "key": "Picture in picture on / off"
+  },
+  "recent": {
+    "title": "Recent",
+    "aria": "Recent channels",
+    "play": "Play {name}",
+    "lastKey": "Back to the last channel"
+  },
+  "accent": {
+    "title": "Accent colour",
+    "hint": "Colour of buttons, highlights and the focus ring.",
+    "default": "Blue (default)",
+    "teal": "Teal",
+    "green": "Green",
+    "amber": "Amber",
+    "orange": "Orange",
+    "red": "Red",
+    "pink": "Pink",
+    "violet": "Violet"
+  },
+  "pwa": {
+    "title": "App",
+    "install": "Install app",
+    "installHint": "Run Zapp in its own window, with an icon on the desktop or home screen.",
+    "installed": "Zapp is installed on this device.",
+    "iosHint": "On iPhone / iPad: Share, then Add to Home Screen.",
+    "unavailable": "Install from the browser menu (Install app / Add to Home Screen)."
+  },
+  "reminders": {
+    "title": "Reminders",
+    "set": "Remind me",
+    "on": "Reminder set",
+    "off": "Remove reminder",
+    "key": "Remind me / remove reminder",
+    "hint": "A notification when a programme starts. Works while Zapp is open (tab or app).",
+    "perm": "Notifications",
+    "permOn": "Allowed",
+    "permOff": "Blocked in the browser: reminders show inside Zapp only.",
+    "permAsk": "Allow",
+    "permNone": "Not supported here: reminders show inside Zapp only.",
+    "none": "No reminders. Set one from a future programme in the Guide (R).",
+    "remove": "Remove",
+    "starts": "Starts at {time} on {channel}",
+    "startsNow": "Starting now on {channel}",
+    "watch": "Watch",
+    "dismiss": "Dismiss",
+    "count": {
+      "one": "{count} reminder",
+      "other": "{count} reminders"
+    }
   }
 }

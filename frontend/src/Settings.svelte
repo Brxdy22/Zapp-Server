@@ -6,6 +6,7 @@
   import { fitTiles } from './player.svelte.js';
   import AuthSettings from './AuthSettings.svelte';
   import StateIO from './StateIO.svelte';
+  import C3Settings from './C3Settings.svelte';
   import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
 
@@ -226,6 +227,8 @@
       {@render act('float', t('settings.reset'), false, '')}
     </div>
   </section>
+
+  <C3Settings />
 
   <section>
     <h2>{t('settings.data.title')}</h2>

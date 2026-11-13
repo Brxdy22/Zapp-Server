@@ -7,6 +7,8 @@
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit,
   } from './player.svelte.js';
   import SeekBar from './SeekBar.svelte';
+  import { pipOk, PIP, togglePip } from './pip.svelte.js';
+  import { lt } from './c3.svelte.js';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
@@ -212,6 +214,7 @@
         onpointerdown={(e) => e.stopPropagation()}
         aria-label="Volume"
       />
+      {#if pipOk}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => togglePip(activeVideo())} aria-label={lt(PIP.on ? 'pip.exit' : 'pip.enter')} title={lt(PIP.on ? 'pip.exit' : 'pip.enter')}><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM12 12h7v5h-7z" /></svg></button>{/if}
       <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label="Dock player">
         <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16" /></svg>
       </button>
@@ -271,6 +274,7 @@
           </div>
         {:else if docked && act && t.ch}
           <div class="grab" onpointerdown={popDrag} title="Drag to pop out"><span></span></div>
+          {#if pipOk}<button class="exit pipb" onpointerdown={(e) => e.stopPropagation()} onclick={() => togglePip(activeVideo())} aria-label={lt(PIP.on ? 'pip.exit' : 'pip.enter')} title={lt(PIP.on ? 'pip.exit' : 'pip.enter')}><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM12 12h7v5h-7z" /></svg></button>{/if}
           <button class="exit" onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
             <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
           </button>
@@ -462,6 +466,9 @@
     color: #fff;
     opacity: 0;
     transition: opacity 0.15s;
+  }
+  .exit.pipb {
+    right: 36px;
   }
   .exit:hover {
     background: rgba(255, 255, 255, 0.15);

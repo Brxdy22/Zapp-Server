@@ -14,6 +14,8 @@
   } from './player.svelte.js';
   import { S, setSetting } from './settings.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
+  import { RC } from './recent.svelte.js';
+  import { hasRem, toggleReminder } from './reminders.svelte.js';
   import Star from './Star.svelte';
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
@@ -454,6 +456,9 @@
     } else if (e.key === 'Enter') {
       e.preventDefault();
       return playRow(row);
+    } else if (e.key === 'r' || e.key === 'R') {
+      if (toggleReminder(row.ch, row.progs[p])) e.preventDefault(); // future programme only
+      return;
     } else return;
     e.preventDefault();
     sel = { r, p };
@@ -486,6 +491,9 @@
         <button class="play" onclick={() => playRow({ ch: detail.ch })}>
           {P.ch?.id === detail.ch.id ? 'Watching' : 'Watch'}
         </button>
+        {#if !detail.prog.none && detail.prog.s > now}
+          {#await import('./RemindBtn.svelte') then M}<M.default ch={detail.ch} prog={detail.prog} />{/await}
+        {/if}
       {:else}
         <p class="meta">Select a program.</p>
       {/if}
@@ -505,6 +513,9 @@
 
   {#if distinct >= 3}
     <p class="hint">Each different channel uses one provider connection.</p>
+  {/if}
+  {#if RC.list.some((c) => c.id !== P.ch?.id)}
+    {#await import('./RecentRow.svelte') then M}<M.default />{/await}
   {/if}
   <div class="filters">
   <input
@@ -597,6 +608,7 @@
                 class:playing={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now}
                 aria-current={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now ? 'true' : undefined}
                 class:sel={sel.r === i && sel.p === p.j}
+                class:rem={!p.none && hasRem(row.ch.id, p.s)}
                 style="left:calc(var(--cw) + {p.x}px);width:{p.w}px"
                 tabindex="-1"
                 onclick={() => {
@@ -1011,6 +1023,17 @@
     cursor: pointer;
     contain: strict;
     font-variant-numeric: tabular-nums;
+  }
+  .prog.rem::after {
+    /* reminder set (Settings > Reminders) */
+    content: '';
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
   }
   .prog b,
   .prog small {

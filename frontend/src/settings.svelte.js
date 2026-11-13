@@ -2,14 +2,17 @@
 // (/api/settings, SQLite), working copy in localStorage for an instant first paint. The server GET runs
 // after first paint (idle) and never blocks playback; a change applies at once and is PUT in the background.
 
+import { ACCENTS } from './c3-core.js';
+
 const KEY = 'zapp.settings';
-export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false };
+export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false, accent: '' };
 const OK = {
   maxTiles: (v) => [1, 2, 4].includes(v),
   liveLatency: (v) => ['low', 'normal', 'safe'].includes(v),
   skipStep: (v) => [10, 15, 20, 30].includes(v),
   autoNext: (v) => typeof v === 'boolean',
   guideWide: (v) => typeof v === 'boolean',
+  accent: (v) => ACCENTS.includes(v),
 };
 // hls.js live numbers per latency preset: sync = seconds behind the newest segment, max = jump back past it
 export const LATENCY = { low: { sync: 8, max: 14 }, normal: { sync: 12, max: 20 }, safe: { sync: 18, max: 30 } };

@@ -10,12 +10,15 @@ log = logging.getLogger("zapp.settings")
 SCHEMA = "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)"
 
 LATENCY = ("low", "normal", "safe")  # live delay presets, mapped to hls.js numbers by the frontend
+# accent colour presets ("" = built-in blue); same list in frontend/src/c3-core.js ACCENTS
+ACCENTS = ("", "teal", "green", "amber", "orange", "red", "pink", "violet")
 DEFAULTS = {
     "maxTiles": 4,  # Live tiles cap: 1, 2 or 4 (layouts are 1, 2, 4)
     "liveLatency": "normal",
     "skipStep": 10,  # seconds, VOD + live DVR skip buttons
     "autoNext": True,  # play the next episode after a short countdown
     "guideWide": False,  # Live page: full-width player
+    "accent": "",  # UI accent colour preset
 }
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
@@ -23,6 +26,7 @@ _OK = {
     "skipStep": lambda v: type(v) is int and v in (10, 15, 20, 30),
     "autoNext": lambda v: type(v) is bool,
     "guideWide": lambda v: type(v) is bool,
+    "accent": lambda v: type(v) is str and v in ACCENTS,
 }
 MAX_BODY = 4096
 
