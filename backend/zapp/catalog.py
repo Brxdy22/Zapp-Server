@@ -16,6 +16,7 @@ Throttled (FILL_RATE req/s, FILL_RATE_BUSY while a movie plays), backs off on
 write their TMDB answer here too, so they are never fetched twice.
 """
 import asyncio
+import json
 import logging
 import re
 import time
@@ -100,6 +101,7 @@ def _sorts(yc):
         "rating": "few, rating DESC, sname, id",
         "rating_asc": "rating IS NULL, few, rating, sname, id",
         "added": "added DESC, id DESC",
+        "relevance": "added DESC, id DESC",  # with a query: theme search rank (themes.py); without: added
         # recent titles (this year and 2 back) first by TMDB popularity, then 3-6 years back, then the rest
         "popular": (f"pop IS NULL, (CASE WHEN {yc} BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 2 "
                     "AND CAST(strftime('%Y','now') AS INTEGER) THEN 0 "
@@ -209,6 +211,7 @@ class Catalog:
         self.bodies = Lru(BODIES_MAX)  # list / genres / categories bodies of this generation
         self.inflight = {}  # body key -> future: one cold build per key, however many askers
         self.on_bump = []  # callbacks after a generation bump (shelves.py warms its slow rows)
+        self.themes = None  # themes.Themes (set by it): theme search for list(q=)
         self.build_task = None
         self.build_fail = 0.0
         self.fill_task = None
@@ -562,7 +565,16 @@ class Catalog:
         if category:
             where.append(f"id IN (SELECT {k.col} FROM {k.link} WHERE cat IN (SELECT id FROM {k.cats} WHERE name = ?))")
             args.append(category)
-        if q:  # accent/case-free on fname; a punctuation-only query falls back to the raw name
+        th = self.themes
+        rk = th.ranked(k.kind, q, rd) if q and th is not None else None
+        if rk is not None:  # theme search: title LIKE or FTS match (titles, keywords, cast, plot...), ranked
+            ranked = json.dumps(rk[1])
+            if sort != "relevance":
+                where.append("id IN (SELECT value FROM json_each(?))")
+                args.append(ranked)
+        else:
+            ranked = None
+        if rk is None and q:  # accent/case-free on fname; a punctuation-only query falls back to the raw name
             fq = fold(q)
             where.append(f"{'fname' if fq else 'name'} LIKE ? ESCAPE '\\'")
             args.append(self._like(fq or q))
@@ -593,11 +605,19 @@ class Catalog:
                 where.append(f"id IN ({ids}) AND {'' if ws == 'watched' else 'NOT '}{done}")
                 args += [marks, marks]
         w = (" WHERE " + " AND ".join(where)) if where else ""
-        count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
-        rows = rd.execute(
-            f"SELECT id, uuid, name, year, rating, tmdb_id, poster, {k.extra} FROM {k.table}{w} "
-            f"ORDER BY {k.sorts.get(sort) or k.sorts['year']} LIMIT ? OFFSET ?",
-            args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
+        order = k.sorts.get(sort) or k.sorts["year"]
+        cols = f"id, uuid, name, year, rating, tmdb_id, poster, {k.extra}"
+        if ranked is not None and sort == "relevance":  # rank order: the position in the ranked id list
+            sub = f"(SELECT {cols} FROM {k.table}{w}) m JOIN json_each(?) zr ON zr.value = m.id"
+            count = (rd.execute(f"SELECT COUNT(*) FROM {sub}", args + [ranked]).fetchone()[0] if where
+                     else len(rk[1]))
+            rows = rd.execute(f"SELECT m.* FROM {sub} ORDER BY zr.key LIMIT ? OFFSET ?",
+                              args + [ranked, PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
+        else:
+            count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
+            rows = rd.execute(
+                f"SELECT {cols} FROM {k.table}{w} ORDER BY {order} LIMIT ? OFFSET ?",
+                args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
         items = [{"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
                   "poster": r[6], k.out: r[7]} for r in rows]
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})

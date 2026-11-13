@@ -24,6 +24,7 @@ from .guide import Guide
 from .live import Live
 from .logos import Logos
 from .search import Search
+from .themes import Themes
 from . import settings as zsettings
 from .settings import Settings
 from .shelves import PAGES_MAX, Shelves
@@ -359,6 +360,9 @@ async def vod_liked_one(request):
 async def vod_fill(request):
     cat = _cat(request)
     st = cat.fill_cached() or await db.run(cat.fill)  # two COUNT scans: off the loop
+    th = getattr(request.app.state, "themes", None)
+    if th is not None:  # theme search data (keywords, cast, plot) fill: counts cached 30 s
+        st = {**st, "themes": await db.run(th.progress, cat.k.kind)}
     return JSONResponse(st, headers={"Cache-Control": "no-cache"})
 
 
@@ -609,6 +613,8 @@ async def lifespan(app):
     app.state.catalog = app.state.tmdb.catalog = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy)
     app.state.series = app.state.tmdb.series = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy,
                                                        "series")
+    app.state.themes = Themes(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
+    app.state.themes.start()
     app.state.shows = Shows(app.state.dc, app.state.db, app.state.tmdb, app.state.series)
     app.state.vod.episodes = app.state.shows.play_meta
     app.state.stills = Logos(app.state.dc, cfg.data_dir, "stills", "/api/vod/episodes/{}/image/?kind=movie_image",
@@ -632,6 +638,7 @@ async def lifespan(app):
         await app.state.stats.close()
         await app.state.guide.close()
         await app.state.live.close()
+        await app.state.themes.close()
         await app.state.catalog.close()
         await app.state.series.close()
         await app.state.vod.close()

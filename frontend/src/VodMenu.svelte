@@ -6,9 +6,9 @@
   // pick, Left/Esc back out, Esc closes and gives focus back to the pill. Picks go out via onset.
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
-  import { SORTS, RATINGS, WATCH, menuMove, placeBox, placeSide } from './vodfilter.js';
+  import { menuSorts, RATINGS, WATCH, menuMove, placeBox, placeSide } from './vodfilter.js';
 
-  let { anchor, sort, r, ws, idx = true, onset, onclose } = $props();
+  let { anchor, sort, r, ws, idx = true, hasQ = false, onset, onclose } = $props();
 
   let menu = $state();
   let subEl = $state();
@@ -130,7 +130,7 @@
     style:max-height={`${pos.max}px`}
   >
     <div class="hd" role="presentation">{t('vodfilter.sortBy')}</div>
-    {#each SORTS as s (s)}
+    {#each menuSorts(hasQ) as s (s)}
       <button role="menuitemradio" aria-checked={sort === s} class:on={sort === s} disabled={!idx} onclick={() => pick('sort', s)}>
         <svg class="ck" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5" /></svg>
         <span>{t(`vodfilter.sort.${s}`)}</span>

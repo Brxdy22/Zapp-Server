@@ -1,10 +1,14 @@
 <script>
-  // Catalog tab search box: live channels, movies and series in one type-ahead (GET /api/search?q=).
-  // Nothing runs until the user types; 200 ms debounce, a newer query aborts the older request, the
-  // panel holds at most 8 rows per group (+ "See all" links). Arrows move, Enter opens, Esc closes,
-  // a click outside closes.
+  // Catalog tab search box: live channels, movies, series and people in one type-ahead (GET /api/search?q=).
+  // Movies/series also match by theme (keywords, cast, plot, related words, typos: backend themes.py); a
+  // theme match carries a small 'why' chip. Nothing runs until the user types; 180 ms debounce, a newer query
+  // aborts the older request, the panel holds at most 8 rows per group (+ "See all" links). Arrows move,
+  // Enter opens, Esc closes, a click outside closes.
+  import { t, tp } from './i18n.svelte.js';
+  import { buildRows, totalOf, whyChip } from './searchrows.js';
+
   const MIN = 2;
-  const WAIT = 200;
+  const WAIT = 180;
 
   let q = $state('');
   let res = $state.raw(null); // last answer for `shown`
@@ -19,21 +23,11 @@
   let ctl = null;
 
   const enc = (s) => encodeURIComponent(s);
-  // flat list of navigable rows (render order): channels, movies (+ see all), series (+ see all)
-  const rows = $derived.by(() => {
-    if (!res) return [];
-    const out = [];
-    for (const c of res.channels.items) out.push({ t: 'ch', key: `c${c.id}`, href: `#/live/${c.id}`, c });
-    for (const g of ['movies', 'series']) {
-      const kind = g === 'movies' ? 'movie' : 'series';
-      for (const c of res[g].items) out.push({ t: g, key: `${g}${c.id}`, href: `#/vod/${kind}/${c.id}`, c });
-      if (res[g].total > res[g].items.length)
-        out.push({ t: g, all: true, key: `${g}-all`, href: `#/${g}?q=${enc(res.q)}`, n: res[g].total });
-    }
-    return out;
-  });
-  const total = $derived(res ? res.channels.total + res.movies.total + res.series.total : 0);
+  // flat list of navigable rows (render order): channels, movies (+ see all), series (+ see all), people
+  const rows = $derived(buildRows(res));
+  const total = $derived(totalOf(res));
   const idx = $derived(new Map(rows.map((r, i) => [r.key, i])));
+  const dept = (d) => t(`search.dept.${d === 'd' || d === 'c' ? d : 'a'}`);
 
   function stop() {
     clearTimeout(timer);
@@ -157,14 +151,24 @@
     }}
   >
     {#if r.all}
-      See all {r.n.toLocaleString()} {r.t}
+      {t(`search.seeAll.${r.t}`, { n: r.n.toLocaleString() })}
     {:else if r.t === 'ch'}
       <span class="logo">{#if r.c.logo}<img src={r.c.logo} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}</span>
       {#if r.c.number}<span class="num">{r.c.number}</span>{/if}
       <span class="name">{r.c.name}</span>
+    {:else if r.t === 'people'}
+      <span class="photo">{#if r.c.photo}<img src={r.c.photo} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}</span>
+      <span class="txt">
+        <span class="name">{r.c.name}</span>
+        <span class="sub">{dept(r.c.dept)} · {tp('search.titles', r.c.n)}</span>
+      </span>
     {:else}
+      {@const w = whyChip(r.c.why)}
       <span class="poster">{#if r.c.poster}<img src={r.c.poster} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}</span>
-      <span class="name">{r.c.name}</span>
+      <span class="txt">
+        <span class="name">{r.c.name}</span>
+        {#if w}<span class="why">{t(w[0], w[1])}</span>{/if}
+      </span>
       {#if r.c.year}<span class="year">{r.c.year}</span>{/if}
     {/if}
   </a>
@@ -190,8 +194,8 @@
     {oninput}
     {onkeydown}
     {onfocus}
-    placeholder="Search channels, movies and series"
-    aria-label="Search channels, movies and series"
+    placeholder={t('search.placeholder')}
+    aria-label={t('search.aria')}
     role="combobox"
     aria-autocomplete="list"
     aria-expanded={open}
@@ -201,20 +205,22 @@
     spellcheck="false"
   />
   {#if open}
-    <div class="panel" id="cs-panel" role="listbox" aria-label="Search results" bind:this={panel}>
+    <div class="panel" id="cs-panel" role="listbox" aria-label={t('search.results')} bind:this={panel}>
       {#if res && shown}
         {#if total}
-          {@render group('Channels', res.channels, rows.filter((r) => r.t === 'ch'))}
-          {@render group('Movies', res.movies, rows.filter((r) => r.t === 'movies'))}
-          {@render group('Series', res.series, rows.filter((r) => r.t === 'series'))}
+          {@render group(t('search.group.channels'), res.channels, rows.filter((r) => r.t === 'ch'))}
+          {@render group(t('search.group.movies'), res.movies, rows.filter((r) => r.t === 'movies'))}
+          {@render group(t('search.group.series'), res.series, rows.filter((r) => r.t === 'series'))}
+          {#if res.people}{@render group(t('search.group.people'), res.people, rows.filter((r) => r.t === 'people'))}{/if}
         {:else}
-          <p class="msg">No matches for “{shown}”.</p>
+          <p class="msg">{t('search.none', { q: shown })}</p>
         {/if}
-        {#if res.ready === false}<p class="msg small">Library index still building: movies and series may be missing.</p>{/if}
+        {#if res.ready === false}<p class="msg small">{t('search.building')}</p>
+        {:else if res.learn != null}<p class="msg small">{t('search.learning', { pct: Math.floor(res.learn) })}</p>{/if}
       {:else if busy}
-        <p class="msg">Searching…</p>
+        <p class="msg">{t('search.searching')}</p>
       {:else}
-        <p class="msg">Search failed.</p>
+        <p class="msg">{t('search.failed')}</p>
       {/if}
     </div>
   {/if}
@@ -308,12 +314,39 @@
     font-weight: 600;
     min-height: 0;
   }
-  .name {
+  .txt {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .name,
+  .sub {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  a > .name {
+    flex: 1;
+    min-width: 0;
+  }
+  .sub {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .why {
+    align-self: flex-start;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--hover);
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 16px;
   }
   .num,
   .year {
@@ -326,7 +359,8 @@
     min-width: 2.5em;
   }
   .logo,
-  .poster {
+  .poster,
+  .photo {
     flex: none;
     display: flex;
     align-items: center;
@@ -348,10 +382,16 @@
     width: 30px;
     height: 45px;
   }
-  .poster img {
+  .poster img,
+  .photo img {
     width: 100%;
     height: 100%;
     object-fit: cover;
+  }
+  .photo {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
   }
   .msg {
     margin: 0;

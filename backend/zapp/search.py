@@ -1,10 +1,12 @@
-"""Catalog page search box: live channels + movies + series in one cheap call.
+"""Catalog page search box: live channels + movies + series + people in one cheap call.
 
 Channels: the in-memory list Channels already holds (no Dispatcharr call when warm), matched on a
 case/diacritic-folded name (prefix first, then word start, then anywhere) and on the channel number
 (prefix). Movies/series: the local SQLite index, folded name (fname) LIKE with the same escaping
-as Catalog.list, prefix / word-start matches first, then popularity. Top N per group plus total counts; answers are
-cached per query until the channel list or an index changes.
+as Catalog.list, prefix / word-start matches first, then popularity; once the theme index is built (themes.py)
+also theme matches (keywords, cast, plot, synonyms, typo pass) after the title matches, with a 'why' chip.
+People: cast and crew of the library (themes.people). Top N per group plus total counts; answers are cached per
+query until the channel list or an index changes.
 """
 import re
 import unicodedata
@@ -15,6 +17,7 @@ from .body import Body, Lru
 MIN_Q = 2
 MAX_Q = 100
 TOP = 8
+PEOPLE = 5
 WORD = re.compile(r"\w+")
 
 
@@ -100,6 +103,36 @@ class Search:
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
     def vod(self, cat, q: str):
+        """(total, top titles) of one Catalog for query q. Theme index ready (themes.py): titles matching the
+        query first (prefix, word start, anywhere, then popularity), then theme matches (keywords, cast, plot,
+        synonyms...) by score, each with a 'why' chip. Else the plain title search below."""
+        th = getattr(cat, "themes", None)
+        if th is not None and cat.ready:
+            rd = cat.rd()
+            rk = th.ranked(cat.k.kind, q, rd)
+            if rk is not None:
+                return self._themed(cat, th, rk, rd)
+        return self._plain(cat, q)
+
+    @staticmethod
+    def _themed(cat, th, rk, rd):
+        p, ids, tiers = rk
+        if not ids:
+            return 0, []
+        top = ids[:TOP]
+        got = {r[0]: r for r in rd.execute(f"SELECT {cat._ccols()} FROM {cat.k.table} WHERE id IN "
+                                           f"({','.join('?' * len(top))})", top)}
+        rows = [got[i] for i in top if i in got]
+        tier = dict(zip(top, tiers))
+        items = [{"kind": x["kind"], "id": x["id"], "name": x["name"], "year": x["year"], "poster": x["poster"],
+                  "tmdb_id": r[5], "genres": x["genres"], "_tier": tier[r[0]]} for x, r in zip(cat.cards(rows), rows)]
+        th.why(rd, cat.k.kind, p, items)
+        for it in items:
+            for f in ("tmdb_id", "genres", "_tier"):
+                it.pop(f, None)
+        return len(ids), items
+
+    def _plain(self, cat, q: str):
         """(total, top titles) of one Catalog for query q: fname (folded name) LIKE the folded query,
         escaped like Catalog.list. Rank: prefix (also after a leading article), word start, anywhere;
         a query with punctuation ('100%') puts titles holding it as typed first."""
@@ -134,19 +167,24 @@ class Search:
             except Exception:
                 data = st.channels.data  # Dispatcharr down: whatever is cached (maybe nothing)
         m, s = st.catalog, st.series
-        key = (q.casefold(), id(data), m.gen, m.built_at, s.gen, s.built_at)
+        th = getattr(st, "themes", None)
+        key = (q.casefold(), id(data), m.gen, m.built_at, s.gen, s.built_at, th.gen if th else 0)
         hit = self.bodies.get(key)
         if hit is not None and hit[0] is data:
             return hit[1]
         if len(q) < MIN_Q:
             res = {"q": q, "channels": {"total": 0, "items": []}, "movies": {"total": 0, "items": []},
-                   "series": {"total": 0, "items": []}}
+                   "series": {"total": 0, "items": []}, "people": {"total": 0, "items": []}}
         else:
             ct, ci = self.channels(data, q)
-            # two LIKE scans of the indexes: on the read pool, the event loop stays free
-            (mt, mi), (sv, si) = await dbm.run(lambda: (self.vod(m, q), self.vod(s, q)))
+            # index scans (title LIKE + theme FTS): on the read pool, the event loop stays free
+            (mt, mi), (sv, si), (pt, pi), learn = await dbm.run(
+                lambda: (self.vod(m, q), self.vod(s, q), th.people(q, PEOPLE) if th else (0, []),
+                         th.learn() if th else None))
             res = {"q": q, "channels": {"total": ct, "items": ci}, "movies": {"total": mt, "items": mi},
-                   "series": {"total": sv, "items": si}}
+                   "series": {"total": sv, "items": si}, "people": {"total": pt, "items": pi}}
+            if learn is not None:
+                res["learn"] = learn
         res["ready"] = bool(m.ready and s.ready)
         b = Body(res)
         self.bodies.put(key, (data, b))

@@ -18,7 +18,7 @@
   import { seed, PL, loadPlayed } from './vod.svelte.js';
   import { lift } from './lift.js';
   import { t } from './i18n.svelte.js';
-  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch } from './vodfilter.js';
+  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery } from './vodfilter.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -35,6 +35,11 @@
   const noun = $derived(t(`vodfilter.noun.${K.noun}`));
 
   function fromHash() {
+    const o = readHash();
+    if (!o.q.trim()) o.sort = sortForQuery(o.sort, false, false); // Best match needs a query
+    return o;
+  }
+  function readHash() {
     const i = location.hash.indexOf('?');
     if (i < 0) {
       try {
@@ -56,6 +61,15 @@
   }
 
   const f = $state(fromHash());
+  // a new search starts at Best match (theme search rank); clearing it goes back to the default sort
+  let hadQ = !!f.q.trim();
+  $effect(() => {
+    const has = !!f.q.trim();
+    untrack(() => {
+      if (has !== hadQ) f.sort = sortForQuery(f.sort, hadQ, has);
+      hadQ = has;
+    });
+  });
   let items = $state.raw([]);
   let count = $state(0);
   let more = $state(false);
@@ -263,7 +277,7 @@
 <svelte:window onclick={(e) => gOpen && !e.target.closest?.('.genres') && (gOpen = false)} />
 
 {#if Menu && menuAt}
-  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} onset={setRefine} onclose={closeMenu} />
+  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} hasQ={!!f.q.trim()} onset={setRefine} onclose={closeMenu} />
 {/if}
 
 <div class="vod" bind:this={box}>

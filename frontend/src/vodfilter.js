@@ -3,7 +3,9 @@
 
 export const DEF_SORT = 'added';
 // menu order; labels: vodfilter.sort.<key> (menu), vodfilter.pill.<key> (pill)
-export const SORTS = ['added', 'added_asc', 'name', 'name_desc', 'rating', 'rating_asc', 'popular', 'year', 'year_asc'];
+// relevance: theme search rank, offered (and the default) only while a search query is set
+export const REL = 'relevance';
+export const SORTS = [REL, 'added', 'added_asc', 'name', 'name_desc', 'rating', 'rating_asc', 'popular', 'year', 'year_asc'];
 export const RATINGS = ['', '5', '6', '7', '8'];
 export const WATCH = ['', 'unwatched', 'progress', 'watched'];
 
@@ -15,10 +17,22 @@ export function okRating(v) {
   return v && Number.isFinite(n) && n > 0 && n <= 10 ? String(v) : '';
 }
 
+// Sorts the menu offers: Best match only with a query
+export const menuSorts = (hasQ) => (hasQ ? SORTS : SORTS.filter((s) => s !== REL));
+
+// Sort after the query changed from had to has (non-empty): a new search starts at Best match unless
+// another sort was picked; clearing the search leaves Best match for the default.
+export function sortForQuery(sort, had, has) {
+  if (has && !had && sort === DEF_SORT) return REL;
+  if (!has && sort === REL) return DEF_SORT;
+  return sort;
+}
+
 // Filter state from a hash query (URLSearchParams). minr = new name, r = old links.
+// A link with q= and no sort= ("See all" from the search box) opens at Best match.
 export function parseRefine(p) {
   return {
-    sort: okSort(p.get('sort') || DEF_SORT),
+    sort: okSort(p.get('sort') || ((p.get('q') || '').trim() ? REL : DEF_SORT)),
     r: okRating(p.get('minr') || p.get('r') || ''),
     ws: okWatch(p.get('ws') || ''),
   };

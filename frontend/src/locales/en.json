@@ -415,6 +415,7 @@
     "sortAria": "Sort: {sort}",
     "refine": "Refine",
     "sort": {
+      "relevance": "Best match",
       "added": "Date added (latest first)",
       "added_asc": "Date added (oldest first)",
       "name": "Name A-Z",
@@ -426,6 +427,7 @@
       "year_asc": "Release year (oldest)"
     },
     "pill": {
+      "relevance": "Best match",
       "added": "Newest",
       "added_asc": "Oldest",
       "name": "A-Z",
@@ -465,5 +467,44 @@
     "loading": "Loading…",
     "none": "No {noun}.",
     "error": "Could not load {noun}."
+  },
+  "search": {
+    "placeholder": "Search channels, movies, series, people, themes",
+    "aria": "Search channels, movies, series and people",
+    "results": "Search results",
+    "group": {
+      "channels": "Channels",
+      "movies": "Movies",
+      "series": "Series",
+      "people": "People"
+    },
+    "seeAll": {
+      "movies": "See all {n} movies",
+      "series": "See all {n} series"
+    },
+    "titles": {
+      "one": "{count} title",
+      "other": "{count} titles"
+    },
+    "dept": {
+      "a": "Actor",
+      "d": "Director",
+      "c": "Creator"
+    },
+    "why": {
+      "kw": "Keyword: {v}",
+      "cast": "Cast: {v}",
+      "dir": "Director: {v}",
+      "creator": "Creator: {v}",
+      "coll": "Collection: {v}",
+      "alt": "Also known as {v}",
+      "genre": "Genre: {v}",
+      "plot": "Plot match"
+    },
+    "none": "No matches for “{q}”.",
+    "building": "Library index still building: movies and series may be missing.",
+    "learning": "Theme search still learning: {pct}% of titles have keywords and plots.",
+    "searching": "Searching…",
+    "failed": "Search failed."
   }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   DEF_SORT, SORTS, RATINGS, WATCH, okSort, okRating, okWatch, parseRefine, refineHash, refineApi, refineCount,
-  menuMove, placeBox, placeSide,
+  menuMove, placeBox, placeSide, REL, menuSorts, sortForQuery,
 } from './vodfilter.js';
 
 const q = (s) => new URLSearchParams(s);
@@ -97,4 +97,16 @@ test('every sort, rating and watch value has its strings', () => {
   for (const w of WATCH) assert.ok(en.watch[w || 'all']);
   assert.equal(RATINGS[0], '');
   assert.ok(en.rating.min.includes('{n}'));
+});
+
+test('Best match sort: only with a query, default for new searches and q= links', () => {
+  assert.equal(parseRefine(q('q=christmas')).sort, REL); // See all link from the search box
+  assert.equal(parseRefine(q('q=christmas&sort=name')).sort, 'name');
+  assert.equal(parseRefine(q('')).sort, DEF_SORT);
+  assert.ok(menuSorts(true).includes(REL));
+  assert.ok(!menuSorts(false).includes(REL));
+  assert.equal(sortForQuery(DEF_SORT, false, true), REL); // typing starts a search
+  assert.equal(sortForQuery('rating', false, true), 'rating'); // a picked sort stays
+  assert.equal(sortForQuery(REL, true, false), DEF_SORT); // search cleared
+  assert.equal(sortForQuery(DEF_SORT, true, true), DEF_SORT); // picked Newest while searching: kept
 });
