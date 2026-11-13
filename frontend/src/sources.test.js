@@ -65,3 +65,19 @@ test('cached list: one request, pick updates it, errors are not kept', async () 
   fail = false;
   assert.equal((await cached('/api/vod/movies/9')).sources.length, 2); // retried, not a kept error
 });
+
+test('uniq keeps the first of each account', async () => {
+  const { uniq } = await import('./sources.js');
+  const a = { account: 21, ext: 'mkv' };
+  const b = { account: 21, ext: 'mp4' };
+  const c = { account: 32, ext: '' };
+  assert.deepEqual(uniq([a, b, c, a, { account: null }, null]), [a, c]);
+  assert.deepEqual(uniq(undefined), []);
+});
+
+test('within: answers pass, a hang times out', async () => {
+  const { within } = await import('./sources.js');
+  assert.equal(await within(Promise.resolve(3), 50, 'slow'), 3);
+  await assert.rejects(within(new Promise(() => {}), 20, 'slow'), /slow/);
+  await assert.rejects(within(Promise.reject(new Error('no')), 50, 'slow'), /no/);
+});

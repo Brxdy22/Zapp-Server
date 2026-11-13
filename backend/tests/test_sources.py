@@ -531,3 +531,64 @@ class SeriesPick(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Duplicates(unittest.TestCase):
+    """A provider can carry a title twice (two categories): one source per account, picks still work."""
+
+    def run_(self, coro):
+        return asyncio.run(coro)
+
+    def test_movie_dup_accounts(self):
+        data = {"/api/vod/movies/5/providers/": [rel(1, "mkv", stream="a"), rel(1, "mp4", stream="b"),
+                                                 rel(2, ""), rel(1, None, stream="c")]}
+        s, v, st, tmp, conn = make(data)
+        d = self.run_(s.state(5))
+        self.assertEqual([(x["account"], x["ext"]) for x in d["sources"]], [(1, "mp4"), (2, "")])
+        self.run_(s.set_pick(5, 2))
+        out = self.run_(s.choose(5, data["/api/vod/movies/5/providers/"], AUTO))
+        self.assertEqual((out["account"], out["ext"]), (2, ""))  # missing ext: still picked
+        self.run_(s.set_pick(5, 1))
+        out = self.run_(s.choose(5, data["/api/vod/movies/5/providers/"], {**AUTO, "account": 2}))
+        self.assertEqual((out["account"], out["stream_id"]), (1, "b"))  # the account's best entry
+        conn.close(), tmp.cleanup()
+
+    def test_movie_one_account_twice_is_one_source(self):
+        data = {"/api/vod/movies/6/providers/": [rel(1, "mkv"), rel(1, "mp4")]}
+        s, v, st, tmp, conn = make(data)
+        self.assertEqual(len(self.run_(s.state(6))["sources"]), 1)
+        self.assertFalse(self.run_(s.fallback(6, 1)))  # nothing else to try
+        conn.close(), tmp.cleanup()
+
+    def test_episode_dup_series_relations(self):
+        eps = {7: {"id": 7, "sid": 3, "account": 1, "ext": "mkv"}}
+        data = {
+            "/api/vod/series/3/providers/": [{"id": 31, "m3u_account": {"id": 1, "name": "A"}},
+                                             {"id": 34, "m3u_account": {"id": 1, "name": "A"}},
+                                             {"id": 32, "m3u_account": {"id": 2, "name": "B"}},
+                                             {"id": 35, "m3u_account": {"id": 1, "name": "A"}}],
+            ("/api/vod/series/3/provider-info/", 32): {"episodes": {"1": [{"id": 7}]}},  # no ext
+        }
+        s, v, st, tmp, conn = make(data, eps)
+        app = Starlette(routes=[Route(p, f, methods=m) for p, f, m in sources.ROUTES])
+        app.state.sources = s
+        c = TestClient(app)
+        d = c.get("/api/vod/episodes/7/sources").json()
+        self.assertEqual([x["account"] for x in d["sources"]], [1, 2])
+        r = c.post("/api/vod/episodes/7/sources", json={"account": 2})
+        self.assertEqual((r.status_code, r.json()["pick"]), (200, 2))
+        self.assertEqual(s.pick, {"s3": 2})  # held for the series
+        ep_auto = {"account": 1, "stream_id": None, "ext": "mkv", "exts": ["mkv"]}
+        out = self.run_(s.choose("e7", None, ep_auto))
+        self.assertEqual((out["account"], out["ext"]), (2, ""))
+        r = c.post("/api/vod/episodes/7/sources", json={"account": None})
+        self.assertIsNone(r.json()["pick"])
+        conn.close(), tmp.cleanup()
+
+    def test_pick_of_unknown_account_plays_auto(self):
+        data = {"/api/vod/movies/5/providers/": [rel(1), rel(2, "mkv")]}
+        s, v, st, tmp, conn = make(data)
+        self.run_(s.set_pick(5, 99))
+        out = self.run_(s.choose(5, data["/api/vod/movies/5/providers/"], AUTO))
+        self.assertEqual(out["account"], 1)
+        conn.close(), tmp.cleanup()

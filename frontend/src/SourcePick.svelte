@@ -11,7 +11,7 @@
   // keys inside the menu never reach the player's shortcuts.
   import { tick } from 'svelte';
   import { t } from './i18n.svelte.js';
-  import { cached, peek, pick, nextIndex } from './sources.js';
+  import { cached, peek, pick, nextIndex, uniq, within } from './sources.js';
 
   let { base, acct = null, open = $bindable(false), onpick, page = false } = $props();
 
@@ -46,13 +46,15 @@
     return () => clearTimeout(tm);
   });
 
-  const n = $derived(d?.sources?.length ?? 0);
+  // one row per account (a provider may list a title twice; duplicate keys would break the menu)
+  const srcs = $derived(uniq(d?.sources));
+  const n = $derived(srcs.length);
   const many = $derived(n > 1);
   const one = $derived(page && n === 1); // title page, single provider: shown, not pickable
   // first one not failed = what Auto plays
-  const autoSrc = $derived(d?.sources?.find((s) => !s.failed) ?? d?.sources?.[0] ?? null);
+  const autoSrc = $derived(srcs.find((s) => !s.failed) ?? srcs[0] ?? null);
   const cur = $derived(acct ?? d?.current ?? (page ? (d?.pick ?? autoSrc?.account) : null) ?? null);
-  const curSrc = $derived(d?.sources?.find((s) => s.account === cur) ?? null);
+  const curSrc = $derived(srcs.find((s) => s.account === cur) ?? null);
   const label = $derived(
     curSrc
       ? `${page && many && d?.pick == null ? `${t('providers.auto')} · ` : ''}${curSrc.name}${page ? [curSrc.ext, curSrc.quality].filter(Boolean).map((x) => ` · ${x}`).join('') : ''}`
@@ -60,7 +62,7 @@
   );
 
   // items: Auto + each source
-  const items = $derived(d ? [{ account: null }, ...d.sources] : []);
+  const items = $derived(d ? [{ account: null }, ...srcs] : []);
   const isOn = (s) => (s.account === null ? d?.pick == null : d?.pick === s.account);
 
   $effect(() => {
@@ -73,27 +75,32 @@
     });
   });
 
+  const shut = () => {
+    open = false;
+    btn?.focus();
+  };
+  const PICK_MS = 20000; // a pick that never answers: shown as an error, the picker stays usable
   async function choose(s) {
     if (busy) return;
+    if (isOn(s)) return shut(); // already the pick: nothing to switch
     busy = true;
     msg = '';
     try {
       if (onpick) {
-        open = false;
-        btn?.focus();
-        await onpick(s);
+        shut();
+        await within(onpick(s), PICK_MS, t('providers.timeout'));
         d = peek(base) ?? d;
       } else {
-        d = await pick(base, s.account);
-        open = false;
-        btn?.focus();
+        d = await within(pick(base, s.account), PICK_MS, t('providers.timeout'));
+        shut();
       }
     } catch (e) {
-      open = false;
+      shut();
       msg = t('providers.error', { error: e?.message || e });
       clearTimeout(msgT);
       msgT = setTimeout(() => (msg = ''), 6000);
       d = peek(base) ?? d;
+      load(true); // the server may have applied it late: show what it holds now
     } finally {
       busy = false;
     }
@@ -263,6 +270,11 @@
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 10px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  .page .msg {
+    position: static; /* the hero clips overflow: shown in flow under the button */
+    display: block;
+    margin-top: 6px;
   }
   .page .m {
     position: fixed;

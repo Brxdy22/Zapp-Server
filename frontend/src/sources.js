@@ -64,3 +64,25 @@ export function nextIndex(key, i, n) {
   if (key === 'End') return n - 1;
   return -1;
 }
+
+// One entry per account (a provider can carry a title twice: keyed menus need distinct accounts); null
+// accounts dropped. Order kept: the first of each account (the server's best) stays.
+export function uniq(sources) {
+  const seen = new Set();
+  const out = [];
+  for (const s of sources || []) {
+    if (s?.account == null || seen.has(s.account)) continue;
+    seen.add(s.account);
+    out.push(s);
+  }
+  return out;
+}
+
+// p, or a rejection with msg after ms: a pick that never answers can not leave the picker stuck
+export function within(p, ms, msg) {
+  let tm;
+  return Promise.race([
+    p,
+    new Promise((_, no) => (tm = setTimeout(() => no(new Error(msg)), ms))),
+  ]).finally(() => clearTimeout(tm));
+}

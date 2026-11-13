@@ -299,6 +299,7 @@
     "playing": "playing",
     "failed": "failed, skipped",
     "error": "Could not switch: {error}",
+    "timeout": "no answer from the server",
     "key": "Pick the source (provider)",
     "settings": {
       "title": "Providers",

@@ -52,6 +52,21 @@ def norm(r: dict) -> dict | None:
             "quality": _quality(r)}
 
 
+def distinct(lst: list) -> list:
+    """One source per account (a provider can carry a title twice, e.g. in two categories): a pick names
+    an account, so the menu and the play order need each account once. Keeps the best extension of an
+    account at the place of its first entry."""
+    best: dict = {}
+    for i, s in enumerate(lst):
+        a = s["account"]
+        if a not in best or EXT_RANK.get(s.get("ext") or "", 9) < EXT_RANK.get(lst[best[a]].get("ext") or "", 9):
+            best[a] = i
+    first: dict = {}
+    for i, s in enumerate(lst):
+        first.setdefault(s["account"], i)
+    return [lst[best[a]] for a in sorted(best, key=first.get)]
+
+
 def rank(rels: list, order: list) -> list:
     """Sources in play order: Settings order first (unlisted accounts after), then mp4 > m4v > mkv,
     ties keep the given (Dispatcharr) order. Empty order = auto-best."""
@@ -122,7 +137,7 @@ class Sources:
             rels = []
         for r in rels or []:
             a = r.get("m3u_account") or {}
-            if a.get("id") and r.get("id"):
+            if a.get("id") and r.get("id") and all(x["account"] != a["id"] for x in out):  # first per account
                 out.append({"account": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80], "rel": r["id"]})
         if len(self.series) > 500:
             self.series.clear()
@@ -171,7 +186,7 @@ class Sources:
                 rels = await self.dc.get_json(f"/api/vod/movies/{key}/providers/")
             except Exception:
                 rels = []
-            lst = [x for x in map(norm, rels or []) if x]
+            lst = distinct([x for x in map(norm, rels or []) if x])
         self._keep(key, lst)
         return lst
 
@@ -186,7 +201,7 @@ class Sources:
         Returns the relation to play, with "auto" = the account auto-best would use."""
         auto = {**auto, "auto": auto.get("account")}
         if rels is not None:
-            self._keep(key, [x for x in map(norm, rels) if x])
+            self._keep(key, distinct([x for x in map(norm, rels) if x]))
         order, pick, failed = self.order(), await self._pick(key), self._failed(key)
         if pick is None and not failed:
             if not order or order[0] == auto.get("account"):
