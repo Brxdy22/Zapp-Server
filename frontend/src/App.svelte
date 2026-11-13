@@ -215,9 +215,9 @@
     background: var(--bg);
     color: var(--text);
   }
-  /* Reduced motion: no animations or smooth scrolling anywhere (components add their own finer rules) */
+  /* Reduced motion: no animations or smooth scrolling anywhere (components add their own finer rules; .fillbar is the Billboard slide timer, its animationend advances slides) */
   @media (prefers-reduced-motion: reduce) {
-    :global(*),
+    :global(*:not(.fillbar)),
     :global(*::before),
     :global(*::after) {
       animation-duration: 0.01ms !important;
