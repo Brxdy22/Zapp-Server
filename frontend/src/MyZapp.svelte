@@ -292,7 +292,10 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
-    padding: 2px 2px 10px;
+    /* room for the lift (-3px) + 2px focus ring, which overflow-x:auto would clip; margin cancels the layout shift */
+    padding: 8px 8px 10px;
+    margin: -6px -8px 0;
+    scroll-padding-inline: 8px;
     scrollbar-width: thin;
   }
   .ccard {
