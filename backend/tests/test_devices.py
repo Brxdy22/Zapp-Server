@@ -1,0 +1,223 @@
+"""TV device pairing + device tokens: start, poll, approve, token use, scope, revoke, expiry, rate limits, lock on/off.
+No network: stream/image routes are not reached for real (their state is missing), so "allowed" = not 401/403."""
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from starlette.testclient import TestClient
+
+from zapp import auth, db, devices, main
+from zapp.settings import Settings
+
+
+class Unit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = db.connect(Path(self.tmp.name))
+        self.d = devices.Devices(self.conn)
+
+    def tearDown(self):
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def test_code_shape(self):
+        for _ in range(devices.MAX_PENDING):
+            code, pid = self.d.start()
+            self.assertEqual(len(code), 6)
+            self.assertTrue(set(code) <= set(devices.ALPHABET))
+            self.assertGreaterEqual(len(pid), 40)
+        self.assertIsNone(self.d.start())  # cap on outstanding requests
+        self.assertEqual(len({e["code"] for e in self.d.pending.values()}), devices.MAX_PENDING)
+        for bad in "0O1IL":
+            self.assertNotIn(bad, devices.ALPHABET)
+
+    def test_flow_and_hash_only(self):
+        code, pid = self.d.start()
+        self.assertEqual(self.d.poll(pid), ("pending", None))
+        self.assertIsNone(self.d.approve("ZZZZZZ" if code != "ZZZZZZ" else "YYYYYY", "x"))
+        dev = self.d.approve(code.lower()[:3] + "-" + code.lower()[3:], "Living room")  # case + dash tolerant
+        self.assertEqual(dev["name"], "Living room")
+        self.assertIsNone(self.d.approve(code, "again"))  # single use
+        st, tok = self.d.poll(pid)
+        self.assertEqual(st, "approved")
+        self.assertEqual(self.d.poll(pid), ("expired", None))  # token handed out once, then forgotten
+        self.assertEqual(self.d.check(tok), dev["id"])
+        raw = self.conn.execute("SELECT hash FROM devices").fetchone()[0]
+        self.assertNotIn(tok, raw)
+        self.assertEqual(devices.Devices(self.conn).check(tok), dev["id"])  # restart: loaded from DB
+        self.assertTrue(self.d.revoke(dev["id"]))
+        self.assertIsNone(self.d.check(tok))
+        self.assertIsNone(self.d.check(""))
+        self.assertIsNone(self.d.check("x" * 500))
+
+    def test_expiry(self):
+        now = 1_000_000.0
+        code, pid = self.d.start(now)
+        self.assertEqual(self.d.poll(pid, now + devices.CODE_TTL + 1), ("expired", None))
+        self.assertIsNone(self.d.approve(code, "late", now + devices.CODE_TTL + 1))
+        # approved but never collected: device dropped when the entry expires
+        code, pid = self.d.start(now)
+        dev = self.d.approve(code, "tv", now + 10)
+        self.assertIn(dev["id"], self.d.meta)
+        self.d.outstanding(now + devices.CODE_TTL + devices.COLLECT_GRACE + 20)
+        self.assertNotIn(dev["id"], self.d.meta)
+        self.assertEqual(self.d.poll(pid), ("expired", None))
+        # approved near the end of the window: still COLLECT_GRACE to poll
+        code, pid = self.d.start(now)
+        self.d.approve(code, "tv", now + devices.CODE_TTL - 1)
+        self.assertEqual(self.d.poll(pid, now + devices.CODE_TTL + 60)[0], "approved")
+
+    def test_seen_throttled(self):
+        code, pid = self.d.start()
+        did = self.d.approve(code, "tv")["id"]
+        self.d.seen(did, 5000.0)
+        self.assertEqual(self.conn.execute("SELECT last_seen FROM devices").fetchone()[0], 5000.0)
+        self.d.seen(did, 5100.0)  # within SEEN_EVERY: memory only
+        self.assertEqual(self.conn.execute("SELECT last_seen FROM devices").fetchone()[0], 5000.0)
+        self.assertEqual(self.d.meta[did]["last_seen"], 5100.0)
+        self.d.seen(did, 5000.0 + devices.SEEN_EVERY + 1)
+        self.assertEqual(self.conn.execute("SELECT last_seen FROM devices").fetchone()[0], 5000.0 + devices.SEEN_EVERY + 1)
+
+    def test_tag_playlist(self):
+        pl = b"#EXTM3U\n#EXTINF:4.0,\nhls/remux/0.ts\n#EXTINF:4.0,\n12.ts?vid=a\n#EXT-X-ENDLIST\n"
+        out = devices.tag_playlist(pl, "TOK").decode().split("\n")
+        self.assertIn("hls/remux/0.ts?dt=TOK", out)
+        self.assertIn("12.ts?vid=a&dt=TOK", out)
+        self.assertIn("#EXT-X-ENDLIST", out)
+
+    def test_base_url(self):
+        class R:
+            def __init__(self, h, scheme="http", host="10.0.0.2", port=8080):
+                self.headers = h
+                self.url = type("U", (), {"scheme": scheme, "hostname": host, "port": port})()
+        self.assertEqual(devices.base_url(R({"host": "zapp.lan:8080"})), "http://zapp.lan:8080")
+        self.assertEqual(devices.base_url(R({"host": "x", "x-forwarded-proto": "https", "x-forwarded-host": "z.example"})),
+                         "https://z.example")
+        self.assertEqual(devices.base_url(R({"host": "bad host/<x>"})), "http://10.0.0.2:8080")
+
+
+class Api(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.conn = db.connect(Path(self.tmp.name))
+        st = main._inner.state
+        st.db = self.conn
+        st.settings = Settings(self.conn)
+        st.auth = self.a = auth.Auth(self.conn)
+        st.devices = self.d = devices.Devices(self.conn)
+        self.web = TestClient(main.app)
+        self.tv = TestClient(main.app, raise_server_exceptions=False)  # TV routes hit missing state: 500 = allowed
+
+    def tearDown(self):
+        for k in ("db", "settings", "auth", "devices"):
+            delattr(main._inner.state, k)
+        self.conn.close()
+        self.tmp.cleanup()
+
+    def pair(self, name="Living room"):
+        r = self.tv.post("/api/device/pair/start")
+        self.assertEqual(r.status_code, 200)
+        s = r.json()
+        self.assertTrue(s["approve_url"].endswith(f"/#/pair?code={s['code']}"))
+        self.assertEqual(s["expires_in"], devices.CODE_TTL)
+        self.assertEqual(self.tv.get("/api/device/pair/poll", params={"poll_id": s["poll_id"]}).json(),
+                         {"status": "pending"})
+        r = self.web.post("/api/device/pair/approve", json={"code": s["code"], "name": name})
+        self.assertEqual(r.status_code, 200, r.text)
+        p = self.tv.get("/api/device/pair/poll", params={"poll_id": s["poll_id"]}).json()
+        self.assertEqual(p["status"], "approved")
+        self.assertEqual(self.tv.get("/api/device/pair/poll", params={"poll_id": s["poll_id"]}).json(),
+                         {"status": "expired"})
+        return p["token"], r.json()["device"]
+
+    def H(self, tok):
+        return {"Authorization": f"Bearer {tok}"}
+
+    def test_flow_lock_off(self):
+        tok, dev = self.pair()
+        self.assertEqual(self.tv.get("/api/settings", headers=self.H(tok)).status_code, 403)
+        me = self.tv.get("/api/device/me", headers=self.H(tok)).json()
+        self.assertEqual((me["id"], me["name"]), (dev["id"], "Living room"))
+        lst = self.web.get("/api/devices").json()["devices"]
+        self.assertEqual([x["name"] for x in lst], ["Living room"])
+        self.assertIsNotNone(lst[0]["last_seen"])
+        self.assertEqual(self.web.delete(f"/api/devices/{dev['id']}").status_code, 204)
+        r = self.tv.get("/api/device/me", headers=self.H(tok))
+        self.assertEqual(r.status_code, 401)  # revoked: 401 at once even with the lock off
+        self.assertNotIn("x-zapp-locked", r.headers)
+        self.assertEqual(self.tv.get("/api/settings", headers=self.H("nope")).status_code, 401)
+        self.assertEqual(self.web.delete("/api/devices/999").status_code, 404)
+
+    def test_lock_on(self):
+        self.assertEqual(self.web.post("/api/auth/pin", json={"pin": "1234"}).status_code, 200)
+        stranger = TestClient(main.app)
+        # pairing start/poll are open; approve needs the PIN session
+        s = stranger.post("/api/device/pair/start").json()
+        self.assertEqual(stranger.post("/api/device/pair/approve", json={"code": s["code"]}).status_code, 401)
+        self.assertEqual(stranger.get("/api/devices").status_code, 401)
+        tok, dev = self.pair()
+        # the TV has no cookie: its token alone opens browse/play/favourites/progress, not settings etc.
+        for p in ("/api/live/1/index.m3u8", "/api/logo/1", "/api/vod/poster/1", "/api/vod/movies/1/play",
+                  "/api/channels", "/api/favourites", "/api/vod/played", "/api/stats"):
+            self.assertNotIn(self.tv.get(p, headers=self.H(tok)).status_code, (401, 403), p)
+            self.assertEqual(self.tv.get(p).status_code, 401, p)
+        for p in ("/api/live/1/index.m3u8", "/api/logo/1", "/api/vod/movies/1/hls/remux/0.ts"):
+            self.assertNotIn(self.tv.get(p, params={"dt": tok}).status_code, (401, 403), p)
+        self.assertEqual(self.tv.get("/api/live/1/index.m3u8", params={"dt": "bad"}).status_code, 401)
+        self.assertEqual(self.tv.get("/api/channels", params={"dt": tok}).status_code, 401)  # dt: media URLs only
+        for m, p, body in (("GET", "/api/settings", None), ("PUT", "/api/settings", {}),
+                           ("POST", "/api/settings/action/reindex", None), ("POST", "/api/auth/pin", {"pin": None}),
+                           ("POST", "/api/auth/login", {"pin": "1234"}), ("GET", "/api/devices", None),
+                           ("DELETE", "/api/devices", None), ("DELETE", f"/api/devices/{dev['id']}", None),
+                           ("POST", "/api/device/pair/approve", {"code": "AAAAAA"})):
+            r = self.tv.request(m, p, headers=self.H(tok), json=body)
+            self.assertEqual(r.status_code, 403, (m, p))
+        self.assertIn(dev["id"], self.d.meta)
+        self.assertTrue(self.a.enabled)
+        # revoke all from the web
+        self.assertEqual(self.web.delete("/api/devices").json(), {"revoked": 1})
+        self.assertEqual(self.tv.get("/api/channels", headers=self.H(tok)).status_code, 401)
+
+    def test_device_self_unpair(self):
+        tok, dev = self.pair()
+        self.assertEqual(self.tv.delete("/api/device/me", headers=self.H(tok)).status_code, 204)
+        self.assertEqual(self.d.list(), [])
+        self.assertEqual(self.tv.get("/api/device/me").status_code, 401)
+
+    def test_rate_limits(self):
+        for _ in range(devices.START_PER_MIN):
+            self.assertEqual(self.tv.post("/api/device/pair/start").status_code, 200)
+        r = self.tv.post("/api/device/pair/start")
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("Retry-After", r.headers)
+        # wrong codes on approve back off after 5
+        codes = [r.status_code for r in (self.web.post("/api/device/pair/approve", json={"code": "AAAAAA"})
+                                         for _ in range(6))]
+        self.assertEqual(codes[:4], [404] * 4)
+        self.assertEqual(codes[-1], 429)
+        # poll: per-IP cap
+        st = [self.tv.get("/api/device/pair/poll", params={"poll_id": "x"}).status_code
+              for _ in range(devices.POLL_PER_MIN + 1)]
+        self.assertEqual(st[-1], 429)
+        self.assertEqual(st[0], 200)
+
+    def test_bad_inputs(self):
+        self.assertEqual(self.web.post("/api/device/pair/approve", content=b"nope").status_code, 400)
+        self.assertEqual(self.tv.get("/api/device/pair/poll").json(), {"status": "expired"})
+        self.assertIn(self.tv.get("/api/device/pair/start").status_code, (404, 405))  # POST only
+
+    def test_check_is_cheap(self):
+        tok, _ = self.pair()
+        for i in range(devices.MAX_DEVICES - 1):
+            self.d.by_hash[f"{i:064x}"] = 10_000 + i
+        scope = {"headers": [(b"host", b"x"), (b"user-agent", b"tv"), (b"authorization", f"Bearer {tok}".encode())],
+                 "query_string": b""}
+        t = time.perf_counter()
+        for _ in range(10000):
+            self.d.check(devices.token_of(scope, "/api/channels"))
+        self.assertLess((time.perf_counter() - t) / 10000, 20e-6)  # a few us per request
+
+
+if __name__ == "__main__":
+    unittest.main()

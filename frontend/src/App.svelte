@@ -16,7 +16,7 @@
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
   const parse = () => {
     const [page = 'dashboard', arg, b, c, d] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
@@ -52,6 +52,8 @@
       const all = svc && c === 'all' && (d === 'new' || d === 'pop') ? d : null;
       return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog', svc, all };
     }
+    // #/pair?code=XXXXXX: approve a TV (its QR code opens this)
+    if (page === 'pair') return { page, arg: null, code: new URLSearchParams(location.hash.split('?')[1] || '').get('code') || '' };
     // #/myzapp/<row>: View all page of one My Zapp row
     if (page === 'myzapp') return { page, arg: null, row: arg || '' };
     return { page: NAV.some((n) => n.id === page) ? page : 'dashboard', arg: arg ? Number(arg) : null };
@@ -137,6 +139,8 @@
       {#await import('./MyZapp.svelte') then M}<M.default row={route.row} />{/await}
     {:else if route.page === 'dashboard'}
       {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} svc={route.svc} all={route.all} />{/await}
+    {:else if route.page === 'pair'}
+      {#await import('./Devices.svelte') then M}<M.default page code={route.code} />{/await}
     {:else if route.page === 'settings'}
       {#await import('./Settings.svelte') then M}<M.default />{/await}
     {:else}

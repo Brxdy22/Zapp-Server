@@ -1,0 +1,397 @@
+"""TV device pairing + device tokens (for the Android TV apps, 0.6+). See docs/DEVICE_API.md.
+
+Flow: the TV calls POST /api/device/pair/start (open, rate-limited) and shows the 6-char code plus a QR of
+approve_url. Someone signed in to the web app (PIN session if the lock is on) approves the code with a
+device name. The TV polls GET /api/device/pair/poll and receives its token once; then it sends
+`Authorization: Bearer <token>` (or `?dt=<token>` on stream/image URLs only).
+
+Storage: table `devices` holds only sha256(token) (tokens are 32 random bytes, so a plain hash is enough).
+All hashes are loaded into a dict, so the per-request check is one sha256 + one dict lookup: no DB hit.
+Lookups are keyed by the hash of the secret, so lookup timing tells nothing about the secret itself;
+pairing codes (low entropy) are compared with hmac.compare_digest against every pending entry (<= MAX_PENDING).
+last_seen is kept in memory and written at most once per SEEN_EVERY seconds per device, off the event loop.
+
+Scope: a device token may browse, play, use favourites, resume/progress, watch later/liked and stats; it
+may NOT touch settings, the PIN (/api/auth/*), approve pairings or manage devices (DENY below) -> 403.
+"""
+import asyncio
+import hashlib
+import hmac
+import logging
+import os
+import re
+import secrets
+import time
+from collections import deque
+from urllib.parse import parse_qsl
+
+from starlette.responses import JSONResponse, Response
+
+from .auth import Limiter, _ip, _json, _locked_out
+
+log = logging.getLogger("zapp.devices")
+
+ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
+CODE_LEN = 6
+CODE_TTL = 600  # s
+COLLECT_GRACE = 120  # s an approved token waits for the TV's poll, at least
+MAX_PENDING = 20
+MAX_DEVICES = 50
+START_PER_MIN = 10
+POLL_PER_MIN = 120
+SEEN_EVERY = 300  # s between last_seen writes per device
+NAME_MAX = 40
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL)"""
+
+# Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
+DENY = ("/api/settings", "/api/auth/", "/api/device/pair/approve", "/api/devices")
+# Stream / image URLs: the only ones that also take ?dt=<token> (players cannot always set headers).
+MEDIA = ("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/still/")
+MEDIA_VOD = ("/api/vod/movies/", "/api/vod/episodes/")
+
+
+def is_media(path: str) -> bool:
+    return path.startswith(MEDIA) or (path.startswith(MEDIA_VOD) and ("/play" in path or "/hls/" in path))
+
+
+def _h(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def norm_code(code) -> str:
+    if not isinstance(code, str) or len(code) > 32:
+        return ""
+    return re.sub(r"[\s-]", "", code).upper()
+
+
+class Rate:
+    """Sliding one-minute window per key."""
+
+    def __init__(self, per_min: int):
+        self.n = per_min
+        self.hits = {}
+
+    def hit(self, key, now) -> bool:
+        q = self.hits.get(key)
+        if q is None:
+            if len(self.hits) > 5000:
+                self.hits.clear()
+            q = self.hits[key] = deque()
+        while q and q[0] <= now - 60:
+            q.popleft()
+        if len(q) >= self.n:
+            return False
+        q.append(now)
+        return True
+
+
+class Devices:
+    def __init__(self, conn):
+        self.conn = conn
+        conn.execute(SCHEMA)
+        conn.commit()
+        self.by_hash = {}  # sha256 hex -> device id (the hot-path set)
+        self.meta = {}  # id -> {"name", "created", "last_seen"}
+        self.saved = {}  # id -> last_seen value in the DB
+        for i, name, h, created, seen in conn.execute("SELECT id, name, hash, created, last_seen FROM devices"):
+            self.by_hash[h] = i
+            self.meta[i] = {"name": name, "created": created, "last_seen": seen}
+            self.saved[i] = seen or 0
+        self.pending = {}  # poll hash -> {"code", "exp", "token", "id"}
+        self.start_rate = Rate(START_PER_MIN)
+        self.poll_rate = Rate(POLL_PER_MIN)
+        self.per_ip = Limiter(5)  # wrong codes on approve
+        self.glob = Limiter(20)
+
+    # ---------- tokens (hot path) ----------
+    def check(self, token):
+        """Device id for a token, or None. One sha256 + one dict lookup."""
+        if not token or len(token) > 128:
+            return None
+        return self.by_hash.get(_h(token))
+
+    def seen(self, did, now=None):
+        """Note a request from device did; persist last_seen at most every SEEN_EVERY s (off the loop)."""
+        now = now or time.time()
+        m = self.meta.get(did)
+        if m is None:
+            return
+        m["last_seen"] = now
+        if now - self.saved.get(did, 0) < SEEN_EVERY:
+            return
+        self.saved[did] = now
+        try:
+            asyncio.get_running_loop().run_in_executor(None, self._write_seen, did, now)
+        except RuntimeError:
+            self._write_seen(did, now)
+
+    def _write_seen(self, did, now):
+        try:
+            self.conn.execute("UPDATE devices SET last_seen=? WHERE id=?", (now, did))
+            self.conn.commit()
+        except Exception:
+            log.warning("last_seen write failed", exc_info=True)
+
+    # ---------- pairing ----------
+    def _prune(self, now):
+        for ph, e in list(self.pending.items()):
+            if e["exp"] < now:
+                del self.pending[ph]
+                if e["id"] is not None:  # approved but never collected: the token is lost, drop the device
+                    self.revoke(e["id"])
+
+    def outstanding(self, now) -> int:
+        self._prune(now)
+        return len(self.pending)
+
+    def start(self, now=None):
+        """New pairing request -> (code, poll_id), or None if MAX_PENDING are outstanding."""
+        now = now or time.time()
+        if self.outstanding(now) >= MAX_PENDING:
+            return None
+        used = {e["code"] for e in self.pending.values()}
+        while True:
+            code = "".join(secrets.choice(ALPHABET) for _ in range(CODE_LEN))
+            if code not in used:
+                break
+        poll_id = secrets.token_urlsafe(32)
+        self.pending[_h(poll_id)] = {"code": code, "exp": now + CODE_TTL, "token": None, "id": None}
+        return code, poll_id
+
+    def poll(self, poll_id, now=None):
+        """-> ("pending", None) | ("approved", token) once | ("expired", None)."""
+        now = now or time.time()
+        if not isinstance(poll_id, str) or len(poll_id) > 128:
+            return "expired", None
+        self._prune(now)
+        ph = _h(poll_id)
+        e = self.pending.get(ph)
+        if e is None:
+            return "expired", None
+        if e["token"] is None:
+            return "pending", None
+        del self.pending[ph]  # single delivery: the token now exists only on the TV
+        return "approved", e["token"]
+
+    def approve(self, code, name, now=None):
+        """Approve a pending code -> device dict, or None if no pending, unapproved code matches."""
+        now = now or time.time()
+        self._prune(now)
+        code = norm_code(code)
+        hit = None
+        for e in self.pending.values():  # constant-time compare against every pending code
+            if hmac.compare_digest(code.encode(), e["code"].encode()) and e["token"] is None:
+                hit = e
+        if hit is None or len(code) != CODE_LEN:
+            return None
+        token = secrets.token_urlsafe(32)
+        h = _h(token)
+        cur = self.conn.execute("INSERT INTO devices (name, hash, created, last_seen) VALUES (?, ?, ?, NULL)",
+                                (name, h, now))
+        self.conn.commit()
+        did = cur.lastrowid
+        self.meta[did] = {"name": name, "created": now, "last_seen": None}
+        self.saved[did] = 0
+        self.by_hash[h] = did
+        hit.update(token=token, id=did, code="", exp=max(hit["exp"], now + COLLECT_GRACE))  # code single-use
+        log.info("device %s paired (%s)", did, name)
+        return {"id": did, "name": name, "created": now}
+
+    # ---------- management ----------
+    def list(self):
+        return [{"id": i, **m} for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"])]
+
+    def revoke(self, did) -> bool:
+        if did not in self.meta:
+            return False
+        self.conn.execute("DELETE FROM devices WHERE id=?", (did,))
+        self.conn.commit()
+        for h in [h for h, i in self.by_hash.items() if i == did]:
+            del self.by_hash[h]
+        self.meta.pop(did, None)
+        self.saved.pop(did, None)
+        log.info("device %s revoked", did)
+        return True
+
+    def revoke_all(self) -> int:
+        n = len(self.meta)
+        self.conn.execute("DELETE FROM devices")
+        self.conn.commit()
+        self.by_hash.clear()
+        self.meta.clear()
+        self.saved.clear()
+        for e in self.pending.values():  # approved-but-uncollected tokens die too
+            e["token"] = None
+            e["exp"] = 0
+            e["id"] = None
+        log.info("all %d devices revoked", n)
+        return n
+
+
+# ---------- middleware helpers ----------
+def token_of(scope, path):
+    """Bearer token from the Authorization header, else ?dt= on media URLs only. None = none sent."""
+    for k, v in scope.get("headers") or ():
+        if k == b"authorization":
+            s = v.decode("latin-1")
+            return s[7:].strip() if s[:7].lower() == "bearer " else ""
+    qs = scope.get("query_string") or b""
+    if b"dt=" in qs and is_media(path):
+        for k, v in parse_qsl(qs.decode("latin-1")):
+            if k == "dt":
+                return v
+    return None
+
+
+def denied(path) -> bool:
+    return path.startswith(DENY)
+
+
+_BAD = (b'{"error":"bad device token"}', [(b"content-type", b"application/json"), (b"cache-control", b"no-store"),
+                                         (b"www-authenticate", b'Bearer error="invalid_token"'),
+                                         (b"content-length", b"28")])
+_SCOPE = (b'{"error":"not allowed for devices"}', [(b"content-type", b"application/json"),
+                                                  (b"cache-control", b"no-store"), (b"content-length", b"35")])
+
+
+async def reject(send, scope_err=False):
+    body, headers = _SCOPE if scope_err else _BAD
+    await send({"type": "http.response.start", "status": 403 if scope_err else 401, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
+def tag_playlist(body: bytes, dt: str) -> bytes:
+    """Carry ?dt= into every URI line of an HLS playlist (players drop the query on relative segment URLs)."""
+    out = []
+    for ln in body.decode().split("\n"):
+        if ln and not ln.startswith("#"):
+            ln += ("&" if "?" in ln else "?") + "dt=" + dt
+        out.append(ln)
+    return "\n".join(out).encode()
+
+
+def dt_of(request):
+    """The ?dt= of a request that the middleware accepted (it 401s bad ones), else None."""
+    dt = request.query_params.get("dt")
+    return dt if dt and request.scope.get("state", {}).get("device") is not None else None
+
+
+# ---------- HTTP ----------
+_NS = {"Cache-Control": "no-store"}
+_HOST = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](:\d{1,5})?$")
+
+
+def base_url(request) -> str:
+    """Public base for approve_url: ZAPP_PUBLIC_URL env, else X-Forwarded-Proto/-Host, else the Host header."""
+    env = os.environ.get("ZAPP_PUBLIC_URL", "").strip().rstrip("/")
+    if env:
+        return env
+    h = request.headers
+    proto = (h.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip().lower()
+    host = (h.get("x-forwarded-host") or h.get("host") or "").split(",")[0].strip()
+    if proto not in ("http", "https"):
+        proto = "http"
+    if not _HOST.match(host):
+        host = f"{request.url.hostname or 'localhost'}:{request.url.port or 80}"
+    return f"{proto}://{host}"
+
+
+def _err(msg, status):
+    return JSONResponse({"error": msg}, status_code=status, headers=_NS)
+
+
+async def pair_start(request):
+    """POST -> {code, poll_id, approve_url, expires_in, interval}. Open; 10/min per IP; 20 outstanding max."""
+    d = request.app.state.devices
+    now = time.time()
+    if not d.start_rate.hit(_ip(request), now):
+        return JSONResponse({"error": "too many requests", "wait": 60}, status_code=429,
+                            headers={**_NS, "Retry-After": "60"})
+    r = d.start(now)
+    if r is None:
+        return JSONResponse({"error": "too many pending pairings", "wait": 60}, status_code=429,
+                            headers={**_NS, "Retry-After": "60"})
+    code, poll_id = r
+    return JSONResponse({"code": code, "poll_id": poll_id, "approve_url": f"{base_url(request)}/#/pair?code={code}",
+                         "expires_in": CODE_TTL, "interval": 3}, headers=_NS)
+
+
+async def pair_poll(request):
+    """GET ?poll_id= -> {"status": "pending"} | {"status": "approved", "token"} (once) | {"status": "expired"}."""
+    d = request.app.state.devices
+    if not d.poll_rate.hit(_ip(request), time.time()):
+        return JSONResponse({"error": "too many requests", "wait": 10}, status_code=429,
+                            headers={**_NS, "Retry-After": "10"})
+    st, tok = d.poll(request.query_params.get("poll_id"))
+    body = {"status": st}
+    if tok:
+        body["token"] = tok
+    return JSONResponse(body, headers=_NS)
+
+
+async def pair_approve(request):
+    """POST {code, name} -> {"device": {...}}. Needs a PIN session when the lock is on (middleware + here);
+    never a device token (middleware 403). Wrong codes back off like wrong PINs."""
+    a = request.app.state.auth
+    if a.enabled and not a.check(request.headers.get("cookie", "")):
+        return _err("locked", 401)
+    d = request.app.state.devices
+    ip = _ip(request)
+    now = time.time()
+    wait = max(d.per_ip.wait(ip, now), d.glob.wait("*", now))
+    if wait:
+        return _locked_out(wait)
+    body = await _json(request)
+    if body is None:
+        return _err("bad body", 400)
+    name = body.get("name")
+    name = " ".join(name.split())[:NAME_MAX] if isinstance(name, str) else ""
+    if not name:
+        name = "TV"
+    if len(d.meta) >= MAX_DEVICES:
+        return _err(f"device limit ({MAX_DEVICES}) reached: revoke one first", 409)
+    dev = d.approve(body.get("code"), name, now)
+    if dev is None:
+        d.per_ip.fail(ip, now)
+        d.glob.fail("*", now)
+        log.warning("wrong pairing code from %s", ip)
+        wait = max(d.per_ip.wait(ip, now), d.glob.wait("*", now))
+        return _locked_out(wait) if wait else _err("unknown or expired code", 404)
+    d.per_ip.ok(ip)
+    return JSONResponse({"device": dev}, headers=_NS)
+
+
+async def devices_list(request):
+    """GET -> {"devices": [...]}; DELETE -> revoke all."""
+    d = request.app.state.devices
+    if request.method == "DELETE":
+        return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
+    return JSONResponse({"devices": d.list()}, headers=_NS)
+
+
+async def device_one(request):
+    """DELETE /api/devices/<id>: revoke one."""
+    if not request.app.state.devices.revoke(request.path_params["did"]):
+        return _err("no such device", 404)
+    return Response(status_code=204)
+
+
+async def device_me(request):
+    """Device token only. GET -> {id, name, created}; DELETE -> unpair this device (its own token only)."""
+    did = request.scope.get("state", {}).get("device")
+    d = request.app.state.devices
+    if did is None or did not in d.meta:
+        return _err("device token needed", 401)
+    if request.method == "DELETE":
+        d.revoke(did)
+        return Response(status_code=204)
+    m = d.meta[did]
+    return JSONResponse({"id": did, "name": m["name"], "created": m["created"]}, headers=_NS)
+
+
+ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/poll", pair_poll, ["GET"]),
+          ("/api/device/pair/approve", pair_approve, ["POST"]), ("/api/device/me", device_me, ["GET", "DELETE"]),
+          ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["DELETE"]))
+OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no PIN session needed

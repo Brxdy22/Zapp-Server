@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db
+from . import auth, config, db, devices
 from .body import Body
 from .catalog import SORTS, Catalog
 from .channels import Channels
@@ -120,8 +120,10 @@ async def live_playlist(request):
     body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"])
     if body is None:
         return JSONResponse(why, status_code=502, headers={"Cache-Control": "no-store"})
+    dt = devices.dt_of(request)
     return Response(
-        body, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-cache"}
+        devices.tag_playlist(body, dt) if dt else body, media_type="application/vnd.apple.mpegurl",
+        headers={"Cache-Control": "no-cache"}
     )
 
 
@@ -450,7 +452,9 @@ async def vod_play(request):
     except Exception:
         _log.warning("vod hls start %s %s failed", mid, mode, exc_info=True)
         return JSONResponse({"error": "stream start failed"}, status_code=502)
-    return Response(vod.playlist(info, mode), media_type="application/vnd.apple.mpegurl",
+    dt = devices.dt_of(request)
+    pl = vod.playlist(info, mode)
+    return Response(devices.tag_playlist(pl, dt) if dt else pl, media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
 
 
@@ -541,6 +545,7 @@ async def lifespan(app):
     app.state.search = Search(app.state)
     app.state.settings = Settings(app.state.db)
     app.state.auth = auth.Auth(app.state.db)
+    app.state.devices = devices.Devices(app.state.db)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -656,6 +661,7 @@ app = Starlette(
     routes=[
         Route("/api/health", health),
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
@@ -718,15 +724,25 @@ _gzip = GZipMiddleware(_inner, minimum_size=1024)
 
 async def app(scope, receive, send):  # noqa: F811
     path = scope.get("path", "") if scope["type"] == "http" else ""
-    a = getattr(_inner.state, "auth", None)  # PIN lock: in-memory HMAC check, only when on
-    if a is not None and a.pin is not None and path.startswith("/api/") and not path.startswith(auth.OPEN) and (
-        not a.check(auth.cookie_of(scope))
-    ):
-        return await auth.deny(send)
-    if path.startswith(("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/src/",
-                        "/api/vod/still/")) or (
-        path.startswith(("/api/vod/movies/", "/api/vod/episodes/")) and ("/play" in path or "/hls/" in path)
-    ):
+    if path.startswith("/api/"):
+        # Device token (Bearer, or ?dt= on media URLs): sha256 + dict lookup, works with the lock on or off.
+        tok = devices.token_of(scope, path)
+        if tok is not None:
+            dv = getattr(_inner.state, "devices", None)
+            did = dv.check(tok) if dv is not None else None
+            if did is None:
+                return await devices.reject(send)  # unknown / revoked: 401 at once
+            if devices.denied(path):
+                return await devices.reject(send, scope_err=True)  # settings, PIN, pairing, devices: web only
+            dv.seen(did)
+            scope.setdefault("state", {})["device"] = did
+        else:
+            a = getattr(_inner.state, "auth", None)  # PIN lock: in-memory HMAC check, only when on
+            if a is not None and a.pin is not None and not path.startswith(auth.OPEN) and not path.startswith(
+                devices.OPEN
+            ) and not a.check(auth.cookie_of(scope)):
+                return await auth.deny(send)
+    if path.startswith("/api/vod/src/") or devices.is_media(path):
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)
 

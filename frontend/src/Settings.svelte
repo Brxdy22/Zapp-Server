@@ -241,6 +241,7 @@
   </section>
 
   <AuthSettings />
+  {#await import('./Devices.svelte') then M}<M.default />{/await}
 </div>
 
 <style>
