@@ -44,7 +44,7 @@ addEventListener('keydown', (e) => {
     if (!c) return;
     e.preventDefault();
     goChannel(c);
-  } else if (e.key === 'p' || e.key === 'P') {
+  } else if (e.key === 'p' && !e.shiftKey) {
     const v = pipVideo() || (P.ch ? activeVideo() : null);
     if (!v) return;
     e.preventDefault();
