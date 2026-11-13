@@ -1,6 +1,5 @@
 <script>
   import { P, setDockH, dockLimits } from './player.svelte.js';
-  import { t } from './i18n.svelte.js';
   // def: default height in px for this page (used when nothing is saved)
   // onchange(h): called after user resizes (h = null on reset)
   let { def, onchange = () => {} } = $props();
@@ -56,7 +55,7 @@
   class="split"
   role="separator"
   aria-orientation="horizontal"
-  aria-label={t('layout.resizePlayer')}
+  aria-label="Resize player (double-click or Enter to reset)"
   aria-valuenow={Math.round(h)}
   aria-valuemin={dockLimits().min}
   aria-valuemax={dockLimits().max}

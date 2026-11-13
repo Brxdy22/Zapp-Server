@@ -3,11 +3,8 @@ import App from './App.svelte';
 import { boot } from './profiles.svelte.js';
 import { startC3 } from './c3.svelte.js'; // accent, PWA prompt, Backspace / P keys; rest lazy on idle
 import { watchChunks } from './stale.js';
-import { watchOutage } from './outage.svelte.js';
-import { reloadData } from './data.svelte.js';
 
 watchChunks(); // an old tab after a deploy: a lazy chunk that is gone reloads the page once
-watchOutage(reloadData); // outage banner: watches fetch results only, no request while all is well
 
 const target = document.getElementById('app');
 // PIN lock: index.html already asked /api/auth/status. Locked -> lazy lock screen only (no app, no flash).

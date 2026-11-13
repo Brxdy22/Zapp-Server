@@ -3,7 +3,6 @@
   // tile; polls the live window (4 Hz) only while shown.
   import { liveState, seekLive, goLive } from './player.svelte.js';
   import { S, setSetting } from './settings.svelte.js';
-  import { t } from './i18n.svelte.js';
 
   const STEPS = [10, 15, 20, 30];
   const step = $derived(S.skipStep); // Settings tab value, shared with the VOD player
@@ -148,7 +147,7 @@
 </script>
 
 <div class="seek" class:vis bind:this={el}>
-  <button onclick={() => skip(-step)} aria-label={t('player.seek.back', { n: step })} title={t('player.seek.backShort', { n: step })}>
+  <button onclick={() => skip(-step)} aria-label={`Back ${step} seconds`} title={`Back ${step} s`}>
     <svg viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5" /></svg>
   </button>
   <div
@@ -158,23 +157,23 @@
     onkeydown={key}
     role="slider"
     tabindex="0"
-    aria-label={t('player.seek.aria')}
+    aria-label="Live rewind"
     aria-valuemin={0}
     aria-valuemax={Math.round(len)}
     aria-valuenow={Math.round(len - behind)}
-    aria-valuetext={atLive ? t('catalog.live') : t('player.seek.behind', { time: fmt(behind) })}
-    title={t('player.seek.window', { time: fmt(len), n: step })}
+    aria-valuetext={atLive ? 'Live' : `${fmt(behind)} behind live`}
+    title={`Rewind window ${fmt(len)} (arrows skip ${step} s)`}
   >
     <div class="rail"><div class="fill" style:transform={`scaleX(${pct / 100})`}></div></div>
     <div class="thumb" style:left={`${pct}%`}></div>
   </div>
   <span class="time">{atLive ? '' : `-${fmt(behind)}`}</span>
-  <button onclick={() => skip(step)} aria-label={t('player.seek.fwd', { n: step })} title={t('player.seek.fwdShort', { n: step })} disabled={atLive}>
+  <button onclick={() => skip(step)} aria-label={`Forward ${step} seconds`} title={`Forward ${step} s`} disabled={atLive}>
     <svg viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5" /></svg>
   </button>
-  <button class="step" onclick={nextStep} aria-label={t('player.seek.stepAria', { n: step })} title={t('player.seek.step')}>{step}s</button>
-  <button class="live" class:on={atLive} onclick={live} aria-label={atLive ? t('player.seek.atLive') : t('player.seek.toLive')} title={t('player.seek.toLiveKey')}>
-    <i></i>{t('player.seek.live')}
+  <button class="step" onclick={nextStep} aria-label={`Skip step ${step} seconds, change`} title="Skip step">{step}s</button>
+  <button class="live" class:on={atLive} onclick={live} aria-label={atLive ? 'At live' : 'Jump to live'} title="Jump to live (End)">
+    <i></i>LIVE
   </button>
 </div>
 

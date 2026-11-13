@@ -6,16 +6,14 @@
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
   import * as SK from './scrollkeep.js';
-  import { t } from './i18n.svelte.js';
-  import { O, recheck } from './outage.svelte.js';
 
   const NAV = [
-    { id: 'dashboard', key: 'dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
-    { id: 'live', key: 'live', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
-    { id: 'movies', key: 'movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
-    { id: 'series', key: 'series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
-    { id: 'myzapp', key: 'myzapp', d: 'M4 6h11M4 12h11M4 18h7M18 13v8M14 17h8' },
-    { id: 'settings', key: 'settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
+    { id: 'dashboard', label: 'Dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
+    { id: 'live', label: 'Live', d: 'M3 5h18v14H3zM3 10h18M9 10v9M15 10v9' },
+    { id: 'movies', label: 'Movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
+    { id: 'series', label: 'Series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
+    { id: 'myzapp', label: 'My Zapp', d: 'M4 6h11M4 12h11M4 18h7M18 13v8M14 17h8' },
+    { id: 'settings', label: 'Settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
@@ -112,12 +110,12 @@
 </script>
 
 <div class="app">
-  <nav aria-label={t('app.nav.aria')}>
+  <nav>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
       <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'myzapp', 'dashboard', 'settings'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
-        <span>{t('app.nav.' + n.key)}</span>
+        <span>{n.label}</span>
       </a>
     {/each}
     <div class="nfoot"><SyncDot /><ProfileSwitch /></div>
@@ -148,20 +146,13 @@
       {#await import('./Settings.svelte') then M}<M.default />{/await}
     {:else}
       <div class="soon-page">
-        <h1>{t('app.nav.' + NAV.find((n) => n.id === route.page).key)}</h1>
-        <p>{t('app.soon')}</p>
+        <h1>{NAV.find((n) => n.id === route.page).label}</h1>
+        <p>Coming soon.</p>
       </div>
     {/if}
   </main>
 </div>
 <Player />
-{#if O.kind}
-  <!-- outage banner: inline (a lazy chunk could not load while the server is down) -->
-  <div class="outage" role="status" aria-live="polite">
-    <span>{t(O.kind === 'server' ? 'app.outage.server' : 'app.outage.upstream')}</span>
-    <button onclick={recheck}>{t('app.outage.retry')}</button>
-  </div>
-{/if}
 {#if keys}
   {#await import('./Keys.svelte') then M}<M.default onclose={() => (keys = false)} />{/await}
 {/if}
@@ -214,48 +205,6 @@
     font-size: 15px;
     background: var(--bg);
     color: var(--text);
-  }
-  /* Reduced motion: no animations or smooth scrolling anywhere (components add their own finer rules) */
-  @media (prefers-reduced-motion: reduce) {
-    :global(*),
-    :global(*::before),
-    :global(*::after) {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
-  .outage {
-    position: fixed;
-    top: calc(10px + env(safe-area-inset-top, 0px));
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 90; /* over the players (50-60) and menus */
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    max-width: calc(100vw - 24px);
-    box-sizing: border-box;
-    padding: 8px 10px 8px 14px;
-    border-radius: var(--radius);
-    background: #7a1d1d;
-    color: #fff;
-    font-size: 0.9rem;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
-  }
-  .outage button {
-    flex: none;
-    border: 0;
-    border-radius: 8px;
-    padding: 5px 10px;
-    font: inherit;
-    background: rgba(255, 255, 255, 0.18);
-    color: #fff;
-    cursor: pointer;
-  }
-  .outage button:hover {
-    background: rgba(255, 255, 255, 0.3);
   }
   :global(:focus-visible) {
     outline: 2px solid var(--accent);

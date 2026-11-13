@@ -1,6 +1,5 @@
 <script>
   import { D, toggleFav } from './data.svelte.js';
-  import { t } from './i18n.svelte.js';
   let { id } = $props();
   const on = $derived(D.favs.includes(id));
 </script>
@@ -12,7 +11,7 @@
     e.stopPropagation();
     toggleFav(id);
   }}
-  aria-label={on ? t('guide.favOff') : t('guide.favOn')}
+  aria-label={on ? 'Remove favourite' : 'Add favourite'}
   aria-pressed={on}
 >
   <svg viewBox="0 0 24 24" aria-hidden="true"

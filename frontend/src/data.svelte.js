@@ -1,5 +1,4 @@
 import { loadPlayed } from './vod.svelte.js';
-import { t } from './i18n.svelte.js';
 
 // Shared channel list + favourites, loaded once per page load, plus AerioTV sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
@@ -22,21 +21,13 @@ export function loadData() {
     .then((d) => {
       D.channels = d.channels;
       D.groups = d.groups;
-      D.error = '';
       D.loaded = true;
     })
-    .catch(() => (D.error = t('guide.loadChannels')));
+    .catch(() => (D.error = 'Could not load channels.'));
   fetch('/api/favourites')
     .then((r) => (r.ok ? r.json() : []))
     .then((f) => (D.favs = f))
     .catch(() => {});
-}
-
-/** After an outage: load again what failed (channels never arrived). */
-export function reloadData() {
-  if (!started || D.loaded) return;
-  started = false;
-  loadData();
 }
 
 export function isFav(id) {

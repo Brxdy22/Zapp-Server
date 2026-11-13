@@ -6,8 +6,7 @@
   // plain (locked layout: no box frame, the title becomes a bold row heading; edit mode keeps the frame),
   // nohead (locked layout: no title bar at all, the content brings its own).
   // link(id): optional href of the box's full list; when locked the title becomes that link with a chevron.
-  import { t } from './i18n.svelte.js';
-  let { L, body, head = null, link = null, empty = null } = $props(); // empty default: t('catalog.grid.empty')
+  let { L, body, head = null, link = null, empty = 'No boxes shown. Use Add box to bring some back.' } = $props();
 </script>
 
 {#if L.picker && !L.locked}
@@ -23,7 +22,7 @@
         {/each}
       </ul>
     {:else}
-      <p class="muted small">{t('catalog.grid.allShown')}</p>
+      <p class="muted small">All boxes are shown. Remove one with its × to get it back here.</p>
     {/if}
   </div>
 {/if}
@@ -64,7 +63,7 @@
           {/if}
           {#if B.sub}<small class="bsub">{B.sub}</small>{/if}
           {#if head}{@render head(id)}{/if}
-          {#if !L.locked}<button class="x" type="button" title={t('catalog.grid.remove')} aria-label={t('catalog.grid.removeName', { name: B.title })} onclick={() => L.removeBox(id)}>×</button>{/if}
+          {#if !L.locked}<button class="x" type="button" title="Remove box" aria-label={`Remove ${B.title}`} onclick={() => L.removeBox(id)}>×</button>{/if}
         </h2>
         {@render body(id)}
       </div>
@@ -72,17 +71,17 @@
         <!-- svelte-ignore a11y_no_static_element_interactions (mouse/touch resize; Reset layout restores sizes) -->
         <div
           class="grip"
-          title={sz ? t('catalog.grid.resize') : t('catalog.grid.resizeAuto')}
+          title={sz ? 'Drag to resize · double-click for auto size' : 'Auto size · drag to resize · double-click for auto size'}
           onpointerdown={(e) => L.resizeStart(e, id)}
           ondblclick={() => L.resizeReset(id)}
         ></div>
         {#if sz}
-          <button class="auto" type="button" title={t('catalog.grid.autoTip')} onclick={() => L.resizeReset(id)}>{t('catalog.grid.auto')}</button>
+          <button class="auto" type="button" title="Back to auto size (fit content)" onclick={() => L.resizeReset(id)}>auto</button>
         {/if}
       {/if}
     </section>
   {:else}
-    <p class="muted">{empty ?? t('catalog.grid.empty')}</p>
+    <p class="muted">{empty}</p>
   {/each}
 </div>
 

@@ -1,8 +1,7 @@
 <script>
   // Vertical drag handle for a column width (window splitter pattern).
   // onchange(v, done): v = new width (null = reset), done = persist now
-  import { t } from './i18n.svelte.js';
-  let { value, min, max, label = null, onchange } = $props();
+  let { value, min, max, label = 'Resize column', onchange } = $props();
   let el;
 
   function down(e) {
@@ -53,7 +52,7 @@
   bind:this={el}
   role="separator"
   aria-orientation="vertical"
-  aria-label={t('layout.resizeHint', { label: label ?? t('layout.resizeCol') })}
+  aria-label="{label} (double-click or Enter to reset)"
   aria-valuenow={Math.round(value)}
   aria-valuemin={min}
   aria-valuemax={Math.round(max)}

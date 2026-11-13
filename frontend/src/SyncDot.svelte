@@ -1,33 +1,32 @@
 <script>
   // Small AerioTV favourites sync status at the foot of the nav.
   import { S, startSync } from './data.svelte.js';
-  import { t } from './i18n.svelte.js';
   import { onMount } from 'svelte';
   onMount(startSync);
 
   const LABEL = {
-    idle: 'sync.idle',
-    syncing: 'sync.syncing',
-    ok: 'sync.ok',
-    error: 'sync.error',
-    skipped: 'sync.skipped',
-    readonly: 'sync.readonly',
-    off: 'sync.off',
+    idle: 'AerioTV sync: starting',
+    syncing: 'AerioTV sync: syncing',
+    ok: 'AerioTV favourites in sync',
+    error: 'AerioTV sync error',
+    skipped: 'AerioTV sync paused',
+    readonly: 'AerioTV sync: read only',
+    off: 'AerioTV sync off',
   };
   const kind = $derived(
     S.state === 'error' ? 'bad' : S.state === 'skipped' || S.state === 'readonly' ? 'warn'
       : S.pending || S.state === 'syncing' ? 'busy' : S.state === 'ok' ? 'good' : 'idle',
   );
   const title = $derived(
-    t(S.pending && S.state === 'ok' ? 'sync.waiting' : LABEL[S.state] || 'sync.label') +
+    (S.pending && S.state === 'ok' ? 'AerioTV sync: change waiting' : LABEL[S.state] || 'AerioTV sync') +
       (S.error ? ` (${S.error})` : '') +
-      (S.lastOk ? t('sync.last', { time: new Date(S.lastOk * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }) : ''),
+      (S.lastOk ? `. Last sync ${new Date(S.lastOk * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''),
   );
 </script>
 
 {#if S.state !== 'off'}
   <div class="sync {kind}" {title} role="status" aria-label={title}>
-    <span class="dot"></span><span class="txt">{t('sync.short')}</span>
+    <span class="dot"></span><span class="txt">Sync</span>
   </div>
 {/if}
 

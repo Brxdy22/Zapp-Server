@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, profiles, state
+from . import auth, config, db, devices, profiles, state
 from .profiles import DEFAULT, of as _pid
 from .body import Body
 from .catalog import SORTS, WATCH, Catalog
@@ -42,12 +42,7 @@ cfg = config.load()
 
 
 async def health(request):
-    """Always 200 (the process is up). upstream: a cheap throttled probe only while Dispatcharr is marked down."""
-    dc = getattr(request.app.state, "dc", None)
-    if dc is not None and dc.down_since is not None:
-        await dc.probe()
-    up = "down" if dc is not None and dc.down_since is not None else "ok"
-    return JSONResponse({"ok": True, "name": "zapp", "upstream": up}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, "name": "zapp"})
 
 
 async def stats(request):
@@ -790,17 +785,10 @@ app = Starlette(
 # Gzip JSON and frontend assets, never video segments or images.
 _inner = app
 _gzip = GZipMiddleware(_inner, minimum_size=1024)
-_proxies = edge.Proxies(cfg.trusted_proxies)
-_csp = edge.Csp(cfg.dist_dir / "index.html")
 
 
 async def app(scope, receive, send):  # noqa: F811
-    if scope["type"] != "http":
-        return await _inner(scope, receive, send)
-    path = scope.get("path", "")
-    _proxies.apply(scope)
-    media = path.startswith("/api/vod/src/") or devices.is_media(path)
-    send = edge.secure_send(send, _csp, media)
+    path = scope.get("path", "") if scope["type"] == "http" else ""
     if path.startswith("/api/"):
         # Device token (Bearer, or ?dt= on media URLs): sha256 + dict lookup, works with the lock on or off.
         tok = devices.token_of(scope, path)
@@ -825,7 +813,7 @@ async def app(scope, receive, send):  # noqa: F811
             if pr is not None:
                 st = scope.setdefault("state", {})
                 st["profile"], st["chosen"] = pr.resolve(scope)
-    if media:
+    if path.startswith("/api/vod/src/") or devices.is_media(path):
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)
 
@@ -859,7 +847,7 @@ def run():
     logging.getLogger("uvicorn.error").addFilter(_NoCutNoise())
     if os.environ.get("VOD_DEBUG") == "1":
         logging.getLogger("zapp.vod").setLevel(logging.DEBUG)
-    uvicorn.run(app, host="0.0.0.0", port=cfg.port, proxy_headers=False)  # edge.Proxies applies them
+    uvicorn.run(app, host="0.0.0.0", port=cfg.port, proxy_headers=True)
 
 
 if __name__ == "__main__":

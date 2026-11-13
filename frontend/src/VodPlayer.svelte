@@ -34,9 +34,8 @@
   let info = $state(null);
   let mode = $state('auto'); // requested
   let used = $state(''); // mode actually playing
-  let status = $state(tt('vod.probing'));
-  let error = $state(''); // plain-language message (translated when it happens)
-  let errDetail = $state(''); // technical detail, small print under it
+  let status = $state('Probing source…');
+  let error = $state('');
   let paused = $state(true);
   let cur = $state(0);
   let dur = $state(0);
@@ -160,10 +159,10 @@
   async function start(m = mode) {
     teardown();
     const my = token;
-    error = errDetail = '';
+    error = '';
     used = '';
     startMs = 0;
-    status = tt(info ? 'vod.starting' : 'vod.probing');
+    status = info ? 'Starting…' : 'Probing source…';
     t0 = performance.now();
     try {
       if (!info) {
@@ -185,7 +184,7 @@
       tr.init(info);
       const use = tr.mode(m === 'auto' ? info.auto : m);
       used = use;
-      status = tt('vod.starting');
+      status = 'Starting…';
       video.volume = P.volume;
       video.muted = P.muted;
       const src = `${base}/play?mode=${use}${tr.q()}`;
@@ -222,8 +221,7 @@
             console.warn('vod hls', d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
             if (!d.fatal || h !== hls) return;
             if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
-            error = tt(d.type === Hls.ErrorTypes.NETWORK_ERROR ? 'vod.err.network' : 'vod.err.generic');
-            errDetail = `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`;
+            error = `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`;
             if (d.type === Hls.ErrorTypes.NETWORK_ERROR) srcFail();
           });
           h.loadSource(src);
@@ -238,18 +236,17 @@
         }
       });
     } catch (e) {
-      if (my === token) (error = tt('vod.err.start')), (errDetail = e.message);
+      if (my === token) error = `Could not start: ${e.message}`;
     }
   }
 
   function onError() {
     if (!video?.error || !used) return;
     if (used === 'direct') {
-      error = tt('vod.err.direct');
-      errDetail = tt('vod.err.code', { code: video.error.code });
+      error = `Direct play failed (media error ${video.error.code}). Try remux.`;
       if (video.error.code === 2) srcFail(); // network: another source, not another mode
     }
-    else if (!hls) (error = tt('vod.err.generic')), (errDetail = tt('vod.err.code', { code: video.error.code }));
+    else if (!hls) error = `Playback failed (media error ${video.error.code})`;
   }
 
   // Shared volume memory with the live player
@@ -304,9 +301,6 @@
     await release(false); // new mode = fresh upstream, old one gone first
     start(m);
   }
-
-  // Retry after an error: same mode, same spot (pickMode keeps the position and opens a fresh upstream)
-  const retry = () => pickMode(mode);
 
   // Another source (provider) for this title: fresh probe (its own codecs), same spot, auto mode
   function reSource() {
@@ -560,13 +554,13 @@
       onkeydown={headKey}
       role="toolbar"
       tabindex="0"
-      aria-label={tt('player.mini')}
+      aria-label="Mini player (arrows move, shift+arrows resize)"
     >
       <span class="title">{name}</span>
-      <button onpointerdown={stop} onclick={toggle} aria-label={tt(paused ? 'player.play' : 'player.pause')}>
+      <button onpointerdown={stop} onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>
         <svg viewBox="0 0 24 24"><path d={paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
       </button>
-      <button onpointerdown={stop} onclick={() => (video.muted = !video.muted)} aria-label={tt(P.muted ? 'player.unmute' : 'player.mute')}>
+      <button onpointerdown={stop} onclick={() => (video.muted = !video.muted)} aria-label={P.muted ? 'Unmute' : 'Mute'}>
         <svg viewBox="0 0 24 24"><path d={P.muted || P.volume === 0 ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
       </button>
       <input
@@ -581,12 +575,12 @@
           if (video.volume > 0) video.muted = false;
         }}
         onpointerdown={stop}
-        aria-label={tt('player.volume')}
+        aria-label="Volume"
       />
-      <button onpointerdown={stop} onclick={expand} aria-label={tt('vod.expand')} title={tt('vod.expand')}>
+      <button onpointerdown={stop} onclick={expand} aria-label="Expand" title="Expand">
         <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
       </button>
-      <button onpointerdown={stop} onclick={leave} aria-label={tt('vod.exitAria')} title={tt('vod.exitTitle')}>
+      <button onpointerdown={stop} onclick={leave} aria-label="Exit: stop playback" title="Exit (stop playback)">
         <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
       </button>
     </div>
@@ -617,30 +611,29 @@
     ></video>
 
     {#if status || buffering}
-      <div class="center">{status || tt('vod.buffering')}</div>
+      <div class="center">{status || 'Buffering…'}</div>
     {/if}
     {#if note}<div class="note" role="status">{note}</div>{/if}
     {#if ended && info?.next && !error}
       <div class="err nextup">
-        <p>{tt('vod.upNext', { name: nextText })}</p>
+        <p>Up next: {nextText}</p>
         <div>
-          <button onclick={goNext}>{cd ? tt('vod.playNow', { n: cd }) : tt('vod.nextEp')}</button>
-          {#if cd}<button onclick={stopCd}>{tt('common.cancel')}</button>{/if}
+          <button onclick={goNext}>{cd ? `Play now (${cd})` : 'Next episode'}</button>
+          {#if cd}<button onclick={stopCd}>Cancel</button>{/if}
         </div>
       </div>
     {/if}
     {#if error}
-      <div class="err" role="alert">
+      <div class="err">
         <p>{error}</p>
-        {#if errDetail && full}<small class="detail">{errDetail}</small>{/if}
         <div>
-          <button class="primary" onclick={retry}>{tt('player.retry')}</button>
+          <button onclick={() => start(mode)}>Retry</button>
           {#if full}
             {#each ['remux', 'transcode'] as m}
-              {#if m !== used}<button onclick={() => pickMode(m)}>{tt('vod.tryMode', { mode: m })}</button>{/if}
+              {#if m !== used}<button onclick={() => pickMode(m)}>Try {m}</button>{/if}
             {/each}
           {:else}
-            <button onclick={expand}>{tt('vod.open')}</button>
+            <button onclick={expand}>Open</button>
           {/if}
         </div>
       </div>
@@ -648,15 +641,15 @@
 
     {#if full}
       <div class="top">
-        <button class="exit" onclick={collapse} title={tt('vod.collapseKey')} aria-label={tt('vod.collapse')}>
-          <svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg> {tt('vod.collapseShort')}
+        <button class="exit" onclick={collapse} title="Collapse to mini player (Esc)" aria-label="Collapse to mini player">
+          <svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg> Collapse
         </button>
         <span class="title">{name}{info?.year && !ep ? ` (${info.year})` : ''}</span>
-        {#if resumed}<button class="exit" onclick={startOver} title={tt('vod.resumedAt', { time: fmt(resumed) })}>⟲ {tt('vod.startOver')}</button>{/if}
-        <button class="exit" onclick={leave} title={tt('vod.exitMovie')}>✕ {tt('vod.exit')}</button>
+        {#if resumed}<button class="exit" onclick={startOver} title={`Resumed at ${fmt(resumed)}`}>⟲ Start over</button>{/if}
+        <button class="exit" onclick={leave} title="Exit (stop the movie)">✕ Exit</button>
         {#if srcOn}{#await import('./SourcePick.svelte') then M}<M.default {base} acct={info?.acct ?? want?.account ?? null} bind:open={srcOpen} onpick={switchTo} />{/await}{/if}
-        <span class="chip" title={tt('vod.debug')}>
-          <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label={tt('vod.mode')}>
+        <span class="chip" title="Playback debug">
+          <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label="Mode">
             {#each ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
           </select>
           {used || '…'} · {shortFmt || info?.ext || '?'} · {info?.video?.codec ?? '?'}{info?.video?.height ? ` ${info.video.height}p` : ''}/{info?.audio?.codec ?? '-'}{info?.audio?.channels ? ` ${info.audio.channels}ch` : ''}
@@ -674,7 +667,7 @@
         onpointerup={up}
         role="slider"
         tabindex="-1"
-        aria-label={tt('vod.seek')}
+        aria-label="Seek"
         aria-valuemin="0"
         aria-valuemax={Math.round(dur)}
         aria-valuenow={Math.round(cur)}
@@ -684,22 +677,22 @@
       </div>
       {#if full}
         <div class="ctl">
-          <button onclick={toggle} aria-label={tt(paused ? 'player.play' : 'player.pause')}>{paused ? '▶' : '❚❚'}</button>
-          <button onclick={() => skip(-step)} title={tt('vod.backKey', { n: step })}>⟲ {step}</button>
-          <button onclick={() => skip(step)} title={tt('vod.fwdKey', { n: step })}>{step} ⟳</button>
-          <button class="step" onclick={nextStep} title={tt('player.seek.step')}>{tt('vod.stepN', { n: step })}</button>
+          <button onclick={toggle} aria-label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
+          <button onclick={() => skip(-step)} title="Back {step} s (←)">⟲ {step}</button>
+          <button onclick={() => skip(step)} title="Forward {step} s (→)">{step} ⟳</button>
+          <button class="step" onclick={nextStep} title="Skip step">step {step}s</button>
           <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
           {#if info?.next}
-            <button onclick={goNext} title={tt('vod.nextKey', { name: nextText })}>{tt('vod.next')} ⏭</button>
+            <button onclick={goNext} title={`Next episode: ${nextText} (Shift+N)`}>Next ⏭</button>
           {/if}
           {#if ep}
-            <button class="step" class:off={!auto} onclick={toggleAuto} title={tt('vod.autoHint')}>
-              {tt(auto ? 'vod.autoOn' : 'vod.autoOff')}
+            <button class="step" class:off={!auto} onclick={toggleAuto} title="Play the next episode at the end">
+              auto next {auto ? 'on' : 'off'}
             </button>
           {/if}
           <span class="grow"></span>
           {#if info && tr.has}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tr.ctl(() => pickMode(mode), () => used)} />{/await}{/if}
-          <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
+          <button onclick={() => (video.muted = !video.muted)} aria-label="Mute">{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
           <input
             type="range"
             min="0"
@@ -710,17 +703,17 @@
               video.volume = +e.currentTarget.value;
               if (video.volume > 0) video.muted = false;
             }}
-            aria-label={tt('player.volume')}
+            aria-label="Volume"
           />
           {#if pipOk}<button onclick={() => togglePip(video)} aria-label={tt(PIP.on ? 'pip.exit' : 'pip.enter')} title={tt(PIP.on ? 'pip.exit' : 'pip.enter')}>⧉</button>{/if}
-          <button onclick={fullscreen} aria-label={tt('vod.fullscreen')}>⛶</button>
+          <button onclick={fullscreen} aria-label="Fullscreen">⛶</button>
         </div>
       {:else}
         <div class="mctl">
-          <button onclick={() => skip(-step)} title={tt('player.seek.backShort', { n: step })}>⟲ {step}</button>
+          <button onclick={() => skip(-step)} title="Back {step} s">⟲ {step}</button>
           <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
-          <button onclick={() => skip(step)} title={tt('player.seek.fwdShort', { n: step })}>{step} ⟳</button>
-          {#if info?.next}<button onclick={goNext} title={tt('vod.nextName', { name: nextText })}>⏭</button>{/if}
+          <button onclick={() => skip(step)} title="Forward {step} s">{step} ⟳</button>
+          {#if info?.next}<button onclick={goNext} title={`Next episode: ${nextText}`}>⏭</button>{/if}
         </div>
       {/if}
     </div>
@@ -810,13 +803,6 @@
   }
   .err p {
     margin: 0 0 8px;
-  }
-  .err .detail {
-    margin: -4px 0 10px;
-    opacity: 0.6;
-    font-size: 0.75rem;
-    max-width: 40em;
-    overflow-wrap: anywhere;
   }
   .top,
   .bar {
@@ -909,10 +895,6 @@
   }
   .err button {
     margin: 0 4px;
-  }
-  .err button.primary {
-    background: var(--accent, #3b82f6);
-    color: var(--on-accent, #fff);
   }
   .track {
     position: relative;

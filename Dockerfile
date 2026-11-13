@@ -27,6 +27,4 @@ ENV DATA_DIR=/data \
 USER zapp
 EXPOSE 8080
 VOLUME /data
-# No curl in the slim image: stdlib probe. /api/health is 200 even when Dispatcharr is down.
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD python -c "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:%s/api/health' % os.environ.get('PORT','8080'), timeout=4)" || exit 1
 CMD ["python", "-m", "zapp.main"]

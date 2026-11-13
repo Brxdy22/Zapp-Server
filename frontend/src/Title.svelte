@@ -10,7 +10,6 @@
   import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock, SRC } from './vod.svelte.js';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
   import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
-  import { t, tp } from './i18n.svelte.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -19,8 +18,7 @@
   const ck = `${kind}:${id}`;
 
   let d = $state.raw(cache.get(ck) ?? null);
-  let err = $state(0); // 0 | 404 | 1 (other)
-  const error = $derived(!err ? '' : err === 404 ? t(series ? 'title.notFoundSeries' : 'title.notFoundMovie') : t('title.error'));
+  let error = $state('');
   let bgOn = $state(false);
   const s = seed.get(ck);
 
@@ -35,7 +33,7 @@
         if (!seed.has(ck)) seed.set(ck, { id, name: x.name, year: x.year, poster: x.poster });
         d = x;
       })
-      .catch((e) => alive && (err = e === 404 ? 404 : 1));
+      .catch((e) => alive && (error = e === 404 ? `${series ? 'Series' : 'Movie'} not found.` : 'Could not load details.'));
     return () => (alive = false);
   });
 
@@ -58,8 +56,8 @@
   $effect(() => {
     V.id;
     loadPlayed();
-    const tm = setTimeout(() => loadPlayed(true), 2000);
-    return () => clearTimeout(tm);
+    const t = setTimeout(() => loadPlayed(true), 2000);
+    return () => clearTimeout(t);
   });
   const pm = $derived(series ? null : PL.d.m[id]);
   const next = $derived.by(() => {
@@ -68,7 +66,7 @@
     if (i < 0) return eps[0];
     return last.done && i + 1 < eps.length ? eps[i + 1] : eps[i];
   });
-  const epLabel = (e) => (e.s ? t('title.ep', { s: e.s, n: e.n }) : t('title.special', { n: e.n }));
+  const epLabel = (e) => (e.s ? `S${e.s} E${e.n}` : `Special ${e.n}`);
   const epPlaying = $derived(series && V.kind === 'episode' && eps.some((e) => e.id === V.id));
   // what Play / Resume / Play from start act on: the movie, the episode on in the player, else next
   const target = $derived(!series ? { kind: 'movie', id } : epPlaying ? { kind: 'episode', id: V.id } : next && { kind: 'episode', id: next.id });
@@ -105,20 +103,18 @@
   const nSeasons = $derived(d?.seasons?.filter((x) => x.n > 0).length || 0);
   const facts = $derived(
     series
-      ? [years, nSeasons && tp('title.seasons', nSeasons), d?.cert, ...(d?.networks || [])].filter(Boolean)
+      ? [years, nSeasons && `${nSeasons} season${nSeasons > 1 ? 's' : ''}`, d?.cert, ...(d?.networks || [])].filter(Boolean)
       : [year, runtime(d?.runtime), d?.cert].filter(Boolean),
   );
   const playing = $derived(series ? epPlaying : V.kind === 'movie' && V.id === id);
   const playText = $derived(
     playing
-      ? t('title.resume')
+      ? 'Resume'
       : at
-        ? series
-          ? t('title.resumeEpAt', { ep: next.s ? t('title.epShort', { s: next.s, n: next.n }) : t('title.special', { n: next.n }), time: clock(at) })
-          : t('title.resumeAt', { time: clock(at) })
+        ? `Resume ${series ? `${next.s ? `S${next.s}E${next.n}` : `Special ${next.n}`} ` : ''}${clock(at)}`
         : series && next && (last || next !== eps[0])
-          ? t('title.playEp', { ep: epLabel(next) })
-          : t('title.play'),
+          ? `Play ${epLabel(next)}`
+          : 'Play',
   );
 </script>
 
@@ -128,8 +124,8 @@
       <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
     {/if}
     <div class="shade"></div>
-    <button class="back" onclick={() => back(series ? '#/series' : '#/movies')} aria-label={t('title.back')}>
-      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg> {t('title.back')}
+    <button class="back" onclick={() => back(series ? '#/series' : '#/movies')} aria-label="Back">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg> Back
     </button>
     <div class="inner">
       <div class="poster">{#if poster}<img src={poster} alt="" decoding="async" />{/if}</div>
@@ -138,7 +134,7 @@
         <div class="facts">
           {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
-          {#if pm}<span class="dot">·</span><span class="seen">{pm[0] >= 1 ? t('title.watched') : t('title.pctWatched', { pct: Math.round(pm[0] * 100) })}</span>{/if}
+          {#if pm}<span class="dot">·</span><span class="seen">{pm[0] >= 1 ? '✓ Watched' : `${Math.round(pm[0] * 100)}% watched`}</span>{/if}
         </div>
         {#if d?.genres?.length || d?.categories?.length}
           <div class="genres">
@@ -147,7 +143,7 @@
           </div>
         {/if}
         {#if d?.tagline}<p class="tagline">{d.tagline}</p>{/if}
-        {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">{t('vodfilter.loading')}</p>{/if}
+        {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">Loading…</p>{/if}
         {#if error}<p class="plot muted">{error}</p>{/if}
         <div class="actions">
           <button class="play" onclick={() => playMain()} disabled={series && !eps.length}>
@@ -155,21 +151,21 @@
             {playText}
           </button>
           {#if at || playing}
-            <button class="play ghost" onclick={() => playMain(true)} title={t('title.fromStartTip')}>
+            <button class="play ghost" onclick={() => playMain(true)} title="Play from the beginning">
               <svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>
-              {t('title.fromStart')}
+              Play from start
             </button>
           {/if}
           <button class="play ghost later" onclick={() => toggleLater(kind, id)} aria-pressed={later}
-            aria-label={t('title.later')} title={later ? t('title.laterRemove') : t('title.laterSave')}>
-            <span class="lt" class:off={later}>{t('title.laterAdd')}</span>
-            <span class="lt" class:off={!later}>{t('title.laterIn')}</span>
+            aria-label="Watch later" title={later ? 'Remove from Watch later' : 'Save to Watch later'}>
+            <span class="lt" class:off={later}>+ Watch later</span>
+            <span class="lt" class:off={!later}>✓ In watch later</span>
           </button>
           <button class="play ghost like" class:on={liked} onclick={() => toggleLiked(kind, id)} aria-pressed={liked}
-            aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
+            aria-label="Like" title={liked ? 'Remove from Liked' : 'I like this'}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
           </button>
-          {#if series && d && !eps.length}<span class="muted">{t('title.noEps')}</span>{/if}
+          {#if series && d && !eps.length}<span class="muted">No episodes yet.</span>{/if}
           {#if srcBase && d}
             {#await import('./SourcePick.svelte') then M}
               {#key srcBase}<M.default base={srcBase} page onpick={srcPick} />{/key}
@@ -178,7 +174,7 @@
         </div>
         {#if d?.directors?.length}
           <p class="crew">
-            {series ? t('title.createdBy') : tp('title.directors', d.directors.length)}
+            {series ? 'Created by' : `Director${d.directors.length > 1 ? 's' : ''}`}:
             {#each d.directors as p, i}{#if i},&nbsp;{/if}<a href={`#/vod/person/${p.id}`}>{p.name}</a>{/each}
           </p>
         {/if}
@@ -194,7 +190,7 @@
 
   {#if d?.cast?.length}
     <section class="cast">
-      <h2>{t('title.cast')}</h2>
+      <h2>Cast</h2>
       <div class="row">
         {#each d.cast as c (c.id)}
           <a class="person" href={`#/vod/person/${c.id}`} title={c.name}>

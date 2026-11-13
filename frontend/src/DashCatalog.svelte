@@ -13,7 +13,7 @@
   import Shelf from './Shelf.svelte';
   import ProfileFilter from './ProfileFilter.svelte';
   import { scopeQ } from './profiles.svelte.js';
-  import { t, tp } from './i18n.svelte.js';
+  import { t } from './i18n.svelte.js';
   import WideRow from './WideRow.svelte';
   import GenreTiles from './GenreTiles.svelte';
   import { epCode, fracOf, shortDur, liveProg, topByKind, wallPosters, boxLink } from './catrows.js';
@@ -90,13 +90,13 @@
       x = s % 60;
     return `${h ? h + ':' + String(m).padStart(2, '0') : m}:${String(x).padStart(2, '0')}`;
   };
-  const ago = (x) => {
-    if (!x || !d) return '';
-    const s = d.now - x;
-    if (s < 3600) return t('dash.cat.minAgo', { n: Math.max(1, Math.round(s / 60)) });
-    if (s < 86400) return t('dash.cat.hAgo', { n: Math.round(s / 3600) });
+  const ago = (t) => {
+    if (!t || !d) return '';
+    const s = d.now - t;
+    if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
     const n = Math.round(s / 86400);
-    return n === 1 ? t('dash.cat.yesterday') : tp('dash.cat.daysAgo', n);
+    return n === 1 ? 'yesterday' : `${n} days ago`;
   };
   const num = (x) => (x == null ? '–' : x.toLocaleString());
   const chNum = (n) => (n == null ? '' : String(Number.isInteger(n) ? n : +n.toFixed(1)));
@@ -121,7 +121,7 @@
     if (p.kind === 'movie') return `#/vod/movie/${p.id}`;
     return p.sid ? `#/vod/series/${p.sid}` : null;
   };
-  const MODE = { transcode: 'dash.cat.transcode', remux: 'dash.cat.remux', direct: 'dash.cat.direct' };
+  const MODE = { transcode: 'Transcode', remux: 'Remux', direct: 'Direct play' };
 
   // ---------- derived ----------
   const playing = $derived(d?.playing || []);
@@ -135,11 +135,11 @@
       const a = Date.parse(g.start) / 1000,
         b = Date.parse(g.end) / 1000;
       if (!(b > a)) return null;
-      return { f: Math.min(1, Math.max(0, (clock - a) / (b - a))), l: t('dash.cat.of', { a: clockFmt(clock - a), b: clockFmt(b - a) }), left: t('catalog.left', { time: dur(b - clock) }) };
+      return { f: Math.min(1, Math.max(0, (clock - a) / (b - a))), l: `${clockFmt(clock - a)} of ${clockFmt(b - a)}`, left: `${dur(b - clock)} left` };
     }
     if (p.pos != null && p.dur) {
       const pos = Math.min(p.dur, p.pos);
-      return { f: pos / p.dur, l: t('dash.cat.ofApprox', { a: clockFmt(pos), b: clockFmt(p.dur) }), left: t('catalog.left', { time: dur(p.dur - pos) }) };
+      return { f: pos / p.dur, l: `~${clockFmt(pos)} of ${clockFmt(p.dur)}`, left: `${dur(p.dur - pos)} left` };
     }
     return null;
   };
@@ -158,16 +158,16 @@
   const yTop = $derived(Math.max(dayMax, ticks.at(-1) || 0));
   const heat = $derived(d?.heat || []);
   const heatMax = $derived(Math.max(1, ...heat.flat()));
-  const WD = $derived(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((k) => t('dash.cat.wd.' + k)));
+  const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   const split = $derived.by(() => {
     const s = d?.split || {};
     const rows = [
-      { k: 'live', l: t('catalog.box.live'), v: s.live || 0 },
-      { k: 'movie', l: t('dash.movies'), v: s.movie || 0 },
-      { k: 'episode', l: t('catalog.slide.episodes'), v: s.episode || 0 },
+      { k: 'live', l: 'Live TV', v: s.live || 0 },
+      { k: 'movie', l: 'Movies', v: s.movie || 0 },
+      { k: 'episode', l: 'Episodes', v: s.episode || 0 },
     ];
-    const tot = rows.reduce((a, r) => a + r.v, 0);
-    return { rows, t: tot };
+    const t = rows.reduce((a, r) => a + r.v, 0);
+    return { rows, t };
   });
   const peak = $derived.by(() => {
     let best = null;
@@ -187,12 +187,12 @@
   // ---------- billboard + continue / popular rows ----------
   const SLIDES_RES = 5;
   const SLIDES_MAX = 12;
-  const resumeProg = (r) => ({ f: Math.min(1, r.pos / r.dur), left: t('catalog.left', { time: dur(r.dur - r.pos) }) });
+  const resumeProg = (r) => ({ f: Math.min(1, r.pos / r.dur), left: `${dur(r.dur - r.pos)} left` });
   const resumeOf = (r) => (r.kind === 'episode' ? { kind: 'episode', id: r.id } : { kind: 'movie', id: r.id });
   // "Resume S3E18 12:05" / "Resume 41:20" (episode code from the row's "S3E18 · Title" label)
   const resumeLabel = (r) => {
     const code = r.kind === 'episode' ? /^S\d+E\d+$/.exec((r.sub || '').split(' · ')[0])?.[0] : '';
-    return t('catalog.slide.resumeAt', { time: `${code ? code + ' ' : ''}${hms(r.pos)}` });
+    return `Resume ${code ? code + ' ' : ''}${hms(r.pos)}`;
   };
   // tile-size backdrop (512 px, disk-cached) instead of the 1280 px billboard file
   const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
@@ -240,7 +240,7 @@
         href: playHash(r.kind, r.id),
         onclick: playClick(r.kind, r.id),
         img: thumbOf(r.backdrop) || r.poster,
-        name: r.name || t('dash.cat.untitled'),
+        name: r.name || 'Untitled',
         label: [ep ? t('catalog.ep', ep) : '', left].filter(Boolean).join(' · '),
         prog: r.dur ? fracOf(r.pos, r.dur) : null,
       };
@@ -283,19 +283,19 @@
       });
     }
     for (const r of resume.slice(0, SLIDES_RES)) {
-      const sk = r.kind === 'episode' ? `series:${r.sid ?? 'e' + r.id}` : `movie:${r.id}`;
-      seen.add(sk);
+      const t = r.kind === 'episode' ? `series:${r.sid ?? 'e' + r.id}` : `movie:${r.id}`;
+      seen.add(t);
       out.push({
         key: `r:${r.kind}:${r.id}`,
-        eyebrow: t('dash.cat.contKind', { kind: kindName(r.kind === 'episode' ? 'series' : 'movie') }),
-        name: r.name || t('dash.cat.untitled'),
+        eyebrow: `Continue watching · ${kindName(r.kind === 'episode' ? 'series' : 'movie')}`,
+        name: r.name || 'Untitled',
         sub: r.kind === 'episode' ? r.sub : '',
         meta: metaOf(r),
         overview: r.overview,
         backdrop: r.backdrop,
         poster: r.poster,
         prog: resumeProg(r),
-        chips: [t('catalog.box.continue')],
+        chips: ['Continue watching'],
         primary: { label: resumeLabel(r), ...resumeOf(r), href: playHash(r.kind, r.id) },
         alt: fromStart(r.kind, r.id),
         info: infoOf(r),
@@ -305,7 +305,7 @@
     const rank = (c) => top.get(`${c.kind}:${c.id}`);
     for (const c of artFirst(popular.filter((c) => !seen.has(`${c.kind}:${c.id}`)))) {
       if (out.length >= SLIDES_MAX) break;
-      out.push(titleSlide(c, t('dash.cat.popKind', { kind: kindName(c.kind) }), [c.tag, rank(c) ? t('catalog.slide.topRank', { n: rank(c) }) : '']));
+      out.push(titleSlide(c, `Popular · ${kindName(c.kind)}`, [c.tag, rank(c) ? `#${rank(c)} in Top 10` : '']));
     }
     return keep(out);
   });
@@ -349,7 +349,7 @@
 {/snippet}
 
 <div class="cat">
-  {#if err && !d}<p class="muted">{t('dash.cat.statsOff', { error: err })}</p>{/if}
+  {#if err && !d}<p class="muted">Playback stats unavailable: {err}</p>{/if}
   {#if !d}
     {#if !err}<div class="skel" aria-busy="true"></div>{/if}
   {:else}
@@ -362,11 +362,11 @@
     {#if slides.length}
       <Billboard {slides} tv />
     {:else}
-      <p class="pad muted">{d.index?.movies?.built_at ? t('dash.cat.heroFill') : t('dash.cat.heroBuilding')}</p>
+      <p class="pad muted">{d.index?.movies?.built_at ? 'Popular titles show up here once the TMDB fill has run.' : 'The library index is still building.'}</p>
     {/if}
   {:else if id === 'nowplaying'}
     {#if hero}
-      <div class="hero" role="group" aria-label={t('catalog.box.nowPlaying')}>
+      <div class="hero" role="group" aria-label="Now playing">
         {#if hero.backdrop}<img class="bd" src={hero.backdrop} alt="" decoding="async" onerror={hide} />{/if}
         <div class="shade"></div>
         <div class="hin">
@@ -377,7 +377,7 @@
           {/if}
           <div class="htext">
             <div class="eyebrow">
-              <span class="pulse" aria-hidden="true"></span>{t('dash.cat.nowKind', { kind: hero.kind === 'live' ? t('catalog.box.live') : hero.kind === 'movie' ? t('catalog.slide.movie') : t('catalog.slide.episode') })}
+              <span class="pulse" aria-hidden="true"></span>Now playing · {hero.kind === 'live' ? 'Live TV' : hero.kind === 'movie' ? 'Movie' : 'Episode'}
             </div>
             <p class="htitle">
               {#if hero.kind === 'live' && hero.number != null}<span class="chn">{chNum(hero.number)}</span>{/if}
@@ -387,20 +387,20 @@
             {#if hero.kind === 'live' && hero.programme}<p class="hsub">{hero.programme.title}</p>{/if}
             {#if hero.kind === 'movie' && hero.year}<p class="hsub">{hero.year}</p>{/if}
             {#if heroProg}
-              <div class="hprog" role="progressbar" aria-label={t('dash.cat.progress')} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(heroProg.f * 100)}>
+              <div class="hprog" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(heroProg.f * 100)}>
                 <div style:width={`${heroProg.f * 100}%`}></div>
               </div>
               <div class="hpl"><span>{heroProg.l}</span><span>{heroProg.left}</span></div>
             {/if}
             <div class="chips">
               <span class="chip">Zapp</span>
-              {#if hero.kind !== 'live'}<span class="chip">{MODE[hero.mode] ? t(MODE[hero.mode]) : hero.mode}</span>{/if}
-              {#if hero.kind === 'live' && hero.viewers > 1}<span class="chip">{tp('dash.cat.viewers', hero.viewers)}</span>{/if}
-              {#if hero.kind === 'live' && !hero.ready}<span class="chip">{t('dash.cat.starting')}</span>{/if}
+              {#if hero.kind !== 'live'}<span class="chip">{MODE[hero.mode] || hero.mode}</span>{/if}
+              {#if hero.kind === 'live' && hero.viewers > 1}<span class="chip">{hero.viewers} viewers</span>{/if}
+              {#if hero.kind === 'live' && !hero.ready}<span class="chip">Starting…</span>{/if}
               {#if hero.fail}<span class="chip bad">{hero.fail}</span>{/if}
-              <span class="chip ghost">{t('dash.cat.forDur', { d: dur(clock - hero.since) })}</span>
+              <span class="chip ghost">for {dur(clock - hero.since)}</span>
             </div>
-            {#if heroHref(hero)}<a class="cta" href={heroHref(hero)}>{hero.kind === 'live' ? t('dash.cat.openChannel') : V.id === hero.id && V.kind === hero.kind ? t('dash.cat.openPlayer') : t('dash.cat.openTitle')}</a>{/if}
+            {#if heroHref(hero)}<a class="cta" href={heroHref(hero)}>{hero.kind === 'live' ? 'Open channel' : V.id === hero.id && V.kind === hero.kind ? 'Open player' : 'Open title'}</a>{/if}
           </div>
         </div>
       </div>
@@ -412,28 +412,28 @@
         </div>
       {/if}
     {:else}
-      <p class="pad idle"><span class="muted">{t('dash.cat.idle')}</span> <a href="#/live">{t('catalog.box.live')}</a> · <a href="#/movies">{t('dash.movies')}</a> · <a href="#/series">{t('dash.series')}</a></p>
+      <p class="pad idle"><span class="muted">Nothing playing right now.</span> <a href="#/live">Live TV</a> · <a href="#/movies">Movies</a> · <a href="#/series">Series</a></p>
     {/if}
   {:else if id === 'tiles'}
     <ProfileFilter />
     {#if totals}
       <div class="tiles">
-        {#each [[t('dash.cat.today'), totals.today], [t('dash.cat.week'), totals.week], [t('catalog.box.days30'), totals.month], [t('dash.cat.allTime'), totals.all]] as [l, tv] (l)}
+        {#each [['Today', totals.today], ['This week', totals.week], ['30 days', totals.month], ['All time', totals.all]] as [l, t] (l)}
           <div class="tile">
             <span class="tl">{l}</span>
-            <b>{dur(tv.secs)}</b>
-            <span class="ts">{tp('dash.cat.plays', tv.plays, { n: num(tv.plays) })}</span>
+            <b>{dur(t.secs)}</b>
+            <span class="ts">{num(t.plays)} play{t.plays === 1 ? '' : 's'}</span>
           </div>
         {/each}
         <div class="tile">
-          <span class="tl">{t('dash.cat.streak')}</span>
-          <b>{tp('dash.cat.days', d.streak?.current || 0)}</b>
-          <span class="ts">{t('dash.cat.best', { n: d.streak?.best || 0 })}</span>
+          <span class="tl">Streak</span>
+          <b>{d.streak?.current || 0} day{d.streak?.current === 1 ? '' : 's'}</b>
+          <span class="ts">best {d.streak?.best || 0}</span>
         </div>
         <div class="tile">
-          <span class="tl">{t('dash.cat.busiest')}</span>
+          <span class="tl">Busiest day</span>
           <b>{d.best_day ? dur(d.best_day.secs) : '–'}</b>
-          <span class="ts">{d.best_day ? dayName(d.best_day.d) : t('dash.cat.noPlaysLow')}</span>
+          <span class="ts">{d.best_day ? dayName(d.best_day.d) : 'no plays yet'}</span>
         </div>
       </div>
     {:else}{@render wait()}{/if}
@@ -441,7 +441,7 @@
     {#each [0, 1, 2] as s (s)}
       <Shelf id="because" seed={s} {top} portrait hideEmpty oncount={(n) => (becN[s] = n)} />
     {/each}
-    {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">{t('dash.cat.becauseNone')}</p>{/if}
+    {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">Watch a movie or series to get picks here.</p>{/if}
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
     <Shelf {id} {top} portrait />
   {:else if id === 'continue'}
@@ -452,13 +452,13 @@
     {@const tops = id === 'top-movies' ? topMovies : topSeries}
     {#if tops.length}
       <Shelf items={tops} rank />
-    {:else}{@render none(d.popular ? t('catalog.noTop') : t('dash.loading'))}{/if}
+    {:else}{@render none(d.popular ? t('catalog.noTop') : 'Loading…')}{/if}
   {:else if id === 'genres'}
     <GenreTiles />
   {:else if id === 'popular'}
     {#if topTiles.length}
       <Shelf items={topTiles} rank />
-    {:else}{@render none(d.popular ? t('catalog.noTop') : t('dash.loading'))}{/if}
+    {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
   {:else if id === 'recent-channels'}
     {#if liveCards.length}
       <WideRow items={liveCards} label={t('catalog.box.live')} />
@@ -470,7 +470,7 @@
           <li>{@render link(href(c), 'ritem', rankBody, { c, i, isCh: false })}</li>
         {/each}
       </ol>
-    {:else}{@render none(t('dash.cat.noTitles'))}{/if}
+    {:else}{@render none('No titles watched in the last 30 days.')}{/if}
   {:else if id === 'top-channels'}
     {#if d.top_channels?.length}
       <ol class="rank">
@@ -478,30 +478,30 @@
           <li>{@render link(href(c), 'ritem', rankBody, { c, i, isCh: true })}</li>
         {/each}
       </ol>
-    {:else}{@render none(t('dash.cat.noChannels'))}{/if}
+    {:else}{@render none('No channels watched in the last 30 days.')}{/if}
   {:else if id === 'charts'}
     {#if d.ready}
       <p class="readout" aria-live="polite">
-        {#if dayHover != null}<b>{dur(days[dayHover].secs)}</b> {dayName(days[dayHover].d, true)}{:else}<b>{dur(totals?.month.secs)}</b> {t('dash.cat.inTotal')}{/if}
+        {#if dayHover != null}<b>{dur(days[dayHover].secs)}</b> {dayName(days[dayHover].d, true)}{:else}<b>{dur(totals?.month.secs)}</b> in total{/if}
       </p>
-      <svg viewBox={`0 0 ${CW} ${CH}`} role="img" aria-label={t('dash.cat.chartAria', { n: days.length, peak: dur(dayMax) })} onpointerleave={() => (dayHover = null)}>
-        {#each ticks as tk (tk)}
-          <line class="gl" x1={PL} x2={CW} y1={by(tk)} y2={by(tk)} />
-          <text class="ax" x={PL - 6} y={by(tk) + 3} text-anchor="end">{tk >= 3600 ? `${tk / 3600}h` : `${tk / 60}m`}</text>
+      <svg viewBox={`0 0 ${CW} ${CH}`} role="img" aria-label={`Watch time per day, last ${days.length} days, peak ${dur(dayMax)}`} onpointerleave={() => (dayHover = null)}>
+        {#each ticks as t (t)}
+          <line class="gl" x1={PL} x2={CW} y1={by(t)} y2={by(t)} />
+          <text class="ax" x={PL - 6} y={by(t) + 3} text-anchor="end">{t >= 3600 ? `${t / 3600}h` : `${t / 60}m`}</text>
         {/each}
         <line class="base" x1={PL} x2={CW} y1={CH - PB} y2={CH - PB} />
         {#each days as x, i (x.d)}
           <path class="bar" class:hl={dayHover === i} d={barPath(i, x.secs)} />
           {#if i % 7 === (days.length - 1) % 7}
-            <text class="ax" x={PL + i * bw + bw / 2} y={CH - 4} text-anchor="middle">{i === days.length - 1 ? t('dash.cat.today') : dayName(x.d)}</text>
+            <text class="ax" x={PL + i * bw + bw / 2} y={CH - 4} text-anchor="middle">{i === days.length - 1 ? 'Today' : dayName(x.d)}</text>
           {/if}
           <rect class="hit" x={PL + i * bw} y={PT} width={bw} height={CH - PB - PT} onpointerenter={() => (dayHover = i)} role="presentation" />
         {/each}
       </svg>
       <details>
-        <summary>{t('dash.cat.table')}</summary>
+        <summary>Show as table</summary>
         <table>
-          <thead><tr><th>{t('dash.cat.day')}</th><th>{t('catalog.box.tiles')}</th></tr></thead>
+          <thead><tr><th>Day</th><th>Watch time</th></tr></thead>
           <tbody>
             {#each days.slice().reverse() as x (x.d)}<tr><td>{dayName(x.d, true)}</td><td>{dur(x.secs)}</td></tr>{/each}
           </tbody>
@@ -511,9 +511,9 @@
   {:else if id === 'heatmap'}
     {#if d.ready}
       <p class="readout" aria-live="polite">
-        {#if heatHover}<b>{dur(heat[heatHover.w][heatHover.h])}</b> {WD[heatHover.w]} {hourLabel(heatHover.h)}{:else if peak}{t('dash.cat.mostOften')} <b>{WD[peak.w]} {hourLabel(peak.h)}</b>{:else}{t('dash.cat.noPlays')}{/if}
+        {#if heatHover}<b>{dur(heat[heatHover.w][heatHover.h])}</b> {WD[heatHover.w]} {hourLabel(heatHover.h)}{:else if peak}Most often <b>{WD[peak.w]} {hourLabel(peak.h)}</b>{:else}No plays yet{/if}
       </p>
-      <svg class="heat" viewBox="0 0 296 110" role="img" aria-label={peak ? t('dash.cat.heatAriaPeak', { peak: `${WD[peak.w]} ${hourLabel(peak.h)}` }) : t('dash.cat.heatAria')} onpointerleave={() => (heatHover = null)}>
+      <svg class="heat" viewBox="0 0 296 110" role="img" aria-label={peak ? `Watch time by weekday and hour, peak ${WD[peak.w]} ${hourLabel(peak.h)}` : 'Watch time by weekday and hour'} onpointerleave={() => (heatHover = null)}>
         {#each heat as row, w (w)}
           <text class="ax" x="22" y={w * 13 + 10} text-anchor="end">{WD[w]}</text>
           {#each row as v, h (h)}
@@ -549,28 +549,28 @@
       </ul>
     {:else}{@render wait()}{/if}
   {:else if id === 'library'}
-    <div class="strip" aria-label={t('catalog.box.library')}>
-      <span><b>{num(cat.channels)}</b> {t('dash.kChannels')}</span>
-      <span><b>{num(cat.movies?.count)}</b> {t('dash.kMovies')}{#if cat.movies?.count}<i> · {pctOf(cat.movies.tmdb, cat.movies.count)}% TMDB</i>{/if}</span>
-      <span><b>{num(cat.series?.count)}</b> {t('dash.kSeries')}{#if cat.series?.count}<i> · {pctOf(cat.series.tmdb, cat.series.count)}% TMDB</i>{/if}</span>
-      {#if built}<span class="muted">{t('dash.cat.indexAgo', { ago: ago(built) })}</span>{/if}
-      {#if err}<span class="bad">{t('dash.updateFailed', { error: err })}</span>{/if}
+    <div class="strip" aria-label="Library">
+      <span><b>{num(cat.channels)}</b> channels</span>
+      <span><b>{num(cat.movies?.count)}</b> movies{#if cat.movies?.count}<i> · {pctOf(cat.movies.tmdb, cat.movies.count)}% TMDB</i>{/if}</span>
+      <span><b>{num(cat.series?.count)}</b> series{#if cat.series?.count}<i> · {pctOf(cat.series.tmdb, cat.series.count)}% TMDB</i>{/if}</span>
+      {#if built}<span class="muted">index {ago(built)}</span>{/if}
+      {#if err}<span class="bad">Update failed: {err}</span>{/if}
     </div>
   {/if}
 {/snippet}
 
-{#snippet wait()}<p class="muted small">{t('dash.loading')}</p>{/snippet}
-{#snippet none(msg)}<p class="muted small">{msg}</p>{/snippet}
+{#snippet wait()}<p class="muted small">Loading…</p>{/snippet}
+{#snippet none(t)}<p class="muted small">{t}</p>{/snippet}
 
 {#snippet miniBody(p)}
   {#if p.kind === 'live'}{@render logo(p.logo, p.name)}{:else}{@render poster(p.poster, p.series || p.name)}{/if}
-  <span class="mt"><b>{p.kind === 'episode' ? p.series : p.name}</b><small>{p.kind === 'episode' ? p.sub : p.kind === 'live' ? p.programme?.title || t('catalog.box.live') : t('catalog.slide.movie')} · {dur(clock - p.since)}</small></span>
+  <span class="mt"><b>{p.kind === 'episode' ? p.series : p.name}</b><small>{p.kind === 'episode' ? p.sub : p.kind === 'live' ? p.programme?.title || 'Live TV' : 'Movie'} · {dur(clock - p.since)}</small></span>
 {/snippet}
 
 {#snippet rankBody({ c, i, isCh })}
   <span class="rn" aria-hidden="true">{i + 1}</span>
   {#if isCh}{@render logo(c.logo, c.name)}{:else}{@render poster(c.poster, c.name)}{/if}
-  <span class="rt"><b>{c.name}</b><small>{dur(c.secs)} · {tp('dash.cat.plays', c.plays, { n: c.plays })}{c.kind === 'series' ? ` · ${t('dash.kSeries')}` : ''}</small></span>
+  <span class="rt"><b>{c.name}</b><small>{dur(c.secs)} · {c.plays} play{c.plays === 1 ? '' : 's'}{c.kind === 'series' ? ' · series' : ''}</small></span>
 {/snippet}
 
 <style>

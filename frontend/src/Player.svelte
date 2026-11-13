@@ -9,7 +9,6 @@
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { lt } from './c3.svelte.js';
-  import { t as tt } from './i18n.svelte.js';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
@@ -195,13 +194,13 @@
       onkeydown={headKey}
       role="toolbar"
       tabindex="0"
-      aria-label={tt('player.mini')}
+      aria-label="Mini player (arrows move, shift+arrows resize)"
     >
       <span class="title">{P.ch?.name ?? ''}</span>
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={togglePlay} aria-label={P.paused ? tt('player.play') : tt('player.pause')}>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={togglePlay} aria-label={P.paused ? 'Play' : 'Pause'}>
         <svg viewBox="0 0 24 24"><path d={P.paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
       </button>
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={() => setMuted(!P.muted)} aria-label={muted ? tt('player.unmute') : tt('player.mute')}>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={() => setMuted(!P.muted)} aria-label={muted ? 'Unmute' : 'Mute'}>
         <svg viewBox="0 0 24 24"><path d={muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
       </button>
       <input
@@ -213,16 +212,16 @@
         value={muted ? 0 : P.volume}
         oninput={(e) => setVolume(+e.currentTarget.value)}
         onpointerdown={(e) => e.stopPropagation()}
-        aria-label={tt('player.volume')}
+        aria-label="Volume"
       />
       {#if pipOk}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => togglePip(activeVideo())} aria-label={lt(PIP.on ? 'pip.exit' : 'pip.enter')} title={lt(PIP.on ? 'pip.exit' : 'pip.enter')}><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM12 12h7v5h-7z" /></svg></button>{/if}
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label={tt('guide.dock')}>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label="Dock player">
         <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16" /></svg>
       </button>
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={close} aria-label={tt('common.close')} title={tt('player.closeEsc')}>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={close} aria-label="Close" title="Close (Esc)">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
-      <button onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label={tt('player.exitAria')} title={tt('player.exitTitle')}>
+      <button onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
         <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
       </button>
     </div>
@@ -245,12 +244,12 @@
         }}
         tabindex={multi ? 0 : -1}
         role="group"
-        aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
+        aria-label={`Tile ${i + 1}${act ? ', active' : ', press Enter to select'}: ${t.ch?.name ?? 'empty'}`}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={videos[i]} controls={docked && act && !!t.ch} autoplay playsinline></video>
         {#if docked && !t.ch}
-          <div class="empty">{tt('player.pick')}</div>
+          <div class="empty">Pick a channel</div>
         {/if}
         {#if multi && t.ch}
           <div class="thead" onpointerdown={(e) => act && popDrag(e)}>
@@ -258,25 +257,25 @@
             <button
               onpointerdown={(e) => e.stopPropagation()}
               onclick={() => (act ? setMuted(!P.muted) : setActive(i))}
-              aria-label={act ? (muted ? tt('player.unmute') : tt('player.mute')) : tt('player.soundFrom', { n: i + 1 })}
+              aria-label={act ? (muted ? 'Unmute' : 'Mute') : `Play sound from tile ${i + 1}`}
             >
               <svg viewBox="0 0 24 24"
                 ><path d={act && !muted ? 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8' : 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6'} /></svg
               >
             </button>
-            <button onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTile(i)} aria-label={tt('player.closeTile')} title={tt('player.closeTile')}>
+            <button onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTile(i)} aria-label="Close tile" title="Close tile">
               <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
             {#if act}
-              <button onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label={tt('player.exitAria')} title={tt('player.exitTitle')}>
+              <button onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
                 <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
               </button>
             {/if}
           </div>
         {:else if docked && act && t.ch}
-          <div class="grab" onpointerdown={popDrag} title={tt('player.popOut')}><span></span></div>
+          <div class="grab" onpointerdown={popDrag} title="Drag to pop out"><span></span></div>
           {#if pipOk}<button class="exit pipb" onpointerdown={(e) => e.stopPropagation()} onclick={() => togglePip(activeVideo())} aria-label={lt(PIP.on ? 'pip.exit' : 'pip.enter')} title={lt(PIP.on ? 'pip.exit' : 'pip.enter')}><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM12 12h7v5h-7z" /></svg></button>{/if}
-          <button class="exit" onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label={tt('player.exitAria')} title={tt('player.exitTitle')}>
+          <button class="exit" onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label="Exit player: stop all streams" title="Exit player (stop all streams)">
             <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
           </button>
         {/if}
@@ -289,17 +288,17 @@
         {/if}
         {#if t.error}
           <div class="err" role="alert">
-            <p>{tt('player.failed')}</p>
+            <p>Playback failed</p>
             <small>{t.error}</small>
-            <button class="retry" onclick={() => retry(i)}>{tt('player.retry')}</button>
+            <button class="retry" onclick={() => retry(i)}>Retry</button>
           </div>
         {:else if t.autoMuted && act}
           <button class="chip" onclick={() => unmuteAuto(i)} onpointerdown={(e) => e.stopPropagation()}>
             <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6" /></svg>
-            {tt('player.tapUnmute')}
+            Tap to unmute
           </button>
         {:else if t.blocked}
-          <button class="overlay" onclick={() => tryPlay(i)} aria-label={tt('player.play')}>
+          <button class="overlay" onclick={() => tryPlay(i)} aria-label="Play">
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
           </button>
         {/if}

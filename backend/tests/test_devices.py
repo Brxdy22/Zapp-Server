@@ -88,15 +88,12 @@ class Unit(unittest.TestCase):
 
     def test_base_url(self):
         class R:
-            def __init__(self, h, scheme="http", host="10.0.0.2", port=8080, proxied=False):
+            def __init__(self, h, scheme="http", host="10.0.0.2", port=8080):
                 self.headers = h
-                self.scope = {"state": {"proxied": True}} if proxied else {}
                 self.url = type("U", (), {"scheme": scheme, "hostname": host, "port": port})()
         self.assertEqual(devices.base_url(R({"host": "zapp.lan:8080"})), "http://zapp.lan:8080")
-        fwd = {"host": "x", "x-forwarded-proto": "https", "x-forwarded-host": "z.example"}
-        self.assertEqual(devices.base_url(R(fwd, proxied=True)), "https://z.example")
-        self.assertEqual(devices.base_url(R(fwd)), "http://x")  # not from a trusted proxy: headers ignored
-        self.assertEqual(devices.base_url(R({"host": "x"}, scheme="https")), "https://x")
+        self.assertEqual(devices.base_url(R({"host": "x", "x-forwarded-proto": "https", "x-forwarded-host": "z.example"})),
+                         "https://z.example")
         self.assertEqual(devices.base_url(R({"host": "bad host/<x>"})), "http://10.0.0.2:8080")
 
 
