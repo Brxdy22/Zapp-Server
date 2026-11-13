@@ -1,0 +1,301 @@
+"""Provider picker for movies and series episodes (0.5 stage C2).
+
+A title can sit at several M3U accounts (one Dispatcharr relation per account). Which one plays:
+  1. the source picked in the player for this title (memory only: until restart or "Auto"),
+  2. else the Settings > Providers order (setting `providerOrder`, account ids, first = preferred),
+  3. else auto-best: mp4 first (best chance of direct play), ties keep Dispatcharr's order (priority).
+A source that fails (probe error, or the player reports an upstream refusal) is skipped for FAIL_TTL
+and the next one in the same order plays (auto-best fallback).
+
+Cost: with no order set and nothing picked, Vod's default path is unchanged (no extra request).
+Movies reuse the relation list Vod already fetched. Episodes only look at another account's episode
+list (/provider-info/?relation_id=...) when that account is preferred or picked, cached INFO_TTL.
+
+Never copies account credentials or URLs: only id, name, extension and quality text leave this module.
+"""
+import asyncio
+import json
+import logging
+import time
+
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
+
+log = logging.getLogger("zapp.sources")
+
+EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
+ORDER_MAX = 50  # account ids kept in providerOrder
+FAIL_TTL = 900  # a failed source is skipped this long for that title
+LIST_TTL = 900
+MAX_BODY = 256
+
+
+def ok_order(v) -> bool:
+    """Settings validator: a list of distinct positive account ids."""
+    return (isinstance(v, list) and len(v) <= ORDER_MAX
+            and all(type(x) is int and 0 < x < 1 << 31 for x in v) and len(set(v)) == len(v))
+
+
+def _quality(r: dict) -> str:
+    q = r.get("quality_info") or {}
+    return str(q.get("quality") or q.get("resolution") or "")[:24] if isinstance(q, dict) else ""
+
+
+def norm(r: dict) -> dict | None:
+    """Dispatcharr movie relation -> the few fields Zapp uses (no credentials)."""
+    a = r.get("m3u_account") or {}
+    if not a.get("id"):
+        return None
+    return {"account": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80],
+            "stream_id": r.get("stream_id"), "ext": (r.get("container_extension") or "").lower(),
+            "quality": _quality(r)}
+
+
+def rank(rels: list, order: list) -> list:
+    """Sources in play order: Settings order first (unlisted accounts after), then mp4 > m4v > mkv,
+    ties keep the given (Dispatcharr) order. Empty order = auto-best."""
+    pos = {a: i for i, a in enumerate(order or ())}
+    n = len(pos)
+    idx = sorted(range(len(rels)), key=lambda i: (pos.get(rels[i]["account"], n),
+                                                    EXT_RANK.get(rels[i].get("ext") or "", 9), i))
+    return [rels[i] for i in idx]
+
+
+class Sources:
+    def __init__(self, dc, settings, shows, vod):
+        self.dc = dc
+        self.settings = settings
+        self.shows = shows
+        self.vod = vod
+        self.pick: dict = {}  # player key -> account id (picked in the player)
+        self.failed: dict = {}  # player key -> {account: failed at}
+        self.lists: dict = {}  # player key -> (fetched, [sources])
+        self.series: dict = {}  # series id -> (fetched, [{account, name, rel}])
+        self.eplists: dict = {}  # (series id, account) -> (fetched, {episode id: ext} or None)
+        vod.choose = self.choose
+        vod.fallback = self.fallback
+
+    # ---------- state ----------
+    def order(self) -> list:
+        v = self.settings.stored().get("providerOrder")
+        return v if ok_order(v) else []
+
+    def _failed(self, key) -> set:
+        f = self.failed.get(key)
+        if not f:
+            return set()
+        now = time.time()
+        for a in [a for a, t in f.items() if now - t > FAIL_TTL]:
+            del f[a]
+        return set(f)
+
+    # ---------- lists ----------
+    async def _series_rels(self, sid) -> list:
+        hit = self.series.get(sid)
+        if hit and time.time() - hit[0] < LIST_TTL:
+            return hit[1]
+        out = []
+        try:
+            rels = await self.dc.get_json(f"/api/vod/series/{sid}/providers/")
+        except Exception:
+            log.info("series %s: provider list failed", sid)
+            rels = []
+        for r in rels or []:
+            a = r.get("m3u_account") or {}
+            if a.get("id") and r.get("id"):
+                out.append({"account": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80], "rel": r["id"]})
+        if len(self.series) > 500:
+            self.series.clear()
+        self.series[sid] = (time.time(), out)
+        return out
+
+    async def _episode_ext(self, sid, acct, rel_id, eid):
+        """Extension of episode eid at that account ('' if unknown), or None when that account lacks it."""
+        k = (sid, acct)
+        hit = self.eplists.get(k)
+        if not (hit and time.time() - hit[0] < LIST_TTL):
+            eps = None
+            try:
+                r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/",
+                                      params={"relation_id": rel_id, "refresh_interval": 168}, timeout=90)
+                if r.status_code == 200:
+                    eps = {}
+                    for lst in (r.json().get("episodes") or {}).values():
+                        for e in lst or []:
+                            if e.get("id"):
+                                eps[e["id"]] = (e.get("container_extension") or "").lower()
+            except Exception:
+                log.info("series %s: episode list of another source failed", sid)
+            if len(self.eplists) > 500:
+                self.eplists.clear()
+            hit = self.eplists[k] = (time.time(), eps)
+        eps = hit[1]
+        return None if eps is None else eps.get(eid)
+
+    async def list(self, key) -> list:
+        """Sources of a title in Dispatcharr order: [{account, name, ext, quality, stream_id}]."""
+        hit = self.lists.get(key)
+        if hit and time.time() - hit[0] < LIST_TTL:
+            return hit[1]
+        if isinstance(key, str):  # episode
+            e = await self.shows.episode(int(key[1:]))
+            sid = e and e.get("sid")
+            lst = [{"account": s["account"], "name": s["name"], "ext": "", "quality": "", "stream_id": None}
+                   for s in (await self._series_rels(sid) if sid else [])]
+            if e and e.get("ext"):
+                for s in lst:
+                    if s["account"] == e.get("account"):
+                        s["ext"] = e["ext"]
+        else:
+            try:
+                rels = await self.dc.get_json(f"/api/vod/movies/{key}/providers/")
+            except Exception:
+                rels = []
+            lst = [x for x in map(norm, rels or []) if x]
+        self._keep(key, lst)
+        return lst
+
+    def _keep(self, key, lst):
+        if len(self.lists) > 2000:
+            self.lists.clear()
+        self.lists[key] = (time.time(), lst)
+
+    # ---------- choice (called by Vod._meta on a cache miss) ----------
+    async def choose(self, key, rels, auto: dict) -> dict:
+        """rels: the movie's raw Dispatcharr relations (None for an episode); auto: Vod's own choice.
+        Returns the relation to play, with "auto" = the account auto-best would use."""
+        auto = {**auto, "auto": auto.get("account")}
+        if rels is not None:
+            self._keep(key, [x for x in map(norm, rels) if x])
+        order, pick, failed = self.order(), self.pick.get(key), self._failed(key)
+        if pick is None and not failed:
+            if not order or order[0] == auto.get("account"):
+                return auto  # the default path: nothing to look up
+        lst = await self.list(key)
+        if len(lst) < 2 and not (failed and lst and lst[0]["account"] in failed):
+            return auto
+        ranked = rank(lst, order)
+        if pick is not None:  # picked first, then the usual order
+            ranked = [s for s in ranked if s["account"] == pick] + [s for s in ranked if s["account"] != pick]
+        cands = [s for s in ranked if s["account"] not in failed] or ranked
+        for s in cands:
+            if s["account"] == auto.get("account"):
+                return auto
+            if isinstance(key, str):  # episode: is it at that account at all?
+                e = await self.shows.episode(int(key[1:]))
+                sid = e and e.get("sid")
+                srel = sid and next((x for x in await self._series_rels(sid) if x["account"] == s["account"]), None)
+                ext = srel and await self._episode_ext(e["sid"], s["account"], srel["rel"], int(key[1:]))
+                if ext is None:
+                    continue
+                return {**auto, "account": s["account"], "stream_id": None, "ext": ext,
+                        "exts": [ext] if ext else []}
+            return {**auto, "account": s["account"], "stream_id": s.get("stream_id"), "ext": s.get("ext") or "",
+                    "id": None}
+        return auto
+
+    async def fallback(self, key, account=None) -> bool:
+        """Mark the source that plays key (or `account`) failed and forget the title's stream + choice.
+        True if another source is left to try."""
+        m = self.vod.meta.get(key)
+        acct = account if account is not None else (m and m[1].get("account"))
+        lst = await self.list(key)
+        if acct is None or len(lst) < 2:
+            return False
+        self.failed.setdefault(key, {})[acct] = time.time()
+        if self.pick.get(key) == acct:
+            self.pick.pop(key, None)
+        left = [s for s in lst if s["account"] not in self._failed(key)]
+        log.info("%s: source %s failed, %d left", key, acct, len(left))
+        await self.vod.forget(key)
+        return bool(left)
+
+    async def set_pick(self, key, account):
+        """Player choice: an account id, or None = back to the Settings order / auto-best."""
+        if account is None:
+            self.pick.pop(key, None)
+        else:
+            self.pick[key] = account
+        self.failed.pop(key, None)  # a manual choice retries everything
+        await self.vod.forget(key)
+
+    async def state(self, key) -> dict:
+        lst = await self.list(key)
+        m = self.vod.meta.get(key)
+        cur = m[1].get("account") if m else None
+        failed = self._failed(key)
+        order = rank(lst, self.order())
+        return {"sources": [{"account": s["account"], "name": s["name"], "ext": s["ext"], "quality": s["quality"],
+                             "failed": s["account"] in failed} for s in order],
+                "current": cur, "pick": self.pick.get(key)}
+
+    async def accounts(self) -> list:
+        """Active M3U accounts for Settings > Providers: [{id, name}] (Dispatcharr priority order)."""
+        try:
+            accts = await asyncio.wait_for(self.dc.get_json("/api/m3u/accounts/"), 15)
+        except Exception:
+            return []
+        out = []
+        for a in accts if isinstance(accts, list) else ():
+            # VOD comes from Xtream Codes accounts only (Dispatcharr imports no VOD from plain M3U)
+            if a.get("id") and a.get("is_active", True) and a.get("account_type", "XC") == "XC":
+                out.append({"id": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80],
+                            "priority": a.get("priority") or 0})
+        out.sort(key=lambda a: -a["priority"])
+        return [{"id": a["id"], "name": a["name"]} for a in out]
+
+
+# ---------- routes ----------
+def _key(request):
+    pp = request.path_params
+    return pp["mid"] if "mid" in pp else f"e{pp['eid']}"
+
+
+async def sources_route(request):
+    """GET -> {"sources": [...in play order], "current", "pick"}. POST {"account": id|null} picks a source
+    (null = Auto); POST {"failed": id} reports one that would not play (next one is chosen)."""
+    src = request.app.state.sources
+    key = _key(request)
+    if request.method == "POST":
+        raw = await request.body()
+        if len(raw) > MAX_BODY:
+            raise HTTPException(413)
+        try:
+            body = json.loads(raw or b"{}")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            raise HTTPException(400)
+        try:
+            if "failed" in body:
+                a = body["failed"]  # null = the source that plays now
+                if a is not None and type(a) is not int:
+                    raise HTTPException(400)
+                left = await src.fallback(key, a)
+                out = await src.state(key)
+                return JSONResponse({**out, "left": left}, headers={"Cache-Control": "no-store"})
+            a = body.get("account")
+            if a is not None and type(a) is not int:
+                raise HTTPException(400)
+            await src.set_pick(key, a)
+        except HTTPException:
+            raise
+        except Exception:
+            log.warning("sources %s failed", key, exc_info=True)
+            return JSONResponse({"error": "upstream error"}, status_code=502)
+    try:
+        out = await src.state(key)
+    except Exception:
+        log.warning("sources %s failed", key, exc_info=True)
+        return JSONResponse({"error": "upstream error"}, status_code=502)
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+async def accounts_route(request):
+    return JSONResponse({"providers": await request.app.state.sources.accounts()},
+                        headers={"Cache-Control": "no-store"})
+
+
+ROUTES = (("/api/vod/providers", accounts_route, ["GET"]),
+          ("/api/vod/movies/{mid:int}/sources", sources_route, ["GET", "POST"]),
+          ("/api/vod/episodes/{eid:int}/sources", sources_route, ["GET", "POST"]))

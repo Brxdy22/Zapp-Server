@@ -205,6 +205,8 @@
     </div>
   </section>
 
+  {#await import('./ProviderOrder.svelte') then M}<M.default />{/await}
+
   <section>
     <h2>{t('settings.layout.title')}</h2>
     <div class="row">

@@ -256,5 +256,29 @@
     "importFrom": "Profile from the file",
     "usage": "Activity of",
     "usageAll": "All profiles"
+  },
+  "providers": {
+    "button": "Source",
+    "buttonTitle": "Play this title from another provider (Shift+P)",
+    "menu": "Source",
+    "auto": "Auto",
+    "autoHint": "Settings order, then the best match",
+    "playing": "playing",
+    "failed": "failed, skipped",
+    "error": "Could not switch: {error}",
+    "settings": {
+      "title": "Providers",
+      "hint": "Order for movies and series that several providers carry. The first one plays; if it fails, the next one takes over. The player's Source button picks one for a single title.",
+      "auto": "No order saved: Dispatcharr priority, mp4 first.",
+      "custom": "Your order is saved.",
+      "empty": "No VOD providers found.",
+      "one": "Only one VOD provider: nothing to order.",
+      "rowAria": "{n}. {name}",
+      "up": "Move {name} up",
+      "down": "Move {name} down",
+      "keys": "Drag a row, use the arrow buttons, or focus a row's grip and press Up / Down.",
+      "reset": "Reset to auto",
+      "saved": "Saved. Applies from the next title you play."
+    }
   }
 }

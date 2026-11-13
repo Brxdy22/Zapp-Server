@@ -310,6 +310,8 @@ class Vod:
         self.seen: dict[int, float] = {}  # movie -> last client request
         self.meta: dict = {}  # key -> (movie/episode, chosen relation)
         self.episodes = None  # set by main: async eid -> (episode dict, relation)
+        self.choose = None  # set by sources.py: async (key, movie relations | None, relation) -> relation
+        self.fallback = None  # set by sources.py: async key -> True if another source is left
         self.lists: dict[str, tuple[float, object]] = {}
         self.lock = asyncio.Lock()
         self.probing: dict[int, asyncio.Future] = {}
@@ -359,6 +361,8 @@ class Vod:
             return hit
         if isinstance(mid, str):  # episode
             m, rel = await self.episodes(int(mid[1:]))
+            if self.choose:
+                rel = await self.choose(mid, None, rel)
             self.meta[mid] = (m, rel)
             return m, rel
         m = await self.dc.get_json(f"/api/vod/movies/{mid}/")
@@ -370,6 +374,8 @@ class Vod:
             rel = {"account": (best.get("m3u_account") or {}).get("id"), "stream_id": best.get("stream_id"),
                    "ext": (best.get("container_extension") or "").lower(), "id": best.get("id"),
                    "exts": sorted({(r.get("container_extension") or "").lower() for r in rels})}
+        if self.choose:
+            rel = await self.choose(mid, rels or [], rel)
         if len(self.meta) > 2000:
             self.meta.clear()
         self.meta[mid] = (m, rel)
@@ -406,6 +412,12 @@ class Vod:
     async def release(self, mid):
         async with self.lock:
             await self._stop(mid, "released")
+
+    async def forget(self, mid):
+        """Another source for this title: stop its stream and drop the chosen relation (next play re-picks)."""
+        async with self.lock:
+            await self._stop(mid, "source change")
+            self.meta.pop(mid, None)
 
     async def _reap(self):
         while True:
@@ -469,14 +481,23 @@ class Vod:
         self.touch(mid)
         if not refresh:
             hit = self._cached_info(mid)
-            if hit:
+            if hit and (self.choose is None or await self._fits(mid, hit)):
                 return hit
         fut = self.probing.get(mid)
         if fut:
             return await asyncio.shield(fut)
         fut = self.probing[mid] = asyncio.get_running_loop().create_future()
         try:
-            res = await self._probe(mid)
+            for _ in range(3):  # a source that will not probe: the next one (sources.py order)
+                try:
+                    res = await self._probe(mid)
+                    break
+                except Exception:
+                    if not (self.fallback and await self.fallback(mid)):
+                        raise
+                    log.info("%s: probe failed, trying the next source", mid)
+            else:
+                res = await self._probe(mid)
             fut.set_result(res)
             return res
         except Exception as e:
@@ -486,9 +507,14 @@ class Vod:
         finally:
             self.probing.pop(mid, None)
 
+    async def _fits(self, mid, hit) -> bool:
+        """A cached probe is for the source that plays now (older entries: the auto-best one)."""
+        _, rel = await self._meta(mid)
+        return hit.get("acct", rel.get("auto", rel.get("account"))) == rel.get("account")
+
     async def _probe(self, mid) -> dict:
         src = await self.source(mid)
-        m, rel = self.meta[mid]
+        m, rel = await self._meta(mid)
         url = f"http://127.0.0.1:{self.port}/api/vod/src/{mid}?k={self.key}"
         t0 = time.time()
         proc = await asyncio.create_subprocess_exec(
@@ -523,6 +549,7 @@ class Vod:
                             "width": v.get("width"), "height": v.get("height")},
             "audio": a and {"codec": a.get("codec_name"), "profile": a.get("profile"), "channels": a.get("channels")},
             "probe_ms": int((time.time() - t0) * 1000), "probed": int(time.time()),
+            "acct": rel.get("account"),
         }
         info["auto"] = pick_mode(info)
         self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
