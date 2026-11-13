@@ -10,7 +10,7 @@
     k.genres = null;
     k.cats = null;
   }
-  const DEF = { sort: 'added', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all', t: false };
+  const DEF = { sort: 'added', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all' };
 </script>
 
 <script>
@@ -52,7 +52,6 @@
       yt: p.get('yt') || '',
       g: (p.get('g') || '').split(',').filter(Boolean),
       gm: p.get('gm') === 'any' ? 'any' : 'all',
-      t: p.get('t') === '1',
     };
   }
 
@@ -75,6 +74,7 @@
   let page = 0;
   let gen = 0;
 
+  const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 1900 }, (_, i) => new Date().getFullYear() + 1 - i);
   const yr = (v) => (/^\d{4}$/.test(String(v).trim()) ? String(v).trim() : '');
   // API query (without page) and the hash query, both from the filter state
   function api() {
@@ -86,7 +86,6 @@
     if (yr(f.yt)) p.set('year_to', yr(f.yt));
     if (f.g.length) p.set('genre', f.g.join(','));
     if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
-    if (f.t) p.set('tmdb', '1');
     return p.toString();
   }
   function hashQ() {
@@ -98,12 +97,11 @@
     if (yr(f.yt)) p.set('yt', yr(f.yt));
     if (f.g.length) p.set('g', f.g.join(','));
     if (f.gm === 'any') p.set('gm', 'any');
-    if (f.t) p.set('t', '1');
     return p.toString();
   }
   const key = $derived(api());
   const active = $derived(
-    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length + (f.t ? 1 : 0),
+    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length,
   );
   const refined = $derived(refineCount(f));
 
@@ -309,9 +307,15 @@
     <div class="filters" class:open>
       <label class="years">
         <span>{t('vodfilter.year')}</span>
-        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder={t('vodfilter.from')} bind:value={f.yf} disabled={!idx} />
+        <select aria-label={t('vodfilter.from')} bind:value={f.yf} disabled={!idx}>
+          <option value="">{t('vodfilter.from')}</option>
+          {#each YEARS as y (y)}<option value={String(y)}>{y}</option>{/each}
+        </select>
         <span>–</span>
-        <input type="number" inputmode="numeric" min="1900" max="2100" placeholder={t('vodfilter.to')} bind:value={f.yt} disabled={!idx} />
+        <select aria-label={t('vodfilter.to')} bind:value={f.yt} disabled={!idx}>
+          <option value="">{t('vodfilter.to')}</option>
+          {#each YEARS as y (y)}<option value={String(y)}>{y}</option>{/each}
+        </select>
       </label>
       <details class="genres" bind:open={gOpen}>
         <summary class:on={f.g.length}>{t('vodfilter.genres')}{f.g.length ? ` (${f.g.length})` : ''}</summary>
@@ -331,7 +335,6 @@
           </div>
         </div>
       </details>
-      <label class="check"><input type="checkbox" bind:checked={f.t} disabled={!idx} /> {t('vodfilter.hasTmdb')}</label>
       {#if active}<button class="link" onclick={reset}>{t('vodfilter.reset')}</button>{/if}
     </div>
     {#if cats.length && idx}
@@ -399,6 +402,7 @@
     min-width: 0;
   }
   input,
+  select,
   summary,
   .ftoggle {
     padding: 7px 10px;
@@ -409,7 +413,8 @@
     font: inherit;
     font-size: 0.85rem;
   }
-  input:disabled {
+  input:disabled,
+  select:disabled {
     opacity: 0.5;
   }
   .years {
@@ -419,16 +424,9 @@
     font-size: 0.85rem;
     color: var(--muted);
   }
-  .years input {
-    width: 4.6em;
-    padding-inline: 8px;
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
-  .years input::-webkit-inner-spin-button,
-  .years input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+  .years select {
+    width: 5.6em;
+    padding-inline: 6px;
   }
   .ftoggle {
     display: none;
@@ -552,17 +550,6 @@
     display: flex;
     gap: 6px;
     margin-bottom: 8px;
-  }
-  .check {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.85rem;
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .check input {
-    accent-color: var(--accent);
   }
   .link {
     background: none;
