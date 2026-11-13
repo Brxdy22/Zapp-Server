@@ -1,7 +1,7 @@
 """Catalog tab shelves (Netflix-style rows): GET /api/vod/shelf?id=&page=&seed=.
 
 ids: new (release year), added (newest in the index), popular (Popular sort),
-g:<Genre> (one genre, most popular first), svc:<Service>:new|pop (see below), because (recommendations for a
+g:<Genre> (one genre, most popular first), genres (genre tiles, see TILE_GENRES), svc:<Service>:new|pop (see below), because (recommendations for a
 recent watch; &seed=0..2 picks the 1st..3rd seed). Rows mix movies and series
 (alternating). Each shelf is built once (indexed SQL on the local indexes,
 up to PER_KIND titles per kind), kept as a list, and served as cached Bodies
@@ -76,6 +76,16 @@ PAGE_ALL = 60  # cards per View all page
 ALL_CAP = 6000  # titles per kind on a View all page
 ALL_KEEP = 4  # View all row lists kept (raw rows, LRU)
 PAGES_MAX = 2 * ALL_CAP // PAGE_ALL  # highest page GET /api/vod/shelf accepts (+1)
+# genres: Catalog tab genre tiles, one per genre (movie genres, then TV-only ones; same names as the genre rows).
+# kind = the list page a tile opens (#/movies or #/series ?g=), art = the most popular title of the genre not
+# used by an earlier tile. One page, all tiles; built once per catalog generation like the other rows.
+TILE_GENRES = (("Action", "movie"), ("Comedy", "movie"), ("Drama", "movie"), ("Thriller", "movie"),
+               ("Science Fiction", "movie"), ("Animation", "movie"), ("Horror", "movie"), ("Romance", "movie"),
+               ("Crime", "movie"), ("Documentary", "movie"), ("Family", "movie"), ("Fantasy", "movie"),
+               ("Adventure", "movie"), ("Mystery", "movie"), ("History", "movie"), ("War", "movie"),
+               ("Western", "movie"), ("Music", "movie"), ("Kids", "series"), ("Reality", "series"))
+TILE_POOL = 8  # popular titles per kind looked at per genre for an unused poster
+TILE_KEYS = ("name", "kind", "poster", "backdrop", "title")
 
 
 def is_service(name):
@@ -377,6 +387,8 @@ class Shelves:
                 art = lambda xs: [x for x in xs if x["backdrop"]] + [x for x in xs if not x["backdrop"]]  # noqa: E731
                 return mix(art(m.cat_slides(name, HERO_POOL)), art(s.cat_slides(name, HERO_POOL)))[:HERO_N], None
             return mix(m.cat_shelf(name, sort, PER_KIND), s.cat_shelf(name, sort, PER_KIND))[:CAP], None
+        if sid == "genres":
+            return self._tiles(m, s), None
         if sid.startswith("g:"):
             gs = genre_names(sid[2:])
             return mix(m.shelf("genre", gs, n=PER_KIND), s.shelf("genre", gs, n=PER_KIND))[:CAP], None
@@ -402,6 +414,30 @@ class Shelves:
         og = list(dict.fromkeys(x for g in gs for x in genre_names(g)))
         return mix(primary[:PER_KIND], oc.overlap(og, PER_KIND // 2, skip_o))[:CAP], seed
 
+    @staticmethod
+    def _tiles(m, s):
+        """Genre tiles: {name, kind, poster, backdrop, title} per TILE_GENRES entry with titles; art from the
+        genre's most popular titles (movies first for movie genres), each title used once."""
+        out, used = [], set()
+        for g, kind in TILE_GENRES:
+            gs = genre_names(g)
+            cats = (m, s) if kind == "movie" else (s, m)
+            pick = None
+            for cat in cats:
+                for c in cat.shelf("genre", gs, n=TILE_POOL):
+                    if (c["kind"], c["id"]) in used or not (c["poster"] or c["backdrop"]):
+                        continue
+                    pick = c
+                    break
+                if pick:
+                    break
+            if pick is None:
+                continue  # no title with art in this genre: no tile
+            used.add((pick["kind"], pick["id"]))
+            out.append({"name": g, "kind": kind, "poster": pick["poster"], "backdrop": pick["backdrop"],
+                        "title": pick["name"]})
+        return out
+
     async def body(self, sid, page=0, seed_i=0, pid=DEFAULT):
         """Body for one shelf page, None for an unknown id. A cached page answers on the loop; a cold row
         (SQL + cards) and a View all page (cards query) are built on the read pool (db.run).
@@ -410,7 +446,7 @@ class Shelves:
             self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
         if sid.startswith("svc:"):
             await self.aservices()
-        if not (sid in ("new", "added", "popular", "because", "later", "liked") or (sid.startswith("g:") and len(sid) > 2)
+        if not (sid in ("new", "added", "popular", "because", "later", "liked", "genres") or (sid.startswith("g:") and len(sid) > 2)
                 or self._svc_id(sid)):
             return None
         stamp = (self.s.catalog.gen, self.s.series.gen, self.recs_gen)
@@ -452,6 +488,11 @@ class Shelves:
                     del self.lists[k]
             b = Body({"items": await dbm.run(self._all_page, items, page), "page": page,
                       "more": (page + 1) * PAGE_ALL < len(items), "seed": None, "total": len(items), "per": PAGE_ALL})
+            self.bodies.put(bk, (stamp, b))
+            return b
+        if sid == "genres":  # one page: every tile
+            b = Body({"items": [{k: c.get(k) for k in TILE_KEYS} for c in items] if page == 0 else [],
+                      "page": page, "more": False, "seed": None})
             self.bodies.put(bk, (stamp, b))
             return b
         keys = SLIDE_KEYS if sid.endswith(":hero") and sid.startswith("svc:") else CARD_KEYS

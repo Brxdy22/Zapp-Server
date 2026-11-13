@@ -10,9 +10,12 @@
   // Images: only the current slide and its two neighbours get an <img>; seen ones stay (cached).
   // Off screen (IntersectionObserver) the rotation pauses too, so many billboards on one page (service
   // boxes) cost nothing while scrolled away. label: the carousel's accessible name.
+  // Optional per slide: wall (poster URLs: a tilted poster wall instead of the backdrop, Apple TV style),
+  // links ([{label, href}]: plain ghost buttons). tv: Apple TV look (pager dots centred under the text,
+  // arrows only on hover / keyboard focus).
   import { play } from './vod.svelte.js';
 
-  let { slides = [], label = 'Spotlight' } = $props();
+  let { slides = [], label = 'Spotlight', tv = false } = $props();
   const ADVANCE = 7000;
   const SLIDE_MS = 600;
 
@@ -29,6 +32,12 @@
   let cycle = $state(0); // restarts the dot fill on every move
   const running = $derived(n > 1 && !stopped && !hover && !focus && !hidden && inview);
   let warm = $state(new Set());
+  // poster wall images come one frame after the first paint (text and buttons show first)
+  let wallOn = $state(false);
+  $effect(() => {
+    const id = requestAnimationFrame(() => (wallOn = true));
+    return () => cancelAnimationFrame(id);
+  });
   const els = {}; // slide key -> element (not reactive)
   let anims = [];
 
@@ -134,6 +143,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (arrow keys move slides; buttons do too) -->
   <div
     class="bb"
+    class:tv
     bind:this={root}
     role="region"
     aria-roledescription="carousel"
@@ -161,7 +171,13 @@
           aria-hidden={!on}
           inert={!on}
         >
-          {#if warm.has(s.key)}
+          {#if s.wall?.length}
+            <div class="wall" aria-hidden="true">
+              {#each s.wall as src, j (j)}
+                <div class="wp">{#if wallOn}<img {src} alt="" loading={j < 14 ? 'eager' : 'lazy'} decoding="async" fetchpriority="low" onerror={hide} />{/if}</div>
+              {/each}
+            </div>
+          {:else if warm.has(s.key)}
             {#if s.backdrop}
               <img class="bd" src={s.backdrop} alt="" decoding="async" fetchpriority={on ? 'high' : 'low'} onerror={hide} />
             {:else if s.poster}
@@ -192,6 +208,9 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>{s.alt.label}
                 </a>
               {/if}
+              {#each s.links || [] as l (l.href)}
+                <a class="cta ghost" href={l.href}>{l.label}</a>
+              {/each}
               {#if s.info}
                 <a class="cta ghost" href={s.info}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2zm0-8h-2V7h2z" /></svg>More info
@@ -528,7 +547,70 @@
       transform: scaleX(1);
     }
   }
+  /* poster wall: a rotated grid of posters filling the slide (fixed box, no layout shift) */
+  .wall {
+    position: absolute;
+    inset: -22% -12%;
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    gap: clamp(6px, 0.9vw, 14px);
+    align-content: center;
+    transform: rotate(-8deg) translateZ(0);
+    pointer-events: none;
+  }
+  .wp {
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--text) 10%, var(--surface));
+    box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  }
+  .wp img {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+  }
+  .slide:has(.wall) .shade {
+    background:
+      linear-gradient(90deg, color-mix(in srgb, var(--surface) 90%, transparent) 0%, color-mix(in srgb, var(--surface) 45%, transparent) 40%, transparent 75%),
+      linear-gradient(0deg, color-mix(in srgb, var(--surface) 92%, transparent) 0%, transparent 55%);
+  }
+  /* Apple TV look: pager dots centred at the bottom, arrows show on hover / keyboard focus */
+  .tv .slides {
+    border-radius: 16px;
+  }
+  .tv .nav {
+    left: 12px;
+    justify-content: center;
+  }
+  .tv .dots {
+    max-width: none;
+    margin: 0 auto;
+  }
+  .tv .arrow {
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .tv:hover .arrow,
+  .tv:focus-within .arrow {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .tv .arrow {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tv .arrow {
+      transition: none;
+    }
+  }
   @media (max-width: 560px) {
+    .wall {
+      grid-template-columns: repeat(6, 1fr);
+      inset: -30% -25%;
+    }
     .slides {
       aspect-ratio: auto;
       height: 420px;

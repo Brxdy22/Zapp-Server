@@ -2,12 +2,29 @@
 // buttons need it before that chunk loads). Default view: billboard on top, then the earlier fixed
 // sections in their old order, full width stacked. flush: content runs edge to edge. plain: Netflix-style
 // row (no box frame when the layout is locked); nohead: no title bar when locked (content has its own).
+// Boxes added in 0.5 (Apple TV+ style rows) take title / desc from en.json via getters (follow the language).
+import { t } from './i18n.svelte.js';
+import { TV_GENRES } from './catrows.js';
+
+const tx = (title, desc, flags) => ({
+  get title() {
+    return t(title);
+  },
+  get desc() {
+    return t(desc);
+  },
+  ...flags,
+});
 export const CAT_BOXES = {
   hero: { title: 'Spotlight', desc: 'Rotating billboard: titles in progress, then popular movies and series', flush: true, plain: true, nohead: true },
   nowplaying: { title: 'Now playing', desc: 'What plays in Zapp right now, with progress', flush: true },
   tiles: { title: 'Watch time', desc: 'Today, week, 30 days, all time, streak, busiest day' },
   popular: { title: 'Top 10 popular now', desc: 'The 10 most popular movies and series in the library, ranked (Popular sort order)', plain: true },
-  'recent-channels': { title: 'Recent channels', desc: 'Live channels watched lately', plain: true },
+  'recent-channels': tx('catalog.box.live', 'catalog.box.liveDesc', { plain: true }),
+  continue: tx('catalog.box.continue', 'catalog.box.continueDesc', { plain: true }),
+  'top-movies': tx('catalog.box.topMovies', 'catalog.box.topMoviesDesc', { plain: true }),
+  'top-series': tx('catalog.box.topSeries', 'catalog.box.topSeriesDesc', { plain: true }),
+  genres: tx('catalog.box.genres', 'catalog.box.genresDesc', { plain: true }),
   'top-titles': { title: 'Top titles', sub: '30 days', desc: 'Most watched movies and series, 30 days' },
   'top-channels': { title: 'Top channels', sub: '30 days', desc: 'Most watched live channels, 30 days' },
   charts: { title: 'Watch time per day', sub: '30 days', desc: 'Bar chart of daily watch time, with a table' },
@@ -21,16 +38,17 @@ export const CAT_BOXES = {
 // One box per TMDB genre (exact names the index stores): movie genres (series share many), then TV-only ones.
 const MOVIE_GENRES = ['Action', 'Adventure', 'Animation', 'Comedy', 'Crime', 'Documentary', 'Drama', 'Family', 'Fantasy',
   'History', 'Horror', 'Music', 'Mystery', 'Romance', 'Science Fiction', 'TV Movie', 'Thriller', 'War', 'Western'];
-const TV_GENRES = ['Action & Adventure', 'Kids', 'News', 'Reality', 'Sci-Fi & Fantasy', 'Soap', 'Talk', 'War & Politics'];
 for (const g of MOVIE_GENRES) CAT_BOXES[`g:${g}`] = { title: g, desc: `Genre row: ${g} movies and series`, plain: true };
 for (const g of TV_GENRES) CAT_BOXES[`g:${g}`] = { title: g, desc: `Genre row: ${g} series (TV genre)`, plain: true };
 
 const OLD = ['hero', 'nowplaying', 'tiles', 'popular', 'recent-channels', 'top-titles', 'top-channels',
   'charts', 'heatmap', 'split', 'library'];
 const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', 'Animation'].map((g) => `g:${g}`);
-// Default view: old order, the new rows after Popular, other genres via Add box. Continue watching and
-// Watch later live on the My Zapp page.
-export const CAT_DEFAULTS = [...OLD.slice(0, 4), 'because', 'new', 'added', ...GENRES_ON, ...OLD.slice(5)];
+// Default view (Apple TV+ style, 0.5): billboard, Continue watching, Top 10 movies / series, new rows,
+// Live cards, genre tiles, genre rows, then the stats boxes. The mixed Top 10 (popular) and other genres
+// via Add box. A saved custom layout keeps its own order (new boxes wait in Add box).
+export const CAT_DEFAULTS = ['hero', 'continue', 'nowplaying', 'top-movies', 'top-series', 'new', 'because',
+  'recent-channels', 'genres', 'added', ...GENRES_ON, ...OLD.slice(2, 3), ...OLD.slice(5)];
 
 // Streaming service sub tab boxes (one saved layout per service, same engine as the All tab).
 export const SVC_BOXES = {

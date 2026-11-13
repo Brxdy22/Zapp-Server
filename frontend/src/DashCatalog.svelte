@@ -3,14 +3,20 @@
   // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
   // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
   // the popular list (changes slowly) is asked for on the first poll and then once a minute.
-  import { V, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
+  // Apple TV+ style (0.5): poster wall first billboard slide, wide Continue watching / Live TV cards
+  // (WideRow), Top 10 movies / series (ranked Shelf), genre tiles (GenreTiles, lazy fetch), portrait
+  // poster rows, section titles link to the full list when locked (catrows.boxLink).
+  import { V, play, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
   import { kindName, fromStart, infoOf, metaOf, artFirst, titleSlide, stable } from './slides.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
-  import { lift } from './lift.js';
   import ProfileFilter from './ProfileFilter.svelte';
   import { scopeQ } from './profiles.svelte.js';
+  import { t } from './i18n.svelte.js';
+  import WideRow from './WideRow.svelte';
+  import GenreTiles from './GenreTiles.svelte';
+  import { epCode, fracOf, shortDur, liveProg, topByKind, wallPosters, boxLink } from './catrows.js';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -216,11 +222,66 @@
     href: infoOf(c),
   });
   const topTiles = $derived(top10.map(tileOf));
+  // Top 10 movies / series (popular has POP_N = 10 of each kind)
+  const topMovies = $derived(topByKind(popular, 'movie').map(tileOf));
+  const topSeries = $derived(topByKind(popular, 'series').map(tileOf));
+  const playClick = (kind, id) => (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    play(kind, id);
+  };
+  // Continue watching: wide cards, "S1, E3 · 41m left" + progress; a click resumes in the player
+  const contCards = $derived(
+    resume.map((r) => {
+      const ep = r.kind === 'episode' ? epCode(r.sub) : null;
+      const left = r.dur ? t('catalog.left', { time: shortDur(r.dur - r.pos) }) : '';
+      return {
+        key: `${r.kind}:${r.id}`,
+        href: playHash(r.kind, r.id),
+        onclick: playClick(r.kind, r.id),
+        img: thumbOf(r.backdrop) || r.poster,
+        name: r.name || 'Untitled',
+        label: [ep ? t('catalog.ep', ep) : '', left].filter(Boolean).join(' · '),
+        prog: r.dur ? fracOf(r.pos, r.dur) : null,
+      };
+    }),
+  );
+  // Live TV: recent channels as wide cards (logo on the accent ground), what is on now + its progress
+  const liveCards = $derived(
+    (d?.recent_channels || []).map((c) => {
+      const pr = liveProg(c.programme, d.now);
+      return {
+        key: `live:${c.id ?? c.name}`,
+        href: href(c) || '#/live',
+        logo: c.logo,
+        name: c.number != null ? `${chNum(c.number)} ${c.name}` : c.name,
+        label: pr ? c.programme.title : t('catalog.watched', { ago: ago(c.last) }),
+        pill: pr ? t('catalog.live') : '',
+        live: !!pr,
+        prog: pr ? pr.f : null,
+      };
+    }),
+  );
+  // billboard poster wall (first slide): popular posters, the Top 10 rows' art (already cached)
+  const wall = $derived(wallPosters([popular, resume], 40, 8));
   // same list on a poll with unchanged data -> same array, so the billboard keeps its slide and timer
   const keep = stable();
   const slides = $derived.by(() => {
     const out = [];
     const seen = new Set();
+    if (wall.length) {
+      const mc = cat.movies?.count,
+        sc = cat.series?.count;
+      out.push({
+        key: 'wall',
+        wall,
+        eyebrow: t('catalog.wall.eyebrow'),
+        name: t('catalog.wall.title'),
+        overview: mc && sc ? t('catalog.wall.sub', { movies: num(mc), series: num(sc) }) : t('catalog.wall.subShort'),
+        primary: { label: t('catalog.wall.movies'), href: '#/movies' },
+        links: [{ label: t('catalog.wall.series'), href: '#/series' }],
+      });
+    }
     for (const r of resume.slice(0, SLIDES_RES)) {
       const t = r.kind === 'episode' ? `series:${r.sid ?? 'e' + r.id}` : `movie:${r.id}`;
       seen.add(t);
@@ -292,14 +353,14 @@
   {#if !d}
     {#if !err}<div class="skel" aria-busy="true"></div>{/if}
   {:else}
-    <BoxGrid {L} body={box} />
+    <BoxGrid {L} body={box} link={boxLink} />
   {/if}
 </div>
 
 {#snippet box(id)}
   {#if id === 'hero'}
     {#if slides.length}
-      <Billboard {slides} />
+      <Billboard {slides} tv />
     {:else}
       <p class="pad muted">{d.index?.movies?.built_at ? 'Popular titles show up here once the TMDB fill has run.' : 'The library index is still building.'}</p>
     {/if}
@@ -378,23 +439,30 @@
     {:else}{@render wait()}{/if}
   {:else if id === 'because'}
     {#each [0, 1, 2] as s (s)}
-      <Shelf id="because" seed={s} {top} hideEmpty oncount={(n) => (becN[s] = n)} />
+      <Shelf id="because" seed={s} {top} portrait hideEmpty oncount={(n) => (becN[s] = n)} />
     {/each}
     {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">Watch a movie or series to get picks here.</p>{/if}
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
-    <Shelf {id} {top} />
+    <Shelf {id} {top} portrait />
+  {:else if id === 'continue'}
+    {#if contCards.length}
+      <WideRow items={contCards} label={t('catalog.box.continue')} />
+    {:else}{@render none(t('catalog.noResume'))}{/if}
+  {:else if id === 'top-movies' || id === 'top-series'}
+    {@const tops = id === 'top-movies' ? topMovies : topSeries}
+    {#if tops.length}
+      <Shelf items={tops} rank />
+    {:else}{@render none(d.popular ? t('catalog.noTop') : 'Loading…')}{/if}
+  {:else if id === 'genres'}
+    <GenreTiles />
   {:else if id === 'popular'}
     {#if topTiles.length}
       <Shelf items={topTiles} rank />
     {:else}{@render none(d.popular ? 'No popularity data yet (TMDB fill).' : 'Loading…')}{/if}
   {:else if id === 'recent-channels'}
-    {#if d.recent_channels?.length}
-      <div class="scroller" use:lift>
-        {#each d.recent_channels as c (c.id ?? c.name)}
-          {@render link(href(c), 'ccard lift', ccardBody, c)}
-        {/each}
-      </div>
-    {:else}{@render none('No live channels watched yet.')}{/if}
+    {#if liveCards.length}
+      <WideRow items={liveCards} label={t('catalog.box.live')} />
+    {:else}{@render none(t('catalog.noLive'))}{/if}
   {:else if id === 'top-titles'}
     {#if d.top_titles?.length}
       <ol class="rank">
@@ -497,12 +565,6 @@
 {#snippet miniBody(p)}
   {#if p.kind === 'live'}{@render logo(p.logo, p.name)}{:else}{@render poster(p.poster, p.series || p.name)}{/if}
   <span class="mt"><b>{p.kind === 'episode' ? p.series : p.name}</b><small>{p.kind === 'episode' ? p.sub : p.kind === 'live' ? p.programme?.title || 'Live TV' : 'Movie'} · {dur(clock - p.since)}</small></span>
-{/snippet}
-
-{#snippet ccardBody(c)}
-  {@render logo(c.logo, c.name)}
-  <span class="pn">{#if c.number != null}<span class="chn">{chNum(c.number)}</span>{/if}{c.name}</span>
-  <span class="pm">{ago(c.last)}</span>
 {/snippet}
 
 {#snippet rankBody({ c, i, isCh })}
@@ -788,49 +850,6 @@
     color: var(--muted);
   }
 
-  /* ---------- poster / channel rows ---------- */
-  .scroller {
-    display: flex;
-    gap: 14px;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
-    padding: 8px 2px 14px; /* static room for the lifted card (scale + rise + shadow) */
-    scrollbar-width: thin;
-  }
-  .ccard {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    color: inherit;
-    text-decoration: none;
-    scroll-snap-align: start;
-  }
-  .ccard {
-    width: 180px;
-  }
-  .ccard :global(.logo) {
-    margin-bottom: 5px; /* hover / focus: shared lift (lift.css) */
-  }
-  .pn {
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.25;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .pm {
-    font-size: 12px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
   /* ---------- rankings ---------- */
   .rank {
     list-style: none;
@@ -1017,9 +1036,6 @@
     }
     .hlogo {
       width: 110px;
-    }
-    .ccard {
-      width: 150px;
     }
   }
 </style>

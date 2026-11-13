@@ -155,6 +155,18 @@ class Shelf(Base):
         self.assertEqual({x["id"] for x in d["items"]}, {6, 11})
         self.assertEqual((await self.get("g:Nope"))["items"], [])
 
+    async def test_genre_tiles(self):
+        d = await self.get("genres")
+        # art = most popular title of the genre that has art, each title once; genres without art left out
+        self.assertEqual([(x["name"], x["kind"], x["title"]) for x in d["items"]],
+                         [("Action", "movie", "Mid"), ("Drama", "movie", "Old"), ("Adventure", "movie", "Show A")])
+        self.assertEqual(set(d["items"][0]), {"name", "kind", "poster", "backdrop", "title"})
+        self.assertEqual(d["items"][0]["poster"], "/api/vod/poster/14")
+        self.assertFalse(d["more"])
+        self.assertEqual((await self.get("genres", 1))["items"], [])
+        b = await self.sh.body("genres", 0, 0)
+        self.assertIs(await self.sh.body("genres", 0, 0), b)  # cached until a bump
+
     async def test_unknown(self):
         self.assertIsNone(await self.sh.body("x", 0, 0))
         self.assertIsNone(await self.sh.body("g:", 0, 0))

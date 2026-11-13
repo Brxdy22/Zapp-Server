@@ -636,6 +636,9 @@ class Playback:
                 playing, _ = self._playing()
         pb = (st.pieces.get(kp) or (0, None))[1] or {}
         chans = self._channels()
+        tnow = time.time()
+        for c in pb.get("recent_channels", ()):  # Live cards on the Catalog tab: what is on now
+            c["programme"] = self._programme(c["id"], tnow)
         for c in pb.get("recent_channels", ()) + pb.get("top_channels", ()):
             ch = chans.get(c["id"]) or {}
             c["logo"] = f"/api/logo/{ch['logo_id']}" if ch.get("logo_id") else None

@@ -369,5 +369,39 @@
       "one": "{count} reminder",
       "other": "{count} reminders"
     }
+  },
+  "catalog": {
+    "box": {
+      "continue": "Continue watching",
+      "continueDesc": "Wide cards of titles in progress, with progress bar and episode",
+      "topMovies": "Top 10 movies",
+      "topMoviesDesc": "The 10 most popular movies in the library, ranked",
+      "topSeries": "Top 10 series",
+      "topSeriesDesc": "The 10 most popular series in the library, ranked",
+      "genres": "Browse by genre",
+      "genresDesc": "Genre tiles with tinted art, each opens its list",
+      "live": "Live TV",
+      "liveDesc": "Recently watched channels as wide cards, with what is on now"
+    },
+    "ep": "S{s}, E{e}",
+    "left": "{time} left",
+    "resume": "Resume {name}",
+    "noResume": "Nothing in progress. Start a movie or series and it shows up here.",
+    "noTop": "No popularity data yet (TMDB fill).",
+    "noLive": "No live channels watched yet.",
+    "live": "Live",
+    "watched": "Watched {ago}",
+    "channel": "Channel {n}",
+    "genreAria": "{name}, browse titles",
+    "scrollL": "Scroll row left",
+    "scrollR": "Scroll row right",
+    "wall": {
+      "eyebrow": "Your library",
+      "title": "Movies and series, all in one place.",
+      "sub": "{movies} movies and {series} series ready to play, with new titles as your providers add them.",
+      "subShort": "Your movies and series, ready to play.",
+      "movies": "Browse movies",
+      "series": "Browse series"
+    }
   }
 }

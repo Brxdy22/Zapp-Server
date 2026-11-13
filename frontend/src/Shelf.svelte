@@ -41,6 +41,7 @@
     items = null,
     compact = false,
     rank = false,
+    portrait = false, // poster tiles (2:3, poster art first, Apple TV style rows) instead of 16:9 backdrops
     top = null, // Map 'kind:id' -> popularity rank (1-10): small TOP 10 badge
     title = '',
     hideEmpty = false,
@@ -294,13 +295,13 @@
 {/snippet}
 
 {#snippet tile(c, k)}
-  {@const src = c.backdrop || c.poster}
+  {@const src = portrait ? c.poster || c.backdrop : c.backdrop || c.poster}
   <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || 'Untitled'}, ${c.meta}` : c.name || 'Untitled'}>
-    <div class="art lift-art" class:noart={!src} class:poster={!c.backdrop}>
+    <div class="art lift-art" class:noart={!src} class:poster={portrait ? !c.poster : !c.backdrop}>
       <span class="ph" aria-hidden="true">{c.name || 'Untitled'}</span>
       {#if src}
         <img {src} alt="" loading="lazy" decoding="async" onerror={hide} />
-        <span class="nm" aria-hidden="true">{c.name || ''}</span>
+        {#if !portrait || !c.poster}<span class="nm" aria-hidden="true">{c.name || ''}</span>{/if}
       {/if}
       {@render badges(c, k)}
     </div>
@@ -308,7 +309,7 @@
   </a>
 {/snippet}
 
-<div class="shelf" class:compact class:rank class:grid class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
+<div class="shelf" class:compact class:rank class:portrait class:grid class:gone={isVoid && hideEmpty} class:shelf-void={isVoid && !hideEmpty} bind:this={root}>
   {#if isVoid}
     {#if !hideEmpty}<p class="none">{status === 'err' ? 'Could not load this row.' : empty}</p>{/if}
   {:else}
@@ -400,6 +401,39 @@
   @container (min-width: 1400px) {
     .scroller {
       --n: 6.2;
+    }
+  }
+  /* portrait rows: 2:3 poster tiles, more per row (Apple TV style) */
+  .portrait {
+    contain-intrinsic-size: auto 300px;
+  }
+  .portrait .art {
+    aspect-ratio: 2 / 3;
+  }
+  .portrait .art:not(.poster):not(.noart)::after {
+    content: none;
+  }
+  .portrait .scroller {
+    --n: 3.2;
+  }
+  @container (min-width: 520px) {
+    .portrait .scroller {
+      --n: 4.3;
+    }
+  }
+  @container (min-width: 780px) {
+    .portrait .scroller {
+      --n: 5.3;
+    }
+  }
+  @container (min-width: 1040px) {
+    .portrait .scroller {
+      --n: 6.3;
+    }
+  }
+  @container (min-width: 1400px) {
+    .portrait .scroller {
+      --n: 8.2;
     }
   }
   .gone {

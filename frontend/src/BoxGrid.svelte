@@ -5,7 +5,8 @@
   // default size), sub (muted note after the title), flush (no body padding: full-bleed content),
   // plain (locked layout: no box frame, the title becomes a bold row heading; edit mode keeps the frame),
   // nohead (locked layout: no title bar at all, the content brings its own).
-  let { L, body, head = null, empty = 'No boxes shown. Use Add box to bring some back.' } = $props();
+  // link(id): optional href of the box's full list; when locked the title becomes that link with a chevron.
+  let { L, body, head = null, link = null, empty = 'No boxes shown. Use Add box to bring some back.' } = $props();
 </script>
 
 {#if L.picker && !L.locked}
@@ -30,6 +31,7 @@
   {#each L.order as id (id)}
     {@const B = L.boxes[id]}
     {@const sz = L.sizes[id]}
+    {@const to = L.locked && link ? link(id) : null}
     <!-- svelte-ignore a11y_no_static_element_interactions (mouse drag only; order also resettable) -->
     <section
       class:small={B.small}
@@ -54,7 +56,11 @@
     >
       <div class="pbody">
         <h2>
-          <span class="ttl">{B.title}</span>
+          {#if to}
+            <a class="ttl tlink" href={to}>{B.title}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></a>
+          {:else}
+            <span class="ttl">{B.title}</span>
+          {/if}
           {#if B.sub}<small class="bsub">{B.sub}</small>{/if}
           {#if head}{@render head(id)}{/if}
           {#if !L.locked}<button class="x" type="button" title="Remove box" aria-label={`Remove ${B.title}`} onclick={() => L.removeBox(id)}>×</button>{/if}
@@ -254,6 +260,45 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* title as link to the full list: "Title >" (Apple TV style), chevron nudges on hover / focus */
+  .tlink {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 4px;
+  }
+  .tlink svg {
+    flex: none;
+    width: 1em;
+    height: 1em;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.7;
+    transition: transform 0.15s ease;
+  }
+  .tlink:hover,
+  .tlink:focus-visible {
+    color: var(--accent);
+  }
+  .tlink:hover svg,
+  .tlink:focus-visible svg {
+    opacity: 1;
+    transform: translateX(3px);
+  }
+  .tlink:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tlink svg {
+      transition: none;
+    }
   }
   .bsub {
     font-weight: 400;
