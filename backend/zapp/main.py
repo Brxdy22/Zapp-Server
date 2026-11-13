@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices
+from . import auth, config, db, devices, state
 from .body import Body
 from .catalog import SORTS, Catalog
 from .channels import Channels
@@ -564,33 +564,8 @@ async def lifespan(app):
         app.state.db.close()
 
 
-LAYOUT_KEY = "dashboard.layout"  # Server tab (the original key, unchanged)
-LAYOUT_KEYS = {"server": LAYOUT_KEY, "catalog": "dashboard.layout.catalog"}
-LAYOUT_MAX = 8192  # bytes per tab; a layout is a few hundred
-
-
-def _layout(raw):
-    """Clean a dashboard layout: {"order": [box ids], "sizes": {id: {"w": px, "h": px}}, "locked": bool}.
-    Unknown keys (e.g. the old Catalog "seen" list) are dropped.
-    None if malformed. Missing/non-bool locked -> False."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("order"), list):
-        return None
-    ok = lambda x: isinstance(x, str) and 0 < len(x) <= 40  # noqa: E731
-    order = []
-    for x in raw["order"][:100]:
-        if ok(x) and x not in order:
-            order.append(x)
-    sizes = {}
-    rs = raw.get("sizes")
-    if isinstance(rs, dict):
-        for k, v in list(rs.items())[:100]:
-            if ok(k) and isinstance(v, dict):
-                w, h = v.get("w"), v.get("h")
-                w = int(w) if isinstance(w, (int, float)) and 0 < w < 10000 else 0
-                h = int(h) if isinstance(h, (int, float)) and 0 < h < 10000 else 0
-                if w or h:
-                    sizes[k] = {"w": w, "h": h}
-    return {"order": order, "sizes": sizes, "locked": raw.get("locked") is True}
+LAYOUT_MAX = zsettings.LAYOUT_MAX
+_layout = zsettings.clean_layout
 
 
 async def dashboard_layout(request):
@@ -598,10 +573,7 @@ async def dashboard_layout(request):
     GET -> {"layout": ... | null}; PUT stores it; DELETE drops it."""
     conn = request.app.state.db
     h = {"Cache-Control": "no-store"}
-    tab = request.query_params.get("tab") or "server"
-    key = LAYOUT_KEYS.get(tab)
-    if key is None and tab.startswith("svc:") and 4 < len(tab) <= 64:  # one layout per streaming-service sub tab
-        key = "dashboard.layout." + tab
+    key = zsettings.layout_key(request.query_params.get("tab") or "server")
     if key is None:
         return JSONResponse({"error": "bad tab"}, status_code=400)
     if request.method == "DELETE":  # Settings tab reset: back to the default boxes
@@ -662,6 +634,7 @@ app = Starlette(
         Route("/api/health", health),
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),

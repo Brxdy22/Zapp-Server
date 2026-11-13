@@ -195,12 +195,6 @@ class Catalog:
         if kind == "movie":
             # old index format / spike test rows: gone
             db.execute("DELETE FROM cache WHERE key IN ('vodindex', 'vodspike') OR key LIKE 'vodfail:%'")
-        # 0.5: fname = fold(name), the accent/case-free search key; old rows filled once here
-        if "fname" not in {r[1] for r in db.execute(f"PRAGMA table_info({k.table})")}:
-            db.execute(f"ALTER TABLE {k.table} ADD COLUMN fname TEXT")
-        todo = db.execute(f"SELECT id, name FROM {k.table} WHERE fname IS NULL").fetchall()
-        if todo:
-            db.executemany(f"UPDATE {k.table} SET fname=? WHERE id=?", [(fold(n), i) for i, n in todo])
         db.commit()
         row = db.execute("SELECT value FROM meta WHERE key=?", (k.built,)).fetchone()
         self.built_at = float(row[0]) if row else 0.0

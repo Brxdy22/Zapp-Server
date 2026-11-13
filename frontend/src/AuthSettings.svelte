@@ -1,6 +1,8 @@
 <script>
   // Settings > Security: optional PIN lock (off by default). Turning off or changing needs the current PIN.
   // Status is fetched once when the Settings tab opens; nothing runs elsewhere.
+  import { t } from './i18n.svelte.js';
+
   let on = $state(null); // null until /api/auth/status answers
   let mode = $state(''); // '' | 'on' | 'change' | 'off'
   let cur = $state('');
@@ -41,16 +43,16 @@
       const d = await r.json().catch(() => ({}));
       if (r.ok) {
         bad = false;
-        msg = { on: 'PIN lock on. Other browsers need the PIN.', change: 'PIN changed. Other browsers are logged out.', off: 'PIN lock off.' }[mode];
+        msg = t({ on: 'auth.doneOn', change: 'auth.doneChange', off: 'auth.doneOff' }[mode]);
         on = d.enabled;
         mode = '';
       } else {
         bad = true;
-        msg = r.status === 429 ? `Too many tries. Wait ${d.wait || 5} s.` : d.error || `Failed (HTTP ${r.status})`;
+        msg = r.status === 429 ? t('auth.tooMany', { s: d.wait || 5 }) : d.error || t('common.failedHttp', { status: r.status });
       }
     } catch {
       bad = true;
-      msg = 'Failed: server not reachable.';
+      msg = t('common.unreachable');
     }
     cur = pin = pin2 = '';
     busy = false;
@@ -63,40 +65,40 @@
 </script>
 
 <section>
-  <h2>Security</h2>
+  <h2>{t('auth.title')}</h2>
   <div class="row">
     <div class="lbl">
-      <b>PIN lock</b><small
-        >{on === null ? '…' : on ? 'On. Each browser asks for the PIN, then stays in for 30 days.' : 'Off. Anyone who can reach Zapp can use it.'}</small
+      <b>{t('auth.pinLock')}</b><small
+        >{on === null ? t('common.loading') : on ? t('auth.onHint') : t('auth.offHint')}</small
       >
     </div>
     {#if on !== null}
       <div class="act">
         {#if on}
-          <button class="btn" onclick={lock}>Lock now</button>
-          <button class="btn" class:sel={mode === 'change'} onclick={() => open(mode === 'change' ? '' : 'change')}>Change PIN</button>
-          <button class="btn danger" class:sel={mode === 'off'} onclick={() => open(mode === 'off' ? '' : 'off')}>Turn off</button>
+          <button class="btn" onclick={lock}>{t('auth.lockNow')}</button>
+          <button class="btn" class:sel={mode === 'change'} onclick={() => open(mode === 'change' ? '' : 'change')}>{t('auth.change')}</button>
+          <button class="btn danger" class:sel={mode === 'off'} onclick={() => open(mode === 'off' ? '' : 'off')}>{t('auth.turnOff')}</button>
         {:else}
-          <button class="btn" class:sel={mode === 'on'} onclick={() => open(mode === 'on' ? '' : 'on')}>Turn on</button>
+          <button class="btn" class:sel={mode === 'on'} onclick={() => open(mode === 'on' ? '' : 'on')}>{t('auth.turnOn')}</button>
         {/if}
       </div>
     {/if}
     {#if mode}
       <form onsubmit={save}>
         {#if mode !== 'on'}
-          <input type="password" inputmode="numeric" autocomplete="current-password" placeholder="Current PIN"
-            aria-label="Current PIN" maxlength="12" bind:value={cur} oninput={() => (cur = digits(cur))} />
+          <input type="password" inputmode="numeric" autocomplete="current-password" placeholder={t('auth.current')}
+            aria-label={t('auth.current')} maxlength="12" bind:value={cur} oninput={() => (cur = digits(cur))} />
         {/if}
         {#if mode !== 'off'}
-          <input type="password" inputmode="numeric" autocomplete="new-password" placeholder="New PIN (4-12 digits)"
-            aria-label="New PIN" maxlength="12" bind:value={pin} oninput={() => (pin = digits(pin))} />
-          <input type="password" inputmode="numeric" autocomplete="new-password" placeholder="Repeat new PIN"
-            aria-label="Repeat new PIN" maxlength="12" bind:value={pin2} oninput={() => (pin2 = digits(pin2))} />
+          <input type="password" inputmode="numeric" autocomplete="new-password" placeholder={t('auth.newPlaceholder')}
+            aria-label={t('auth.new')} maxlength="12" bind:value={pin} oninput={() => (pin = digits(pin))} />
+          <input type="password" inputmode="numeric" autocomplete="new-password" placeholder={t('auth.repeat')}
+            aria-label={t('auth.repeat')} maxlength="12" bind:value={pin2} oninput={() => (pin2 = digits(pin2))} />
         {/if}
         <button class="btn" class:danger={mode === 'off'} type="submit" disabled={!ready || busy}>
-          {busy ? 'Working…' : mode === 'off' ? 'Turn off lock' : 'Save PIN'}
+          {busy ? t('common.working') : mode === 'off' ? t('auth.turnOffLock') : t('auth.save')}
         </button>
-        <button class="btn" type="button" onclick={() => open('')}>Cancel</button>
+        <button class="btn" type="button" onclick={() => open('')}>{t('common.cancel')}</button>
       </form>
     {/if}
     {#if msg}<span class="msg" class:bad>{msg}</span>{/if}

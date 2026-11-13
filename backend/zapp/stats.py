@@ -63,10 +63,6 @@ class Stats:
         self.conn = sqlite3.connect(data_dir / "zapp.db", check_same_thread=False, timeout=10)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
-        if "sid" not in {r[1] for r in self.conn.execute("PRAGMA table_info(plays)")}:
-            # 0.4: series id of an episode play (old rows: filled from the series name by playback.py)
-            self.conn.execute("ALTER TABLE plays ADD COLUMN sid INTEGER")
-            self.conn.commit()
         self.dblock = threading.Lock()  # one thread at a time on self.conn
         self.open: dict[str, list] = {}  # key -> [kind, item, name, start, last, series id]
         self.uuids: tuple[float, dict] = (-1.0, {})  # channels.fetched -> {uuid: channel id}

@@ -5,13 +5,11 @@
   import { S, UI, setSetting } from './settings.svelte.js';
   import { fitTiles } from './player.svelte.js';
   import AuthSettings from './AuthSettings.svelte';
+  import StateIO from './StateIO.svelte';
+  import { t, locale, locales, setLocale } from './i18n.svelte.js';
 
   const TILES = [1, 2, 4];
-  const LAT = [
-    ['low', 'Low', '~8 s behind live. Fastest, may stall on bursty channels.'],
-    ['normal', 'Normal', '~12 s behind live. Rides out most upstream gaps.'],
-    ['safe', 'Safe', '~18 s behind live. Steadiest on slow or bursty sources.'],
-  ];
+  const LAT = ['low', 'normal', 'safe']; // labels: settings.player.lat.<v> / <v>Hint
   const STEPS = [10, 15, 20, 30];
 
   function tiles(n) {
@@ -24,6 +22,7 @@
   let armT = 0;
   let busy = $state(null);
   let msg = $state({}); // action -> result line
+  let failed = $state({}); // action -> last run failed
   function ask(name) {
     arm = name;
     clearTimeout(armT);
@@ -54,35 +53,35 @@
     reindex: async () => {
       const d = await post('reindex');
       poll();
-      return d.started ? 'Rebuild started. Channels and guide refresh on next load.' : 'A rebuild is already running.';
+      return t(d.started ? 'settings.data.reindexStarted' : 'settings.data.reindexRunning');
     },
     'tmdb-refill': async () => {
       const d = await post('tmdb-refill');
       poll();
-      if (!d.on) return 'TMDB is not set up.';
-      return d.started ? 'Fill started (failed titles retried).' : 'Failed titles queued for the running or next fill.';
+      if (!d.on) return t('settings.data.tmdbOff');
+      return t(d.started ? 'settings.data.tmdbStarted' : 'settings.data.tmdbQueued');
     },
-    'clear-posters': async () => `Removed ${(await post('clear-posters')).files} cached images. They reload on demand.`,
+    'clear-posters': async () => t('settings.data.postersDone', { count: (await post('clear-posters')).files }),
     'clear-continue': async () => {
       const d = await post('clear-continue');
       lsDrop((k) => k.startsWith('zapp.lastep.'));
-      return `Cleared ${d.rows} resume points.`;
+      return t('settings.data.continueDone', { count: d.rows });
     },
-    'clear-history': async () => `Cleared ${(await post('clear-history')).rows} plays.`,
+    'clear-history': async () => t('settings.data.historyDone', { count: (await post('clear-history')).rows }),
     boxes: async () => {
       lsDrop((k) => k.startsWith('zapp.dashboard.') || k.startsWith('zapp.dashcat.'));
       const rs = await Promise.all(
         ['/api/dashboard/layout', '/api/dashboard/layout?tab=catalog'].map((u) => fetch(u, { method: 'DELETE' }))
       );
-      if (rs.some((r) => !r.ok)) throw new Error('server copy not cleared');
-      return 'Dashboard boxes back to default (both tabs, every browser).';
+      if (rs.some((r) => !r.ok)) throw new Error(t('settings.layout.boxesFail'));
+      return t('settings.layout.boxesDone');
     },
     float: async () => {
       try {
         localStorage.removeItem('zapp.float');
       } catch {}
       UI.floatReset++;
-      return 'Floating players back to the default corner.';
+      return t('settings.layout.floatDone');
     },
   };
   async function run(name) {
@@ -90,10 +89,12 @@
     if (busy) return;
     busy = name;
     msg[name] = '';
+    failed[name] = false;
     try {
       msg[name] = await RUN[name]();
     } catch (e) {
-      msg[name] = `Failed: ${e.message || e}`;
+      failed[name] = true;
+      msg[name] = t('common.failed', { error: e.message || e });
     } finally {
       busy = null;
     }
@@ -130,7 +131,11 @@
     };
   });
   const fillLine = (f) =>
-    !f ? '…' : !f.ready ? 'index not built yet' : `${f.done}/${f.total} (${f.pct}%)${f.running ? `, filling ${f.rate}/s` : ''}`;
+    !f
+      ? t('common.loading')
+      : !f.ready
+        ? t('settings.data.fillNotBuilt')
+        : t('settings.data.fillLine', f) + (f.running ? t('settings.data.fillRate', f) : '');
 </script>
 
 {#snippet seg(list, cur, pick, label)}
@@ -151,95 +156,105 @@
   <div class="act">
     {#if arm === name}
       <span class="sure">{confirmText}</span>
-      <button class="btn danger" onclick={() => run(name)}>Yes, {label.toLowerCase()}</button>
-      <button class="btn" onclick={cancel}>Cancel</button>
+      <button class="btn danger" onclick={() => run(name)}>{t('common.yesDo', { action: label.toLocaleLowerCase(locale()) })}</button>
+      <button class="btn" onclick={cancel}>{t('common.cancel')}</button>
     {:else}
       <button class="btn" class:danger disabled={!!busy} onclick={() => (danger ? ask(name) : run(name))}>
-        {busy === name ? 'Working…' : label}
+        {busy === name ? t('common.working') : label}
       </button>
     {/if}
-    {#if msg[name]}<span class="msg" class:bad={msg[name].startsWith('Failed')}>{msg[name]}</span>{/if}
+    {#if msg[name]}<span class="msg" class:bad={failed[name]}>{msg[name]}</span>{/if}
   </div>
 {/snippet}
 
 <div class="set">
-  <h1>Settings</h1>
+  <h1>{t('settings.title')}</h1>
+
 
   <section>
-    <h2>Player</h2>
+    <h2>{t('settings.player.title')}</h2>
     <div class="row">
-      <div class="lbl"><b>Max tiles</b><small>Live multiview layouts offered (1, 2 or 4 tiles).</small></div>
-      {@render seg(TILES, S.maxTiles, tiles, 'Max tiles')}
+      <div class="lbl"><b>{t('settings.player.maxTiles')}</b><small>{t('settings.player.maxTilesHint')}</small></div>
+      {@render seg(TILES, S.maxTiles, tiles, t('settings.player.maxTiles'))}
     </div>
     <div class="row">
       <div class="lbl">
-        <b>Live latency</b><small>{LAT.find((l) => l[0] === S.liveLatency)[2]} Applies on the next channel start.</small>
+        <b>{t('settings.player.latency')}</b><small
+          >{t(`settings.player.lat.${S.liveLatency}Hint`)} {t('settings.player.latencyNext')}</small
+        >
       </div>
-      <div class="seg" role="group" aria-label="Live latency">
-        {#each LAT as [v, name] (v)}
+      <div class="seg" role="group" aria-label={t('settings.player.latency')}>
+        {#each LAT as v (v)}
           <button class:on={S.liveLatency === v} aria-pressed={S.liveLatency === v} onclick={() => setSetting('liveLatency', v)}
-            >{name}</button
+            >{t(`settings.player.lat.${v}`)}</button
           >
         {/each}
       </div>
     </div>
     <div class="row">
-      <div class="lbl"><b>Skip step</b><small>Seconds per skip in movies, episodes and live rewind.</small></div>
-      {@render seg(STEPS, S.skipStep, (v) => setSetting('skipStep', v), 'Skip step in seconds')}
+      <div class="lbl"><b>{t('settings.player.skip')}</b><small>{t('settings.player.skipHint')}</small></div>
+      {@render seg(STEPS, S.skipStep, (v) => setSetting('skipStep', v), t('settings.player.skipAria'))}
     </div>
     <div class="row">
-      <div class="lbl"><b>Autoplay next episode</b><small>Short countdown at the end of an episode.</small></div>
-      {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), 'Autoplay next episode')}
+      <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
+      {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
     </div>
   </section>
 
   <section>
-    <h2>Layout / UI</h2>
+    <h2>{t('settings.layout.title')}</h2>
     <div class="row">
-      <div class="lbl"><b>Wide Live player</b><small>Full-width player, channel details under it.</small></div>
-      {@render toggle(S.guideWide, () => setSetting('guideWide', !S.guideWide), 'Wide Live player')}
+      <div class="lbl"><b>{t('settings.language.title')}</b><small>{t('settings.language.hint')}</small></div>
+      <select aria-label={t('settings.language.title')} value={locale()} onchange={(e) => setLocale(e.currentTarget.value)}>
+        {#each locales as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+      </select>
     </div>
     <div class="row">
-      <div class="lbl"><b>Dashboard boxes</b><small>Order, sizes and lock of both Dashboard tabs.</small></div>
-      {@render act('boxes', 'Reset', true, 'Reset for every browser?')}
+      <div class="lbl"><b>{t('settings.layout.wide')}</b><small>{t('settings.layout.wideHint')}</small></div>
+      {@render toggle(S.guideWide, () => setSetting('guideWide', !S.guideWide), t('settings.layout.wide'))}
     </div>
     <div class="row">
-      <div class="lbl"><b>Floating player position</b><small>Mini player back to its default corner and size.</small></div>
-      {@render act('float', 'Reset', false, '')}
+      <div class="lbl"><b>{t('settings.layout.boxes')}</b><small>{t('settings.layout.boxesHint')}</small></div>
+      {@render act('boxes', t('settings.reset'), true, t('settings.layout.boxesConfirm'))}
+    </div>
+    <div class="row">
+      <div class="lbl"><b>{t('settings.layout.float')}</b><small>{t('settings.layout.floatHint')}</small></div>
+      {@render act('float', t('settings.reset'), false, '')}
     </div>
   </section>
 
   <section>
-    <h2>Data / Server</h2>
+    <h2>{t('settings.data.title')}</h2>
     <div class="row">
       <div class="lbl">
-        <b>Rebuild index</b><small>Reload movies and series from Dispatcharr now (normally daily).</small>
+        <b>{t('settings.data.reindex')}</b><small>{t('settings.data.reindexHint')}</small>
       </div>
-      {@render act('reindex', 'Rebuild', false, '')}
-    </div>
-    <div class="row">
-      <div class="lbl">
-        <b>TMDB details</b>
-        <small>Movies {fillLine(fill.movie)} · Series {fillLine(fill.series)}</small>
-      </div>
-      {@render act('tmdb-refill', 'Refill', false, '')}
-    </div>
-    <div class="row">
-      <div class="lbl"><b>Poster cache</b><small>Cached posters and episode stills. Pages load slower until refilled.</small></div>
-      {@render act('clear-posters', 'Clear', true, 'Clear all cached images?')}
+      {@render act('reindex', t('settings.rebuild'), false, '')}
     </div>
     <div class="row">
       <div class="lbl">
-        <b>Continue watching</b><small>Zapp's resume points. Progress synced from AerioTV stays.</small>
+        <b>{t('settings.data.tmdb')}</b>
+        <small>{t('settings.data.tmdbLine', { movie: fillLine(fill.movie), series: fillLine(fill.series) })}</small>
       </div>
-      {@render act('clear-continue', 'Clear', true, 'Forget all resume points?')}
+      {@render act('tmdb-refill', t('settings.refill'), false, '')}
     </div>
     <div class="row">
-      <div class="lbl"><b>Watch history</b><small>Play log behind usage stats and "because you watched" rows.</small></div>
-      {@render act('clear-history', 'Clear', true, 'Delete the whole play log?')}
+      <div class="lbl"><b>{t('settings.data.posters')}</b><small>{t('settings.data.postersHint')}</small></div>
+      {@render act('clear-posters', t('settings.clear'), true, t('settings.data.postersConfirm'))}
+    </div>
+    <div class="row">
+      <div class="lbl">
+        <b>{t('settings.data.continue')}</b><small>{t('settings.data.continueHint')}</small>
+      </div>
+      {@render act('clear-continue', t('settings.clear'), true, t('settings.data.continueConfirm'))}
+    </div>
+    <div class="row">
+      <div class="lbl"><b>{t('settings.data.history')}</b><small>{t('settings.data.historyHint')}</small></div>
+      {@render act('clear-history', t('settings.clear'), true, t('settings.data.historyConfirm'))}
     </div>
   </section>
 
+  <StateIO />
   <AuthSettings />
   {#await import('./Devices.svelte') then M}<M.default />{/await}
 </div>
@@ -356,6 +371,16 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: 6px 8px;
+    max-width: 100%;
+  }
+  select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--block);
+    color: var(--text);
     max-width: 100%;
   }
   .btn {

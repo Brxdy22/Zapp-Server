@@ -70,6 +70,44 @@ class Settings:
         return self.get()
 
 
+# ---------- dashboard layouts (meta table, one per tab) ----------
+LAYOUT_KEY = "dashboard.layout"  # Server tab (the original key, unchanged)
+LAYOUT_KEYS = {"server": LAYOUT_KEY, "catalog": "dashboard.layout.catalog"}
+LAYOUT_MAX = 8192  # bytes per tab; a layout is a few hundred
+
+
+def clean_layout(raw):
+    """Clean a dashboard layout: {"order": [box ids], "sizes": {id: {"w": px, "h": px}}, "locked": bool}.
+    Unknown keys (e.g. the old Catalog "seen" list) are dropped.
+    None if malformed. Missing/non-bool locked -> False."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("order"), list):
+        return None
+    ok = lambda x: isinstance(x, str) and 0 < len(x) <= 40  # noqa: E731
+    order = []
+    for x in raw["order"][:100]:
+        if ok(x) and x not in order:
+            order.append(x)
+    sizes = {}
+    rs = raw.get("sizes")
+    if isinstance(rs, dict):
+        for k, v in list(rs.items())[:100]:
+            if ok(k) and isinstance(v, dict):
+                w, h = v.get("w"), v.get("h")
+                w = int(w) if isinstance(w, (int, float)) and 0 < w < 10000 else 0
+                h = int(h) if isinstance(h, (int, float)) and 0 < h < 10000 else 0
+                if w or h:
+                    sizes[k] = {"w": w, "h": h}
+    return {"order": order, "sizes": sizes, "locked": raw.get("locked") is True}
+
+
+def layout_key(tab):
+    """meta key of a dashboard tab's layout (server|catalog|svc:<Service>), None for an unknown tab."""
+    key = LAYOUT_KEYS.get(tab)
+    if key is None and tab.startswith("svc:") and 4 < len(tab) <= 64:  # one layout per streaming-service sub tab
+        key = "dashboard.layout." + tab
+    return key
+
+
 # ---------- Data/Server actions (Settings tab) ----------
 async def reindex(state) -> dict:
     """Rebuild the movie + series index now and refresh channels + guide on their next request."""

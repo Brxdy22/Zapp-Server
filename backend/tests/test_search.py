@@ -157,16 +157,14 @@ class Vod(Base):
         b = json.loads(self.s.list(sort="name", q="pokémon").raw)
         self.assertEqual([x["id"] for x in b["items"]], [12])
 
-    async def test_fname_backfill(self):
-        # rows from before 0.5 (fname NULL) get it on the next start
+    def test_fname_backfill(self):
+        # rows from before 0.5 (fname NULL, user_version 0) get it from the baseline migration on the next start
         self.conn.execute("UPDATE movies SET fname = NULL")
+        self.conn.execute("PRAGMA user_version = 0")
         self.conn.commit()
-        c = Catalog(None, self.conn, None)
-        try:
-            self.assertEqual(self.conn.execute("SELECT fname FROM movies WHERE id = 8").fetchone()[0], "amelie")
-            self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM movies WHERE fname IS NULL").fetchone()[0], 0)
-        finally:
-            await c.close()
+        db.migrate(self.conn)
+        self.assertEqual(self.conn.execute("SELECT fname FROM movies WHERE id = 8").fetchone()[0], "amelie")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM movies WHERE fname IS NULL").fetchone()[0], 0)
 
     async def test_like_escaping(self):
         d = await self.q("100%")

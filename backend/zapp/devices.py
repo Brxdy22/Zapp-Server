@@ -46,7 +46,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCRE
 hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL)"""
 
 # Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
-DENY = ("/api/settings", "/api/auth/", "/api/device/pair/approve", "/api/devices")
+DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices")
 # Stream / image URLs: the only ones that also take ?dt=<token> (players cannot always set headers).
 MEDIA = ("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/still/")
 MEDIA_VOD = ("/api/vod/movies/", "/api/vod/episodes/")

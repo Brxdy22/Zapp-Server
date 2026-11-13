@@ -3,6 +3,8 @@
   //  - Settings > Devices: approve a code by hand, list paired devices, revoke one / all.
   //  - #/pair?code=XXXXXX page (the TV's QR opens it): code prefilled, approve only (page = true).
   // Nothing runs until this chunk mounts; the device list is fetched once on mount (Settings only).
+  import { t } from './i18n.svelte.js';
+
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
   const clean = (v) => (v || '').toUpperCase().replace(AL, '').slice(0, 6);
@@ -51,18 +53,22 @@
       const d = await r.json().catch(() => ({}));
       if (r.ok) {
         bad = false;
-        msg = `Paired "${d.device.name}". The TV signs in within a few seconds.`;
+        msg = t('devices.paired', { name: d.device.name });
         code = name = '';
         if (!page) list = [d.device, ...(list || [])];
       } else {
         bad = true;
         if (r.status === 429) countdown(d.wait || 5);
         msg =
-          r.status === 429 ? 'Too many wrong codes.' : r.status === 404 ? 'Code unknown or expired. Check the TV.' : d.error || `Failed (HTTP ${r.status})`;
+          r.status === 429
+            ? t('devices.tooMany')
+            : r.status === 404
+              ? t('devices.unknown')
+              : d.error || t('common.failedHttp', { status: r.status });
       }
     } catch {
       bad = true;
-      msg = 'Failed: server not reachable.';
+      msg = t('common.unreachable');
     }
     busy = false;
   }
@@ -74,63 +80,63 @@
   }
 
   const fmt = (t) =>
-    t ? new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never';
+    t ? new Date(t * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : t('devices.never');
 </script>
 
 {#snippet form()}
   <form onsubmit={approve}>
-    <input class="code" aria-label="Pairing code" placeholder="CODE" autocomplete="off" autocapitalize="characters"
+    <input class="code" aria-label={t('devices.codeAria')} placeholder={t('devices.codePlaceholder')} autocomplete="off" autocapitalize="characters"
       spellcheck="false" maxlength="7" bind:value={code} oninput={() => (code = clean(code))} />
-    <input bind:this={nameEl} aria-label="Device name" placeholder="Name (e.g. Living room TV)" maxlength="40" bind:value={name} />
+    <input bind:this={nameEl} aria-label={t('devices.nameAria')} placeholder={t('devices.namePlaceholder')} maxlength="40" bind:value={name} />
     <button class="btn pri" type="submit" disabled={busy || wait > 0 || code.length !== 6}>
-      {busy ? 'Pairing…' : 'Pair device'}
+      {busy ? t('devices.pairing') : t('devices.pair')}
     </button>
   </form>
-  <p class="msg" class:bad role="status">{msg}{wait > 0 ? ` Try again in ${wait} s.` : ''}</p>
+  <p class="msg" class:bad role="status">{msg}{wait > 0 ? t('common.tryAgainIn', { s: wait }) : ''}</p>
 {/snippet}
 
 {#if page}
   <div class="pair">
     <section>
-      <h1>Pair a TV</h1>
-      <p class="hint">Check the code matches the one on the TV screen, give the TV a name, then pair.</p>
+      <h1>{t('devices.pairTv')}</h1>
+      <p class="hint">{t('devices.pageHint')}</p>
       {@render form()}
-      <a class="link" href="#/settings">Manage devices in Settings</a>
+      <a class="link" href="#/settings">{t('devices.manage')}</a>
     </section>
   </div>
 {:else}
   <section>
-    <h2>Devices</h2>
+    <h2>{t('devices.title')}</h2>
     <div class="row">
       <div class="lbl">
-        <b>Pair a TV</b><small>Enter the 6-character code shown on the TV app, or scan its QR code with your phone.</small>
+        <b>{t('devices.pairTv')}</b><small>{t('devices.pairHint')}</small>
       </div>
       {@render form()}
     </div>
     <div class="row col">
-      <div class="lbl"><b>Paired devices</b><small>Revoking signs the device out at once.</small></div>
+      <div class="lbl"><b>{t('devices.list')}</b><small>{t('devices.listHint')}</small></div>
       {#if list === null}
-        <small>…</small>
+        <small>{t('common.loading')}</small>
       {:else if !list.length}
-        <small>No devices paired.</small>
+        <small>{t('devices.none')}</small>
       {:else}
         <ul>
           {#each list as d (d.id)}
             <li>
               <div class="dn">
-                <b>{d.name}</b><small>Added {fmt(d.created)} · Last seen {fmt(d.last_seen)}</small>
+                <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
               </div>
-              <button class="btn danger" onclick={() => revoke(d.id)}>Revoke</button>
+              <button class="btn danger" onclick={() => revoke(d.id)}>{t('devices.revoke')}</button>
             </li>
           {/each}
         </ul>
         <div class="act">
           {#if confirmAll}
-            <span class="msg bad">Sign out every device?</span>
-            <button class="btn danger" onclick={() => revoke(null)}>Yes, revoke all</button>
-            <button class="btn" onclick={() => (confirmAll = false)}>Cancel</button>
+            <span class="msg bad">{t('devices.confirmAll')}</span>
+            <button class="btn danger" onclick={() => revoke(null)}>{t('devices.yesAll')}</button>
+            <button class="btn" onclick={() => (confirmAll = false)}>{t('common.cancel')}</button>
           {:else}
-            <button class="btn danger" onclick={() => (confirmAll = true)}>Revoke all</button>
+            <button class="btn danger" onclick={() => (confirmAll = true)}>{t('devices.revokeAll')}</button>
           {/if}
         </div>
       {/if}

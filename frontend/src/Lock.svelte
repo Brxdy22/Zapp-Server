@@ -1,6 +1,8 @@
 <script>
   // PIN lock screen (lazy chunk, mounted by main.js instead of the app while locked).
   // Success reloads the page so the app boots fresh with the session cookie (preloads included).
+  import { t } from './i18n.svelte.js';
+
   let pin = $state('');
   let err = $state('');
   let busy = $state(false);
@@ -40,11 +42,11 @@
       const d = await r.json().catch(() => ({}));
       pin = '';
       if (r.status === 429) {
-        err = 'Too many tries.';
+        err = t('lock.tooMany');
         countdown(d.wait || 5);
-      } else err = 'Wrong PIN.';
+      } else err = t('lock.wrong');
     } catch {
-      err = 'Server not reachable.';
+      err = t('lock.unreachable');
     }
     busy = false;
     box?.focus();
@@ -59,8 +61,8 @@
         d="M12 1a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V11a2 2 0 0 0-2-2h-1V6a5 5 0 0 0-5-5zm-3 8V6a3 3 0 0 1 6 0v3H9zm3 4a2 2 0 0 1 1 3.7V19h-2v-2.3A2 2 0 0 1 12 13z"
       />
     </svg>
-    <h1>Zapp is locked</h1>
-    <label for="pin">Enter PIN</label>
+    <h1>{t('lock.title')}</h1>
+    <label for="pin">{t('lock.enter')}</label>
     <input
       id="pin"
       bind:this={box}
@@ -72,8 +74,8 @@
       maxlength="12"
       disabled={wait > 0}
     />
-    <button type="submit" disabled={busy || wait > 0 || pin.length < 4}>{busy ? 'Checking…' : 'Unlock'}</button>
-    <p class="err" role="alert">{err}{wait > 0 ? ` Try again in ${wait} s.` : ''}</p>
+    <button type="submit" disabled={busy || wait > 0 || pin.length < 4}>{busy ? t('lock.checking') : t('lock.unlock')}</button>
+    <p class="err" role="alert">{err}{wait > 0 ? t('common.tryAgainIn', { s: wait }) : ''}</p>
   </form>
 </main>
 

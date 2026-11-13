@@ -3,46 +3,50 @@
   // Lists the real keys of Player.svelte (live), VodPlayer.svelte (movies / episodes) and Guide.svelte.
   // Esc, the close button or a click on the backdrop closes it; focus goes back where it was.
   import { onMount } from 'svelte';
+  import { t } from './i18n.svelte.js';
 
   let { onclose } = $props();
 
+  // [keys, description key]; named keys (Space, Esc, ...) are translated via keys.k.*, symbols stay as-is
   const GROUPS = [
     {
-      title: 'Live TV player',
+      id: 'live',
       keys: [
-        [['Space', 'K'], 'Play / pause'],
-        [['M'], 'Mute / unmute'],
-        [['F'], 'Fullscreen'],
-        [['↑', '↓'], 'Volume up / down 5%'],
-        [['1', '2', '3', '4'], 'Pick a tile (multi view)'],
-        [['Esc'], 'Close the mini player'],
+        [['Space', 'K'], 'live.play'],
+        [['M'], 'live.mute'],
+        [['F'], 'live.full'],
+        [['↑', '↓'], 'live.volume'],
+        [['1', '2', '3', '4'], 'live.tile'],
+        [['Esc'], 'live.closeMini'],
       ],
     },
     {
-      title: 'Movie / episode player',
+      id: 'vod',
       keys: [
-        [['Space', 'K'], 'Play / pause'],
-        [['←', 'J'], 'Skip back'],
-        [['→', 'L'], 'Skip forward'],
-        [['M'], 'Mute / unmute'],
-        [['F'], 'Fullscreen'],
-        [['Shift+N'], 'Next episode'],
-        [['Esc'], 'Back to the mini player'],
+        [['Space', 'K'], 'live.play'],
+        [['←', 'J'], 'vod.back'],
+        [['→', 'L'], 'vod.fwd'],
+        [['M'], 'live.mute'],
+        [['F'], 'live.full'],
+        [['Shift+N'], 'vod.next'],
+        [['Esc'], 'vod.toMini'],
       ],
-      note: 'Mini player: Space / K and M only. Skip length is set in Settings.',
+      note: true,
     },
     {
-      title: 'Guide',
+      id: 'guide',
       keys: [
-        [['/'], 'Search channels'],
-        [['↓', 'Enter'], 'From search into the guide'],
-        [['Esc'], 'Clear the search'],
-        [['←', '→', '↑', '↓'], 'Move through programmes'],
-        [['Enter'], 'Play the channel'],
+        [['/'], 'guide.search'],
+        [['↓', 'Enter'], 'guide.into'],
+        [['Esc'], 'guide.clear'],
+        [['←', '→', '↑', '↓'], 'guide.move'],
+        [['Enter'], 'guide.play'],
       ],
     },
-    { title: 'Anywhere', keys: [[['?'], 'Show this help'], [['Esc'], 'Close it']] },
+    { id: 'any', keys: [[['?'], 'any.help'], [['Esc'], 'any.close']] },
   ];
+  const KN = { Space: 'space', Esc: 'esc', Enter: 'enter', 'Shift+N': 'shiftN' };
+  const kn = (k) => (KN[k] ? t('keys.k.' + KN[k]) : k);
 
   let dlg;
   onMount(() => {
@@ -71,24 +75,24 @@
 <div class="back" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="keys-h" tabindex="-1" bind:this={dlg}>
     <header>
-      <h2 id="keys-h">Keyboard shortcuts</h2>
-      <button type="button" class="x" aria-label="Close" onclick={onclose}>×</button>
+      <h2 id="keys-h">{t('keys.title')}</h2>
+      <button type="button" class="x" aria-label={t('common.close')} onclick={onclose}>×</button>
     </header>
     <div class="cols">
-      {#each GROUPS as g (g.title)}
+      {#each GROUPS as g (g.id)}
         <section>
-          <h3>{g.title}</h3>
+          <h3>{t(`keys.${g.id}.title`)}</h3>
           <dl>
             {#each g.keys as [ks, what] (what + ks.join())}
-              <dt>{#each ks as k (k)}<kbd>{k}</kbd>{/each}</dt>
-              <dd>{what}</dd>
+              <dt>{#each ks as k (k)}<kbd>{kn(k)}</kbd>{/each}</dt>
+              <dd>{t('keys.' + what)}</dd>
             {/each}
           </dl>
-          {#if g.note}<p class="note">{g.note}</p>{/if}
+          {#if g.note}<p class="note">{t(`keys.${g.id}.note`)}</p>{/if}
         </section>
       {/each}
     </div>
-    <p class="note">Keys do nothing while you type in a search box.</p>
+    <p class="note">{t('keys.typing')}</p>
   </div>
 </div>
 

@@ -1,0 +1,45 @@
+# Database migrations
+
+Zapp keeps everything in one SQLite file (`/data/zapp.db`). Its schema version is SQLite's
+`PRAGMA user_version`. On startup `db.connect()` calls `db.migrate()`, which runs every migration the
+file has not had yet, in order.
+
+- `MIGRATIONS` in `backend/zapp/db.py` is an ordered list of functions. Entry N (1-based) moves the DB
+  from version N-1 to N. `db.VERSION = len(MIGRATIONS)`.
+- Each step runs in its own transaction (`BEGIN IMMEDIATE`) together with its `PRAGMA user_version = N`.
+  If it raises, that step rolls back, the error is logged and startup fails. The DB stays at N-1.
+- A DB with a higher version than the code knows (a downgrade) is left alone, with a warning.
+- **Version 1 (`_m1_baseline`)** is the whole schema as of 0.5. It is idempotent
+  (`CREATE ... IF NOT EXISTS` plus add-column-if-missing), so it also upgrades every older DB, which
+  starts at version 0 whatever columns it already has.
+
+## Add a migration
+
+1. Write a function at the end of the migrations block in `db.py`:
+
+   ```python
+   def _m2_resume_profile(conn):
+       """0.5: resume points per profile."""
+       conn.execute("ALTER TABLE resume ADD COLUMN profile INTEGER NOT NULL DEFAULT 0")
+   ```
+
+2. Append it to `MIGRATIONS`. Never edit, reorder or remove an entry that has shipped in an image.
+   Fix a mistake with a new migration.
+3. Use `conn.execute()` only: no `executescript()` (it commits first and breaks the transaction) and no
+   `conn.commit()` inside the function. For a multi-statement script, loop over `_stmts(script)`.
+4. Keep it fast. It runs before the server answers. Backfill a large table in one `UPDATE`, or move the
+   slow part to a background job.
+5. Also update the matching `CREATE TABLE IF NOT EXISTS` in the module that owns the table (catalog,
+   stats, playback, devices, settings). Modules still run their own schema for unit tests on bare
+   connections, and a fresh DB must end up with the same shape either way.
+6. Add a test in `backend/tests/test_migrations.py` that builds a DB at the old version, migrates it,
+   and checks the data.
+
+## Check a live DB
+
+```sh
+sqlite3 /data/zapp.db 'PRAGMA user_version'
+```
+
+Before a release with a migration, test it on a copy of the live DB: start a temporary container on
+another port with the copy mounted as `/data`.
