@@ -33,6 +33,8 @@ from .sync import FavSync
 from .tmdb import IMG_CC, Tmdb
 from .vod import MODES, Vod
 
+_log = logging.getLogger("zapp")
+
 cfg = config.load()
 
 
@@ -326,8 +328,9 @@ async def vod_info(request):
         info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1")
         if isinstance(mid, str):  # episode: series + next/previous (fresh, not part of the probe cache)
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
-    except Exception as e:
-        return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    except Exception:
+        _log.warning("vod info %s failed", mid, exc_info=True)
+        return JSONResponse({"error": "upstream error"}, status_code=502)
     ep = isinstance(mid, str)
     res = await asyncio.to_thread(request.app.state.playback.resume_of, "episode" if ep else "movie",
                                   int(mid[1:]) if ep else mid)
@@ -434,8 +437,9 @@ async def vod_play(request):
         raise HTTPException(400)
     try:
         info = await vod.info(mid)
-    except Exception as e:
-        return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    except Exception:
+        _log.warning("vod info %s failed", mid, exc_info=True)
+        return JSONResponse({"error": "upstream error"}, status_code=502)
     if mode == "auto":
         mode = info["auto"]
     if mode == "direct":
@@ -443,8 +447,9 @@ async def vod_play(request):
     vod.touch(mid)
     try:
         await vod.hls_start(mid, mode, info, 0)  # warm start: first segment is usually wanted next
-    except Exception as e:
-        return JSONResponse({"error": str(e)[:200]}, status_code=502)
+    except Exception:
+        _log.warning("vod hls start %s %s failed", mid, mode, exc_info=True)
+        return JSONResponse({"error": "stream start failed"}, status_code=502)
     return Response(vod.playlist(info, mode), media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
 

@@ -110,8 +110,8 @@ class Logos:
                 if p.is_file():
                     p.unlink()
                     n += 1
-            except OSError:
-                pass
+            except OSError as e:
+                log.debug("logo prune %s: %s", p.name, e)
         return n
 
     async def get(self, lid: int):
@@ -138,8 +138,8 @@ class Logos:
         async with self.pre:
             try:
                 await self.get(lid)
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("logo prefetch %s: %s", lid, type(e).__name__)
 
     async def _get(self, lid: int):
         """(bytes, content type) or None when Dispatcharr has no logo."""

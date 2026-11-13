@@ -27,10 +27,13 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS plays (
   id INTEGER PRIMARY KEY, kind TEXT, item TEXT, name TEXT, start REAL, stop REAL, secs REAL, sid INTEGER);
 CREATE INDEX IF NOT EXISTS plays_start ON plays (start);
+CREATE INDEX IF NOT EXISTS plays_kind_start ON plays (kind, start);
 """
 
 SAMPLE = 5  # play sampler tick
 MIN_PLAY = 15  # shorter plays (zapping through) are not logged
+KEEP_DAYS = 365  # play log retention; pruned at most once a day, on a write (worker thread)
+CAT_TTL = 60.0  # catalogue counts (COUNT DISTINCT + tmdb_id subquery) change only on index/fill runs
 BODY_TTL = 2.0
 TTL = {"sys": 3.0, "gpu": 5.0, "dc": 10.0, "db": 20.0, "ch": 60.0, "pb": 15.0, "hero": 60.0, "res": 15.0}
 DC_TIMEOUT = 4.0
@@ -73,6 +76,8 @@ class Stats:
         self.cpu_prev = None
         self.gpu_bin = shutil.which("nvidia-smi")
         self.started = time.time()
+        self.pruned = 0.0
+        self.cat: tuple[float, dict] = (0.0, {})
         self.sampler = asyncio.create_task(self._sample_loop())
 
     # ---------- play log ----------
@@ -118,6 +123,10 @@ class Stats:
         with self.dblock:
             self.conn.executemany("INSERT INTO plays (kind, item, name, start, stop, secs, sid) VALUES (?, ?, ?, ?, ?, ?, ?)",
                                   rows)
+            now = time.time()
+            if now - self.pruned > 86400:  # indexed range delete on plays_start: cheap
+                self.pruned = now
+                self.conn.execute("DELETE FROM plays WHERE start < ?", (now - KEEP_DAYS * 86400,))
             self.conn.commit()
         self.pieces.pop("db", None)  # fresh usage numbers on the next poll
         self.pieces.pop("pb", None)  # and on the Catalog tab
@@ -138,8 +147,8 @@ class Stats:
             t.cancel()
         try:
             self._write(list(self.open.values()))
-        except Exception:
-            pass
+        except Exception as e:
+            log.debug("final stats flush failed: %s", e)
         self.conn.close()
 
     # ---------- pieces (background, TTL) ----------
@@ -293,7 +302,12 @@ class Stats:
         day0 = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
         out = {"catalog": {}, "usage": {}}
         with self.dblock:
+            cat_at, cat = self.cat
+            fresh = now - cat_at < CAT_TTL
             for kind, t, m in (("movies", "movies", "tmdb_meta"), ("series", "series", "tmdb_tv_meta")):
+                if fresh and cat.get(kind) is not None:
+                    out["catalog"][kind] = cat[kind]
+                    continue
                 try:
                     n, tid = q(f"SELECT COUNT(*), COUNT(tmdb_id) FROM {t}")[0]
                     ids = q(f"SELECT COUNT(DISTINCT tmdb_id) FROM {t} WHERE tmdb_id IS NOT NULL")[0][0]
@@ -303,6 +317,8 @@ class Stats:
                                             "matched": ok}
                 except sqlite3.OperationalError:
                     out["catalog"][kind] = None  # index not built yet
+            if not fresh:
+                self.cat = (now, dict(out["catalog"]))  # None (not built) is retried on the next poll
             u = out["usage"]
             for key, since in (("today", day0), ("week", now - 7 * 86400), ("all", 0)):
                 n, secs = q("SELECT COUNT(*), COALESCE(SUM(secs), 0) FROM plays WHERE start >= ?", since)[0]

@@ -266,6 +266,7 @@
     nav {
       position: sticky;
       bottom: 0;
+      z-index: 20; /* over lifted / positioned poster cards (z 1-5) scrolling under it; players (50+) stay on top */
       width: 100%;
       flex-direction: row;
       justify-content: space-around;

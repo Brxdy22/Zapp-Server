@@ -411,5 +411,5 @@ class FavSync:
         if self.dirty and self.mode == "on":
             try:
                 await asyncio.wait_for(self.run(push=True), 8)
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("final sync push failed: %s", type(e).__name__)

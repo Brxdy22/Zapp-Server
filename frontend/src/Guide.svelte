@@ -253,7 +253,10 @@
   $effect(() => {
     if (!rows.length) return;
     if (sel.r >= rows.length) sel = { r: rows.length - 1, p: 0 };
-    else if (sel.p >= 0 && !rows[sel.r].progs[sel.p]) sel = { r: sel.r, p: nowIndex(rows[sel.r].progs, now) };
+    else if (sel.p >= 0 && rows[sel.r].progs.length && !rows[sel.r].progs[sel.p])
+      sel = { r: sel.r, p: nowIndex(rows[sel.r].progs, now) };
+    // A row with no guide data has nothing to pick: leave sel alone. Writing p = 0 there made a
+    // new sel every run and looped this effect (effect_update_depth_exceeded on cold #/live).
   });
 
   $effect(() => {

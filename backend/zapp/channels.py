@@ -3,10 +3,12 @@ and in memory (parsed once per refresh; find() is a dict lookup). Stale data
 is served at once while a background task refreshes it."""
 import asyncio
 import json
+import logging
 import time
 
 TTL = 300
 KEY = "channels.v2"
+log = logging.getLogger("zapp.channels")
 
 
 class Channels:
@@ -88,6 +90,6 @@ class Channels:
         if cid not in self.by_id:  # hot path (every segment) stays a dict lookup
             try:
                 await self.get()
-            except Exception:
-                pass
+            except Exception as e:
+                log.debug("channel refresh on miss %s: %s", cid, type(e).__name__)
         return self.by_id.get(cid)
