@@ -401,6 +401,13 @@
     flex: 1;
     min-width: 0;
   }
+  /* inset ring: the page scroller clips an outside ring at its edge */
+  input:focus,
+  input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-color: transparent;
+  }
   input,
   select,
   summary,
