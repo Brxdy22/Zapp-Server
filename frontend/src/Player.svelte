@@ -5,13 +5,13 @@
   import { TV, zoom } from './tv.js';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
-    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight, zap,
+    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight, zap, mvHook,
   } from './player.svelte.js';
   import { shownSpot } from './spotlight.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { lt } from './c3.svelte.js';
-  import { t as tt } from './i18n.svelte.js';
+  import { t as tt, lazy } from './i18n.svelte.js';
   import { openActs } from './watch.svelte.js';
   import { isFav, toggleFav } from './data.svelte.js';
 
@@ -64,10 +64,17 @@
     videos.forEach((v, i) => attach(i, v));
   });
 
-  // Other tiles run only while docked on the Live page
+  // Other tiles run only while docked on the Live page (TV: leaving Live keeps them playing, side spot grid)
   $effect(() => {
     const d = docked;
-    untrack(() => (d ? resumeOthers() : suspendOthers()));
+    untrack(() => (d ? resumeOthers() : !TV && suspendOthers()));
+  });
+  // TV: a saved tile set (restored after a restart) starts with the player
+  let offWas = true;
+  $effect(() => {
+    const off = P.off || !P.ch;
+    if (TV && offWas && !off) untrack(resumeOthers);
+    offWas = off;
   });
 
   // ---- TV mode (no pop-out, no Fullscreen API, no Android custom view, so our keys keep working).
@@ -83,7 +90,10 @@
   let barT = 0;
   let barEl = $state();
   let ret = null; // focus before the player took it (guide grid, page item)
-  const stage = () => stages[P.active];
+  let tilesEl = $state();
+  // TV multiview (2+ tiles with a channel): the full-screen grid is one focus stop (the tiles box), MvTv.svelte
+  const mvOn = $derived(TV && !P.off && T.filter((t) => t.ch).length > 1);
+  const stage = () => (P.full && mvOn && tilesEl ? tilesEl : stages[P.active]);
   const mine = (el) => !!el && (box?.contains(el) ?? false);
   const focus = (el) => el?.focus({ preventScroll: true });
   // Remember where focus was outside the player before it moves in (none: it came from the docked / side
@@ -146,7 +156,7 @@
       if (onBar) return barFor();
       if (on) {
         keep(); // set from the guide (OK on the playing channel): Back returns there
-        barFor(3000);
+        if (!mvOn) barFor(3000); // multiview: its own channel names
       }
       else hideBar();
       queueMicrotask(() => (on ? focus(stage()) : backTo()));
@@ -157,8 +167,8 @@
     if (P.full && (!P.ch || P.off)) untrack(() => toFull(false));
   });
   function zapBy(d) {
-    if (!zap.step?.(d)) return false;
-    if (P.full) barFor(3000); // channel banner
+    if (!zap.step?.(d, mvOn ? (ch) => T.some((t, k) => k !== P.active && t.ch?.id === ch.id) : null)) return false;
+    if (P.full && !mvOn) barFor(3000); // channel banner (multiview: its own names)
     return true;
   }
 
@@ -210,6 +220,8 @@
     if (CH[k] && P.ch) return zapBy(CH[k]);
     if (!P.ch || P.off) return false;
     const onBar = !!barEl?.contains(t);
+    const mk = mvOn ? mvHook.key?.(e, t, onBar) : undefined; // full-screen multiview grid (MvTv.svelte)
+    if (mk !== undefined) return mk;
     if (!P.full && !onBar && t !== stage()) return false;
     if (k === 'Escape') {
       // the bar with focus on it: Back hides it; the banner only (entering full screen, a zap): Back leaves at once
@@ -235,7 +247,7 @@
   // TV: the docked / side tile is a [data-hold="ok"]: a short OK ('tvok' from tvnav.js) = the control bar as
   // before, a long press = its action menu (full screen, favourite, stop)
   function tileOk() {
-    if (P.ch && !P.off) showBar();
+    if (P.ch && !P.off) mvOn ? toFull(true) : showBar(); // multiview: OK opens the full-screen grid
   }
   function tileActs(e) {
     const ch = P.ch;
@@ -247,7 +259,7 @@
     ]);
   }
 
-  const multi = $derived(docked && P.layout > 1);
+  const multi = $derived(!TV && docked && P.layout > 1); // TV: mvOn, MvTv.svelte
   // Spotlight tile (-1 none): only classes change, the videos stay put
   const spot = $derived(shownSpot(P.spot, P.layout, multi, !!T[P.spot]?.ch));
   const muted = $derived(P.muted || T[P.active].autoMuted);
@@ -378,7 +390,17 @@
       </button>
     </div>
   {/if}
-  <div class="tiles" class:multi class:four={multi && P.layout === 4} class:spot={spot >= 0} class:spot2={spot >= 0 && P.layout === 2} class:spot4={spot >= 0 && P.layout === 4}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div
+    class="tiles"
+    bind:this={tilesEl}
+    class:mvtv={mvOn}
+    tabindex={mvOn && P.full ? 0 : undefined}
+    data-hold={mvOn && P.full ? 'ok' : undefined}
+    role={mvOn && P.full ? 'grid' : undefined}
+    aria-label={mvOn && P.full ? tt('player.mvAria') : undefined}
+    class:multi
+    class:four={multi && P.layout === 4} class:spot={spot >= 0} class:spot2={spot >= 0 && P.layout === 2} class:spot4={spot >= 0 && P.layout === 4}>
     {#each [0, 1, 2, 3] as i (i)}
       {@const t = T[i]}
       {@const act = i === P.active}
@@ -387,7 +409,7 @@
         class="screen"
         class:active={multi && act}
         class:sp={i === spot}
-        hidden={!(docked ? i < P.layout : act)}
+        hidden={TV ? !(mvOn ? t.ch : act) : !(docked ? i < P.layout : act)}
         onpointerdown={() => setActive(i)}
         onkeydown={(e) => {
           if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && !act) {
@@ -471,6 +493,9 @@
       </div>
     {/each}
   </div>
+  {#if mvOn}
+    {#await lazy(import('./MvTv.svelte'), 'mv') then M}<M.default host={tilesEl} {stages} full={P.full} onbar={showBar} onfull={toFull} refocus={() => P.full && focus(stages[P.active])} />{/await}
+  {/if}
   {#if TV && P.ch && !P.off}
     {#await import('./TvBar.svelte') then M}<M.default on={bar} {muted} full={P.full} onzap={zapBy} onfull={() => toFull(!P.full)} bind:el={barEl} />{/await}
   {/if}

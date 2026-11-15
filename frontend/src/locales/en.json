@@ -678,7 +678,8 @@
       "search": "No channels match \"{q}\".",
       "favs": "No favourite channels yet. Use the star next to a channel to add one.",
       "group": "No channels in this group."
-    }
+    },
+    "actMv": "Add to multiview"
   },
   "dash": {
     "tabCatalog": "Catalog",
@@ -950,7 +951,8 @@
       "sourceHttp": "Source error (HTTP {status})",
       "load": "Could not load the player. Reload the page.",
       "media": "Playback failed (media error {code}{msg})"
-    }
+    },
+    "mvAria": "Multiview: arrows move, OK picks the sound, hold OK for tile options"
   },
   "shelf": {
     "empty": "None in library",
@@ -1113,5 +1115,10 @@
     "open": "Open {name}",
     "resume": "Resume",
     "details": "Open details"
+  },
+  "mv": {
+    "count": "{n} / {max}",
+    "backExit": "Back to exit",
+    "okRetry": "OK to retry"
   }
 }

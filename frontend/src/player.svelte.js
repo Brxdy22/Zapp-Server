@@ -8,7 +8,7 @@
 // Settings the full build loads instead (its CEA-608/708 captions).
 import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
-import { zoom } from './tv.js';
+import { TV, zoom } from './tv.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 
@@ -44,6 +44,15 @@ if (typeof window !== 'undefined') {
 // Tiles cap (Settings tab: 1, 2 or 4)
 export const maxTiles = () => S.maxTiles;
 const N = 4;
+
+// TV multiview (MvTv.svelte, lazy TV chunk): no layout buttons, the layout follows how many tiles have a
+// channel. P.layout = the cap (tiles a channel may go into); order = tile indices in screen order (newest
+// last, move mode swaps), saved with the tiles; cur = the cursor tile in the full-screen grid; pick = the
+// guide picks channels for multiview ({ tile: -1 add / i change tile i, id: first channel }).
+export const MV = $state({ order: [0, 1, 2, 3], cur: 0, pick: null });
+// Hooks the lazy TV chunks set: key(e, target, onBar) -> true used / false not mine, stop / undefined go on
+// (Player.svelte TV keys); pick(ch) = OK on a guide channel in pick mode.
+export const mvHook = { key: null, pick: null };
 
 export const P = $state({
   ch: null, // active tile's channel
@@ -132,15 +141,21 @@ P.volume = typeof vol.volume === 'number' ? Math.min(1, Math.max(0, vol.volume))
 P.muted = !!vol.muted;
 P.dockH = load('zapp.dockH', null);
 P.layout = [1, 2, 4].includes(load('zapp.layout', 1)) ? Math.min(load('zapp.layout', 1), maxTiles()) : 1;
+if (TV) P.layout = maxTiles(); // TV: the cap, the layout follows the tile count
 P.spot = validSpot(load('zapp.spot', -1), P.layout);
 
 // Saved channel ids of all tiles + active index (restored by the Live page)
 export const savedTiles = load('zapp.tiles', { ids: [], active: 0 });
 if (savedTiles.active >= 0 && savedTiles.active < P.layout) P.active = savedTiles.active;
+if (TV) {
+  const o = savedTiles.order;
+  if (Array.isArray(o) && o.length === N && [...o].sort().join() === '0,1,2,3') MV.order = o;
+}
 
 function persistTiles() {
-  save('zapp.tiles', { ids: T.map((t) => t.ch?.id ?? null), active: P.active });
+  save('zapp.tiles', TV ? { ids: T.map((t) => t.ch?.id ?? null), active: P.active, order: MV.order } : { ids: T.map((t) => t.ch?.id ?? null), active: P.active });
 }
+export const saveTiles = () => persistTiles();
 
 function sync() {
   P.ch = T[P.active].ch;
@@ -287,8 +302,8 @@ export function playIn(i, ch, rebuild = false) {
       () => {
         if (r.pend !== ch || T[i].ch !== ch) return;
         r.pend = null;
-        // non-active tiles run only while docked (resumeOthers starts them later)
-        if (i !== P.active && !(P.dockEl && !P.floating)) return;
+        // non-active tiles run only while docked (resumeOthers starts them later); TV: in the side spot too
+        if (i !== P.active && !TV && !(P.dockEl && !P.floating)) return;
         playIn(i, ch, rebuild);
       },
       () => r.pend === ch && (T[i].error = tt('player.err.load'))
@@ -440,9 +455,10 @@ export function closeTile(i = P.active) {
   T[i].error = '';
   T[i].blocked = false;
   if (i === P.active) {
-    for (let k = 1; k < P.layout; k++) {
-      const j = (i + k) % P.layout;
-      if (T[j].ch) {
+    // TV: sound goes to the newest tile left (last in screen order)
+    const next = TV ? [...MV.order].reverse() : Array.from({ length: P.layout - 1 }, (_, k) => (i + k + 1) % P.layout);
+    for (const j of next) {
+      if (j < P.layout && T[j].ch) {
         P.active = j;
         applyAudio(j);
         if (!R[j].hls) playIn(j, T[j].ch); // was suspended (mini player)
@@ -467,6 +483,7 @@ export function exit() {
   }
   P.active = 0;
   setSpot(-1);
+  if (TV) MV.order = [0, 1, 2, 3];
   P.floating = false;
   P.off = true;
   P.full = false;
@@ -502,8 +519,9 @@ export function setLayout(n) {
   persistTiles();
 }
 
-// Tiles cap lowered (Settings tab): shrink the layout to the largest allowed
+// Tiles cap lowered (Settings tab): shrink the layout to the largest allowed. TV: P.layout = the cap.
 export function fitTiles() {
+  if (TV) return P.layout !== maxTiles() && setLayout(maxTiles());
   if (P.layout <= maxTiles()) return;
   setLayout(maxTiles() >= 2 ? 2 : 1);
 }
@@ -514,6 +532,21 @@ export function suspendOthers() {
 }
 export function resumeOthers() {
   for (let i = 0; i < P.layout; i++) if (i !== P.active && T[i].ch && !R[i].hls) playIn(i, T[i].ch);
+}
+
+// TV multiview, one tile full screen: the others pause (no loading, kept mounted) and play on again after
+export function holdTile(i, on) {
+  const r = R[i];
+  if (!r.video || !T[i].ch) return;
+  if (on) return r.video.pause();
+  if (!r.hls && !r.pend) return playIn(i, T[i].ch);
+  tryPlay(i);
+}
+
+// TV multiview: channel into tile i (pick mode, change channel); the sound tile keeps the route in step
+export function zapTile(i, ch) {
+  playIn(i, ch);
+  if (i === P.active) setHash();
 }
 
 export function togglePlay() {

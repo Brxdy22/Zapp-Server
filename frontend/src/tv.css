@@ -253,3 +253,36 @@ html.tv .player .screen.active::after {
 html.tv .player {
   position: relative;
 }
+
+/* TV multiview (MvTv.svelte): the tiles sit in one 16:9 box, each at an inline rect (fractions of the box,
+   layout by tile count); docked / side spot = a small preview, full screen = the grid. Square, no
+   transitions, the <video> elements never move (hole punch). */
+html.tv .player .tiles.mvtv {
+  display: block;
+  position: relative;
+  aspect-ratio: 16 / 9;
+}
+html.tv .player.tvfs .tiles.mvtv {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  aspect-ratio: auto;
+}
+html.tv .tiles.mvtv .screen {
+  position: absolute;
+  height: auto;
+}
+html.tv .player .tiles.mvtv video {
+  width: 100%;
+  height: 100%;
+  max-height: none !important;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+html.tv .tiles.mvtv:focus-visible {
+  outline: none;
+}
+/* Menus over the full-screen player (z 100) */
+html.tv .am {
+  z-index: 130;
+}

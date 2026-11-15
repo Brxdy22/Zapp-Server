@@ -456,11 +456,14 @@
   // TV remote: channel up/down (Player.svelte) walks this page's list (group / search) and wraps
   $effect(() => {
     if (!TV) return;
-    zap.step = (d) => {
+    // skip(ch): multiview passes over channels another tile already shows
+    zap.step = (d, skip) => {
       const n = rows.length;
       if (!n) return false;
       const i = rows.findIndex((x) => x.ch.id === P.ch?.id);
-      playRow(rows[i < 0 ? (d > 0 ? 0 : n - 1) : (i + d + n) % n]);
+      let j = i < 0 ? (d > 0 ? 0 : n - 1) : (i + d + n) % n;
+      for (let k = 1; k < n && skip?.(rows[j].ch); k++) j = (j + d + n) % n;
+      playRow(rows[j]);
       return true;
     };
     return () => (zap.step = null);
@@ -486,7 +489,7 @@
     if (P.layout > maxTiles()) untrack(fitTiles); // cap lowered in Settings (or by another browser)
   });
   const distinct = $derived(new Set(T.slice(0, P.layout).map((t) => t.ch?.id).filter((x) => x != null)).size);
-  const dockW = $derived(((P.layout === 2 ? 2 : 1) * dockH * 16) / 9);
+  const dockW = $derived(((P.layout === 2 && !TV ? 2 : 1) * dockH * 16) / 9); // TV: multiview grid inside one 16:9 box
 
   // Route -> playback in the preview dock
   $effect(() => {
@@ -545,6 +548,8 @@
     };
     const items = [{ label: tt('guide.actFull'), run: full }];
     if (!on) items.push({ label: tt('guide.actPlay'), run: () => playRow(row) });
+    // TV multiview: into the next free tile (lazy TV module)
+    if (TV) items.push({ label: tt('guide.actMv'), run: () => import('./mvtv.js').then((m) => m.addTile(ch)) });
     items.push({ label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) });
     if (prog && remOk(prog, Date.now()))
       items.push({ label: tt(hasRem(ch.id, prog.s) ? 'guide.remindOff' : 'guide.remind'), run: () => toggleReminder(ch, prog) });
@@ -633,7 +638,7 @@
       {/if}
     </details>
   </div>
-  {#if !TV || LAYOUTS.length > 1}
+  {#if !TV}<!-- TV: no layout buttons, multiview follows the tiles added (hold OK > Add to multiview) -->
   <div class="barrow">
     {#if !TV}<Splitter def={guideDef} onchange={snap} />{/if}
     {#if LAYOUTS.length > 1}
