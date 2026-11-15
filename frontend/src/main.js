@@ -5,6 +5,7 @@ import { startC3 } from './c3.svelte.js'; // accent, PWA prompt, Backspace / P k
 import { watchChunks } from './stale.js';
 import { watchOutage } from './outage.svelte.js';
 import { reloadData } from './data.svelte.js';
+import { lazy } from './i18n.svelte.js'; // ProfilePicker strings come with its chunk
 
 watchChunks(); // an old tab after a deploy: a lazy chunk that is gone reloads the page once
 watchOutage(reloadData); // outage banner: watches fetch results only, no request while all is well
@@ -34,7 +35,7 @@ st.then((s) => {
   // Profiles: "Who's watching?" (lazy chunk) when several exist and this browser has not picked one
   return boot().then((b) => {
     if (b === 'reload') return location.reload();
-    if (b === 'picker') return import('./ProfilePicker.svelte').then((M) => mount(M.default, { target }));
+    if (b === 'picker') return lazy(import('./ProfilePicker.svelte'), 'profiles').then((M) => mount(M.default, { target }));
     mount(App, { target });
     startC3();
   });

@@ -20,7 +20,7 @@
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
   import ColSplitter from './ColSplitter.svelte';
-  import { t as tt } from './i18n.svelte.js';
+  import { t as tt, lazy } from './i18n.svelte.js';
   const guideDef = () => innerHeight * 0.32;
   const dockH = $derived(P.dockH ?? Math.min(dockLimits().max, guideDef() * (P.layout > 1 ? 1.55 : 1)));
 
@@ -494,7 +494,7 @@
           {P.ch?.id === detail.ch.id ? tt('guide.watching') : tt('guide.watch')}
         </button>
         {#if !detail.prog.none && detail.prog.s > now}
-          {#await import('./RemindBtn.svelte') then M}<M.default ch={detail.ch} prog={detail.prog} />{/await}
+          {#await lazy(import('./RemindBtn.svelte'), 'reminders') then M}<M.default ch={detail.ch} prog={detail.prog} />{/await}
         {/if}
       {:else}
         <p class="meta">{tt('guide.select')}</p>

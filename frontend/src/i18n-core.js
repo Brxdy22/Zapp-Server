@@ -16,14 +16,18 @@ export function flat(o, p = '', out = new Map()) {
 export const fill = (s, vars) => (vars ? s.replace(RE, (m, k) => (vars[k] ?? m)) : s);
 
 // cur: Map of the current locale (null for English), base: English Map. Fallback: cur -> English -> key.
-export const tr = (cur, base, key, vars) => fill(cur?.get(key) ?? base.get(key) ?? key, vars);
+// miss(key) (optional) runs only when both miss: a string it returns ('' while an English chunk loads) wins
+// over the raw key; undefined means "really missing" and the key shows.
+export function tr(cur, base, key, vars, miss) {
+  const s = cur?.get(key) ?? base.get(key);
+  return s === undefined ? (miss?.(key) ?? key) : fill(s, vars);
+}
 
 // Plural: key.<category> then key.other, per catalogue, current locale first. {count} always provided.
-export function trp(cur, base, rules, baseRules, key, count, vars) {
+export function trp(cur, base, rules, baseRules, key, count, vars, miss) {
   const s =
     (cur && (cur.get(key + '.' + rules.select(count)) ?? cur.get(key + '.other'))) ??
     base.get(key + '.' + baseRules.select(count)) ??
-    base.get(key + '.other') ??
-    key;
-  return fill(s, vars ? { count, ...vars } : { count });
+    base.get(key + '.other');
+  return s === undefined ? (miss?.(key) ?? key) : fill(s, vars ? { count, ...vars } : { count });
 }

@@ -3,6 +3,8 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { splitEn } from './src/i18n-shell.js';
 
 const backend = process.env.ZAPP_BACKEND || 'http://localhost:8080';
 
@@ -72,8 +74,38 @@ self.addEventListener('notificationclick', (e) => {
   };
 }
 
+// English strings: en.json is split at build (and dev) time into virtual modules. 'virtual:zapp-en' = the
+// shell strings (main bundle) + `parts`, one lazy import per remaining top-level section
+// ('virtual:zapp-en/en-dash' -> chunk en-dash-*.js). See docs/I18N.md.
+function zappEn() {
+  const file = fileURLToPath(new URL('./src/locales/en.json', import.meta.url));
+  const ID = 'virtual:zapp-en';
+  const RID = '\0' + ID;
+  return {
+    name: 'zapp-en',
+    resolveId(id) {
+      if (id === ID || id.startsWith(ID + '/')) return '\0' + id;
+    },
+    load(id) {
+      if (id !== RID && !id.startsWith(RID + '/')) return;
+      this.addWatchFile(file);
+      const { main, parts } = splitEn(JSON.parse(readFileSync(file, 'utf8')));
+      if (id !== RID) return `export default ${JSON.stringify(parts[id.slice(RID.length + 4)] ?? {})};`;
+      const lazy = Object.keys(parts).map((s) => `${JSON.stringify(s)}: () => import(${JSON.stringify(ID + '/en-' + s)})`);
+      return `export default ${JSON.stringify(main)};\nexport const parts = {${lazy.join(',')}};`;
+    },
+    // dev: an en.json edit rebuilds the virtual modules and reloads the page
+    handleHotUpdate({ file: f, server }) {
+      if (f !== file) return;
+      for (const m of server.moduleGraph.idToModuleMap.values()) if (m.id?.startsWith(RID)) server.moduleGraph.invalidateModule(m);
+      server.ws.send({ type: 'full-reload' });
+      return [];
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [svelte(), zappSw()],
+  plugins: [svelte(), zappEn(), zappSw()],
   build: {
     // Everything the first paint needs (statically imported from main.js, Svelte runtime included) in ONE
     // chunk: without this, modules that lazy chunks also import get split into many small startup files.

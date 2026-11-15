@@ -4,7 +4,7 @@
 import { mount } from 'svelte';
 import { RM, setRems } from './reminders.svelte.js';
 import { splitDue } from './c3-core.js';
-import { t } from './i18n.svelte.js';
+import { t, need } from './i18n.svelte.js';
 import { time } from './time.js';
 
 let timer = 0;
@@ -56,7 +56,10 @@ function toast(r) {
   toastP.then(() => toasts.add({ ...r, text: text(r) }));
 }
 
+const strings = need('reminders'); // English reminder texts (lazy chunk), in before the first text(r)
 function fire(r) {
-  notify(r);
-  toast(r);
+  strings.then(() => {
+    notify(r);
+    toast(r);
+  });
 }
