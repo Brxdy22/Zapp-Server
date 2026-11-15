@@ -575,6 +575,7 @@
     if (!row) return;
     let { r, p } = sel;
     // TV: Left from the channel column and Up from the first row leave the grid (tvnav.js: rail, filters)
+    if (TV && e.key === 'ArrowUp' && r === 0 && MV.pick && mvHook.up?.()) return e.preventDefault(); // pick banner
     if (TV && ((e.key === 'ArrowLeft' && p < 0) || (e.key === 'ArrowUp' && r === 0))) return;
     // TV: Right from the channel lands on the first programme in view (not hours back); Left walks back
     // to the programme on now (or the first in view), then the channel, then the rail
@@ -661,9 +662,6 @@
   {#if RC.list.some((c) => c.id !== P.ch?.id)}
     {#await import('./RecentRow.svelte') then M}<M.default />{/await}
   {/if}
-  {#if TV && MV.pick}
-    {#await lazy(import('./MvPick.svelte'), 'mv') then M}<M.default />{/await}
-  {/if}
   <div class="filters">
   <input
     class="search"
@@ -694,6 +692,10 @@
   >
   </div>
 
+  <!-- TV multiview pick banner: right above the grid (Up from its top row = Play) -->
+  {#if TV && MV.pick}
+    {#await lazy(import('./MvPick.svelte'), 'mv') then M}<M.default />{/await}
+  {/if}
   {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
   {#if D.loaded && !rows.length}
     <p class="meta empty">{q ? tt('guide.empty.search', { q: query.trim() }) : group === FAV ? tt('guide.empty.favs') : tt('guide.empty.group')}</p>

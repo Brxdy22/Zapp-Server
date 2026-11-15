@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FULL, rectsFor, ranks, placeTiles, neighbor, swapTiles, toEnd, freeTile, audioAfter, backStep, validOrder } from './mvnav.js';
+import { FULL, rectsFor, ranks, placeTiles, neighbor, swapTiles, toEnd, freeTile, audioAfter, backStep, validOrder, pickKey, pickReady } from './mvnav.js';
 
 const in01 = (r) => r.x >= 0 && r.y >= 0 && r.x + r.w <= 1 + 1e-9 && r.y + r.h <= 1 + 1e-9;
 const overlap = (a, b) => a.x < b.x + b.w - 1e-9 && b.x < a.x + a.w - 1e-9 && a.y < b.y + b.h - 1e-9 && b.y < a.y + a.h - 1e-9;
@@ -125,4 +125,22 @@ test('validOrder', () => {
 test('mvnav stays out of the main bundle', () => {
   for (const f of ['main.js', 'App.svelte', 'Player.svelte', 'Guide.svelte', 'player.svelte.js'])
     assert.ok(!/from '\.\/mvnav\.js'/.test(readFileSync(new URL(f, import.meta.url), 'utf8')), f);
+});
+
+test('pickKey / pickReady: banner reach and media Play in pick mode', () => {
+  assert.equal(pickReady(false, 2), true);
+  assert.equal(pickReady(false, 1), false);
+  assert.equal(pickReady(true, 3), false);
+  assert.equal(pickKey('MediaPlayPause', { n: 2 }), 'play');
+  assert.equal(pickKey('MediaPlay', { n: 3 }), 'play');
+  assert.equal(pickKey('MediaPlayPause', { n: 1 }), null);
+  assert.equal(pickKey('MediaPlayPause', { change: true, n: 2 }), null);
+  assert.equal(pickKey('ArrowUp', { where: 'grid' }), 'banner');
+  assert.equal(pickKey('ArrowUp', { change: true, where: 'grid' }), 'banner');
+  assert.equal(pickKey('ArrowDown', { where: 'filters' }), 'banner');
+  assert.equal(pickKey('ArrowDown', { where: 'banner' }), 'grid');
+  assert.equal(pickKey('ArrowUp', { where: 'banner' }), null);
+  assert.equal(pickKey('ArrowUp', { where: 'filters' }), null);
+  assert.equal(pickKey('ArrowLeft', { where: 'grid' }), null);
+  assert.equal(pickKey('Enter', { n: 4, where: 'banner' }), null);
 });

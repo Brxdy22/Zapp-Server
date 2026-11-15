@@ -1139,6 +1139,7 @@
     "change": "Change channel of tile {n}",
     "pickAria": "Multiview channel picker",
     "pickHint": "OK on a channel adds it",
+    "playHint": "Press Play/Pause to watch",
     "clear": "Clear",
     "play": "Play",
     "done": "Done",

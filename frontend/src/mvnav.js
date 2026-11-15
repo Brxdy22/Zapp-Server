@@ -106,3 +106,16 @@ export function validOrder(o, n = 4) {
   if (!Array.isArray(o) || o.length !== n) return d;
   return [...o].sort((a, b) => a - b).every((v, i) => v === i) ? o.slice() : d;
 }
+
+/** Pick mode keys (MvPick banner, between the guide filters and the grid). change: change-channel mode;
+ *  n: staged channels; where: 'grid' (top row) | 'filters' | 'banner' | other. Returns 'play' (media Play /
+ *  Pause with 2+ staged), 'banner' (focus its Play, or Cancel in change mode), 'grid' or null (normal nav). */
+export const MEDIA_PLAY = new Set(['MediaPlayPause', 'MediaPlay']);
+export const pickReady = (change, n) => !change && n >= 2;
+export function pickKey(key, { change = false, n = 0, where = '' } = {}) {
+  if (MEDIA_PLAY.has(key)) return pickReady(change, n) ? 'play' : null;
+  if (key === 'ArrowUp' && where === 'grid') return 'banner';
+  if (key === 'ArrowDown' && where === 'filters') return 'banner';
+  if (key === 'ArrowDown' && where === 'banner') return 'grid';
+  return null;
+}

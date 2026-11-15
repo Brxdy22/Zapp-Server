@@ -52,7 +52,7 @@ const N = 4;
 export const MV = $state({ order: [0, 1, 2, 3], cur: 0, pick: null });
 // Hooks the lazy TV chunks set: key(e, target, onBar) -> true used / false not mine, stop / undefined go on
 // (Player.svelte TV keys); pick(ch) = OK on a guide channel in pick mode.
-export const mvHook = { key: null, pick: null, cur: null }; // cur: cursor tile for the next grid open
+export const mvHook = { key: null, pick: null, cur: null, up: null }; // cur: cursor tile for the next grid open
 
 export const P = $state({
   ch: null, // active tile's channel
