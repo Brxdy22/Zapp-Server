@@ -13,6 +13,7 @@
   import { markWatched, hideCont, openActs, isWatched } from './watch.svelte.js';
   import { t, tp } from './i18n.svelte.js';
   import { simId, seedOf, whenIdle } from './similar.js';
+  import { TV } from './tv.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -148,10 +149,25 @@
           ? t('title.playEp', { ep: epLabel(next) })
           : t('title.play'),
   );
+  // TV: Down from the buttons row (no crew links under it) goes into the episodes at the picked season tab
+  // (the spatial pick took the season menu button at the row's right end)
+  function actDown(e) {
+    if (e.key !== 'ArrowDown' || e.defaultPrevented || e.currentTarget.parentElement.querySelector('.crew a')) return;
+    const el = document.querySelector('.eps .seasons .on') || document.querySelector('.eps ol .ep');
+    if (!el) return;
+    e.preventDefault();
+    (window.zappTV?.focus || ((x) => x.focus()))(el);
+  }
+  // TV: the D-pad back up into the hero shows all of it (backdrop, title), not just the button row
+  const heroTop = (e) => {
+    const p = e.currentTarget.parentElement;
+    if (p?.scrollTop) p.scrollTop = 0;
+  };
 </script>
 
 <div class="page">
-  <section class="hero">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (TV: focus into the hero scrolls to the top) -->
+  <section class="hero" onfocusin={TV ? heroTop : undefined}>
     {#if d?.backdrop}
       <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
     {/if}
@@ -177,7 +193,8 @@
         {#if d?.tagline}<p class="tagline">{d.tagline}</p>{/if}
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">{t('vodfilter.loading')}</p>{/if}
         {#if error}<p class="plot muted">{error}</p>{/if}
-        <div class="actions">
+        <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into the episodes) -->
+        <div class="actions" onkeydown={TV && series ? actDown : undefined}>
           <button class="play" data-nav-first onclick={() => playMain()} disabled={series && !eps.length}>
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
             {playText}

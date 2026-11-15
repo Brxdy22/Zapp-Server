@@ -151,6 +151,11 @@ docs/             these notes
   past the first / last one change the slide (Left on the first slide's first button goes to the rail), Up/Down
   leave, the pager row is no D-pad stop. Shelf rows: Right on the last loaded tile waits for the next page, then
   moves on (`tvEnd`, bound on TV rows only). Components that move focus themselves call `zappTV.focus(el)`.
+- Movies / Series / Title on TV (0.6-dev12): grid Down on the last loaded row waits for the next page; series
+  cards show watched marks (finished episodes vs episode count, `seriesMarks` / `seriesMark` in vodfilter.js,
+  same rule as the `ws` filter). Title: Down from the buttons goes to the picked season tab, Up from the first
+  episode back to it, focus into the hero scrolls to the top. A disabled `[data-nav-first]` is waited for.
+  VodMenu keeps every arrow on TV (no page scroll that would close it).
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

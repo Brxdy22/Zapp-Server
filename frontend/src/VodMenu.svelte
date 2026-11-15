@@ -7,7 +7,7 @@
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { menuSorts, RATINGS, WATCH, menuMove, placeBox, placeSide } from './vodfilter.js';
-  import { zoom, unzoom } from './tv.js';
+  import { zoom, unzoom, TV } from './tv.js';
 
   let { anchor, sort, r, ws, idx = true, hasQ = false, onset, onclose } = $props();
 
@@ -80,7 +80,8 @@
     }
     const els = inSub ? items(subEl) : mainItems();
     const j = menuMove(e.key, els.indexOf(document.activeElement), els.length);
-    if (j < 0) return;
+    // TV: a remote arrow the menu has no job for stays in it (no page scroll, which would close it)
+    if (j < 0) return TV && e.key.startsWith('Arrow') && e.preventDefault();
     e.preventDefault();
     els[j].focus();
   }

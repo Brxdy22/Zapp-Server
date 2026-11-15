@@ -20,7 +20,7 @@
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
-  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery } from './vodfilter.js';
+  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, seriesMarks, seriesMark } from './vodfilter.js';
   import { rz, TV } from './tv.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
@@ -31,9 +31,11 @@
   // svelte-ignore state_referenced_locally
   const K = KINDS[kind] || KINDS.movie;
   const keep = K.keep;
-  // played marks on movie cards (Zapp + AerioTV progress): one small request per visit
+  // played marks on movie and series cards (Zapp + AerioTV progress): one small request per visit
   const movies = K.page === 'movie';
-  if (movies) loadPlayed();
+  loadPlayed();
+  // series cards: finished episodes per series, rebuilt once per played-marks answer (not per card)
+  const sm = $derived(movies ? null : seriesMarks(PL.d.e));
   const SS = K.ss;
   const noun = $derived(t(`vodfilter.noun.${K.noun}`));
 
@@ -294,6 +296,34 @@
     e.preventDefault();
     c.focus();
   }
+  // TV grid keys: Up from the first row into Continue watching; Down on the last loaded row of a list that has
+  // more waits for the next page (the sentinel usually got it already), then moves down a row
+  function gridKey(e) {
+    if (e.key === 'ArrowUp') return cwUp(e);
+    if (e.key !== 'ArrowDown' || e.defaultPrevented || !more || error) return;
+    const g = e.currentTarget;
+    const a = e.target.closest('.card');
+    if (!a || a.parentElement !== g || a.offsetTop !== g.lastElementChild?.offsetTop) return;
+    e.preventDefault();
+    downNext(g, a);
+  }
+  async function downNext(g, a) {
+    const n = items.length;
+    const my = gen;
+    for (let i = 0; i < 80 && items.length === n && more && !error && my === gen; i++) {
+      if (!loading) load(false);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    await tick();
+    if (document.activeElement !== a || my !== gen || items.length === n) return;
+    const cards = [...g.children];
+    const i = cards.indexOf(a);
+    const top = cards[0]?.offsetTop;
+    let cols = 0;
+    while (cols < cards.length && cards[cols].offsetTop === top) cols++;
+    const nx = cards[Math.min(i + Math.max(1, cols), cards.length - 1)];
+    if (nx && nx !== a) (window.zappTV?.focus || ((el) => el.focus()))(nx);
+  }
   function cwUp(e) {
     if (e.key !== 'ArrowUp' || e.defaultPrevented) return;
     const a = e.target.closest('.card');
@@ -407,10 +437,10 @@
 
   {#if !f.q.trim() && !active && !f.c}<ContCards kind={movies ? 'movie' : 'episode'} />{/if}
 
-  <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: up into Continue watching) -->
-  <div class="grid" use:lift onkeydown={TV ? cwUp : undefined}>
+  <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: up into Continue watching, down waits for the next page) -->
+  <div class="grid" use:lift onkeydown={TV ? gridKey : undefined}>
     {#each items as m (m.id)}
-      {@const pm = movies ? PL.d.m[m.id] : null}
+      {@const pm = movies ? PL.d.m[m.id] : sm[m.id] != null ? [seriesMark(sm[m.id], m.episodes)] : null}
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster lift-art">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}

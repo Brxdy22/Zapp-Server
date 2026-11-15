@@ -9,6 +9,7 @@
   import { play, PL, clock } from './vod.svelte.js';
   import { markWatched, openActs } from './watch.svelte.js';
   import { t } from './i18n.svelte.js';
+  import { TV } from './tv.js';
 
   let { sid, seasons, pick = null, playing = null } = $props();
 
@@ -42,6 +43,20 @@
     ]);
   }
 
+  // TV: Up from the first episode goes to the picked season tab (the spatial pick would take the tab
+  // nearest the wide row's middle), Down from any season tab to the first episode
+  function tvKey(e) {
+    if (e.defaultPrevented || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const box = e.currentTarget;
+    const el =
+      e.key === 'ArrowUp'
+        ? e.target.matches?.('li:first-child > .ep') && box.querySelector('.seasons .on')
+        : e.target.closest?.('.seasons') && box.querySelector('ol .ep');
+    if (!el) return;
+    e.preventDefault();
+    (window.zappTV?.focus || ((x) => x.focus()))(el);
+  }
+
   // per-row labels, hoisted (one lookup per language change, not per episode)
   const L = $derived({ watched: t('vodfilter.watch.watched'), playing: t('providers.playing'), watchedLow: t('title.watchedLow') });
   const img = (p) => `/api/vod/image/still/${p.replace(/^\//, '')}`;
@@ -69,7 +84,8 @@
   );
 </script>
 
-<section class="eps">
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (TV D-pad: seasons <-> episodes) -->
+<section class="eps" onkeydown={TV ? tvKey : undefined}>
   <div class="head">
     <h2>{t('title.episodes')}</h2>
     {#if seasons.length > 1}

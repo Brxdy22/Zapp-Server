@@ -110,3 +110,21 @@ test('Best match sort: only with a query, default for new searches and q= links'
   assert.equal(sortForQuery(REL, true, false), DEF_SORT); // search cleared
   assert.equal(sortForQuery(DEF_SORT, true, true), DEF_SORT); // picked Newest while searching: kept
 });
+
+test('seriesMarks: finished episodes per series (finished or no resume spot)', async () => {
+  const { seriesMarks } = await import('./vodfilter.js');
+  const e = { 1: [1, 9, 50, 0], 2: [0.5, 9, 50, 300], 3: [0.95, 9, 50, 0], 4: [0.3, 9, 60, 100], 5: [1, 9, 0, 0] };
+  assert.deepEqual(seriesMarks(e), { 50: 2, 60: 0 });
+  assert.deepEqual(seriesMarks({}), {});
+});
+
+test('seriesMark: done, share or none', async () => {
+  const { seriesMark } = await import('./vodfilter.js');
+  assert.equal(seriesMark(undefined, 10), null);
+  assert.equal(seriesMark(10, 10), 1);
+  assert.equal(seriesMark(12, 10), 1);
+  assert.equal(seriesMark(5, 10), 0.5);
+  assert.equal(seriesMark(0, 10), 0.04);
+  assert.equal(seriesMark(3, 0), 0.04); // unknown count: never done
+  assert.equal(seriesMark(9.99, 10), 0.99);
+});

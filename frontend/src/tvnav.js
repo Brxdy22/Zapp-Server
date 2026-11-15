@@ -70,10 +70,14 @@ const TEXT = /^(text|search|email|url|tel|password|)$/;
 const isText = (el) => el?.tagName === 'TEXTAREA' || (el?.tagName === 'INPUT' && TEXT.test((el.getAttribute('type') || '').toLowerCase()));
 
 // First focusable in DOM order that is on screen, a text field only if there is nothing else
-function first(scope) {
+// wait: a disabled main spot (Title Play before the episodes came) is waited for (null) instead of skipped
+function first(scope, wait = false) {
   if (!scope) return null;
   const pref = scope.querySelector('[data-nav-first]'); // a page's main spot (Live: the guide grid)
-  if (pref && inView(pref) && shown(pref)) return pref;
+  if (pref && inView(pref) && shown(pref)) {
+    if (!pref.disabled) return pref;
+    if (wait) return null;
+  }
   let field = null;
   for (const el of scope.querySelectorAll(SEL)) {
     if (el.tabIndex < 0 || !inView(el) || !shown(el)) continue;
@@ -358,7 +362,7 @@ function restore(wait = WAIT) {
       const n = at(main, s.path);
       if (n && sigOf(n) === s.sig && n.isConnected) el = n;
     }
-    if (!el && (!s || late)) el = first(main);
+    if (!el && (!s || late)) el = first(main, !late);
     if (el) {
       pend = false;
       el.focus({ preventScroll: true }); // scrollkeep.js puts the scroll back

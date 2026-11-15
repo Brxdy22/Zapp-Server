@@ -88,3 +88,24 @@ export function placeSide(menu, row, w, vw, vh) {
   const top = Math.max(g, Math.min(row.top - 6, vh - 260));
   return { left, top, w };
 }
+
+/**
+ * Series card marks from the played marks' episodes (PL.d.e: id -> [share, updated, series id, resume spot]):
+ * series id -> finished episodes, for every series with an episode started. Same rule as the server's watch
+ * filter (Playback.watch_marks): finished, or past the near-end mark (no resume spot) counts as watched.
+ */
+export function seriesMarks(e) {
+  const s = {};
+  for (const id in e) {
+    const v = e[id];
+    if (v[2]) s[v[2]] = (s[v[2]] || 0) + (v[0] >= 1 || !v[3] ? 1 : 0);
+  }
+  return s;
+}
+
+/** One series card's mark: 1 = all episodes watched, 0-1 = watched share (min 0.04 so a started one shows), null = none. */
+export function seriesMark(done, eps) {
+  if (done == null) return null;
+  if (eps > 0 && done >= eps) return 1;
+  return eps > 0 ? Math.max(0.04, Math.min(0.99, done / eps)) : 0.04;
+}
