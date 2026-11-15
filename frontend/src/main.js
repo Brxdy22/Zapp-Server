@@ -5,16 +5,17 @@ import { startC3 } from './c3.svelte.js'; // accent, PWA prompt, Backspace / P k
 import { watchChunks } from './stale.js';
 import { watchOutage } from './outage.svelte.js';
 import { reloadData } from './data.svelte.js';
+import { setWho } from './session.js';
 
 watchChunks(); // an old tab after a deploy: a lazy chunk that is gone reloads the page once
 watchOutage(reloadData); // outage banner: watches fetch results only, no request while all is well
 
 const target = document.getElementById('app');
-// PIN lock: index.html already asked /api/auth/status. Locked -> lazy lock screen only (no app, no flash).
-// Unknown (network error, old server) -> app as before; the server still enforces the lock.
+// Dispatcharr login: index.html already asked /api/auth/status. Signed out -> lazy sign-in page only (no app,
+// no flash). Unknown (network error, old server) -> app as before; the server still enforces the login.
 const st = window.__zappAuth || Promise.resolve(null);
 
-// Once in the app, a 401 marked by the server (session expired, PIN changed elsewhere) reloads to the lock screen.
+// Once in the app, a 401 marked by the server (session expired or signed out elsewhere) reloads to the sign-in page.
 function watch401() {
   const f0 = window.fetch;
   let gone = false;
@@ -29,7 +30,8 @@ function watch401() {
 }
 
 st.then((s) => {
-  if (s && s.enabled && !s.ok) return import('./Lock.svelte').then((M) => mount(M.default, { target }));
+  if (s && s.enabled && !s.ok) return import('./Login.svelte').then((M) => mount(M.default, { target }));
+  setWho(s);
   if (s && s.enabled) watch401();
   // Profiles: "Who's watching?" (lazy chunk) when several exist and this browser has not picked one
   return boot().then((b) => {

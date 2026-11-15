@@ -1,7 +1,7 @@
 """State export / import (Settings > Data): the user's own data as one JSON file.
 
 In the file: settings (shared) and per profile its name / colour / emoji, favourites (ordered channel ids),
-watch later, liked, Zapp resume points and dashboard layouts. Never in it: the PIN hash, the cookie secret,
+watch later, liked, Zapp resume points and dashboard layouts. Never in it: login sessions,
 device tokens, the play log, AerioTV progress, caches.
 
 GET  /api/state/export?scope=active|all   -> the file (attachment): the active profile (default) or every one.
@@ -12,7 +12,7 @@ POST /api/state/import?mode=merge|replace[&dry=1][&to=<profile id>|all][&src=<n>
      to=all: every file profile by name (the file's default profile -> Default, unknown names created).
      replace empties the target profiles' lists and layouts (and the settings) first. dry=1 only validates and
      counts (the preview). The real import is one transaction (all or nothing).
-PIN session required when the lock is on (main.app middleware); device tokens are refused (devices.DENY).
+Login session required unless LOGIN=off (main.app middleware); device tokens are refused (devices.DENY).
 
 Format v2 (0.5 profiles): data = {"settings": {...}, "profiles": [{"name", "color", "emoji", "default",
 "favourites", "watchlater", "liked", "resume", "layouts"}]}. v1 files (one set of lists in data, from 0.5-dev13)
@@ -254,7 +254,7 @@ def plan(p, to, src, rows) -> dict:
 def apply(conn, data, mode) -> list:
     """Write a plan() in one transaction. merge: keep what is there, add what is new (favourites at the end, newest
     resume point wins, imported settings/layouts win). replace: the target profiles' lists and layouts and the
-    settings emptied first. The play log, AerioTV progress, PIN, secret and devices are never touched.
+    settings emptied first. The play log, AerioTV progress, login sessions and devices are never touched.
     Returns the profiles created [(id, meta)]."""
     if conn.in_transaction:
         conn.commit()

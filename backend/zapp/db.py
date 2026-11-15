@@ -158,11 +158,21 @@ def _m2_profiles(conn):
         conn.execute(st)
 
 
+def _m3_login(conn):
+    """0.5 Dispatcharr login: table `sessions` (sha256 of the token only, see auth.py); the PIN lock is gone, so
+    its hash and cookie secret leave `meta`. One way: an older Zapp on this DB runs with no lock at all."""
+    from . import auth
+
+    conn.execute(auth.SCHEMA)
+    conn.execute("DELETE FROM meta WHERE key IN ('auth.pin', 'auth.secret')")
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
     _m1_baseline,
     _m2_profiles,
+    _m3_login,
 ]
 VERSION = len(MIGRATIONS)
 

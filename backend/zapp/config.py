@@ -14,6 +14,7 @@ class Config:
     dist_dir: Path
     live_tmp: Path
     trusted_proxies: str
+    login: bool
 
 
 def load() -> Config:
@@ -29,4 +30,6 @@ def load() -> Config:
         live_tmp=Path(os.environ.get("LIVE_TMP") or data_dir / "tmp" / "live"),
         # Peers whose X-Forwarded-For/-Proto/-Host are believed: IPs / CIDRs, comma list, "*" = all
         trusted_proxies=os.environ.get("TRUSTED_PROXIES", "127.0.0.1,::1"),
+        # Web login with the Dispatcharr account; LOGIN=off opens Zapp to anyone who can reach it (not advised)
+        login=os.environ.get("LOGIN", "on").strip().lower() not in ("off", "0", "false", "no"),
     )

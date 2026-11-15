@@ -9,7 +9,7 @@ Zapp keeps that on the server. A TV gets its own revocable token by pairing.
 2. TV: poll `GET /api/device/pair/poll?poll_id=<poll_id>` every `interval` seconds (3).
 3. User: scans the QR with a phone (opens `<zapp>/#/pair?code=XXXXXX`, code prefilled) or types the code in
    Zapp web > Settings > Devices, names the TV, picks the **profile** the TV watches as, presses **Pair device**.
-   If the PIN lock is on, the browser must be unlocked first (the lock screen shows, then the pair page).
+   The browser must be signed in (Dispatcharr account): the sign-in page shows first, then the pair page.
 4. TV: the next poll answers `approved` with `token`. The token is sent **once**, then the server forgets it.
    Store it safely (e.g. EncryptedSharedPreferences).
 5. TV: send `Authorization: Bearer <token>` on every request.
@@ -24,7 +24,7 @@ within the code window (at least 2 minutes after approval) is dropped and the de
 |---|---|---|---|
 | POST | `/api/device/pair/start` | none | `{code, poll_id, approve_url, expires_in, interval}`; 429 + `Retry-After` when rate limited |
 | GET | `/api/device/pair/poll?poll_id=` | none | `{"status":"pending"}` / `{"status":"approved","token":"..."}` (once) / `{"status":"expired"}` |
-| POST | `/api/device/pair/approve` `{code, name, profile?}` | web (PIN session if lock on); never a device token | `{"device":{id,name,created,profile}}`; 400 unknown profile; 404 bad code; 429 backoff; 409 device limit (50) |
+| POST | `/api/device/pair/approve` `{code, name, profile?}` | web (login session); never a device token | `{"device":{id,name,created,profile}}`; 400 unknown profile; 404 bad code; 429 backoff; 409 device limit (50) |
 | GET | `/api/device/me` | device token | `{id, name, created, profile, profile_name}`; 401 if the token is unknown/revoked |
 | DELETE | `/api/device/me` | device token | 204; the TV unpairs itself ("Sign out") |
 | GET | `/api/devices` | web | `{"devices":[{id,name,created,last_seen,profile}]}` |
@@ -49,7 +49,7 @@ the public name.
   `/api/vod/{movies|episodes}/<id>/play` + `/hls/...`. HLS playlists fetched with `?dt=` get `dt` added to
   every segment URL. Prefer the header (ExoPlayer: `DefaultHttpDataSource.Factory().setDefaultRequestProperties`);
   query tokens can end up in proxy logs.
-- A token works whether the PIN lock is on or off. An unknown or revoked token gets **401** at once
+- A token works with or without the web login (`LOGIN`); the TV never sees a password. An unknown or revoked token gets **401** at once
   (`{"error":"bad device token"}`, `WWW-Authenticate: Bearer error="invalid_token"`): drop it and pair again.
   Do not send the header to the pairing endpoints.
 
@@ -57,7 +57,7 @@ the public name.
 
 Zapp has profiles (who is watching). Favourites, watch later, liked, resume points / played marks, the play log
 (Dashboard activity, "because you watched") and dashboard layouts belong to one profile. Channels, guide, catalog,
-search, settings and the PIN are shared.
+search, settings and the web login are shared.
 
 - A device token is tied to **one profile**, chosen at approve time (`profile`, default 1 = Default). It can be
   changed later in Settings > Devices (`PUT /api/devices/<id>`) without pairing again: the next request already
@@ -81,7 +81,7 @@ A device token may: browse (channels, guide, logos, movies, series, search, shel
 `/api/device/me`, `GET /api/profiles` (its own profile). All per-profile data is the token's profile.
 
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
-(PIN), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
+(web login and sessions), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
 
 ## Limits
 

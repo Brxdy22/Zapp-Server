@@ -21,6 +21,12 @@ file has not had yet, in order.
   progress (`aerio_progress`) has no profile: it counts for profile 1 only. The v2 table shapes are frozen inside
   `db.py` (`_V2_TABLES`), so later edits of the module schemas never change what v2 does.
 
+- **Version 3 (`_m3_login`, 0.5 Dispatcharr login)** adds `sessions` (id, hash = SHA-256 of the cookie token,
+  uid / username / level of the Dispatcharr user, remember, created, last_seen, agent) and deletes the PIN lock's
+  `auth.pin` and `auth.secret` from `meta`. **One way:** an older Zapp (v2 code) on a v3 DB leaves it alone and
+  runs with **no lock at all** (it finds no PIN). To roll back with the PIN, restore a DB backup taken before
+  the upgrade, or set the PIN again in the old version.
+
 ## Add a migration
 
 1. Write a function at the end of the migrations block in `db.py`:

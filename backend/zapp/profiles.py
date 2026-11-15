@@ -1,5 +1,5 @@
 """Profiles (0.5): who is watching. Favourites, watch later, liked, resume points, the play log and dashboard
-layouts belong to one profile; the catalog, search, settings, PIN and devices list are shared.
+layouts belong to one profile; the catalog, search, settings, login sessions and devices list are shared.
 
 Table `profiles` (id, name, color, emoji, created). Profile 1 ("Default") always exists and cannot be deleted:
 the data from before profiles lives there, and AerioTV sync (favourites two-way, progress read-only) only ever

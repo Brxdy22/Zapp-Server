@@ -170,6 +170,28 @@ class Migrations(unittest.TestCase):
             self.assertEqual(cols(m, t), cols(f, t), t)
         self.assertEqual(f.execute("SELECT id, name FROM profiles").fetchall(), [(1, "Default")])
 
+    def test_v3_login_drops_pin(self):
+        # a dev30 DB (user_version 2) with the PIN lock on: PIN hash + cookie secret go, sessions table comes,
+        # everything else stays
+        self._dev12(1)
+        c0 = self.open()
+        self.conns.remove(c0)
+        c0.execute("PRAGMA user_version = 2")
+        c0.execute("DROP TABLE IF EXISTS sessions")
+        c0.execute("INSERT INTO meta VALUES ('auth.pin', '{\"salt\": \"00\", \"hash\": \"11\"}'), "
+                   "('auth.secret', 'ab'), ('dashboard.layout', '{}')")
+        c0.commit()
+        c0.close()
+        c = self.open()
+        self.assertEqual(uv(c), db.VERSION)
+        self.assertGreaterEqual(db.VERSION, 3)
+        self.assertIn("sessions", tables(c))
+        self.assertEqual(c.execute("SELECT key FROM meta WHERE key LIKE 'auth.%'").fetchall(), [])
+        self.assertEqual(c.execute("SELECT value FROM meta WHERE key='dashboard.layout'").fetchone()[0], "{}")
+        self.assertEqual(c.execute("SELECT channel_id FROM favourites ORDER BY pos").fetchall(), [(5,), (2,)])
+        self.assertEqual(cols(c, "sessions"), {"id", "hash", "uid", "username", "level", "remember", "created",
+                                               "last_seen", "agent"})
+
     def test_idempotent_restart(self):
         self.raw(OLD)
         self.open().close()
