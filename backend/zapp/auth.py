@@ -488,11 +488,15 @@ OPEN = ("/api/auth/", "/api/health", "/api/vod/src/")  # vod/src: local ffmpeg l
 # Admin only (Dispatcharr user_level 10+) while the login is on: Settings changes and Data/Server buttons,
 # profile create / edit / delete, TV device list / revoke, backup export / import. Reads every signed-in
 # user needs (GET /api/settings for player prefs, GET /api/profiles for the switcher) stay open; pairing
-# approval (/api/device/pair/approve, the TV's QR link) stays open to any signed-in user.
+# approval (/api/device/pair/approve, the TV's QR link) stays open to any signed-in user. Clear continue
+# watching / clear history stay open too: they only touch the caller's own active profile.
 _ADMIN_ALL = ("/api/settings/action/", "/api/devices", "/api/state/")
+_OPEN_ACTIONS = ("/api/settings/action/clear-continue", "/api/settings/action/clear-history")
 
 
 def admin_only(path: str, method: str) -> bool:
+    if path in _OPEN_ACTIONS:
+        return False
     if path.startswith(_ADMIN_ALL):
         return True
     return method not in ("GET", "HEAD") and (path == "/api/settings" or path.startswith("/api/profiles"))

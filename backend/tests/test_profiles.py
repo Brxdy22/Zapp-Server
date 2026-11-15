@@ -236,6 +236,26 @@ class Api(unittest.TestCase):
         self.assertEqual(c.execute("SELECT profile_id FROM resume").fetchall(), [(1,)])
         self.assertEqual(c.execute("SELECT profile_id FROM plays").fetchall(), [(1,)])
 
+    def test_clear_actions_open_to_non_admin(self):
+        """Clear continue / clear history: any signed-in user, still only the active profile; the rest admin only."""
+        b = self.add("B")["id"]
+        c = self.st.conn
+        for pid in (1, b):
+            c.execute("INSERT INTO resume (profile_id, kind, item, pos, dur, updated) VALUES (?, 'movie', 1, 5, 9, 1)",
+                      (pid,))
+            c.execute("INSERT INTO plays (kind, item, name, start, stop, secs, profile_id) "
+                      "VALUES ('live', '5', 'x', 1, 2, 1, ?)", (pid,))
+        c.commit()
+        main._inner.state.shelves = SimpleNamespace(seeds={}, changed=lambda pid=None: None)
+        login_on(self.c, self.conn, user="alice")  # level 1: not a Dispatcharr admin
+        hb = {"X-Zapp-Profile": str(b)}
+        self.assertEqual(self.c.post("/api/settings/action/clear-continue", headers=hb).json(), {"rows": 1})
+        self.assertEqual(self.c.post("/api/settings/action/clear-history", headers=hb).json(), {"rows": 1})
+        self.assertEqual(c.execute("SELECT profile_id FROM resume").fetchall(), [(1,)])
+        self.assertEqual(c.execute("SELECT profile_id FROM plays").fetchall(), [(1,)])
+        for name in ("reindex", "tmdb-refill", "clear-posters"):
+            self.assertEqual(self.c.post(f"/api/settings/action/{name}").status_code, 403, name)
+
     def test_login_covers_profiles(self):
         login_on(self.c, self.conn)
         other = TestClient(main.app)

@@ -245,9 +245,9 @@
 
   <C3Settings />
 
-  {#if shows(who, 'data')}
   <section>
     <h2>{t('settings.data.title')}</h2>
+    {#if shows(who, 'data')}
     <div class="row">
       <div class="lbl">
         <b>{t('settings.data.reindex')}</b><small>{t('settings.data.reindexHint')}</small>
@@ -265,6 +265,8 @@
       <div class="lbl"><b>{t('settings.data.posters')}</b><small>{t('settings.data.postersHint')}</small></div>
       {@render act('clear-posters', t('settings.clear'), true, t('settings.data.postersConfirm'))}
     </div>
+    {/if}
+    <!-- own active profile only: every signed-in user (server: auth._OPEN_ACTIONS) -->
     <div class="row">
       <div class="lbl">
         <b>{t('settings.data.continue')}</b><small>{t('settings.data.continueHint')}</small>
@@ -276,7 +278,6 @@
       {@render act('clear-history', t('settings.clear'), true, t('settings.data.historyConfirm'))}
     </div>
   </section>
-  {/if}
 
   {#if shows(who, 'backup')}<StateIO />{/if}
   <AuthSettings />

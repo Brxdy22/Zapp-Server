@@ -347,12 +347,13 @@ class Api(unittest.TestCase):
         self.assertEqual(self.login(TestClient(main.app)).json()["profile"], pid)
 
     def test_admin_only(self):
-        """Settings changes, Data buttons, profile edits, devices, backup: Dispatcharr admins (level 10+) only."""
+        """Settings changes, Data buttons (bar the two clear ones), profile edits, devices, backup: Dispatcharr admins (level 10+) only."""
         main._inner.state.devices = devices.Devices(self.conn, self.pr)
         boss = TestClient(main.app)
         self.login()
         self.login(boss, user="boss")
         admin = (("PUT", "/api/settings", {"skipStep": 15}), ("POST", "/api/settings/action/nope", None),
+                 ("POST", "/api/settings/action/reindex", None), ("POST", "/api/settings/action/clear-posters", None),
                  ("POST", "/api/profiles", {"name": "Kids"}), ("PUT", "/api/profiles/1", {"name": "Main"}),
                  ("DELETE", "/api/profiles/99", None), ("GET", "/api/devices", None),
                  ("DELETE", "/api/devices", None), ("PUT", "/api/devices/9", {"profile": 1}),
@@ -364,7 +365,8 @@ class Api(unittest.TestCase):
                 self.assertEqual(r.status_code, 403, (m, p))
                 self.assertEqual(r.json(), {"error": "admin only", "code": "admin"})
                 self.assertNotIn("x-zapp-locked", r.headers)  # signed in: no reload to the sign-in page
-                if not p.startswith("/api/state/"):  # backup as admin: test_state (login_on signs in boss)
+                if not p.startswith(("/api/state/", "/api/settings/action/r", "/api/settings/action/c")):
+                    # backup as admin: test_state (login_on signs in boss); real Data buttons: test_settings
                     self.assertNotEqual(boss.request(m, p, json=body).status_code, 403, (m, p))
             self.assertEqual(boss.put("/api/settings", json={"skipStep": 15}).status_code, 200)
             self.assertEqual(boss.get("/api/devices").status_code, 200)
@@ -380,6 +382,10 @@ class Api(unittest.TestCase):
             self.assertTrue(auth.admin_only("/api/settings", "PUT"))
             self.assertFalse(auth.admin_only("/api/settings", "GET"))
             self.assertFalse(auth.admin_only("/api/device/pair/approve", "POST"))
+            for name in ("clear-continue", "clear-history"):  # own active profile only: every signed-in user
+                self.assertFalse(auth.admin_only("/api/settings/action/" + name, "POST"))
+            for name in ("reindex", "tmdb-refill", "clear-posters", "clear-continue/x"):
+                self.assertTrue(auth.admin_only("/api/settings/action/" + name, "POST"))
         finally:
             del main._inner.state.devices
 

@@ -26,7 +26,7 @@ test('Settings hides every admin section behind shows(who, ...)', () => {
   const gate = {
     profiles: "import('./ProfilesSettings.svelte')",
     providers: "import('./ProviderOrder.svelte')",
-    data: "t('settings.data.title')",
+    data: "act('reindex'",
     backup: '<StateIO />',
     devices: "import('./Devices.svelte')",
   };
@@ -38,6 +38,20 @@ test('Settings hides every admin section behind shows(who, ...)', () => {
     assert.ok(s.indexOf('{/if}', open) > at, `${sec} gate closes before ${mark}`);
   }
   assert.ok(!/\{#if shows\(who, '[a-z]+'\)\}\s*<AuthSettings/.test(s), 'Account (own sessions, sign out) stays for all');
+  // Data: tmdb-refill and clear-posters inside the gate; the section and the two clear buttons outside it
+  const body = s.slice(s.indexOf('</script>'));
+  const dOpen = body.indexOf("{#if shows(who, 'data')}");
+  const dClose = body.indexOf('{/if}', dOpen);
+  for (const a of ["act('tmdb-refill'", "act('clear-posters'"]) {
+    const at = body.indexOf(a);
+    assert.ok(at > dOpen && at < dClose, `${a} not gated`);
+  }
+  assert.ok(body.indexOf("t('settings.data.title')") < dOpen, 'Data section shows for everyone');
+  for (const a of ["act('clear-continue'", "act('clear-history'"]) {
+    const at = body.indexOf(a);
+    assert.ok(at > dClose, `${a} must stay open to every signed-in user`);
+    assert.equal(body.lastIndexOf('{#if shows(', at), dOpen, `${a} behind another gate`);
+  }
   // the Manage profiles links follow the same rule
   for (const f of ['./ProfileSwitch.svelte', './ProfilePicker.svelte'])
     assert.match(src(f), /\{#if shows\(who, 'profiles'\)\}[^\n]*profiles\.manage/, f);
