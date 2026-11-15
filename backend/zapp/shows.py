@@ -5,7 +5,7 @@ Dispatcharr: /api/vod/series/<id>/provider-info/ gives the series with its
 episodes grouped by season for the best M3U relation (priority order),
 container extension per episode, and the relation's category. It is DB-only
 when the episodes were fetched before (refresh_interval keeps it that way for
-REFRESH_H hours); a series never opened in Dispatcharr is fetched from the
+refresh_hours(): 6 h for a series airing now, 168 h otherwise); a series never opened in Dispatcharr is fetched from the
 provider once (Dispatcharr's own UI does the same). Episodes play through
 /proxy/vod/episode/<uuid>?m3u_account_id=<that relation's account>.
 
@@ -13,6 +13,7 @@ TMDB: /tv/<id> (aggregate cast, content rating) and /tv/<id>/season/<n>
 (episode names, stills, plots, runtimes), cached 7 days.
 """
 import asyncio
+import datetime
 import logging
 import re
 import time
@@ -23,7 +24,11 @@ from .tmdb import CAST_MAX, TV_TTL, _num, _tid, _year
 log = logging.getLogger("zapp.shows")
 
 INFO_TTL = 900  # Dispatcharr episode list kept in memory
-REFRESH_H = 168  # Dispatcharr refreshes a series' episodes from the provider after this many hours
+REFRESH_H = 168  # Dispatcharr refreshes a series' episodes from the provider after this many hours...
+ACTIVE_H = 6  # ...or this many for a series airing now (weekly shows: new episodes within hours, not a week)
+ACTIVE_DAYS = 30  # "airing now": an episode aired (or airs) within this many days
+FORCE_GAP = 60  # s between two forced refreshes of one series ("Refresh episodes")
+FORCE_ANY = 5  # s between two forced refreshes of any series (provider + Dispatcharr rate limits)
 EP_NAME = re.compile(r"\bS\d{1,3}\s*E\d{1,4}\b\s*[-:.]?\s*(.*)$", re.I)
 TMDB_IMG = re.compile(r"image\.tmdb\.org/t/p/[^/]+/([A-Za-z0-9_-]{4,64}\.(?:jpg|jpeg|png))")
 
@@ -40,6 +45,30 @@ def _tmdb_file(url):
     return f"/{m.group(1)}" if m else None
 
 
+def _day(v):
+    try:
+        return datetime.date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def refresh_hours(airs=(), tmdb_last="", tmdb_status="", today=None):
+    """Dispatcharr refresh_interval for a series: ACTIVE_H when the newest known episode (Dispatcharr air
+    dates, TMDB last air date) is within ACTIVE_DAYS of today (a future date counts: a listed upcoming
+    episode), or TMDB says it is still running and aired within 3 x ACTIVE_DAYS (a mid-season break);
+    REFRESH_H otherwise (ended, old or no dates at all)."""
+    today = today or datetime.date.today()
+    days = [d for d in (_day(a) for a in [*airs, tmdb_last]) if d]
+    if not days:
+        return REFRESH_H
+    age = (today - max(days)).days
+    if age <= ACTIVE_DAYS:
+        return ACTIVE_H
+    if tmdb_status in ("Returning Series", "In Production") and age <= 3 * ACTIVE_DAYS:
+        return ACTIVE_H
+    return REFRESH_H
+
+
 def _label(e):
     return f"S{e['s']} E{e['n']}" if e["s"] else f"Special {e['n']}"
 
@@ -54,6 +83,8 @@ class Shows:
         self.eps: dict[int, dict] = {}  # episode id -> its entry (from the last series info)
         self.inflight: dict[int, asyncio.Future] = {}
         self.bodies: dict[str, tuple[float, Body]] = {}
+        self.forced: dict[int, float] = {}  # sid -> last "Refresh episodes"
+        self.forced_any = 0.0
 
     # ---------- Dispatcharr ----------
     async def _info(self, sid: int):
@@ -76,9 +107,22 @@ class Shows:
         finally:
             self.inflight.pop(sid, None)
 
-    async def _fetch(self, sid):
-        r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/",
-                              params={"refresh_interval": REFRESH_H}, timeout=90)
+    def _hours(self, sid):
+        """refresh_hours() from what is known without a request: the last episode list (even an expired
+        one) and the TMDB tv data in the cache."""
+        old = self.infos.get(sid)
+        airs = [e["air"] for e in old[1]["eps"] if e.get("air")] if old else []
+        tid = old and old[1]["tmdb_id"]
+        if not tid:
+            row = self.db.execute("SELECT tmdb_id FROM series WHERE id=?", (sid,)).fetchone()
+            tid = row[0] if row else None
+        t = tid and self.tmdb.on and self.tmdb._cached(f"tmdb:tv:{tid}", TV_TTL * 4)
+        t = t if isinstance(t, dict) else {}
+        return refresh_hours(airs, t.get("last") or "", t.get("status") or "")
+
+    async def _fetch(self, sid, force=False):
+        params = {"force_refresh": "true"} if force else {"refresh_interval": self._hours(sid)}
+        r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params=params, timeout=120 if force else 90)
         if r.status_code in (400, 404):
             return None
         r.raise_for_status()
@@ -180,6 +224,31 @@ class Shows:
                     x = eps[d]
                     out[k] = {"id": x["id"], "label": _label(x), "title": self._title({**x, "sid": e.get("sid")})}
         return out
+
+    async def refresh(self, sid: int):
+        """"Refresh episodes": Dispatcharr fetches the series from the provider now, the caches drop it.
+        (status, details body | None, wait s). One per series per FORCE_GAP s, one per FORCE_ANY s overall;
+        Dispatcharr's 429 is passed on with its Retry-After."""
+        now = time.time()
+        wait = max(FORCE_GAP - (now - self.forced.get(sid, 0)), FORCE_ANY - (now - self.forced_any))
+        if wait > 0:
+            return 429, None, int(wait) + 1
+        self.forced[sid] = self.forced_any = now
+        if len(self.forced) > 500:
+            self.forced = {k: v for k, v in self.forced.items() if now - v < FORCE_GAP}
+        try:
+            info = await self._fetch(sid, force=True)
+        except Exception as e:
+            st = getattr(getattr(e, "response", None), "status_code", None)
+            if st == 429:
+                ra = e.response.headers.get("retry-after") or ""
+                return 429, None, int(ra) if ra.isdigit() else FORCE_GAP
+            raise
+        if info is None:
+            return 404, None, 0
+        for k in [k for k in self.bodies if k == f"s{sid}" or k.startswith(f"s{sid}:")]:
+            self.bodies.pop(k, None)
+        return 200, await self.details(sid), 0
 
     # ---------- TMDB ----------
     @staticmethod

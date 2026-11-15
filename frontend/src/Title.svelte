@@ -104,7 +104,29 @@
       acts.push({ label: t('watch.seriesUnwatched'), run: () => markWatched(all, false) });
     }
     if (at) acts.push({ label: t('watch.hide'), run: () => hideCont(series ? 'series' : 'movie', id) });
+    if (series) acts.push({ label: t('title.refreshEps'), run: refreshEps });
     if (acts.length) openActs(e.currentTarget, acts);
+  }
+  // Series: "Refresh episodes" = Dispatcharr asks the provider now (new episodes of a show airing this week);
+  // the answer is the new details. Server limits it (one per series a minute): 429 says how long to wait.
+  let rf = $state('');
+  async function refreshEps() {
+    rf = t('title.refreshing');
+    try {
+      const r = await fetch(`/api/vod/series/${id}/refresh`, { method: 'POST' });
+      if (r.status === 429) {
+        const j = await r.json().catch(() => ({}));
+        return (rf = t('title.refreshWait', { s: j.wait || 60 }));
+      }
+      if (!r.ok) throw r.status;
+      const x = await r.json();
+      const n = (x.episodes || 0) - eps.length;
+      cache.set(ck, x);
+      d = x;
+      rf = n > 0 ? tp('title.refreshNew', n) : t('title.refreshSame');
+    } catch {
+      rf = t('title.refreshFail');
+    }
   }
   // Source (provider) for what Play starts: the list loads when the browser is idle (lazy chunk)
   const srcBase = $derived(target ? `/api/vod/${target.kind === 'episode' ? 'episodes' : 'movies'}/${target.id}` : '');
@@ -214,12 +236,13 @@
             aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
           </button>
-          {#if !series || eps.length}
+          {#if !series || eps.length || d}
             <button class="play ghost more" onclick={more} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
             </button>
           {/if}
           {#if series && d && !eps.length}<span class="muted">{t('title.noEps')}</span>{/if}
+          {#if rf}<span class="muted" role="status">{rf}</span>{/if}
           {#if srcBase && d}
             {#await import('./SourcePick.svelte') then M}
               {#key srcBase}<M.default base={srcBase} page onpick={srcPick} />{/key}

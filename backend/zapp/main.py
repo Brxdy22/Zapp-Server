@@ -518,6 +518,19 @@ async def series_details(request):
     return b.response(request, PAGE_CC)
 
 
+async def series_refresh(request):
+    """POST: "Refresh episodes" (Dispatcharr asks the provider now). 200 = the new details body."""
+    try:
+        st, b, wait = await request.app.state.shows.refresh(request.path_params["sid"])
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    if st == 429:
+        return JSONResponse({"error": "busy", "wait": wait}, status_code=429, headers={"Retry-After": str(wait)})
+    if b is None:
+        raise HTTPException(404)
+    return b.response(request, "no-store")
+
+
 async def series_season(request):
     try:
         b = await request.app.state.shows.season(request.path_params["sid"], request.path_params["n"])
@@ -842,6 +855,7 @@ app = Starlette(
         Route("/api/vod/series", vod_series),
         Route("/api/vod/series/{sid:int}/details", series_details),
         Route("/api/vod/series/{sid:int}/season/{n:int}", series_season),
+        Route("/api/vod/series/{sid:int}/refresh", series_refresh, methods=["POST"]),
         Route("/api/vod/still/{eid:int}", vod_still),
         Route("/api/vod/episodes/{eid:int}/info", vod_info),
         Route("/api/vod/episodes/{eid:int}/play", vod_play),

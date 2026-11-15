@@ -992,6 +992,15 @@
     "likeRemove": "Remove from Liked",
     "likeAdd": "I like this",
     "noEps": "No episodes yet.",
+    "refreshEps": "Refresh episodes",
+    "refreshing": "Refreshing episodes…",
+    "refreshNew": {
+      "one": "{count} new episode",
+      "other": "{count} new episodes"
+    },
+    "refreshSame": "Episodes up to date",
+    "refreshWait": "Try again in {s} s",
+    "refreshFail": "Could not refresh episodes",
     "createdBy": "Created by:",
     "directors": {
       "one": "Director:",
