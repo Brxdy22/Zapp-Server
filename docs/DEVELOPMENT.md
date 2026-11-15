@@ -146,6 +146,11 @@ docs/             these notes
   their own OK. Guide: hold OK / right-click on a channel or programme = Watch full screen, Play, favourite, Remind
   me (future programme); the menu sits at the cell, focus goes back to the grid (`openActs(anchor, items, back)`).
   Live tile: full screen, favourite, Stop. CatSearch keeps its panel open while a row's menu is up.
+- Dashboard on TV (0.6-dev11): layouts are always shown locked (`boxes.svelte.js`, no LayoutBar, no box edit
+  buttons; the stored lock and the server copy stay as they are). Billboard: Left/Right walk the slide's buttons and
+  past the first / last one change the slide (Left on the first slide's first button goes to the rail), Up/Down
+  leave, the pager row is no D-pad stop. Shelf rows: Right on the last loaded tile waits for the next page, then
+  moves on (`tvEnd`, bound on TV rows only). Components that move focus themselves call `zappTV.focus(el)`.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

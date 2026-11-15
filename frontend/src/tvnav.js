@@ -4,6 +4,7 @@
 //   One rect batch per key (reads first, then focus + one instant scrollIntoView), max one move per frame.
 // - Focus memory per history entry (scrollkeep.js paths), first item on a new page, no focus lost to <body>.
 // - window.zappTV.back() for the APK's Back key; zappTV.keys() key probe; zappTV.zoom() TV scale.
+//   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
 import { DIRS, pick, fieldLeaves, isRoot, zoomOf, okKeys, holdKind } from './tvnav-core.js';
@@ -463,5 +464,5 @@ function zoom(v) {
   return z;
 }
 
-window.zappTV = { back, keys, zoom };
+window.zappTV = { back, keys, zoom, focus: go }; // focus: a component moving the D-pad focus itself (ring fit + scroll)
 if (/[?&]tvkeys(=|&|$)/.test(location.search) || ls('zapp.tvkeys') === '1') import('./tvkeys.js').then((m) => (probe = m).show());

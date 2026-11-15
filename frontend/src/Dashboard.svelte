@@ -9,6 +9,7 @@
   import { t, tp } from './i18n.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import LayoutBar from './LayoutBar.svelte';
+  import { TV } from './tv.js';
   import CatSearch from './CatSearch.svelte';
 
   // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All; all: View all page of its new|pop row
@@ -183,7 +184,7 @@
       {#if s}<span class="sub">{t('dash.sub', { v: s.version, d: dur(s.uptime) })}</span>{/if}
       {#if err}<span class="err">{t('dash.updateFailed', { error: err })}</span>{/if}
     {/if}
-    {#if lay && (tab !== 'server' || s)}<LayoutBar L={lay} />{/if}
+    {#if lay && !TV && (tab !== 'server' || s)}<LayoutBar L={lay} />{/if}
   </header>
 
   {#if tab === 'catalog'}<CatSearch />{/if}

@@ -33,6 +33,7 @@
   // shared Apple TV style lift (lift.js / lift.css: CSS transform + shadow, rAF-throttled pointer tilt).
   import { tick } from 'svelte';
   import { lift } from './lift.js';
+  import { TV } from './tv.js';
   import { LT } from './later.svelte.js';
   import { LK } from './liked.svelte.js';
   import { t } from './i18n.svelte.js';
@@ -167,8 +168,13 @@
     };
   });
 
-  async function next() {
+  // next page; the in-flight load is shared (TV Right at the row end waits for it)
+  let inflight = null;
+  function next() {
     if (virtual) return vpage(0);
+    return (inflight ??= load().finally(() => (inflight = null)));
+  }
+  async function load() {
     if (busy || !more || dead || items) return;
     busy = true;
     const pg = page + 1;
@@ -282,6 +288,20 @@
     if (r !== canR) canR = r;
   }
   const onScroll = () => raf || (raf = requestAnimationFrame(edges));
+  // TV: Right on the last loaded tile of a row that has more waits for the next page, then moves on
+  // (the end sentinel usually got it already). Bound only on TV rows; the web has no listener here.
+  async function tvEnd(e) {
+    if (e.key !== 'ArrowRight' || e.defaultPrevented || !more || dead) return;
+    const a = e.target.closest?.('.t');
+    if (!a || a.parentElement !== scroller || a.nextElementSibling !== end) return;
+    e.preventDefault();
+    await next();
+    await tick();
+    const nx = a.nextElementSibling;
+    if (dead || document.activeElement !== a || !nx?.matches('.t')) return;
+    const f = window.zappTV?.focus;
+    f ? f(nx) : nx.focus({ preventScroll: true });
+  }
   function page1(dir) {
     const s = scroller;
     const t = s?.querySelector('.t');
@@ -331,6 +351,7 @@
         style:padding-top={virtual && win.pt ? `${win.pt + 2}px` : null}
         style:padding-bottom={virtual && win.pb ? `${win.pb + 2}px` : null}
         onscroll={onScroll}
+        onkeydown={TV && !grid && !items && !virtual ? tvEnd : undefined}
         use:lift
       >
         {#if status === 'ok' && virtual}

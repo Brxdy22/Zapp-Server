@@ -15,6 +15,9 @@
   // arrows only on hover / keyboard focus).
   import { play } from './vod.svelte.js';
   import { t } from './i18n.svelte.js';
+  import { tick } from 'svelte';
+  import { TV } from './tv.js';
+  import { bbStep } from './bbkeys.js';
 
   let { slides = [], label = null, tv = false } = $props();
   const ADVANCE = 7000;
@@ -99,7 +102,28 @@
     return () => io.disconnect();
   });
 
+  // TV: Left/Right walk the slide's buttons, past its first / last button they change the slide (focus lands
+  // on the new slide's last / first button); Left on the first button of the first slide is left to tvnav
+  // (rail). Up/Down are not handled here: they leave the billboard. The pager row is not a D-pad stop.
+  function tvKey(e) {
+    const r = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    const b = r && e.target.closest('.btns a');
+    if (!b) return;
+    const bs = [...b.parentElement.querySelectorAll('a')];
+    const st = bbStep(r, bs.indexOf(b), bs.length, i, n);
+    if (!st) return;
+    e.preventDefault();
+    go(i + r, r);
+    tick().then(() => {
+      const nb = els[slides[st.slide]?.key]?.querySelectorAll('.btns a');
+      const el = nb?.length && nb[st.btn === 'first' ? 0 : nb.length - 1];
+      if (!el) return;
+      const f = window.zappTV?.focus;
+      f ? f(el) : el.focus({ preventScroll: true });
+    });
+  }
   function key(e) {
+    if (TV) return tvKey(e);
     if (e.target.closest('a,button') && !e.target.closest('.nav')) return; // links/buttons keep their keys
     if (e.key === 'ArrowRight') next();
     else if (e.key === 'ArrowLeft') prev();
@@ -228,7 +252,7 @@
 
     {#if n > 1}
       <div class="nav">
-        <button type="button" class="arrow" aria-label={t('catalog.bb.prev')} onclick={prev}>
+        <button type="button" class="arrow" tabindex={TV ? -1 : undefined} aria-label={t('catalog.bb.prev')} onclick={prev}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg>
         </button>
         <div class="dots">
@@ -236,6 +260,7 @@
             <button
               type="button"
               class="dot"
+              tabindex={TV ? -1 : undefined}
               class:on={k === i}
               aria-label={t('catalog.bb.slide', { k: k + 1, name: s.name })}
               aria-current={k === i ? 'true' : undefined}
@@ -252,13 +277,14 @@
         <button
             type="button"
             class="arrow"
+            tabindex={TV ? -1 : undefined}
             aria-label={stopped ? t('catalog.bb.start') : t('catalog.bb.pause')}
             title={stopped ? t('catalog.bb.start') : t('catalog.bb.pause')}
             onclick={() => (stopped = !stopped)}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={stopped ? 'M8 5l11 7-11 7z' : 'M8 5h3v14H8zM13 5h3v14h-3z'} class="fill" /></svg>
         </button>
-        <button type="button" class="arrow" aria-label={t('catalog.bb.next')} onclick={next}>
+        <button type="button" class="arrow" tabindex={TV ? -1 : undefined} aria-label={t('catalog.bb.next')} onclick={next}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
         </button>
       </div>

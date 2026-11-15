@@ -1,4 +1,5 @@
 import { sfx } from './profiles.svelte.js';
+import { TV } from './tv.js';
 // Box layout engine shared by the Dashboard tabs (Server, Catalog): visible boxes in order, manual sizes,
 // lock, working copy in localStorage (instant first paint), saved copy on the server
 // (/api/dashboard/layout?tab=<tab>, shared by every browser). Nothing here runs on poll: layout changes
@@ -60,7 +61,7 @@ export class Layout {
     this.fetched = false; // server copy fetched once per mount, when the tab is first shown (not reactive)
     this.order = this.#loadOrder();
     this.sizes = this.#cleanSizes(read(this.keys.sizes));
-    this.locked = read(this.keys.locked) === true;
+    this.locked = TV || read(this.keys.locked) === true; // TV: always the locked look (no edit mode on a remote)
     this.saved = this.#cleanLayout(read(this.keys.saved));
     this.#prune();
   }
@@ -127,7 +128,7 @@ export class Layout {
 
   // Lock: freezes the layout (no drag, resize, add/remove, reset). Part of the layout, so it is saved too.
   setLocked(v) {
-    this.locked = v;
+    this.locked = TV || v;
     store(this.keys.locked, true, !v);
     if (v) {
       this.picker = false;
