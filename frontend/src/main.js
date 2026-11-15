@@ -15,6 +15,9 @@ const target = document.getElementById('app');
 // Dispatcharr login: index.html already asked /api/auth/status. Signed out -> lazy sign-in page only (no app,
 // no flash). Unknown (network error, old server) -> app as before; the server still enforces the login.
 const st = window.__zappAuth || Promise.resolve(null);
+// TV mode (index.html set html.tv): D-pad nav, 10-foot CSS, Back key. Own lazy chunk, loaded before the first
+// mount (sign-in and profile picker too); a desktop never downloads it.
+const tv = document.documentElement.classList.contains('tv') && import('./tvnav.js').catch(() => {});
 
 // Once in the app, a 401 marked by the server (session expired or signed out elsewhere) reloads to the sign-in page.
 function watch401() {
@@ -30,7 +33,7 @@ function watch401() {
     });
 }
 
-st.then((s) => {
+Promise.all([st, tv]).then(([s]) => {
   if (s && s.enabled && !s.ok) return lazy(import('./Login.svelte'), 'login').then((M) => mount(M.default, { target }));
   setWho(s);
   if (s && s.enabled) watch401();

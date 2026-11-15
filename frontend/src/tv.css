@@ -1,0 +1,99 @@
+/* TV mode only (html.tv), loaded with the TV chunk (tvnav.js); a desktop never downloads it.
+   10-foot layout, cheap paint for a weak TV GPU: no blur, no smooth scroll, ring without soft shadow.
+   Scale: one CSS zoom on <body> from --tvzoom (index.html: localStorage zapp.tvzoom 0.5-3, else auto
+   from the CSS viewport width). Viewport units scale with zoom, so full-height boxes divide by it. */
+html.tv body {
+  zoom: var(--tvzoom, 1);
+  cursor: none;
+}
+html.tv .app {
+  height: calc(100dvh / var(--tvzoom, 1));
+}
+html.tv .pp {
+  min-height: calc(100dvh / var(--tvzoom, 1));
+}
+html.tv,
+html.tv * {
+  scroll-behavior: auto !important;
+}
+html.tv * {
+  backdrop-filter: none !important;
+}
+
+/* Focus ring: thick, always visible */
+html.tv :focus-visible {
+  outline: 4px solid var(--accent);
+  outline-offset: 3px;
+}
+html.tv .lift:focus-visible {
+  outline: none;
+}
+html.tv .lift:focus-visible .lift-art {
+  box-shadow: 0 0 0 4px var(--accent);
+}
+
+/* Rail: bigger labels */
+html.tv .app > nav {
+  width: 104px;
+}
+html.tv .app > nav a {
+  font-size: 0.9rem;
+}
+
+/* Drag / hover-only bits a remote cannot use */
+html.tv .split,
+html.tv .colsplit,
+html.tv .grab,
+html.tv .shelf .nav,
+html.tv .wrow .nav {
+  display: none !important;
+}
+
+/* Player tile buttons shown on hover on a desktop: on TV while focus is inside the tile */
+html.tv .screen:focus-within .exit,
+html.tv .screen:focus-within .trk,
+html.tv .screen:focus-within .thead {
+  opacity: 1;
+}
+
+/* Label of an icon-only button while it is focused (tvnav.js tip) */
+.tvtip {
+  position: fixed;
+  z-index: 2147483000;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: #000;
+  color: #fff;
+  font: 600 18px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tvtip.up {
+  transform: translate(-50%, -100%);
+}
+
+/* Key probe (tvkeys.js) */
+.tvkeys {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 2147483001;
+  max-width: 60vw;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.85);
+  color: #9f9;
+  font: 14px/1.35 ui-monospace, monospace;
+  pointer-events: none;
+}
+.tvkeys b {
+  display: block;
+  color: #fff;
+  margin-bottom: 4px;
+}
+.tvkeys pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+}

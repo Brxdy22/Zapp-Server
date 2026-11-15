@@ -54,7 +54,12 @@
       "boxesFail": "server copy not cleared",
       "float": "Floating player position",
       "floatHint": "Mini player back to its default corner and size.",
-      "floatDone": "Floating players back to the default corner."
+      "floatDone": "Floating players back to the default corner.",
+      "tvZoom": "TV scale",
+      "tvZoomHint": "Size of the whole app on this TV.",
+      "tvZoomAuto": "Auto",
+      "tvKeys": "Remote key probe",
+      "tvKeysHint": "Shows what each remote key sends, plus screen size. For testing."
     },
     "data": {
       "title": "Data / Server",

@@ -70,6 +70,28 @@ docs/             these notes
 - PWA: `vite.config.js` emits `dist/sw.js` at build time; the rules live in `src/sw-rules.js` (tested).
 - Strings go through `t()` (see [I18N.md](I18N.md)).
 
+## TV mode (Android TV app)
+
+- `index.html` sets `html.tv` before paint when the UA carries `ZappTV/<ver>` (the Android TV app), or for
+  desktop testing with `?tv=1` or `localStorage zapp.tv=1`. Only then `main.js` loads the TV chunk
+  (`tvnav.js` + `tv.css`) before the first mount. A desktop never downloads it; `tvnav-core.test.js` checks no
+  module imports it statically.
+- `tvnav.js`: D-pad spatial nav. One window `keydown` listener kept last in the list; it yields to any handler
+  that called `preventDefault` (rows, Guide, menus, players keep their keys). One rect batch per key, instant
+  `scrollIntoView`, max one move per frame. Left at the page edge reaches the rail, Right from the rail goes back
+  to the last spot. Focus is remembered per history entry and put back on Back; a new page focuses its first
+  item; focus that drops to `<body>` is taken back. Elements with `data-nav` join the nav (OK = click).
+  Pure picker and rules: `tvnav-core.js`.
+- Back key: the app calls `window.zappTV.back()` and gets `true` when the web used it (a synthetic Escape that
+  some handler `preventDefault`ed: menu, dialog, mini player, search; or on a rail page, focus moved to the rail).
+  `false`: the app goes back in its history or exits. Escape handlers must `preventDefault` when they act.
+- Scale: one CSS `zoom` on `<body>` from `--tvzoom`. Default: 1 up to a 1599 px wide CSS viewport, then
+  width / 1280 (max 2). Override per TV: Settings > Layout > TV scale, or `localStorage zapp.tvzoom` (0.5-3).
+- Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
+  keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
+- `tv.css` (TV only): 4 px focus ring, bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without
+  soft shadow on tiles, drag-only UI hidden, `cursor: none`.
+
 ## Performance rules
 
 Zapp must stay fast and light. Check these on every change:

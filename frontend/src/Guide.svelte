@@ -168,7 +168,8 @@
       pin = rows[0]?.ch.id ?? null;
       gridEl?.focus();
       if (gridEl) gridEl.scrollTop = 0;
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && query) {
+      e.preventDefault(); // used up: the TV Back key (tvnav.js) clears first, then goes back
       query = '';
     }
   }

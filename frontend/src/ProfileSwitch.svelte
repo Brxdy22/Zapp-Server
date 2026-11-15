@@ -21,7 +21,9 @@
       if (!root.contains(e.target)) open = false;
     };
     const esc = (e) => {
-      if (e.key === 'Escape') {
+      // only while open, and used up (preventDefault): the TV Back key (tvnav.js) then stops here
+      if (e.key === 'Escape' && open) {
+        e.preventDefault();
         open = false;
         root.querySelector('.me')?.focus();
       }

@@ -1,0 +1,290 @@
+// TV mode runtime (own lazy chunk; main.js imports it only when index.html set html.tv).
+// - D-pad spatial nav: one window keydown listener that always runs after every other window keydown
+//   listener and yields to any handler that used the key (e.defaultPrevented): rows, Guide, menus, players.
+//   One rect batch per key (reads first, then focus + one instant scrollIntoView), max one move per frame.
+// - Focus memory per history entry (scrollkeep.js paths), first item on a new page, no focus lost to <body>.
+// - window.zappTV.back() for the APK's Back key; zappTV.keys() key probe; zappTV.zoom() TV scale.
+// Pure parts: tvnav-core.js (tested).
+import './tv.css';
+import { DIRS, pick, fieldLeaves, isRoot, zoomOf } from './tvnav-core.js';
+import { pathOf, at, sigOf } from './scrollkeep.js';
+
+const SEL =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"], [data-nav]';
+const MODAL = '[aria-modal="true"], dialog[open], [data-nav-trap]';
+const WAIT = 3000; // ms a restore waits for the page (lazy chunks, API data)
+const MAX = 60; // focus spots kept
+
+const de = document.documentElement;
+const mainEl = () => document.querySelector('main');
+const railEl = () => document.querySelector('.app > nav');
+
+// ---------- candidates (one batch of rect reads) ----------
+function scopeOf(t) {
+  const m = t?.closest?.(MODAL);
+  if (m) return m;
+  const all = document.querySelectorAll(MODAL);
+  return all.length ? all[all.length - 1] : document.body;
+}
+
+const shown = (el) => !el.closest('[inert], [aria-hidden="true"]') && (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true }));
+
+// Focusables in scope whose rect lies within one screen of the viewport (skips 0-size / display:none)
+// rail: true = only rail items, false = no rail items, null = both
+function collect(scope, skip, rail) {
+  const vw = innerWidth,
+    vh = innerHeight;
+  const rl = rail === null ? null : railEl();
+  const els = [],
+    rs = [];
+  for (const el of scope.querySelectorAll(SEL)) {
+    if (el === skip || (el.tabIndex < 0 && !el.hasAttribute('data-nav'))) continue;
+    if (rl && rl.contains(el) !== rail) continue;
+    if (skip && (el.contains(skip) || skip.contains(el))) continue;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || r.bottom < -vh || r.top > 2 * vh || r.right < -vw || r.left > 2 * vw) continue;
+    els.push(el);
+    rs.push(r);
+  }
+  return { els, rs };
+}
+
+const inView = (el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+};
+
+// First focusable in DOM order that is on screen
+function first(scope) {
+  if (!scope) return null;
+  for (const el of scope.querySelectorAll(SEL)) if (el.tabIndex >= 0 && inView(el) && shown(el)) return el;
+  return null;
+}
+
+function go(el) {
+  el.focus({ preventScroll: true });
+  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+}
+
+// ---------- the move ----------
+let lastMain = null; // last focused element in <main>
+let lastKey = null; // history entry it was focused on
+
+function move(t, dir) {
+  const main = mainEl();
+  if (!t || t === document.body || t === de || !t.isConnected) {
+    const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(main) || first(scopeOf(null));
+    if (el) go(el);
+    return !!el;
+  }
+  // The rail is its own column: Up/Down stay in it, Right leaves it (back to where you were in the page);
+  // the page reaches it with Left only
+  const scope = scopeOf(t);
+  const fromRail = !!railEl()?.contains(t);
+  if (dir === 'right' && fromRail && lastMain?.isConnected && inView(lastMain)) {
+    go(lastMain);
+    return true;
+  }
+  const rail = scope !== document.body ? null : fromRail ? dir !== 'right' : dir === 'left' ? null : false;
+  const { els, rs } = collect(scope, t, rail);
+  const from = t.getBoundingClientRect();
+  // Right is strict (end of a row stays put, no diagonal jump); the others may go diagonal (Left -> rail)
+  for (let n = 0; n < 4; n++) {
+    const i = pick(from, rs, dir, dir !== 'right');
+    if (i < 0) return false;
+    if (shown(els[i])) {
+      go(els[i]);
+      return true;
+    }
+    els.splice(i, 1);
+    rs.splice(i, 1);
+  }
+  return false;
+}
+
+let busy = false;
+function onKey(e) {
+  if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  const t = document.activeElement;
+  if (e.key === 'Enter') {
+    // OK on a [data-nav] element that has no native activation
+    if (t?.hasAttribute?.('data-nav') && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(t.tagName)) {
+      e.preventDefault();
+      t.click();
+    }
+    return;
+  }
+  const dir = DIRS[e.key];
+  if (!dir) return;
+  if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) {
+    let s = null,
+      en = null;
+    try {
+      s = t.selectionStart;
+      en = t.selectionEnd;
+    } catch {}
+    if (!fieldLeaves(e.key, t.tagName, (t.type || '').toLowerCase(), s, en, (t.value || '').length)) return;
+  }
+  if (busy) return e.preventDefault(); // key repeat: max one move per frame
+  if (move(t, dir)) {
+    e.preventDefault();
+    busy = true;
+    requestAnimationFrame(() => (busy = false));
+  }
+  // no target: the key keeps its native job (eg scroll a text page)
+}
+
+// Keep onKey the LAST window keydown listener (bubble), so component and player window listeners run
+// first and their preventDefault wins. Listeners added later (lazy players, pages) re-queue it.
+const add = window.addEventListener;
+window.addEventListener = function (type, fn, opt) {
+  add.call(this ?? window, type, fn, opt);
+  if (type === 'keydown' && fn !== onKey && !(opt === true || opt?.capture)) {
+    removeEventListener('keydown', onKey);
+    add.call(window, 'keydown', onKey);
+  }
+};
+add.call(window, 'keydown', onKey);
+
+// ---------- focus memory, new pages, watchdog ----------
+const mem = new Map(); // history entry key -> { path, sig }
+let typed = 0; // user keys seen (a running restore stops at the first one)
+add.call(window, 'keydown', () => typed++, true);
+
+addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (mainEl()?.contains(t)) {
+    lastMain = t;
+    lastKey = history.state?.zk ?? null;
+  }
+  tip(t);
+});
+
+// Runs before App's hashchange handler (registered first): the page being left is still in the DOM
+addEventListener('hashchange', () => {
+  const main = mainEl();
+  if (main && lastKey && lastMain?.isConnected && main.contains(lastMain)) {
+    const path = pathOf(main, lastMain);
+    if (path) {
+      mem.delete(lastKey);
+      mem.set(lastKey, { path, sig: sigOf(lastMain) });
+      if (mem.size > MAX) mem.delete(mem.keys().next().value);
+    }
+  }
+  restore();
+});
+
+// After a route change: put focus back on the remembered spot (Back), or the first item of the page.
+// Only while focus is on <body> or the rail, and never after the user pressed a key.
+let stopR = 0;
+function restore(wait = WAIT) {
+  cancelAnimationFrame(stopR);
+  const t0 = performance.now(),
+    k0 = typed;
+  const tick = () => {
+    if (typed !== k0) return;
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== de && !railEl()?.contains(a)) return; // something else took focus
+    const main = mainEl();
+    const late = performance.now() - t0 > wait;
+    if (!main) return late || (stopR = requestAnimationFrame(tick)); // app not mounted yet
+    const s = mem.get(history.state?.zk);
+    let el = null;
+    if (s) {
+      const n = at(main, s.path);
+      if (n && sigOf(n) === s.sig && n.isConnected) el = n;
+    }
+    if (!el && (!s || late)) el = first(main);
+    if (el) return el.focus({ preventScroll: true }); // scrollkeep.js puts the scroll back
+    if (!late) stopR = requestAnimationFrame(tick);
+  };
+  stopR = requestAnimationFrame(tick);
+}
+
+// Focus dropped to <body> (element removed, list re-render): take it back next frame
+addEventListener('focusout', (e) => {
+  if (e.relatedTarget) return;
+  requestAnimationFrame(() => {
+    const a = document.activeElement;
+    if (a && a !== document.body && a !== de) return;
+    const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(mainEl()) || first(scopeOf(null));
+    el?.focus({ preventScroll: true });
+  });
+});
+
+// First paint: focus the first item of the page once the app is mounted (sign-in / profile picker focus themselves)
+restore(10000);
+
+// ---------- icon-only buttons: their label under them while focused ----------
+let tipEl = null,
+  tipRaf = 0;
+function tip(t) {
+  cancelAnimationFrame(tipRaf);
+  // switches sit next to their row label: no tip
+  const lab =
+    (t?.tagName === 'BUTTON' || t?.tagName === 'A') && t.getAttribute('role') !== 'switch' && !t.textContent.trim() && (t.getAttribute('aria-label') || t.title);
+  if (!lab) {
+    if (tipEl) tipEl.hidden = true;
+    return;
+  }
+  tipRaf = requestAnimationFrame(() => {
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.className = 'tvtip';
+      tipEl.setAttribute('aria-hidden', 'true');
+      de.appendChild(tipEl); // outside the zoomed <body>: rect px = style px
+    }
+    const r = t.getBoundingClientRect();
+    tipEl.textContent = lab;
+    tipEl.hidden = false;
+    const below = r.bottom + 40 < innerHeight;
+    const h = tipEl.offsetWidth / 2 + 8; // keep it on screen
+    tipEl.style.left = `${Math.max(h, Math.min(r.left + r.width / 2, innerWidth - h))}px`;
+    tipEl.style.top = `${below ? r.bottom + 8 : r.top - 8}px`;
+    tipEl.classList.toggle('up', !below);
+  });
+}
+
+// ---------- Back key (APK: evaluateJavascript("window.zappTV&&window.zappTV.back()")) ----------
+// true: the web used it (closed a menu / dialog / mini player, or moved to the rail). false: the APK goes
+// back in history or exits. Fullscreen video: false, the APK leaves its fullscreen view first.
+function back() {
+  if (document.fullscreenElement) return false;
+  const t = document.activeElement || document.body;
+  const ev = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
+  if (!t.dispatchEvent(ev)) return true; // an Escape handler took it
+  const main = mainEl();
+  if (main?.contains(t) && isRoot(location.hash)) {
+    const a = railEl()?.querySelector('a.on') || railEl()?.querySelector('a');
+    if (a) {
+      go(a);
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------- key probe + zoom (Settings > Layout in TV mode; ?tvkeys) ----------
+const ls = (k, v) => {
+  try {
+    if (v === undefined) return localStorage.getItem(k);
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, v);
+  } catch {}
+  return null;
+};
+let probe = null;
+function keys(on) {
+  ls('zapp.tvkeys', on ? '1' : null);
+  if (on) return import('./tvkeys.js').then((m) => (probe = m).show());
+  probe?.hide();
+}
+function zoom(v) {
+  ls('zapp.tvzoom', v ? String(v) : null);
+  const z = zoomOf(v ? String(v) : null, innerWidth);
+  de.style.setProperty('--tvzoom', z);
+  return z;
+}
+
+window.zappTV = { back, keys, zoom };
+if (/[?&]tvkeys(=|&|$)/.test(location.search) || ls('zapp.tvkeys') === '1') import('./tvkeys.js').then((m) => (probe = m).show());

@@ -9,6 +9,21 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f7" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1114" />
+    <!-- TV mode before paint: the Android TV app's UA carries ZappTV/<ver>; ?tv=1 or localStorage zapp.tv=1 to test
+      on a desktop. Sets html.tv and --tvzoom (localStorage zapp.tvzoom 0.5-3, else auto from the CSS viewport width;
+      same rule as autoZoom in tvnav-core.js). main.js then loads the TV chunk (tvnav.js). -->
+    <script>(function () {
+        var tv = /ZappTV\//.test(navigator.userAgent) || /[?&]tv=1(&|$)/.test(location.search), z = null;
+        try {
+          tv = tv || localStorage.getItem('zapp.tv') === '1';
+          z = localStorage.getItem('zapp.tvzoom');
+        } catch (e) {}
+        if (!tv) return;
+        z = z ? +z : NaN;
+        if (!(z >= 0.5 && z <= 3)) z = innerWidth >= 1600 ? Math.min(2, Math.round(innerWidth / 12.8) / 100) : 1;
+        document.documentElement.classList.add('tv');
+        document.documentElement.style.setProperty('--tvzoom', z);
+      })();</script>
     <!-- Login state (Dispatcharr account), fetched alongside the JS download (main.js waits for it before mounting) -->
     <script>window.__zappAuth = fetch('/api/auth/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
       window.__zappProf = fetch('/api/profiles', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);</script>

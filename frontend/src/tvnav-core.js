@@ -1,0 +1,79 @@
+// Pure helpers for TV mode (tvnav.js): D-pad picker, text field caret rule, Back on root pages, zoom.
+// No DOM here, so node --test covers it (tvnav-core.test.js).
+
+export const DIRS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+
+/**
+ * Best candidate for a D-pad move. from / cands: {left, top, right, bottom} (one rect batch).
+ * A candidate counts when its centre AND its leading edge lie past the focused rect in that direction.
+ * Tier 1: it overlaps the focused rect on the cross axis (same row / column). Tier 2 (loose only):
+ * any other one, cross-axis gap weighted x2. Score: main-axis gap + cross penalty + 0.3 x centre offset.
+ * Returns the index, or -1.
+ */
+export function pick(from, cands, dir, loose = true) {
+  const H = dir === 'left' || dir === 'right';
+  const sg = dir === 'right' || dir === 'down' ? 1 : -1;
+  const f0 = H ? from.left : from.top,
+    f1 = H ? from.right : from.bottom;
+  const g0 = H ? from.top : from.left,
+    g1 = H ? from.bottom : from.right;
+  const fc = (f0 + f1) / 2,
+    gc = (g0 + g1) / 2;
+  let b1 = -1,
+    s1 = Infinity,
+    b2 = -1,
+    s2 = Infinity;
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i];
+    const c0 = H ? c.left : c.top,
+      c1 = H ? c.right : c.bottom;
+    if (((c0 + c1) / 2 - fc) * sg <= 1) continue; // centre not past
+    if ((sg > 0 ? c0 - f0 : f1 - c1) <= 0) continue; // leading edge not past (contains / behind)
+    const gap = Math.max(0, sg > 0 ? c0 - f1 : f0 - c1);
+    const d0 = H ? c.top : c.left,
+      d1 = H ? c.bottom : c.right;
+    const over = Math.min(g1, d1) - Math.max(g0, d0);
+    const cd = Math.abs((d0 + d1) / 2 - gc);
+    if (over > 0) {
+      const s = gap + 0.3 * cd;
+      if (s < s1) (s1 = s), (b1 = i);
+    } else if (loose) {
+      const s = gap + 2 * -over + 0.3 * cd;
+      if (s < s2) (s2 = s), (b2 = i);
+    }
+  }
+  return b1 >= 0 ? b1 : b2;
+}
+
+// Input types where the arrows are free for nav (no caret, no own arrow job)
+const NOCARET = /^(button|submit|reset|checkbox|radio|color|file|image)$/;
+
+/**
+ * May an arrow key leave this field? tag: 'INPUT' | 'TEXTAREA' | 'SELECT'; type: input type;
+ * start/end: selection (null when the type has none); len: value length.
+ * Up/Down always leave (except textarea and range). Left/Right only at the caret ends.
+ */
+export function fieldLeaves(key, tag, type, start, end, len) {
+  if (tag === 'SELECT') return true; // D-pad: OK opens the native picker, arrows move on
+  const v = key === 'ArrowUp' || key === 'ArrowDown';
+  if (tag === 'INPUT' && NOCARET.test(type)) return true;
+  if (tag === 'INPUT' && type === 'range') return v;
+  if (v && tag !== 'TEXTAREA') return true;
+  if (start == null) return v; // number / date etc.: arrows stay with the field
+  if (start !== end) return false;
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return start === 0;
+  return start === len;
+}
+
+// Rail pages: Back from their content goes to the rail first (then the app's history / exit)
+const ROOT = /^#?\/?(dashboard|live|movies|series|myzapp|settings)?\/?$/;
+export const isRoot = (hash) => ROOT.test((hash || '').split('?')[0]);
+
+/** Default TV zoom from the CSS viewport width: 1 up to 1599 px, then width / 1280 (max 2). */
+export const autoZoom = (w) => (w >= 1600 ? Math.min(2, Math.round(w / 12.8) / 100) : 1);
+
+/** Stored override (localStorage zapp.tvzoom) if it is a number 0.5-3, else autoZoom. */
+export function zoomOf(stored, w) {
+  const z = stored == null || stored === '' ? NaN : +stored;
+  return z >= 0.5 && z <= 3 ? z : autoZoom(w);
+}

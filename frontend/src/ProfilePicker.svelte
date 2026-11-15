@@ -16,7 +16,7 @@
   });
 
   function key(e) {
-    if (e.key === 'Escape' && onclose) return onclose();
+    if (e.key === 'Escape' && onclose) return e.preventDefault(), onclose();
     const k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
     if (!k) return;
     const bs = [...grid.querySelectorAll('button.tile')];

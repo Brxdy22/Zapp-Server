@@ -12,6 +12,27 @@
   import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
+  import { TV } from './tv.js';
+
+  // TV mode only (html.tv, tv.js): key probe + scale, both kept in this browser's localStorage (tvnav.js)
+  const ZOOMS = ['', '0.75', '1', '1.25', '1.5', '1.75', '2']; // '' = auto
+  const lsGet = (k) => {
+    try {
+      return localStorage.getItem(k) || '';
+    } catch {
+      return '';
+    }
+  };
+  let tvKeys = $state(TV && lsGet('zapp.tvkeys') === '1');
+  let tvZoom = $state(TV ? lsGet('zapp.tvzoom') : '');
+  function flipKeys() {
+    tvKeys = !tvKeys;
+    window.zappTV?.keys(tvKeys);
+  }
+  function pickZoom(v) {
+    tvZoom = v;
+    window.zappTV?.zoom(v);
+  }
 
   const TILES = [1, 2, 4];
   const LAT = ['low', 'normal', 'safe']; // labels: settings.player.lat.<v> / <v>Hint
@@ -241,6 +262,18 @@
       <div class="lbl"><b>{t('settings.layout.float')}</b><small>{t('settings.layout.floatHint')}</small></div>
       {@render act('float', t('settings.reset'), false, '')}
     </div>
+    {#if TV}
+      <div class="row">
+        <div class="lbl"><b>{t('settings.layout.tvZoom')}</b><small>{t('settings.layout.tvZoomHint')}</small></div>
+        <select aria-label={t('settings.layout.tvZoom')} value={tvZoom} onchange={(e) => pickZoom(e.currentTarget.value)}>
+          {#each ZOOMS as z (z)}<option value={z}>{z ? `${z}x` : t('settings.layout.tvZoomAuto')}</option>{/each}
+        </select>
+      </div>
+      <div class="row">
+        <div class="lbl"><b>{t('settings.layout.tvKeys')}</b><small>{t('settings.layout.tvKeysHint')}</small></div>
+        {@render toggle(tvKeys, flipKeys, t('settings.layout.tvKeys'))}
+      </div>
+    {/if}
   </section>
 
   <C3Settings />

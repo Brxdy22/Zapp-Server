@@ -1,0 +1,109 @@
+// node --test frontend/src/tvnav-core.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf } from './tvnav-core.js';
+
+const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
+
+// 3 x 3 grid of 100 x 60 tiles, 20 px gaps; rail item at the far left
+const grid = [];
+for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) grid.push(R(120 + c * 120, r * 80));
+
+test('grid: next tile in each direction', () => {
+  const mid = grid[4];
+  assert.equal(pick(mid, grid, 'right'), 5);
+  assert.equal(pick(mid, grid, 'left'), 3);
+  assert.equal(pick(mid, grid, 'down'), 7);
+  assert.equal(pick(mid, grid, 'up'), 1);
+});
+
+test('edges: nothing past them', () => {
+  assert.equal(pick(grid[2], grid, 'right'), -1);
+  assert.equal(pick(grid[6], grid, 'down'), -1);
+  assert.equal(pick(grid[0], grid, 'up'), -1);
+});
+
+test('same row wins over a closer diagonal one', () => {
+  const from = R(0, 100);
+  const cands = [R(110, 170), R(400, 100)]; // diagonal close, same row far
+  assert.equal(pick(from, cands, 'right'), 1);
+});
+
+test('loose: diagonal only when nothing is in line; strict gives -1', () => {
+  const from = R(0, 300);
+  const cands = [R(150, 0)];
+  assert.equal(pick(from, cands, 'right'), 0);
+  assert.equal(pick(from, cands, 'right', false), -1);
+});
+
+test('left from content reaches the rail even when rail items are higher up', () => {
+  const rail = [R(0, 0, 80, 50), R(0, 60, 80, 50)];
+  const from = R(120, 400);
+  assert.equal(pick(from, rail, 'left'), 1); // nearest one
+});
+
+test('down picks the nearest row, then the best aligned tile', () => {
+  const from = R(240, 0);
+  const cands = [R(120, 80), R(250, 80), R(250, 160)];
+  assert.equal(pick(from, cands, 'down'), 1);
+});
+
+test('a container around the focused one and a lifted neighbour', () => {
+  const from = R(100, 100);
+  const box = R(0, 0, 400, 400); // contains from: never picked
+  const lifted = { left: 195, top: 97, right: 302, bottom: 163 }; // overlaps a bit (scale 1.05)
+  assert.equal(pick(from, [box, lifted], 'right'), 1);
+  assert.equal(pick(from, [box], 'down'), -1);
+});
+
+test('field caret rule', () => {
+  assert.equal(fieldLeaves('ArrowDown', 'INPUT', 'text', 2, 2, 5), true);
+  assert.equal(fieldLeaves('ArrowLeft', 'INPUT', 'text', 2, 2, 5), false);
+  assert.equal(fieldLeaves('ArrowLeft', 'INPUT', 'text', 0, 0, 5), true);
+  assert.equal(fieldLeaves('ArrowRight', 'INPUT', 'search', 5, 5, 5), true);
+  assert.equal(fieldLeaves('ArrowRight', 'INPUT', 'text', 0, 5, 5), false); // selection
+  assert.equal(fieldLeaves('ArrowLeft', 'INPUT', 'checkbox', null, null, 0), true);
+  assert.equal(fieldLeaves('ArrowLeft', 'INPUT', 'range', null, null, 0), false);
+  assert.equal(fieldLeaves('ArrowUp', 'INPUT', 'range', null, null, 0), true);
+  assert.equal(fieldLeaves('ArrowLeft', 'INPUT', 'number', null, null, 0), false);
+  assert.equal(fieldLeaves('ArrowDown', 'INPUT', 'number', null, null, 0), true);
+  assert.equal(fieldLeaves('ArrowDown', 'TEXTAREA', '', 1, 1, 9), false);
+  assert.equal(fieldLeaves('ArrowDown', 'TEXTAREA', '', 9, 9, 9), true);
+  assert.equal(fieldLeaves('ArrowLeft', 'SELECT', '', null, null, 0), true);
+});
+
+test('root pages', () => {
+  for (const h of ['', '#/', '#/dashboard', '#/live', '#/movies?g=1', '#/series', '#/myzapp', '#/settings', '#/live/'])
+    assert.equal(isRoot(h), true, h);
+  for (const h of ['#/live/12', '#/vod/movie/3', '#/dashboard/server', '#/myzapp/later', '#/pair'])
+    assert.equal(isRoot(h), false, h);
+});
+
+test('zoom: auto from width, override 0.5-3 only', () => {
+  assert.equal(autoZoom(960), 1);
+  assert.equal(autoZoom(1280), 1);
+  assert.equal(autoZoom(1920), 1.5);
+  assert.equal(autoZoom(3840), 2);
+  assert.equal(zoomOf('1.25', 960), 1.25);
+  assert.equal(zoomOf('9', 1920), 1.5);
+  assert.equal(zoomOf('abc', 1920), 1.5);
+  assert.equal(zoomOf(null, 960), 1);
+  assert.equal(zoomOf('', 960), 1);
+});
+
+test('index.html inline zoom matches autoZoom', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /innerWidth >= 1600 \? Math\.min\(2, Math\.round\(innerWidth \/ 12\.8\) \/ 100\) : 1/);
+  assert.match(html, /ZappTV\\\//);
+});
+
+test('desktop bundle: TV code only behind dynamic import()', () => {
+  const dir = new URL('.', import.meta.url);
+  for (const f of readdirSync(dir)) {
+    if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js') || /^tv(nav|keys)/.test(f)) continue;
+    const src = readFileSync(new URL(f, dir), 'utf8');
+    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvkeys)\.js['"]/m, f);
+    assert.doesNotMatch(src, /^\s*import\s+['"]\.\/tv\.css['"]/m, f);
+  }
+});
