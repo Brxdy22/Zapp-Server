@@ -496,8 +496,8 @@
       p = p < 0 ? -1 : nowIndex(rows[r].progs, t);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      // TV: OK on the channel already playing in the dock = full screen
-      if (TV && P.ch?.id === row.ch.id && P.dockEl && !P.floating && !P.off) return (P.full = true);
+      // TV: OK on the channel already playing = its control bar (Player.svelte)
+      if (TV && P.ch?.id === row.ch.id && !P.off) return P.ctl++;
       return playRow(row);
     } else if (e.key === 'r' || e.key === 'R') {
       if (toggleReminder(row.ch, row.progs[p])) e.preventDefault(); // future programme only

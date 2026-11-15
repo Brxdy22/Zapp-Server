@@ -872,6 +872,7 @@
     "closeEsc": "Close (Esc)",
     "chUp": "Channel up",
     "chDown": "Channel down",
+    "fullEnter": "Full screen",
     "fullExit": "Leave full screen",
     "exitAria": "Exit player: stop all streams",
     "exitTitle": "Exit player (stop all streams)",

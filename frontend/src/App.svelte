@@ -5,6 +5,8 @@
   import SyncDot from './SyncDot.svelte';
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
+  import { P, exit as exitLive } from './player.svelte.js';
+  import { TV } from './tv.js';
   import * as SK from './scrollkeep.js';
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
@@ -107,6 +109,17 @@
   });
   const vodFull = $derived(!!route.play && V.id === route.arg && V.kind === route.kind);
   const isSeries = $derived(route.kind === 'series' || route.kind === 'episode');
+
+  // TV: no pop-out. A player off the Live dock sits in a fixed side spot (top right, tv.css) and the page
+  // keeps a right gutter for it; the Dashboard stops playback (live and movie).
+  const side = $derived(TV && ((!P.off && !!P.ch && !(P.dockEl && !P.floating)) || (!!V.id && !vodFull)));
+  $effect(() => {
+    if (TV && route.page === 'dashboard')
+      untrack(() => {
+        if (P.ch && !P.off) exitLive();
+        if (V.id) V.id = null;
+      });
+  });
   const isOn = (id) =>
     route.page === id || (route.page === 'vod' && (id === 'series' ? isSeries : id === 'movies' && !isSeries));
 </script>
@@ -122,7 +135,7 @@
     {/each}
     <div class="nfoot"><SyncDot /><ProfileSwitch /></div>
   </nav>
-  <main bind:this={mainEl}>
+  <main bind:this={mainEl} class:tvside={side}>
     {#if route.page === 'live'}
       <Guide channelId={route.arg} />
     {:else if route.page === 'movies' || route.page === 'series'}

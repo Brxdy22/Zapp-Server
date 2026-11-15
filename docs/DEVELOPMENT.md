@@ -89,14 +89,21 @@ docs/             these notes
   1280 px desktop (a 960 px TV WebView gets 0.75). Override per TV: Settings > Layout > TV scale, or
   `localStorage zapp.tvzoom` (0.5-3). Under zoom, `getBoundingClientRect` / `clientX` / `innerWidth` are screen
   px but style px are screen px / zoom: JS that places fixed boxes uses `zoom()` / `unzoom()` from `tv.js`.
+  Old zoom model (Chrome < 128, eg Fire TV WebView 118): rects come back in style px already; `tv.js`
+  detects it (`oldZoom()`, `rectScale()`, `rz()`) and `unzoom()` / `tvnav.js` follow.
 - Text fields get `inputmode="none"` while focus only passes by (the on-screen keyboard would eat the D-pad);
   OK opens the keyboard. A new page prefers `[data-nav-first]`, then the first non-text item.
 - Live (TV): the guide grid lets Left (channel column) and Up (first row) go to the global nav; Right from the
   channel lands on the programme on now; Left walks back to it, then the channel, then the rail. Group chips are
-  a dropdown (`GroupPick.svelte`). OK on the docked tile (or on the playing row) = full screen: the docked box
-  covers the screen by CSS (`P.full`, not the Fullscreen API). Full screen: Up/Down and CH+/- zap through the
-  guide's current list (`zap.step`), OK / Left / Right show the bar (`TvBar.svelte`), Back hides the bar, then
-  leaves full screen. Zaps replace the history entry; `#/live/<ch>` counts as a rail page for Back.
+  a dropdown (`GroupPick.svelte`). Zaps replace the history entry; `#/live/<ch>` counts as a rail page for Back.
+- Player (TV): no pop-out. The Live dock sits top right; on Movies, Series, My Zapp, Settings the player (live
+  or movie mini) sits in a fixed side spot top right and `main.tvside` keeps a right gutter for it. The
+  Dashboard stops playback. OK on the live tile (or on the playing guide row, `P.ctl`) brings up the control bar
+  (`TvBar.svelte`, a `data-nav-trap`): live rewind (jump back / forward by the skip step, LIVE; `SeekBar.svelte`
+  with `tv`), play, channel down/up (Live page), mute, tracks, stop, full screen. Full screen = the player box
+  covers the screen by CSS (`P.full`, not the Fullscreen API): Up/Down and CH+/- zap (`zap.step`), OK / Left /
+  Right bring up the bar. Back hides the bar, then leaves full screen; focus goes back where it came from.
+  Movie full page: OK / Up / Down bring up the controls, Left / Right skip, Back hides them, then mini player.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

@@ -8,6 +8,11 @@
 import './tv.css';
 import { DIRS, pick, fieldLeaves, isRoot, zoomOf } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
+import { rectScale } from './tv.js';
+
+// Window size in rect px (old CSS zoom model: rects are style px, tv.js)
+const winW = () => innerWidth / rectScale();
+const winH = () => innerHeight / rectScale();
 
 const SEL =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"], [data-nav]';
@@ -32,8 +37,8 @@ const shown = (el) => !el.closest('[inert], [aria-hidden="true"]') && (!el.check
 // Focusables in scope whose rect lies within one screen of the viewport (skips 0-size / display:none)
 // rail: true = only rail items, false = no rail items, null = both
 function collect(scope, skip, rail) {
-  const vw = innerWidth,
-    vh = innerHeight;
+  const vw = winW(),
+    vh = winH();
   const rl = rail === null ? null : railEl();
   const els = [],
     rs = [];
@@ -51,7 +56,7 @@ function collect(scope, skip, rail) {
 
 const inView = (el) => {
   const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < winH() && r.right > 0 && r.left < winW();
 };
 
 // Text fields: focus passing by must not open the on-screen keyboard (it eats the D-pad); OK opens it
@@ -76,6 +81,9 @@ function go(el) {
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
 }
+
+// Player box outside the page (TV side spot, live or movie), not a full screen one (data-nav-trap)
+const sideOf = (el) => !mainEl()?.contains(el) && !el.closest?.('[data-nav-trap]') && el.closest?.('.player, .vp');
 
 // ---------- the move ----------
 let lastMain = null; // last focused element in <main>
@@ -143,7 +151,7 @@ function onKey(e) {
     e.preventDefault();
     busy = true;
     requestAnimationFrame(() => (busy = false));
-  }
+  } else if (t?.closest?.(MODAL)) e.preventDefault(); // trap edge: the WebView's own spatial nav must not leave it
   // no target: the key keeps its native job (eg scroll a text page)
 }
 
@@ -229,7 +237,8 @@ function restore(wait = WAIT) {
   const tick = () => {
     if (typed !== k0) return;
     const a = document.activeElement;
-    if (a && a !== document.body && a !== de && !railEl()?.contains(a)) return; // something else took focus
+    // something else took focus (a player tile left behind by the page change does not count)
+    if (a && a !== document.body && a !== de && !railEl()?.contains(a) && !sideOf(a)) return;
     const main = mainEl();
     const late = performance.now() - t0 > wait;
     if (!main) return late || (stopR = requestAnimationFrame(tick)); // app not mounted yet
@@ -279,7 +288,9 @@ function tip(t) {
       tipEl.setAttribute('aria-hidden', 'true');
       de.appendChild(tipEl); // outside the zoomed <body>: rect px = style px
     }
-    const r = t.getBoundingClientRect();
+    const k = rectScale(); // tip lives outside the zoomed <body>: screen px
+    const b = t.getBoundingClientRect();
+    const r = { left: b.left * k, width: b.width * k, top: b.top * k, bottom: b.bottom * k };
     tipEl.textContent = lab;
     tipEl.hidden = false;
     const below = r.bottom + 40 < innerHeight;
@@ -299,6 +310,14 @@ function back() {
   const ev = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
   if (!t.dispatchEvent(ev)) return true; // an Escape handler took it
   const main = mainEl();
+  // side spot player: Back = back to the page
+  if (sideOf(t)) {
+    const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(main);
+    if (el) {
+      go(el);
+      return true;
+    }
+  }
   if (main?.contains(t) && isRoot(location.hash)) {
     const a = railEl()?.querySelector('a.on') || railEl()?.querySelector('a');
     if (a) {

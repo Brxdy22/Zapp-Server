@@ -1,36 +1,48 @@
 <script>
-  // TV full screen bar of the live player (TV mode only, own lazy chunk; Player.svelte owns keys and timing):
-  // channel info + play/pause, channel down/up, mute, audio/subtitles, leave full screen.
-  import { P, T, togglePlay, setMuted } from './player.svelte.js';
+  // TV control bar of the live player (TV mode only, own lazy chunk; Player.svelte owns keys and timing).
+  // OK on the playing tile (docked, side spot or full screen) brings it up. Rows: channel info (full screen),
+  // live rewind (jump back / forward by the skip step, LIVE; SeekBar.svelte), then play/pause, channel
+  // down/up (Live page), mute, audio/subtitles, full screen on/off. data-nav-trap while up: the D-pad stays in.
+  import { P, T, togglePlay, setMuted, exit } from './player.svelte.js';
   import { t as tt } from './i18n.svelte.js';
+  import SeekBar from './SeekBar.svelte';
 
-  let { on, muted, onzap, onexit, el = $bindable() } = $props();
+  let { on, muted, full, onzap, onfull, el = $bindable() } = $props();
+  const err = $derived(!!T[P.active].error);
 </script>
 
-<div class="tvbar" class:on bind:this={el}>
-  <div class="tvinfo">
-    {#if P.ch?.number != null}<span class="tvnum">{P.ch.number}</span>{/if}
-    <b>{P.ch?.name ?? ''}</b>
-    {#if T[P.active].error}<small>{tt('player.failed')}</small>{/if}
-  </div>
+<div class="tvbar" class:on class:full bind:this={el} data-nav-trap={on ? '' : undefined}>
+  {#if full}
+    <div class="tvinfo">
+      {#if P.ch?.number != null}<span class="tvnum">{P.ch.number}</span>{/if}
+      <b>{P.ch?.name ?? ''}</b>
+      {#if err}<small>{tt('player.failed')}</small>{/if}
+    </div>
+  {/if}
+  {#if !err}<SeekBar tv {on} />{/if}
   <div class="tvbtns">
     <button onclick={togglePlay} aria-label={P.paused ? tt('player.play') : tt('player.pause')}>
       <svg viewBox="0 0 24 24"><path d={P.paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
     </button>
-    <button onclick={() => onzap(-1)} aria-label={tt('player.chDown')}>
-      <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
-    </button>
-    <button onclick={() => onzap(1)} aria-label={tt('player.chUp')}>
-      <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></svg>
-    </button>
+    {#if P.dockEl}
+      <button onclick={() => onzap(-1)} aria-label={tt('player.chDown')}>
+        <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      <button onclick={() => onzap(1)} aria-label={tt('player.chUp')}>
+        <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></svg>
+      </button>
+    {/if}
     <button onclick={() => setMuted(!P.muted)} aria-label={muted ? tt('player.unmute') : tt('player.mute')}>
       <svg viewBox="0 0 24 24"><path d={muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
     </button>
-    {#if !T[P.active].error}
+    {#if !err}
       <span class="tvtrk">{#await import('./LiveTracks.svelte') then M}<M.default look="bar" />{/await}</span>
     {/if}
-    <button onclick={onexit} aria-label={tt('player.fullExit')}>
-      <svg viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></svg>
+    <button onclick={exit} aria-label={tt('player.exitAria')}>
+      <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
+    </button>
+    <button onclick={onfull} aria-label={tt(full ? 'player.fullExit' : 'player.fullEnter')}>
+      <svg viewBox="0 0 24 24"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
     </button>
   </div>
 </div>
@@ -43,21 +55,19 @@
     bottom: 0;
     z-index: 6;
     display: flex;
-    align-items: center;
-    gap: 24px;
+    flex-direction: column;
+    gap: 14px;
     padding: 56px 40px 28px;
     color: #fff;
     background: linear-gradient(transparent, rgb(0 0 0 / 0.85));
-    opacity: 0;
+    visibility: hidden; /* hidden = not focusable (tvnav.js skips it) */
     pointer-events: none;
-    transition: opacity 0.15s;
   }
   .tvbar.on {
-    opacity: 1;
+    visibility: visible;
     pointer-events: auto;
   }
   .tvinfo {
-    flex: 1;
     min-width: 0;
     display: flex;
     align-items: baseline;
@@ -78,10 +88,35 @@
     font-weight: 700;
   }
   .tvbtns {
-    flex: none;
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 12px;
+  }
+  /* docked / side spot: small tile, compact bar */
+  .tvbar:not(.full) {
+    gap: 6px;
+    padding: 24px 8px 8px;
+  }
+  .tvbar:not(.full) .tvbtns {
+    gap: 6px;
+  }
+  .tvbar:not(.full) button {
+    width: 34px;
+    height: 34px;
+  }
+  .tvbar:not(.full) svg {
+    width: 20px;
+    height: 20px;
+  }
+  .tvbar:not(.full) :global(.seek.tv) {
+    gap: 4px;
+  }
+  .tvbar:not(.full) :global(.seek.tv button) {
+    height: 30px;
+    min-width: 30px;
+    padding: 0 6px;
+    font-size: 0.75rem;
   }
   button {
     display: grid;

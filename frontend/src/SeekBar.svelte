@@ -1,6 +1,8 @@
 <script>
   // Live DVR bar for the mini player. Shown on hover / focus / tap of its
-  // tile; polls the live window (4 Hz) only while shown.
+  // tile; polls the live window (2 Hz) only while shown.
+  // tv: TV control bar row (TvBar.svelte): shown with the bar (on), in flow, track display only (the
+  // remote uses the jump / live buttons), jump buttons carry their time.
   import { liveState, seekLive, goLive } from './player.svelte.js';
   import { S, setSetting } from './settings.svelte.js';
   import { t } from './i18n.svelte.js';
@@ -9,28 +11,32 @@
   const step = $derived(S.skipStep); // Settings tab value, shared with the VOD player
   const nextStep = () => setSetting('skipStep', STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]);
 
+  let { tv = false, on = false } = $props();
+
   let el;
   let track;
-  let vis = $state(false);
+  let shown = $state(false);
+  const vis = $derived(tv ? on : shown);
   let st = $state(null); // { start, live, cur, dvr }
   let drag = $state(null); // preview time while dragging
 
   // Visibility from the parent tile: hover, keyboard focus, touch tap
   $effect(() => {
+    if (tv) return;
     const tile = el.parentElement;
     let hideT = 0;
     let hover = false;
     const hideIn = (ms) => {
       clearTimeout(hideT);
       hideT = setTimeout(() => {
-        if (!hover && !drag && !tile.contains(document.activeElement)) vis = false;
+        if (!hover && !drag && !tile.contains(document.activeElement)) shown = false;
       }, ms);
     };
     const enter = (e) => {
       if (e.pointerType === 'touch') return;
       hover = true;
       clearTimeout(hideT);
-      vis = true;
+      shown = true;
     };
     const leave = (e) => {
       if (e.pointerType === 'touch') return;
@@ -39,12 +45,12 @@
     };
     const down = (e) => {
       if (e.pointerType !== 'touch') return;
-      vis = true;
+      shown = true;
       hideIn(3000);
     };
     const fin = () => {
       clearTimeout(hideT);
-      vis = true;
+      shown = true;
     };
     const fout = (e) => {
       if (!tile.contains(e.relatedTarget)) hideIn(1200);
@@ -147,9 +153,9 @@
   }
 </script>
 
-<div class="seek" class:vis bind:this={el}>
-  <button onclick={() => skip(-step)} aria-label={t('player.seek.back', { n: step })} title={t('player.seek.backShort', { n: step })}>
-    <svg viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5" /></svg>
+<div class="seek" class:vis class:tv bind:this={el}>
+  <button class:jump={tv} onclick={() => skip(-step)} aria-label={t('player.seek.back', { n: step })} title={t('player.seek.backShort', { n: step })}>
+    <svg viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5" /></svg>{#if tv}{step}s{/if}
   </button>
   <div
     class="track"
@@ -157,7 +163,7 @@
     onpointerdown={down}
     onkeydown={key}
     role="slider"
-    tabindex="0"
+    tabindex={tv ? -1 : 0}
     aria-label={t('player.seek.aria')}
     aria-valuemin={0}
     aria-valuemax={Math.round(len)}
@@ -169,10 +175,10 @@
     <div class="thumb" style:left={`${pct}%`}></div>
   </div>
   <span class="time">{atLive ? '' : `-${fmt(behind)}`}</span>
-  <button onclick={() => skip(step)} aria-label={t('player.seek.fwd', { n: step })} title={t('player.seek.fwdShort', { n: step })} disabled={atLive}>
-    <svg viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5" /></svg>
+  <button class:jump={tv} onclick={() => skip(step)} aria-label={t('player.seek.fwd', { n: step })} title={t('player.seek.fwdShort', { n: step })} disabled={atLive}>
+    {#if tv}{step}s{/if}<svg viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5" /></svg>
   </button>
-  <button class="step" onclick={nextStep} aria-label={t('player.seek.stepAria', { n: step })} title={t('player.seek.step')}>{step}s</button>
+  {#if !tv}<button class="step" onclick={nextStep} aria-label={t('player.seek.stepAria', { n: step })} title={t('player.seek.step')}>{step}s</button>{/if}
   <button class="live" class:on={atLive} onclick={live} aria-label={atLive ? t('player.seek.atLive') : t('player.seek.toLive')} title={t('player.seek.toLiveKey')}>
     <i></i>{t('player.seek.live')}
   </button>
@@ -293,6 +299,45 @@
   }
   .live.on i {
     background: #e53935;
+  }
+  /* TV control bar row: in flow, bigger, no hover-only tricks */
+  .seek.tv {
+    position: static;
+    gap: 8px;
+    padding: 0;
+    background: none;
+    transition: none;
+  }
+  .tv button {
+    width: auto;
+    height: 40px;
+    min-width: 40px;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    background: rgb(255 255 255 / 0.14);
+  }
+  .tv button.jump {
+    width: auto;
+    gap: 2px;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .tv .live {
+    padding: 0 14px;
+  }
+  .tv .time {
+    min-width: 3.6em;
+    font-size: 0.85rem;
+  }
+  .tv svg {
+    width: 20px;
+    height: 20px;
+  }
+  .tv .track {
+    cursor: default;
   }
   @media (max-width: 700px) {
     .step,

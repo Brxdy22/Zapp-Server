@@ -58,7 +58,8 @@ export const P = $state({
   volume: 0.5,
   dockH: null, // docked preview height px; null = page default
   off: true, // no dock/preview until a channel starts or is exited: guide takes the whole Live tab (not saved)
-  full: false, // TV mode: docked player fills the screen (CSS, not the Fullscreen API; Player.svelte)
+  full: false, // TV mode: the live player fills the screen (CSS, not the Fullscreen API; Player.svelte)
+  ctl: 0, // TV mode: bump to bring up the live control bar (Guide: OK on the playing channel)
 });
 
 // Channel up/down (TV remote: CH+/-, Up/Down in full screen). The Live page lends its step function

@@ -13,7 +13,7 @@
   // title page asked "Play from start" (FS); a mode switch keeps the current spot.
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
-  import { zoom } from './tv.js';
+  import { TV, zoom } from './tv.js';
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
@@ -379,18 +379,57 @@
     drag = null;
   }
 
-  // Controls hide after 2.5 s without pointer movement while playing
+  // Controls hide after 2.5 s without pointer movement while playing (TV: 5 s without a key)
   let idleT = 0;
   function wake() {
     idle = false;
     clearTimeout(idleT);
-    idleT = setTimeout(() => (idle = !video?.paused), 2500);
+    idleT = setTimeout(() => (idle = !video?.paused), TV ? 5000 : 2500);
   }
+
+  // ---- TV (full page): the stage holds focus while the controls are hidden. OK / Up / Down bring them up
+  // (focus on play), Left / Right skip, Back leaves (mini player). With the controls up the D-pad moves
+  // between them (tvnav.js, .vp is a data-nav-trap), OK presses, Back hides them. Mini player: OK expands.
+  let stageEl;
+  const ctlFocus = () => queueMicrotask(() => root?.querySelector('.ctl button')?.focus({ preventScroll: true }));
+  function tvKey(e, t) {
+    const k = e.key;
+    if (!full) {
+      if (k === 'Enter' && t === stageEl) return (expand(), true);
+      return false;
+    }
+    const inCtl = !idle && t !== stageEl && !!root?.contains(t) && t !== root;
+    if (k === 'Escape') {
+      if (!inCtl) return (collapse(), true);
+      idle = true;
+      clearTimeout(idleT);
+      stageEl?.focus({ preventScroll: true });
+      return true;
+    }
+    wake();
+    if (inCtl) return false;
+    if (k === 'ArrowLeft' || k === 'ArrowRight') return (skip(k === 'ArrowLeft' ? -step : step), true);
+    if (k === 'Enter' || k === 'ArrowUp' || k === 'ArrowDown') return (ctlFocus(), true);
+    return false;
+  }
+  // TV: the full page player takes focus; controls hidden again = focus back on the stage
+  $effect(() => {
+    if (TV && full) queueMicrotask(() => stageEl?.focus({ preventScroll: true }));
+  });
+  $effect(() => {
+    if (!TV || !full || !idle) return;
+    const a = document.activeElement;
+    if (a && a !== stageEl && root?.contains(a)) untrack(() => stageEl?.focus({ preventScroll: true }));
+  });
 
   function key(e) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target;
     if (t.isContentEditable || t.closest?.('input, textarea, select')) return;
+    if (TV) {
+      if (tvKey(e, t)) e.preventDefault();
+      return;
+    }
     const k = e.key;
     if (!full) {
       // mini player: only play/pause and mute; arrows/space keep scrolling the page
@@ -550,11 +589,12 @@
   class:full
   class:mini={!full}
   class:idle={full && idle}
-  style={pos ? `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px` : ''}
+  style={pos && !TV ? `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px` : ''}
+  data-nav-trap={TV && full ? '' : undefined}
   onpointermove={full ? wake : undefined}
   role="presentation"
 >
-  {#if !full}
+  {#if !full && !TV}
     <div
       class="head"
       onpointerdown={(e) => moveBox(e, 'move')}
@@ -593,7 +633,8 @@
     </div>
   {/if}
 
-  <div class="stage">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="stage" bind:this={stageEl} tabindex={TV ? 0 : undefined}>
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={video}
@@ -726,7 +767,7 @@
       {/if}
     </div>
   </div>
-  {#if !full}
+  {#if !full && !TV}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="grip" onpointerdown={(e) => moveBox(e, 'size')}></div>
   {/if}
