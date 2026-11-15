@@ -938,6 +938,9 @@
     "resumeLow": "resume {time}",
     "showAll": "Show all {n} episodes"
   },
+  "similar": {
+    "title": "More like this"
+  },
   "person": {
     "notFound": "Person not found.",
     "error": "Could not load this person.",

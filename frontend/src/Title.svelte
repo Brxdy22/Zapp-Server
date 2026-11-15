@@ -11,6 +11,7 @@
   import { LT, loadLater, toggleLater } from './later.svelte.js';
   import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
   import { t, tp } from './i18n.svelte.js';
+  import { simId, seedOf, whenIdle } from './similar.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -38,6 +39,18 @@
       .catch((e) => alive && (err = e === 404 ? 404 : 1));
     return () => (alive = false);
   });
+
+  // More like this: rendered once details are in (no shift above it), its first page prefetched when the
+  // browser is idle (shared Shelf page cache), so the row is ready before it scrolls into view
+  // svelte-ignore state_referenced_locally
+  const sim = simId(kind, id);
+  let simN = $state(-1); // tiles in the row (-1: not loaded); 0 hides the section
+  const hasD = $derived(!!d);
+  $effect(() => {
+    if (!hasD) return;
+    return whenIdle(() => import('./Shelf.svelte').then((M) => M.getPage(sim, null, 0)).catch(() => {}));
+  });
+  const pick = (c) => seed.set(`${c.kind}:${c.id}`, seedOf(c));
 
   // Watch later: saved set fetched once per session (tiny, alongside details), toggle is optimistic
   $effect(() => {
@@ -207,6 +220,14 @@
           </a>
         {/each}
       </div>
+    </section>
+  {/if}
+
+  {#if d}
+    <section class="similar" class:none={simN === 0}>
+      {#await import('./Shelf.svelte') then M}
+        <M.default id={sim} title={t('similar.title')} portrait hideEmpty oncount={(n) => (simN = n)} onpick={pick} />
+      {/await}
     </section>
   {/if}
 </div>
@@ -436,6 +457,12 @@
   .cast {
     padding: 8px 40px 32px;
   }
+  .similar {
+    padding: 0 40px 32px;
+  }
+  .similar.none {
+    display: none;
+  }
   h2 {
     font-size: 1.05rem;
     margin: 0 0 12px;
@@ -507,7 +534,8 @@
     .poster {
       width: 140px;
     }
-    .cast {
+    .cast,
+    .similar {
       padding: 8px 16px 24px;
     }
   }
