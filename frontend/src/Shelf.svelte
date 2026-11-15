@@ -53,6 +53,7 @@
     all = '', // href of this row's View all page (link beside the title)
     empty = null, // default: t('shelf.empty')
     oncount = null,
+    onpick = null, // tile click with its card (title page: seed the next page), when the card has no onclick
   } = $props();
 
   const MAX = grid ? 500 : 60;
@@ -299,7 +300,7 @@
 
 {#snippet tile(c, k)}
   {@const src = portrait ? c.poster || c.backdrop : c.backdrop || c.poster}
-  <a class="t lift" href={hrefOf(c)} onclick={c.onclick} data-i={k} aria-label={c.meta ? `${c.name || untitled}, ${c.meta}` : c.name || untitled}>
+  <a class="t lift" href={hrefOf(c)} onclick={c.onclick ?? (onpick ? () => onpick(c) : undefined)} data-i={k} aria-label={c.meta ? `${c.name || untitled}, ${c.meta}` : c.name || untitled}>
     <div class="art lift-art" class:noart={!src} class:poster={portrait ? !c.poster : !c.backdrop}>
       <span class="ph" aria-hidden="true">{c.name || untitled}</span>
       {#if src}

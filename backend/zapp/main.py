@@ -301,7 +301,8 @@ async def vod_categories(request):
 
 async def vod_shelf(request):
     """Catalog tab shelf page: ?id=new|added|popular|genres|g:<Genre>|svc:<Service>:new|pop|hero|allnew|allpop|because|
-    later|liked, &page= (from 0; allnew/allpop = View all pages, PAGE_ALL per page, + total), &seed= (because, 0-2). svc names: only the ones GET /api/vod/services lists."""
+    later|liked|similar:<movie|series>:<id> (title page More like this), &page= (from 0; allnew/allpop = View all
+    pages, PAGE_ALL per page, + total), &seed= (because, 0-2). svc names: only the ones GET /api/vod/services lists."""
     q = request.query_params
     sid = (q.get("id") or "").strip()[:60]
     page = _int(q.get("page") or 0, 0, PAGES_MAX if sid.startswith("svc:") else 50)

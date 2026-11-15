@@ -34,6 +34,11 @@ svc:<Service>:allnew|allpop: View all page of the Latest / Popular row: every ti
 ALL_CAP per kind) in the same order, PAGE_ALL cards per page, plus total and per. Only the raw rows are
 kept (one indexed query per kind, ~25 ms for 6000 titles); cards are made per page, so a big service
 costs little memory. At most ALL_KEEP of these lists are kept.
+similar:<movie|series>:<id>: More like this row of a title page (similar.py ranks it from the local index, theme
+text, genres and cached TMDB recommendations; SIM_N titles, 2 pages). The ranked cards are shared by all profiles
+(own LRU, SIM_KEEP titles, stamp: both catalog gens + theme index gen + recs gen); per profile, titles it watched
+or has in progress move to the row end (seeds' seen set, read at most once per SEED_TTL). A missing TMDB
+recommendation list is asked for in the background (never blocks); the row answers from text + genres.
 """
 import asyncio
 import logging
@@ -44,6 +49,7 @@ from . import db as dbm
 from .body import Body, Lru
 from .playback import RES_MIN
 from .profiles import DEFAULT
+from . import similar
 
 log = logging.getLogger("zapp.shelves")
 
@@ -86,6 +92,8 @@ TILE_GENRES = (("Action", "movie"), ("Comedy", "movie"), ("Drama", "movie"), ("T
                ("Western", "movie"), ("Music", "movie"), ("Kids", "series"), ("Reality", "series"))
 TILE_POOL = 8  # popular titles per kind looked at per genre for an unused poster
 TILE_KEYS = ("name", "kind", "poster", "backdrop", "title")
+SIM_KEEP = 300  # similar rows kept (titles)
+SIM_BODIES = 600  # similar row pages kept (title x page x profile)
 
 
 def is_service(name):
@@ -180,6 +188,8 @@ class Shelves:
         self.liked_gen: dict[int, int] = {}
         self.liked_body: dict[int, Body] = {}  # GET /api/vod/liked/ids answers, dropped on change
         self.svc = (None, {}, None)  # (stamp, {name: (movies, series)}, GET /api/vod/services Body)
+        self.sim = Lru(SIM_KEEP)  # (kind, id) -> (stamp, cards): More like this, shared by profiles
+        self.sim_bodies = Lru(SIM_BODIES)  # (kind, id, page, pid) -> (stamp, Body)
 
     def _cat(self, kind):
         return self.s.series if kind == "series" else self.s.catalog
@@ -444,6 +454,8 @@ class Shelves:
         because / later / liked are per profile (pid is part of their cache keys); every other row is shared."""
         if self.loop is None:
             self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
+        if sid.startswith("similar:"):
+            return await self._similar(sid, page, pid)
         if sid.startswith("svc:"):
             await self.aservices()
         if not (sid in ("new", "added", "popular", "because", "later", "liked", "genres") or (sid.startswith("g:") and len(sid) > 2)
@@ -500,6 +512,65 @@ class Shelves:
                 for c in items[page * PAGE_N:(page + 1) * PAGE_N]]
         b = Body({"items": part, "page": page, "more": (page + 1) * PAGE_N < len(items), "seed": got[2]})
         self.bodies.put(bk, (stamp, b))
+        return b
+
+    # ---------- More like this (title page row) ----------
+    @staticmethod
+    def sim_id(sid):
+        """similar:<movie|series>:<id> -> (kind, id), else None."""
+        p = sid.split(":")
+        if len(p) != 3 or p[1] not in KINDS or not p[2].isdigit() or len(p[2]) > 15:
+            return None
+        return p[1], int(p[2])
+
+    def _sim_build(self, kind, mid):
+        """Cards of the titles most like (kind, mid) (read pool). Wants the title's TMDB recommendations in the
+        background when they are not cached yet (used on the next build, recs_gen bump)."""
+        cat = self._cat(kind)
+        rd = dbm.reader(cat.db)
+        th = getattr(self.s, "themes", None)
+        tm = getattr(self.s, "tmdb", None)
+        recs = None
+        if tm is not None and getattr(tm, "on", False):
+            r = rd.execute(f"SELECT tmdb_id FROM {cat.k.table} WHERE id = ?", (mid,)).fetchone()
+            tid = r[0] if r else None
+            if tid:
+                recs = tm.recs_cached(kind, tid)
+                if recs is None:
+                    self._want([(kind, tid)])
+        rows = similar.rank(rd, kind, mid, cat._ccols(), bool(th and th.ready(kind)), recs or None)
+        return [{k: c.get(k) for k in CARD_KEYS} for c in cat.cards(rows)]
+
+    async def _similar(self, sid, page, pid):
+        p = self.sim_id(sid)
+        if p is None:
+            return None
+        if self.loop is None:
+            self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
+        kind, mid = p
+        th = getattr(self.s, "themes", None)
+        stamp = (self.s.catalog.gen, self.s.series.gen, self.recs_gen, th.gen if th else 0)
+        got = self.sim.get(p)
+        if not got or got[0] != stamp:
+            fk = ("similar", p, stamp)
+            f = self.building.get(fk)
+            if f is None:
+                f = self.building[fk] = asyncio.ensure_future(dbm.run(self._sim_build, kind, mid))
+                f.add_done_callback(lambda _f, fk=fk: self.building.pop(fk, None))
+            got = self.sim.put(p, (stamp, await asyncio.shield(f)))
+        cards = got[1]
+        _, seen = await self._seeds(pid)
+        late = tuple(i for i, c in enumerate(cards) if (c["kind"], c["id"]) in seen)
+        bk = (kind, mid, page, pid)
+        hit = self.sim_bodies.get(bk)
+        if hit and hit[0] == (stamp, late):
+            return hit[1]
+        if late:  # watched / in progress for this profile: still listed, after the rest
+            ls = set(late)
+            cards = [c for i, c in enumerate(cards) if i not in ls] + [cards[i] for i in late]
+        b = Body({"items": cards[page * PAGE_N:(page + 1) * PAGE_N], "page": page,
+                  "more": (page + 1) * PAGE_N < len(cards), "seed": None})
+        self.sim_bodies.put(bk, ((stamp, late), b))
         return b
 
     # ---------- warm-up after a catalog bump ----------

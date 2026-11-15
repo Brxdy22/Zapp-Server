@@ -16,6 +16,7 @@ Version 0.5. Author: Brxdy22. MIT licence.
 - Poster grids built on a local SQLite index, fast with tens of thousands of titles.
 - Sort pill plus a **Refine** menu: sort, minimum rating, watch status (unwatched, in progress, watched), year, genres, categories. Kept in the address, so Back and reload keep them.
 - Title pages with backdrop, plot, cast and person pages (TMDB data when a key is set).
+- "More like this" row on every movie and series page: similar titles ranked on the server from TMDB keywords, collection, cast, plot words, genres, year and rating (theme search index), one row per film across providers, loaded in the background so the page opens at once.
 - Direct play, remux or transcode, picked per file. Resume, Next episode, auto next.
 
 **Dashboard**
