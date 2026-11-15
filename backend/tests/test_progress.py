@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from zapp import db, sync
-from zapp.playback import Playback, merged
+from zapp.playback import Playback, merged, next_up
 from zapp.sync import FavSync, progress_of
 
 from test_sync import FakeDC, PATH, value
@@ -236,3 +236,50 @@ class Hand(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NextUp(unittest.TestCase):
+    def test_pure(self):
+        order = [1, 2, 3, 4, 5]
+        self.assertEqual(next_up(order, {1, 2}, 2), 3)
+        self.assertEqual(next_up(order, {2, 3, 4}, 2), 5)  # finished ones after it are skipped
+        self.assertIsNone(next_up(order, {5}, 5))  # last episode
+        self.assertIsNone(next_up(order, {2}, 99))  # not in the list
+        self.assertIsNone(next_up(order, {2, 3, 4, 5}, 2))
+
+
+class NextUpRows(unittest.TestCase):
+    setUp, tearDown = Store.setUp, Store.tearDown
+    EPS = [{"id": 200, "s": 3, "n": 17, "name": "A", "dur": 2400}, {"id": 201, "s": 3, "n": 18, "name": "B", "dur": 2400},
+           {"id": 203, "s": 3, "n": 19, "name": "C", "dur": 2500}, {"id": 900, "s": 0, "n": 1, "name": "Sp", "dur": 60}]
+
+    def test_finished_latest_shows_next(self):
+        self.st.s.shows.infos[9] = (0, {"name": "Show", "eps": self.EPS})
+        self.pb.mark([("episode", 201, 9)], True)
+        rows = self.pb._res()
+        nx = [c for c in rows if c["kind"] == "episode"]
+        self.assertEqual(len(nx), 1)
+        self.assertEqual((nx[0]["id"], nx[0]["sid"], nx[0]["next"], nx[0]["pos"], nx[0]["dur"]), (203, 9, True, 0, 2500))
+        self.assertEqual((nx[0]["name"], nx[0]["sub"]), ("Show", "S3E19 · C"))
+        self.assertEqual(rows[0]["kind"], "episode")  # newest activity first (marked just now)
+        # hidden series: no card until played again
+        self.st.conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        self.pb.hide("series", 9)
+        self.assertEqual([c["kind"] for c in self.pb._res()], ["movie"])
+        # next one marked watched too: nothing left (specials never next up)
+        time.sleep(0.01)
+        self.pb.mark([("episode", 203, 9)], True)
+        self.assertEqual([c["kind"] for c in self.pb._res()], ["movie"])
+
+    def test_next_started_keeps_its_spot(self):
+        self.st.s.shows.infos[9] = (0, {"name": "Show", "eps": self.EPS})
+        self.pb.report("episode", 203, 9, 300.0, 2500.0)
+        time.sleep(0.01)
+        self.pb.mark([("episode", 201, 9)], True)  # an older one marked later: still next up = 203 at 300 s
+        nx = [c for c in self.pb._res() if c["kind"] == "episode"]
+        self.assertEqual((nx[0]["id"], nx[0]["pos"], nx[0]["dur"], nx[0]["next"]), (203, 300, 2500, False))
+
+    def test_unknown_list_asks_for_it(self):
+        self.pb.mark([("episode", 201, 9)], True)
+        self.assertEqual([c["kind"] for c in self.pb._res()], ["movie"])
+        self.assertIn(9, self.pb.need)

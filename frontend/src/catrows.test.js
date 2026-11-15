@@ -1,7 +1,7 @@
 // node --test frontend/src/catrows.test.js
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { epCode, fracOf, shortDur, liveProg, topByKind, genreHue, genreHref, wallPosters, boxLink } from './catrows.js';
+import { epCode, fracOf, contProg, shortDur, liveProg, topByKind, genreHue, genreHref, wallPosters, boxLink } from './catrows.js';
 
 test('episode code from the resume label', () => {
   assert.deepEqual(epCode('S3E18 · The Title'), { s: 3, e: 18 });
@@ -66,4 +66,12 @@ test('section title links', () => {
   assert.equal(boxLink('g:Action'), '#/movies?g=Action');
   assert.equal(boxLink('charts'), null);
   assert.equal(boxLink('hero'), null);
+});
+
+test('contProg: next-up episodes and unknown durations have no bar', () => {
+  assert.equal(contProg({ pos: 30, dur: 60 }), 0.5);
+  assert.equal(contProg({ pos: 0, dur: 2500, next: true }), null);
+  assert.equal(contProg({ pos: 300, dur: 2500, next: true }), null);
+  assert.equal(contProg({ pos: 10, dur: 0 }), null);
+  assert.equal(contProg(null), null);
 });

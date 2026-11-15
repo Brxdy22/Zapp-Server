@@ -17,7 +17,7 @@
   import { t, tp } from './i18n.svelte.js';
   import WideRow from './WideRow.svelte';
   import GenreTiles from './GenreTiles.svelte';
-  import { epCode, fracOf, shortDur, liveProg, topByKind, wallPosters, boxLink } from './catrows.js';
+  import { epCode, contProg, shortDur, liveProg, topByKind, wallPosters, boxLink } from './catrows.js';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -246,7 +246,7 @@
   const contCards = $derived(
     resume.map((r) => {
       const ep = r.kind === 'episode' ? epCode(r.sub) : null;
-      const left = r.dur ? t('catalog.left', { time: shortDur(r.dur - r.pos) }) : '';
+      const left = r.next ? t('watch.nextEp') : r.dur ? t('catalog.left', { time: shortDur(r.dur - r.pos) }) : '';
       return {
         key: `${r.kind}:${r.id}`,
         href: infoOf(r) || playHash(r.kind, r.id),
@@ -255,7 +255,7 @@
         img: thumbOf(r.backdrop) || r.poster,
         name: r.name || t('dash.cat.untitled'),
         label: [ep ? t('catalog.ep', ep) : '', left].filter(Boolean).join(' · '),
-        prog: r.dur ? fracOf(r.pos, r.dur) : null,
+        prog: contProg(r),
       };
     }),
   );
@@ -307,10 +307,10 @@
         overview: r.overview,
         backdrop: r.backdrop,
         poster: r.poster,
-        prog: resumeProg(r),
+        prog: r.next ? null : resumeProg(r), // next up: the series' next episode, not started
         chips: [t('catalog.box.continue')],
-        primary: { label: resumeLabel(r), ...resumeOf(r), href: playHash(r.kind, r.id) },
-        alt: fromStart(r.kind, r.id),
+        primary: { label: r.next ? t('catalog.slide.playEp', { ep: (r.sub || '').split(' · ')[0] }) : resumeLabel(r), ...resumeOf(r), href: playHash(r.kind, r.id) },
+        alt: r.next ? null : fromStart(r.kind, r.id),
         info: infoOf(r),
       });
     }

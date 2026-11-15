@@ -10,6 +10,7 @@
   import { t } from './i18n.svelte.js';
   import { V, play } from './vod.svelte.js';
   import { TV } from './tv.js';
+  import { contProg } from './catrows.js';
   import { CW, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
 
   let { kind } = $props(); // 'movie' | 'episode'
@@ -42,6 +43,7 @@
   const thumb = (c) => (c.backdrop ? c.backdrop.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : c.poster || '');
   const hrefOf = (c) => (c.kind === 'episode' ? (c.sid ? `#/vod/series/${c.sid}` : null) : `#/vod/movie/${c.id}`);
   function left(c) {
+    if (c.next) return t('watch.nextEp'); // next up: the series' next episode, not started
     const m = Math.max(1, Math.round((c.dur - c.pos) / 60));
     return t('watch.left', { time: m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m` });
   }
@@ -82,7 +84,7 @@
                 <b>{c.name || ''}</b>
                 <small>{[c.sub, left(c)].filter(Boolean).join(' · ')}</small>
               </div>
-              <div class="pbar"><i style:transform={`scaleX(${Math.min(1, c.pos / c.dur)})`}></i></div>
+              <div class="pbar"><i style:transform={`scaleX(${contProg(c) || 0})`}></i></div>
             </div>
           </a>
           <button class="more" type="button" tabindex={TV ? -1 : undefined} aria-label={t('watch.more')} title={t('watch.more')} onclick={(e) => more(e, c)}>

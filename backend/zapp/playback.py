@@ -15,7 +15,11 @@ background, a few per WARM_EVERY (TMDB only, never Dispatcharr).
 "resume" = VOD positions the player reports (POST /api/vod/resume, every
 ~15 s while playing, on pause/close), one row per movie / episode;
 in progress = RES_MIN..RES_MAX of the duration, episodes grouped per series
-(latest episode wins), TTL["res"], dropped on each report.
+(latest episode wins), TTL["res"], dropped on each report. A series whose
+latest episode is finished shows its next one ("next up": the first
+unfinished episode after it in play order, specials left out) from the
+episode list Shows keeps in memory; a list not there yet is loaded once in
+the background (NEXT_RETRY) and the row is rebuilt.
 AerioTV watch progress (sync.py pull, read-only) sits in its own table
 (aerio_progress, replaced whole on each changed pull); per movie / episode the
 newer of the two rows wins, so a title watched on a TV shows here too. Its
@@ -47,6 +51,7 @@ POP_N = 10  # popular titles per kind
 RES_N = 12  # in-progress titles
 RES_MIN, RES_MAX = 0.03, 0.92  # in progress between these shares of the duration
 RES_KEEP = 365 * 86400
+NEXT_RETRY = 600  # s before a series whose episode list could not be loaded is tried again (next up)
 HIDE_MAX = 500  # hidden Continue watching titles kept per profile
 WARM_EVERY = 600  # s between background TMDB fetches for popular titles without art
 OVERVIEW = 280
@@ -79,6 +84,16 @@ def merged(local, aerio):
         if old is None or upd > old[6]:
             best[k] = (kind, item, sid or (old and old[2]), old and old[3], pos, dur, upd, done, season, ep)
     return sorted(best.values(), key=lambda r: -r[6])
+
+
+def next_up(order, finished, last):
+    """Next-up episode of a series: the first episode after `last` (the latest finished one) in play order
+    that is not finished, or None (last not in the list, or nothing after it left to watch)."""
+    try:
+        i = order.index(last)
+    except ValueError:
+        return None
+    return next((e for e in order[i + 1:] if e not in finished), None)
 
 
 def in_progress(r):
@@ -175,6 +190,9 @@ class Playback:
         self.warm_at = 0.0
         self.played_body: dict = {}  # profile id -> GET /api/vod/played answer, all dropped on any progress change
         self.marks_memo: dict = {}  # profile id -> watch_marks() answer, dropped with played_body
+        self.need: set = set()  # series ids next up wanted an episode list for (_res -> _load_eps)
+        self.tried: dict = {}  # series id -> last episode list load try
+        self.eps_task = None
         with stats.dblock:
             stats.conn.executescript(RESUME_SCHEMA)
             dbm.v2_indexes(stats.conn)
@@ -515,7 +533,43 @@ class Playback:
         t = st.tasks.get(kr)
         if t and not t.done():
             await asyncio.wait([t], timeout=1.5)
+        if self._eps_kick():  # next up needs episode lists: wait a little for them, then rebuild once
+            await asyncio.wait([self.eps_task], timeout=2.5)
+            if self.eps_task.done():
+                st._kick(kr, lambda: self._res(pid))
+                t = st.tasks.get(kr)
+                if t and not t.done():
+                    await asyncio.wait([t], timeout=1.5)
         return (st.pieces.get(kr) or (0, None))[1] or []
+
+    def _eps_kick(self):
+        """Load the episode lists next up asked for (background, one series at a time, each sid at most once
+        per NEXT_RETRY). True when a load runs."""
+        if self.eps_task and not self.eps_task.done():
+            return True
+        now = time.time()
+        sids = [x for x in self.need if now - self.tried.get(x, 0) > NEXT_RETRY][:RES_N]
+        self.need.clear()
+        shows = getattr(self.s, "shows", None)
+        if not sids or not shows:
+            return False
+        for x in sids:
+            self.tried[x] = now
+        if len(self.tried) > 2000:
+            self.tried = {k: v for k, v in self.tried.items() if now - v < NEXT_RETRY}
+
+        async def run():
+            for x in sids:
+                try:
+                    await shows._info(x)
+                except Exception as e:
+                    log.debug("next up: episode list of %s: %s", x, e)
+            for k in [k for k in self.st.pieces if k.startswith("res:")]:
+                self.st.pieces.pop(k, None)
+            self.body = {}
+
+        self.eps_task = asyncio.create_task(run())
+        return True
 
     def resume_of(self, kind, item, pid=DEFAULT):
         """{"pos", "dur"} when the title is in progress for profile pid, else None (worker thread)."""
@@ -533,6 +587,12 @@ class Playback:
             rows = self._merged(pid)
             hid = self._hidden(pid)
             shows = getattr(self.s, "shows", None)
+            fin, eprow = {}, {}  # series id -> finished episode ids; episode id -> its row
+            for r in rows:
+                if r[0] == "episode" and r[2]:
+                    eprow[r[1]] = r
+                    if r[7]:
+                        fin.setdefault(r[2], set()).add(r[1])
             out, seen = [], set()
             for r in rows:
                 kind, item, sid, name, pos, dur, upd, done, season, ep = r
@@ -541,11 +601,34 @@ class Playback:
                     key = ("episode", item)
                 if key in seen:
                     continue
-                seen.add(key)  # latest row per title: a finished latest episode drops the series
+                seen.add(key)  # latest row per title
+                nxt = None
                 if not in_progress(r):
-                    continue
+                    # a finished latest episode: the series' next one, when its episode list is known
+                    if not (kind == "episode" and sid and done):
+                        continue
+                    info = shows.infos.get(sid) if shows else None
+                    if not info:
+                        self.need.add(sid)
+                        continue
+                    lst = [e for e in info[1]["eps"] if e["s"]]
+                    nid = next_up([e["id"] for e in lst], fin.get(sid, ()), item)
+                    if nid is None:
+                        continue
+                    nxt = next(e for e in lst if e["id"] == nid)
                 h = hid.get(f"{key[0]}:{key[1]}")
                 if isinstance(h, (int, float)) and h >= upd:  # hidden, not played since
+                    continue
+                if nxt:
+                    nr = eprow.get(nxt["id"])
+                    at = nr and in_progress(nr)
+                    c = {"kind": "episode", "id": nxt["id"], "sid": sid, "next": not at, "updated": upd,
+                         "pos": round(nr[4]) if at else 0, "dur": round(nr[5] if at else nxt.get("dur") or 0),
+                         "name": info[1].get("name") or (_sname(name) if name else None),
+                         "sub": f"S{nxt['s']}E{nxt['n']}" + (f" · {nxt['name']}" if nxt.get("name") else "")}
+                    out.append(c)
+                    if len(out) >= RES_N:
+                        break
                     continue
                 c = {"kind": kind, "id": item, "pos": round(pos), "dur": round(dur), "updated": upd}
                 if kind == "episode":
@@ -718,6 +801,7 @@ class Playback:
             await asyncio.wait(pending, timeout=1.5 if first else 0.2)
             if missing and self.art_task and self.art_task.done():
                 playing, _ = self._playing()
+        self._eps_kick()  # next up: missing episode lists load in the background, the row is rebuilt after
         pb = (st.pieces.get(kp) or (0, None))[1] or {}
         chans = self._channels()
         tnow = time.time()

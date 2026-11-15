@@ -502,6 +502,7 @@
       "episode": "Episode",
       "fromStart": "Play from start",
       "resumeAt": "Resume {time}",
+      "playEp": "Play {ep}",
       "play": "Play",
       "resume": "Resume",
       "episodes": "Episodes",
@@ -1121,6 +1122,7 @@
     "epToggle": "Watched: {name}",
     "continue": "Continue watching",
     "left": "{time} left",
+    "nextEp": "Next episode",
     "open": "Open {name}",
     "resume": "Resume",
     "details": "Open details"

@@ -15,6 +15,9 @@ export function epCode(sub) {
 /** watched share 0..1 (0 when the duration is unknown) */
 export const fracOf = (pos, dur) => (dur > 0 ? Math.min(1, Math.max(0, (pos || 0) / dur)) : 0);
 
+/** Continue watching card progress 0..1, null for a "next up" episode (not started) or no duration */
+export const contProg = (r) => (r?.next || !(r?.dur > 0) ? null : fracOf(r.pos, r.dur));
+
 /** short duration: "1h 2m", "12m", "<1m" (s seconds) */
 export function shortDur(s) {
   s = Math.max(0, Math.round(s || 0));
