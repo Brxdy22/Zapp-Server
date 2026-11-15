@@ -668,6 +668,11 @@
     "ch": "Ch {n}",
     "favOff": "Remove favourite",
     "favOn": "Add favourite",
+    "actFull": "Watch full screen",
+    "actPlay": "Play",
+    "actStop": "Stop",
+    "remind": "Remind me",
+    "remindOff": "Remove reminder",
     "empty": {
       "search": "No channels match \"{q}\".",
       "favs": "No favourite channels yet. Use the star next to a channel to add one.",

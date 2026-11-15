@@ -12,6 +12,8 @@
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { lt } from './c3.svelte.js';
   import { t as tt } from './i18n.svelte.js';
+  import { openActs } from './watch.svelte.js';
+  import { isFav, toggleFav } from './data.svelte.js';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
@@ -220,6 +222,21 @@
     return false;
   }
 
+  // TV: the docked / side tile is a [data-hold="ok"]: a short OK ('tvok' from tvnav.js) = the control bar as
+  // before, a long press = its action menu (full screen, favourite, stop)
+  function tileOk() {
+    if (P.ch && !P.off) showBar();
+  }
+  function tileActs(e) {
+    const ch = P.ch;
+    if (!ch || P.off) return;
+    openActs(e.currentTarget, [
+      { label: tt('guide.actFull'), run: () => toFull(true) },
+      { label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) },
+      { label: tt('guide.actStop'), run: exit },
+    ]);
+  }
+
   const multi = $derived(docked && P.layout > 1);
   // Spotlight tile (-1 none): only classes change, the videos stay put
   const spot = $derived(shownSpot(P.spot, P.layout, multi, !!T[P.spot]?.ch));
@@ -369,6 +386,9 @@
           }
         }}
         bind:this={stages[i]}
+        data-hold={TV && act && t.ch && !P.full ? 'ok' : undefined}
+        ontvok={tileOk}
+        ontvhold={tileActs}
         tabindex={(multi || (TV && act && t.ch)) && !(TV && P.full) ? 0 : -1}
         role="group"
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}

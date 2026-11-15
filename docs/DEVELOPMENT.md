@@ -137,6 +137,15 @@ docs/             these notes
   `[data-hold]` elements (Continue watching cards) own their press: a long press (450 ms, or the first repeat) sends a
   `tvhold` event (menu: Resume, Open details, Remove from Continue watching, Mark as watched), a short one clicks on keyup.
   Test with `adb shell input keyevent --longpress 23`.
+- Action menus everywhere (0.6-dev10): every title / channel link (`#/vod/movie|series/<id>`, `#/live/<id>`,
+  `tvnav-core.js` `HOLD_HREF`) is a hold target without any per-card code. One delegated handler in `App.svelte`
+  (`tvhold` on TV, `contextmenu` on desktop; Shift + right-click keeps the browser menu) lazy-loads `titleacts.js`:
+  Open details, Play / Resume, watched marks, Remove from Continue watching (only when in the server list), Watch
+  later, Like; channels: Play, favourite. Links with their own menu (Continue watching) open theirs first.
+  `[data-hold="ok"]` (Guide grid, the TV live tile) get a `tvok` event on a short press instead of a click and run
+  their own OK. Guide: hold OK / right-click on a channel or programme = Watch full screen, Play, favourite, Remind
+  me (future programme); the menu sits at the cell, focus goes back to the grid (`openActs(anchor, items, back)`).
+  Live tile: full screen, favourite, Stop. CatSearch keeps its panel open while a row's menu is up.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

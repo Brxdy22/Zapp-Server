@@ -6,7 +6,7 @@
 // - window.zappTV.back() for the APK's Back key; zappTV.keys() key probe; zappTV.zoom() TV scale.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, fieldLeaves, isRoot, zoomOf, okKeys } from './tvnav-core.js';
+import { DIRS, pick, fieldLeaves, isRoot, zoomOf, okKeys, holdKind } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 
@@ -277,7 +277,9 @@ const mem = new Map(); // history entry key -> { path, sig }
 let typed = 0; // user keys seen (a running restore stops at the first one)
 add.call(window, 'keydown', () => typed++, true);
 
-// ---------- OK presses: one OK = one action; long press (hold) on [data-hold] sends it a 'tvhold' event ----------
+// ---------- OK presses: one OK = one action; long press (hold) on a hold target sends it a 'tvhold' event ----------
+// Hold targets (holdKind): [data-hold], title / channel links (App.svelte opens their menu). Short press: a
+// click on the keyup, or a 'tvok' event for [data-hold="ok"] (the element runs its own OK).
 // Capture phase, before every page handler. Text fields keep their own Enter (keyboard).
 const ok = okKeys({ onHold: (el) => el.isConnected && el.dispatchEvent(new CustomEvent('tvhold', { bubbles: true })) });
 const okStop = (e) => (e.preventDefault(), e.stopImmediatePropagation());
@@ -288,7 +290,7 @@ add.call(
     if (e.key !== 'Enter' || e.isComposing) return;
     const t = document.activeElement;
     if (isText(t)) return;
-    if (ok.down(t?.hasAttribute?.('data-hold') ? t : null, e.timeStamp || performance.now()) !== 'pass') okStop(e);
+    if (ok.down(holdKind(t) ? t : null, e.timeStamp || performance.now()) !== 'pass') okStop(e);
   },
   true,
 );
@@ -300,7 +302,7 @@ add.call(
     const { act, el } = ok.up();
     if (act === 'pass') return;
     okStop(e);
-    if (act === 'click' && el.isConnected) el.click();
+    if (act === 'click' && el.isConnected) holdKind(el) === 'ok' ? el.dispatchEvent(new CustomEvent('tvok')) : el.click();
   },
   true,
 );

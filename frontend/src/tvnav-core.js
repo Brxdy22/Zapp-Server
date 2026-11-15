@@ -79,6 +79,21 @@ export function zoomOf(stored, w) {
   return z >= 0.5 && z <= 3 ? z : autoZoom(w);
 }
 
+// Title and channel links that get the long press (hold OK) menu without their own handler (App.svelte
+// listens for 'tvhold' / 'contextmenu' on them): #/vod/movie/<id>, #/vod/series/<id>, #/live/<id>
+export const HOLD_HREF = /^#\/(?:vod\/(movie|series)|(live))\/(\d+)$/;
+
+/**
+ * How a long press works on el ({ getAttribute(name) } or null): null = not a hold target (native OK),
+ * 'ok' = [data-hold="ok"], a short press sends 'tvok' (the element runs its own OK, eg the Guide grid),
+ * 'click' = [data-hold] or a title / channel link (HOLD_HREF), a short press clicks it.
+ */
+export function holdKind(el) {
+  const h = el?.getAttribute?.('data-hold');
+  if (h != null) return h === 'ok' ? 'ok' : 'click';
+  return el?.tagName === 'A' && HOLD_HREF.test(el.getAttribute('href') || '') ? 'click' : null;
+}
+
 /**
  * OK (Enter) presses on a TV remote. A held OK reaches the page as more keydowns before the keyup, often with
  * e.repeat false (Sony WebView 157: keydown, keydown, keyup), so "held" is tracked here. One OK = one action:

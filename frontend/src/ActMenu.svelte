@@ -11,6 +11,7 @@
   let menu = $state();
   let pos = $state(null);
   const anchor = AM.anchor;
+  const back = AM.back || anchor;
   const W = 260;
 
   function place() {
@@ -18,11 +19,17 @@
     const z = zoom(); // TV scale: style px = screen px / zoom
     const r = unzoom(anchor.getBoundingClientRect(), z);
     const vw = innerWidth / z; // opens toward the middle of the screen
-    pos = placeBox(r, W, 60 + 44 * AM.items.length, vw, innerHeight / z, r.left + r.width / 2 < vw / 2 ? 'start' : 'end');
+    const vh = innerHeight / z,
+      h = 16 + 40 * AM.items.length;
+    const p = placeBox(r, W, h, vw, vh, r.left + r.width / 2 < vw / 2 ? 'start' : 'end');
+    // never past the screen edge (a long menu, an anchor low on the screen)
+    if (p.top != null && p.top + h > vh - 8) p.top = Math.max(8, vh - 8 - h);
+    if (p.bottom != null && vh - p.bottom - h < 8) p.bottom = Math.max(8, vh - 8 - h);
+    pos = p;
   }
   function close(refocus = true) {
     closeActs();
-    if (refocus && anchor?.isConnected) anchor.focus({ preventScroll: true });
+    if (refocus && back?.isConnected) back.focus({ preventScroll: true });
   }
   onMount(() => {
     place();
@@ -78,6 +85,7 @@
 
 <style>
   .am {
+    box-sizing: border-box;
     position: fixed;
     z-index: 70;
     display: flex;

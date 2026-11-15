@@ -6,7 +6,7 @@
 import { PL, loadPlayed } from './vod.svelte.js';
 
 export const CW = $state({ n: 0 }); // bumps on a change: Continue watching lists reload
-export const AM = $state({ anchor: null, items: [], n: 0 });
+export const AM = $state({ anchor: null, back: null, items: [], n: 0 });
 
 const post = (url, body) =>
   fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) => {
@@ -48,12 +48,16 @@ export const contKey = (c) => (c.kind === 'episode' ? (c.sid ? ['series', c.sid]
 
 export const isWatched = (kind, id) => (kind === 'movie' ? PL.d.m[id] : PL.d.e[id])?.[0] >= 1;
 
-export function openActs(anchor, items) {
+// anchor: where the menu sits; back: what gets focus when it closes (default the anchor; the Guide grid
+// places it at the picked cell but keeps focus on the grid)
+export function openActs(anchor, items, back = null) {
   AM.anchor = anchor;
+  AM.back = back;
   AM.items = items;
   AM.n++;
 }
 export function closeActs() {
   AM.anchor = null;
+  AM.back = null;
   AM.items = [];
 }

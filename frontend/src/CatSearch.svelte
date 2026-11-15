@@ -137,9 +137,10 @@
     } else if (e.key === 'ArrowDown' && i === rows.length - 1) e.preventDefault();
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault();
   }
-  // TV: focus leaving the box and its rows closes the panel
+  // TV: focus leaving the box and its rows closes the panel (not into a row's action menu, ActMenu .am)
+  const inMenu = (el) => !!el?.closest?.('.am');
   function tvOut(e) {
-    if (root && !root.contains(e.relatedTarget)) close();
+    if (root && !root.contains(e.relatedTarget) && !inMenu(e.relatedTarget)) close();
   }
   function onfocus() {
     if (q.trim().length >= MIN && (res || busy)) open = true;
@@ -148,7 +149,7 @@
   $effect(() => {
     if (!open) return;
     const down = (e) => {
-      if (root && !root.contains(e.target)) close();
+      if (root && !root.contains(e.target) && !inMenu(e.target)) close();
     };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);

@@ -8,6 +8,7 @@
   import { AM } from './watch.svelte.js';
   import { P, exit as exitLive } from './player.svelte.js';
   import { TV } from './tv.js';
+  import { HOLD_HREF } from './tvnav-core.js';
   import * as SK from './scrollkeep.js';
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
@@ -123,6 +124,19 @@
   });
   const isOn = (id) =>
     route.page === id || (route.page === 'vod' && (id === 'series' ? isSeries : id === 'movies' && !isSeries));
+
+  // Title / channel links everywhere (grids, rows, search, similar, person, My Zapp): one delegated handler.
+  // TV long press ('tvhold' from tvnav.js) or a right-click opens the action menu (titleacts.js, lazy).
+  // A link with its own menu (Continue watching cards) opens it first: AM.anchor is set, or the right-click
+  // was handled (defaultPrevented). Shift + right-click keeps the browser menu.
+  function linkActs(e) {
+    if (AM.anchor || e.defaultPrevented || e.shiftKey) return;
+    const a = e.target.closest?.('a[href]');
+    const m = a && HOLD_HREF.exec(a.getAttribute('href'));
+    if (!m) return;
+    e.preventDefault();
+    lazy(import('./titleacts.js'), 'watch', 'title').then((A) => (m[2] ? A.openChannel(a, +m[3]) : A.openTitle(a, m[1], +m[3])));
+  }
 </script>
 
 <div class="app">
@@ -179,6 +193,7 @@
 {#if keys}
   {#await lazy(import('./Keys.svelte'), 'keys') then M}<M.default onclose={() => (keys = false)} />{/await}
 {/if}
+<svelte:window ontvhold={linkActs} oncontextmenu={linkActs} />
 {#if AM.anchor}
   <!-- action menu of a "more" button (Continue watching / watched marks) -->
   {#await lazy(import('./ActMenu.svelte'), 'watch') then M}{#key AM.n}<M.default />{/key}{/await}

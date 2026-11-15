@@ -13,10 +13,12 @@
 <script>
   import { untrack } from 'svelte';
   import {
-    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap,
+    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo,
   } from './player.svelte.js';
+  import { openActs } from './watch.svelte.js';
+  import { remOk } from './c3-core.js';
   import { S, setSetting } from './settings.svelte.js';
-  import { D, loadData, inGroup, FAV } from './data.svelte.js';
+  import { D, loadData, inGroup, FAV, isFav, toggleFav } from './data.svelte.js';
   import { RC } from './recent.svelte.js';
   import { hasRem, toggleReminder } from './reminders.svelte.js';
   import Star from './Star.svelte';
@@ -512,6 +514,56 @@
     else if (p.x > x0 + vw - need) gridEl.scrollLeft = p.x + Math.min(p.w, vw) - vw;
   }
 
+  // OK on a row (TV: a short press, the grid is a [data-hold="ok"], tvnav.js sends 'tvok' on the keyup).
+  // TV: OK on the channel already playing (or just started: OK twice) = full screen. Its control bar
+  // is OK on the player itself (Player.svelte).
+  function okRow(row) {
+    if (!row) return;
+    if (TV && !P.off && (P.ch?.id === row.ch.id || asked === row.ch.id)) {
+      if (P.ch?.id === row.ch.id) return (P.full = true);
+      return (fullFor = row.ch.id); // still switching: full screen once it is on
+    }
+    playRow(row);
+  }
+  // Action menu of a channel / programme (TV: hold OK on the grid, desktop: right-click a cell). ActMenu sits at
+  // the cell; on TV focus goes back to the grid. Short OK is unchanged (okRow).
+  function rowActs(r, p, anchor) {
+    const row = rows[r];
+    if (!row) return;
+    const ch = row.ch;
+    const prog = p >= 0 ? row.progs[p] : null;
+    const on = !P.off && P.ch?.id === ch.id;
+    const full = () => {
+      if (TV) {
+        if (on) return (P.full = true);
+        playRow(row);
+        fullFor = ch.id;
+      } else {
+        playRow(row);
+        activeVideo()?.requestFullscreen?.().catch(() => {}); // still inside the click (user gesture)
+      }
+    };
+    const items = [{ label: tt('guide.actFull'), run: full }];
+    if (!on) items.push({ label: tt('guide.actPlay'), run: () => playRow(row) });
+    items.push({ label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) });
+    if (prog && remOk(prog, Date.now()))
+      items.push({ label: tt(hasRem(ch.id, prog.s) ? 'guide.remindOff' : 'guide.remind'), run: () => toggleReminder(ch, prog) });
+    openActs(anchor || gridEl, items, TV ? gridEl : null);
+  }
+  function holdSel() {
+    rowActs(sel.r, sel.p, gridEl?.querySelector('.chanbtn.sel, .prog.sel'));
+  }
+  function ctxCell(e) {
+    const b = e.target.closest?.('[data-r]');
+    if (!b || e.shiftKey) return;
+    e.preventDefault();
+    const r = +b.dataset.r,
+      p = +b.dataset.p;
+    sel = { r, p };
+    pin = p < 0 ? rows[r]?.ch.id : null;
+    rowActs(r, p, b);
+  }
+
   function onKey(e) {
     const row = rows[sel.r];
     if (!row) return;
@@ -535,13 +587,7 @@
       p = p < 0 ? -1 : nowIndex(rows[r].progs, t);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      // TV: OK on the channel already playing (or just started: OK twice) = full screen. Its control bar
-      // is OK on the player itself (Player.svelte).
-      if (TV && !P.off && (P.ch?.id === row.ch.id || asked === row.ch.id)) {
-        if (P.ch?.id === row.ch.id) return (P.full = true);
-        return (fullFor = row.ch.id); // still switching: full screen once it is on
-      }
-      return playRow(row);
+      return okRow(row);
     } else if (e.key === 'r' || e.key === 'R') {
       if (toggleReminder(row.ch, row.progs[p])) e.preventDefault(); // future programme only
       return;
@@ -656,6 +702,10 @@
     onpointerleave={hideTip}
     onscroll={measure}
     onkeydown={onKey}
+    data-hold={TV ? 'ok' : undefined}
+    ontvok={() => okRow(rows[sel.r])}
+    ontvhold={holdSel}
+    oncontextmenu={ctxCell}
     tabindex="0"
     data-nav-first
     role="grid"
@@ -681,6 +731,8 @@
                 class="chanbtn"
                 ondblclick={() => maxToggle(row)}
                 class:sel={sel.r === i && sel.p === -1}
+                data-r={i}
+                data-p="-1"
                 tabindex="-1"
                 onpointerenter={(e) => tipEnter(e, row.ch)}
                 onpointerleave={hideTip}
@@ -708,6 +760,8 @@
                 class:playing={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now}
                 aria-current={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now ? 'true' : undefined}
                 class:sel={sel.r === i && sel.p === p.j}
+                data-r={i}
+                data-p={p.j}
                 class:rem={!p.none && hasRem(row.ch.id, p.s)}
                 style="left:calc(var(--cw) + {p.x}px);width:{p.w}px"
                 tabindex="-1"

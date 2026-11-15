@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -147,4 +147,19 @@ test('okKeys: one OK = one action, long press on a hold target', () => {
   assert.equal(k.down(null, 22000), 'pass');
   k.reset();
   assert.equal(held.length, 2);
+});
+
+test('holdKind: data-hold, title and channel links', () => {
+  const el = (tagName, at) => ({ tagName, getAttribute: (n) => (n in at ? at[n] : null) });
+  assert.equal(holdKind(null), null);
+  assert.equal(holdKind(el('DIV', { 'data-hold': 'ok' })), 'ok');
+  assert.equal(holdKind(el('A', { 'data-hold': '', href: '#/x' })), 'click');
+  assert.equal(holdKind(el('A', { href: '#/vod/movie/12' })), 'click');
+  assert.equal(holdKind(el('A', { href: '#/vod/series/7' })), 'click');
+  assert.equal(holdKind(el('A', { href: '#/live/3' })), 'click');
+  assert.equal(holdKind(el('A', { href: '#/vod/movie/12/play' })), null);
+  assert.equal(holdKind(el('A', { href: '#/vod/person/5' })), null);
+  assert.equal(holdKind(el('BUTTON', { href: '#/vod/movie/12' })), null);
+  assert.deepEqual([...'#/vod/series/7'.match(HOLD_HREF)].slice(1), ['series', undefined, '7']);
+  assert.deepEqual([...'#/live/3'.match(HOLD_HREF)].slice(1), [undefined, 'live', '3']);
 });
