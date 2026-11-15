@@ -45,6 +45,38 @@ export function pick(from, cands, dir, loose = true) {
   return b1 >= 0 ? b1 : b2;
 }
 
+/**
+ * Up/Down by lines (forms like Settings, [data-nav-lines]): the next line in that direction is every candidate
+ * whose near edge lies within `tol` of the nearest one; of those, the one closest on the cross axis (centre).
+ * The plain pick() prefers a far control that overlaps the focused one sideways over the next row's control
+ * that does not (Settings: Down from "Automatic" skipped "Sync now"). Returns the index, or -1.
+ */
+export function pickLine(from, cands, dir, tol = 12) {
+  const sg = dir === 'down' ? 1 : dir === 'up' ? -1 : 0;
+  if (!sg) return -1;
+  const fc = (from.top + from.bottom) / 2,
+    gc = (from.left + from.right) / 2;
+  const gaps = [];
+  let g = Infinity;
+  for (let i = 0; i < cands.length; i++) {
+    const c = cands[i];
+    gaps.push(null);
+    if (((c.top + c.bottom) / 2 - fc) * sg <= 1) continue; // centre not past
+    if ((sg > 0 ? c.top - from.top : from.bottom - c.bottom) <= 0) continue; // leading edge not past
+    const gap = Math.max(0, sg > 0 ? c.top - from.bottom : from.top - c.bottom);
+    gaps[i] = gap;
+    if (gap < g) g = gap;
+  }
+  let best = -1,
+    bd = Infinity;
+  for (let i = 0; i < cands.length; i++) {
+    if (gaps[i] == null || gaps[i] > g + tol) continue;
+    const d = Math.abs((cands[i].left + cands[i].right) / 2 - gc);
+    if (d < bd) (bd = d), (best = i);
+  }
+  return best;
+}
+
 // Input types where the arrows are free for nav (no caret, no own arrow job)
 const NOCARET = /^(button|submit|reset|checkbox|radio|color|file|image)$/;
 

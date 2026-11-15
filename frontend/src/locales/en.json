@@ -349,6 +349,7 @@
       "up": "Move {name} up",
       "down": "Move {name} down",
       "keys": "Drag a row, use the arrow buttons, or focus a row's grip and press Up / Down.",
+      "keysTv": "Press OK on a row's grip, then Up / Down to move it. OK or Back when done.",
       "reset": "Reset to auto",
       "saved": "Saved. Applies from the next title you play."
     }

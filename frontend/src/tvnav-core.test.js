@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -162,4 +162,17 @@ test('holdKind: data-hold, title and channel links', () => {
   assert.equal(holdKind(el('BUTTON', { href: '#/vod/movie/12' })), null);
   assert.deepEqual([...'#/vod/series/7'.match(HOLD_HREF)].slice(1), ['series', undefined, '7']);
   assert.deepEqual([...'#/live/3'.match(HOLD_HREF)].slice(1), [undefined, 'live', '3']);
+});
+
+test('pickLine: Down takes the next line, nearest sideways (Settings rows)', () => {
+  const R = (l, t, w = 40, h = 24) => ({ left: l, top: t, right: l + w, bottom: t + h });
+  const auto = R(436, 1263, 62, 23);
+  const cands = [R(639, 1324, 65, 25), R(494, 1421, 21, 21), R(498, 1263, 44, 23), R(100, 1200)];
+  assert.equal(pickLine(auto, cands, 'down'), 0); // Sync now, not the far swatch under it
+  const off = R(671, 1263, 32, 23);
+  assert.equal(pickLine(R(639, 1324, 65, 25), [auto, off, R(498, 1263, 44, 23), R(494, 1421, 21, 21)], 'up'), 1); // nearest in the row above
+  // a line of mixed heights (toggle 18 px next to a 25 px button) is one line
+  assert.equal(pickLine(R(600, 100, 60, 24), [R(100, 140, 200, 18), R(620, 136, 60, 25), R(600, 300)], 'down'), 1);
+  assert.equal(pickLine(R(0, 0), [R(0, -50)], 'down'), -1);
+  assert.equal(pickLine(R(0, 0), [R(0, 50)], 'left'), -1);
 });

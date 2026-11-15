@@ -3,6 +3,8 @@
   // profile's data). Requests only on a user action; the list comes from the boot GET (profiles.svelte.js).
   import { t } from './i18n.svelte.js';
   import { P, initial, reload, switchTo } from './profiles.svelte.js';
+  import { tick } from 'svelte';
+  import { TV } from './tv.js';
 
   const COLORS = ['#e50914', '#f5a623', '#2ecc71', '#1abc9c', '#3498db', '#9b59b6', '#e84393', '#7f8c8d'];
   const EMOJI = ['', '😀', '🦊', '🐼', '🐶', '🚀', '⚽', '🎮', '🎬', '🌟'];
@@ -15,6 +17,28 @@
   let busy = $state(false);
   let msg = $state('');
   let bad = $state(false);
+
+  // TV: the editor opening takes the D-pad to its name field, closing gives it back to Edit / Add profile
+  // (the button the editor replaced is gone); Back (Escape) in the editor cancels
+  let sec;
+  let was = null;
+  $effect(() => {
+    if (!TV) return;
+    const e = edit;
+    const w = was;
+    was = e;
+    if (e === w) return;
+    tick().then(() => {
+      const el =
+        e != null ? sec?.querySelector('.ed input') : sec?.querySelector(`[data-pid="${w}"]`) || sec?.querySelector('.act.start button');
+      if (el) (window.zappTV?.focus || ((x) => x.focus()))(el);
+    });
+  });
+  function edKey(e) {
+    if (e.key !== 'Escape' || busy) return;
+    e.preventDefault();
+    edit = null;
+  }
 
   function open(p) {
     del = null;
@@ -74,7 +98,7 @@
 </script>
 
 {#snippet editor()}
-  <form class="ed" onsubmit={save}>
+  <form class="ed" onsubmit={save} onkeydown={TV ? edKey : undefined}>
     <input aria-label={t('profiles.name')} placeholder={t('profiles.name')} maxlength="24" bind:value={name} disabled={busy} />
     <div class="sw" role="radiogroup" aria-label={t('profiles.colour')}>
       {#each COLORS as c (c)}
@@ -95,7 +119,7 @@
   </form>
 {/snippet}
 
-<section id="profiles">
+<section id="profiles" bind:this={sec}>
   <h2>{t('profiles.title')}</h2>
   <div class="row col">
     <div class="lbl"><small>{t('profiles.hint')}</small><small>{t('profiles.aerio')}</small></div>
@@ -121,7 +145,7 @@
               </div>
             {:else}
               <div class="act">
-                <button class="btn" disabled={busy} onclick={() => open(p)}>{t('profiles.edit')}</button>
+                <button class="btn" data-pid={p.id} disabled={busy} onclick={() => open(p)}>{t('profiles.edit')}</button>
                 {#if p.id !== 1}
                   <button class="btn danger" disabled={busy} onclick={() => ((del = p.id), (edit = null))}>{t('profiles.delete')}</button>
                 {/if}

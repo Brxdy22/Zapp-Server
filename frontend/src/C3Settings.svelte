@@ -6,10 +6,12 @@
   import { PWA } from './c3.svelte.js';
   import { RM, removeReminder } from './reminders.svelte.js';
   import { time } from './time.js';
+  import { TV } from './tv.js';
 
   // Accent: radio group, arrow keys move + pick (roving tabindex)
+  // TV: Up/Down leave the row (D-pad nav), only Left/Right move + pick
   function accentKey(e) {
-    const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    const d = (TV ? { ArrowRight: 1, ArrowLeft: -1 } : { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 })[e.key];
     if (!d) return;
     e.preventDefault();
     const i = (ACCENTS.indexOf(S.accent) + d + ACCENTS.length) % ACCENTS.length;

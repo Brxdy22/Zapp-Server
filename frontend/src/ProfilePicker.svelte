@@ -7,6 +7,7 @@
   import { t } from './i18n.svelte.js';
   import { who } from './session.js';
   import { shows } from './access.js';
+  import { TV } from './tv.js';
 
   let { overlay = false, onclose = null } = $props();
   let grid;
@@ -17,7 +18,8 @@
 
   function key(e) {
     if (e.key === 'Escape' && onclose) return e.preventDefault(), onclose();
-    const k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    // TV: Up/Down leave the tiles (D-pad down to Manage / Close), Left/Right walk them
+    const k = (TV ? { ArrowRight: 1, ArrowLeft: -1 } : { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 })[e.key];
     if (!k) return;
     const bs = [...grid.querySelectorAll('button.tile')];
     const i = bs.indexOf(document.activeElement);

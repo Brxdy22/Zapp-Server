@@ -5,6 +5,7 @@
   // one PUT per change. Keyboard: Up/Down buttons, or ArrowUp / ArrowDown on a row's grip.
   import { tick } from 'svelte';
   import { t } from './i18n.svelte.js';
+  import { TV } from './tv.js';
 
   let list = $state(null); // [{id, name}] in the shown order, null while loading
   let custom = $state(false); // an order is saved (else: Dispatcharr priority = auto)
@@ -13,6 +14,7 @@
   let dragI = $state(-1);
   let overI = $state(-1);
   let rows = [];
+  let moving = $state(-1); // TV: row in move mode (OK on its grip), -1 = none
 
   async function load() {
     try {
@@ -61,6 +63,7 @@
     custom = true;
     save(l.map((p) => p.id));
     if (focus) {
+      if (moving === i) moving = j;
       await tick();
       rows[j]?.focus();
     }
@@ -77,8 +80,16 @@
     save(l.map((p) => p.id));
   }
 
+  // TV: OK on a grip = move mode (Up/Down move the row, OK or Back = done); passing by with the D-pad
+  // never reorders. Desktop: the arrows on a grip move it at once.
   function rowKey(e, i) {
     if (e.ctrlKey || e.metaKey) return;
+    if (TV && moving === i && e.key === 'Escape') {
+      e.preventDefault();
+      moving = -1;
+      return;
+    }
+    if (TV && moving !== i) return;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       move(i, e.key === 'ArrowUp' ? -1 : 1, true);
@@ -108,6 +119,7 @@
         {#each list as p, i (p.id)}
           <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
           <li
+            class:moving={moving === i}
             draggable="true"
             class:drag={dragI === i}
             class:over={overI === i && dragI !== i}
@@ -131,6 +143,9 @@
               bind:this={rows[i]}
               class="grip"
               aria-label={t('providers.settings.rowAria', { n: i + 1, name: p.name })}
+              aria-pressed={TV ? moving === i : undefined}
+              onclick={TV ? () => (moving = moving === i ? -1 : i) : undefined}
+              onblur={TV ? () => requestAnimationFrame(() => moving >= 0 && document.activeElement !== rows[moving] && (moving = -1)) : undefined}
               onkeydown={(e) => rowKey(e, i)}>⋮⋮</button
             >
             <span class="n">{i + 1}</span>
@@ -149,7 +164,7 @@
         {/each}
       </ol>
       <div class="act">
-        <small>{t('providers.settings.keys')}</small>
+        <small>{t(TV ? 'providers.settings.keysTv' : 'providers.settings.keys')}</small>
         <button class="btn" disabled={!custom} onclick={reset}>{t('providers.settings.reset')}</button>
       </div>
     {/if}
@@ -216,8 +231,12 @@
   li.drag {
     opacity: 0.5;
   }
-  li.over {
+  li.over,
+  li.moving {
     border-color: var(--accent);
+  }
+  li.moving {
+    background: var(--accent-soft);
   }
   .grip {
     background: none;

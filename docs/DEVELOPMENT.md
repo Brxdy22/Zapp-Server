@@ -156,6 +156,12 @@ docs/             these notes
   same rule as the `ws` filter). Title: Down from the buttons goes to the picked season tab, Up from the first
   episode back to it, focus into the hero scrolls to the top. A disabled `[data-nav-first]` is waited for.
   VodMenu keeps every arrow on TV (no page scroll that would close it).
+- Settings on TV (0.6-dev13): `[data-nav-lines]` on the page makes Up/Down go line by line, nearest sideways
+  (`pickLine`, tvnav-core.js). Accent swatches and the profile picker tiles: Left/Right only, Up/Down leave.
+  Provider order: OK on a grip = move mode (Up/Down move, OK / Back done), the D-pad passing by never
+  reorders. Profile editor: opens on its name field, Back cancels, focus goes back to Edit / Add profile.
+  Backup / restore is hidden (no file picker, no downloads in the WebView). Focus whose element got disabled
+  or removed goes to the nearest one on screen (`back2`), not the page top.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

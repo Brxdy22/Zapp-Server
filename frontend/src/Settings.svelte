@@ -206,7 +206,8 @@
   </div>
 {/snippet}
 
-<div class="set">
+<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js) -->
+<div class="set" data-nav-lines>
   <h1>{t('settings.title')}</h1>
   {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
 
@@ -357,7 +358,8 @@
     </div>
   </section>
 
-  {#if shows(who, 'backup')}<StateIO />{/if}
+  <!-- not on TV: no file picker, and the WebView does not save downloads -->
+  {#if shows(who, 'backup')}{#if !TV}<StateIO />{/if}{/if}
   <AuthSettings />
   {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
 </div>

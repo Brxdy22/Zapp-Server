@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, fieldLeaves, isRoot, zoomOf, okKeys, holdKind } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 
@@ -87,10 +87,38 @@ function first(scope, wait = false) {
   return field;
 }
 
+// The page spot to go back to: el itself while it can take focus, else (it got disabled, eg a "move up"
+// button on the row now first, or removed, eg a button a form replaced) the nearest focusable on screen
+// to where it was (lastRect: where the last page spot sat after its move)
+let lastRect = null;
+function back2(el) {
+  if (!el) return null;
+  const live = el.isConnected;
+  if (live && !inView(el)) return null;
+  if (live && !el.disabled && !el.closest('[inert]')) return el;
+  const r = live ? el.getBoundingClientRect() : el === lastMain ? lastRect : null;
+  const main = mainEl();
+  if (!r || !main) return null;
+  const { els, rs } = collect(main, live ? el : null, false);
+  const cx = (r.left + r.right) / 2,
+    cy = (r.top + r.bottom) / 2;
+  const vw = winW(),
+    vh = winH();
+  let best = null,
+    bd = Infinity;
+  rs.forEach((c, i) => {
+    if (c.bottom <= 0 || c.top >= vh || c.right <= 0 || c.left >= vw) return; // on screen only
+    const d = Math.hypot((c.left + c.right) / 2 - cx, (c.top + c.bottom) / 2 - cy);
+    if (d < bd && shown(els[i])) (bd = d), (best = els[i]);
+  });
+  return best;
+}
+
 function go(el) {
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   fit(el); // after the scroll: where it really sits
+  if (el === lastMain) lastRect = el.getBoundingClientRect(); // layout is clean here (fit read it)
 }
 
 // ---------- focus ring that a clipping box would cut ----------
@@ -136,7 +164,7 @@ let lastKey = null; // history entry it was focused on
 function move(t, dir) {
   const main = mainEl();
   if (!t || t === document.body || t === de || !t.isConnected) {
-    const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(main) || first(scopeOf(null));
+    const el = back2(lastMain) || first(main) || first(scopeOf(null));
     if (el) go(el);
     return !!el;
   }
@@ -168,6 +196,23 @@ function move(t, dir) {
     if (!a) return false;
     go(a);
     return true;
+  }
+  // Forms ([data-nav-lines], Settings): Up/Down go line by line, nearest sideways (pickLine)
+  const lines = (dir === 'up' || dir === 'down') && !fromRail && t.closest?.('[data-nav-lines]');
+  if (lines) {
+    const ix = [],
+      sub = [];
+    els.forEach((el, i) => lines.contains(el) && (ix.push(i), sub.push(rs[i])));
+    for (let n = 0; n < 16; n++) {
+      const j = pickLine(from, sub, dir);
+      if (j < 0) break;
+      if (shown(els[ix[j]])) {
+        go(els[ix[j]]);
+        return true;
+      }
+      ix.splice(j, 1);
+      sub.splice(j, 1);
+    }
   }
   // Right is strict (end of a row stays put, no diagonal jump); the others may go diagonal (Left -> rail)
   for (let n = 0; n < 16; n++) { // skips hidden ones (eg a whole hidden control bar) one by one
@@ -320,6 +365,7 @@ addEventListener('focusin', (e) => {
     lastKey = history.state?.zk ?? null;
   }
   fit(t);
+  if (t === lastMain) lastRect = t.getBoundingClientRect(); // fit just read layout; go() reads it again after its scroll
   tip(t);
 });
 
@@ -379,7 +425,7 @@ addEventListener('focusout', (e) => {
   requestAnimationFrame(() => {
     const a = document.activeElement;
     if (pend || (a && a !== document.body && a !== de)) return;
-    const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(mainEl()) || first(scopeOf(null));
+    const el = back2(lastMain) || first(mainEl()) || first(scopeOf(null));
     el?.focus({ preventScroll: true });
   });
 });
@@ -430,7 +476,7 @@ function back() {
   const main = mainEl();
   // side spot player: Back = back to the page
   if (sideOf(t)) {
-    const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(main);
+    const el = back2(lastMain) || first(main);
     if (el) {
       go(el);
       return true;
