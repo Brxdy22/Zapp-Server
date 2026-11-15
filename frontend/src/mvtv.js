@@ -22,3 +22,28 @@ export function addTile(ch) {
   playIn(j, ch);
   return j;
 }
+
+// Several channels in: 300 ms apart, so the tiles do not all start (playlist, decoder) in the same frame
+export function addMany(chs, gap = 300) {
+  chs.forEach((ch, k) => (k ? setTimeout(() => addTile(ch), k * gap) : addTile(ch)));
+}
+
+// Pick mode: the Live guide picks channels for multiview (MvPick.svelte banner). tile -1 = add (staged, then
+// Play / Done), i = change the channel of tile i. From full screen (tile menu, control bar) the grid closes
+// and the guide grid gets the focus; on another page the Live tab opens first.
+export function startPick(tile = -1, id = null) {
+  MV.pick = { tile, id };
+  if (P.full) {
+    document.activeElement?.blur?.(); // the bar button had it: focus goes to the guide, not back to the bar
+    P.full = false;
+  }
+  const grid = () => document.querySelector('.guide .grid');
+  if (!grid()) location.hash = P.ch && !P.off ? `#/live/${P.ch.id}` : '#/live';
+  let n = 0;
+  const go = () => {
+    const g = grid();
+    if (g) return g.focus({ preventScroll: true });
+    if (++n < 40) setTimeout(go, 50);
+  };
+  setTimeout(go, 30);
+}

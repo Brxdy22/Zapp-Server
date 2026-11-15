@@ -11,7 +11,7 @@
   import { placeTiles, neighbor, swapTiles, backStep } from './mvnav.js';
   import { t as tt } from './i18n.svelte.js';
   import { openActs } from './watch.svelte.js';
-  import { cap, count } from './mvtv.js';
+  import { cap, count, startPick } from './mvtv.js';
 
   let { host, stages, full, onbar, onfull, refocus } = $props();
 
@@ -36,7 +36,9 @@
 
   // Cursor: a tile with a channel, the sound tile when the grid opens
   $effect(() => {
-    if (full) MV.cur = P.active;
+    if (!full) return;
+    MV.cur = mvHook.cur ?? P.active; // back from a change-channel pick: that tile
+    mvHook.cur = null;
   });
   $effect(() => {
     if (!rects[MV.cur]) MV.cur = P.active;
@@ -155,9 +157,11 @@
         ? [{ label: tt('mv.grid'), run: endSolo }]
         : [
             { label: tt('mv.solo'), run: () => toSolo(i) },
+            { label: tt('mv.chg'), run: () => startPick(i) },
             { label: tt(P.spot === i ? 'mv.spotOff' : 'mv.spotOn'), run: () => toggleSpotlight(i) },
             { label: tt('mv.move'), run: () => ((MV.cur = i), (move = true)) },
           ];
+    if (solo < 0 && count() < cap()) items.push({ label: tt('mv.addCh'), run: () => startPick() });
     items.push({ label: tt('mv.remove'), run: () => closeTile(i) });
     openActs(anc || host, items, host);
   }

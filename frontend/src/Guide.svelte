@@ -13,7 +13,7 @@
 <script>
   import { untrack } from 'svelte';
   import {
-    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo,
+    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo, MV, mvHook,
   } from './player.svelte.js';
   import { openActs } from './watch.svelte.js';
   import { remOk } from './c3-core.js';
@@ -522,6 +522,7 @@
   // is OK on the player itself (Player.svelte).
   function okRow(row) {
     if (!row) return;
+    if (TV && MV.pick) return mvHook.pick?.(row.ch); // multiview pick mode (MvPick.svelte)
     if (TV && !P.off && (P.ch?.id === row.ch.id || asked === row.ch.id)) {
       if (P.ch?.id === row.ch.id) return (P.full = true);
       return (fullFor = row.ch.id); // still switching: full screen once it is on
@@ -549,7 +550,7 @@
     const items = [{ label: tt('guide.actFull'), run: full }];
     if (!on) items.push({ label: tt('guide.actPlay'), run: () => playRow(row) });
     // TV multiview: into the next free tile (lazy TV module)
-    if (TV) items.push({ label: tt('guide.actMv'), run: () => import('./mvtv.js').then((m) => m.addTile(ch)) });
+    if (TV) items.push({ label: tt('guide.actMv'), run: () => (MV.pick ? mvHook.pick?.(ch) : (MV.pick = { tile: -1, id: ch.id })) });
     items.push({ label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) });
     if (prog && remOk(prog, Date.now()))
       items.push({ label: tt(hasRem(ch.id, prog.s) ? 'guide.remindOff' : 'guide.remind'), run: () => toggleReminder(ch, prog) });
@@ -659,6 +660,9 @@
   {/if}
   {#if RC.list.some((c) => c.id !== P.ch?.id)}
     {#await import('./RecentRow.svelte') then M}<M.default />{/await}
+  {/if}
+  {#if TV && MV.pick}
+    {#await lazy(import('./MvPick.svelte'), 'mv') then M}<M.default />{/await}
   {/if}
   <div class="filters">
   <input

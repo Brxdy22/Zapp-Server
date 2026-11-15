@@ -1131,6 +1131,18 @@
     "leaveQ": "Leave multiview?",
     "toGuide": "Back to guide",
     "exit": "Exit multiview",
-    "exitHint": "Back to guide keeps all tiles playing. Exit keeps the sound tile only."
+    "exitHint": "Back to guide keeps all tiles playing. Exit keeps the sound tile only.",
+    "chg": "Change channel",
+    "addCh": "Add channel",
+    "addBtn": "Multiview: add channels",
+    "add": "Add to multiview",
+    "change": "Change channel of tile {n}",
+    "pickAria": "Multiview channel picker",
+    "pickHint": "OK on a channel adds it",
+    "clear": "Clear",
+    "play": "Play",
+    "done": "Done",
+    "already": "Already in multiview",
+    "full": "Multiview is full ({max} tiles)"
   }
 }

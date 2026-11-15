@@ -6,6 +6,7 @@
   import { P, T, togglePlay, setMuted, exit } from './player.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import SeekBar from './SeekBar.svelte';
+  import { startPick } from './mvtv.js';
 
   let { on, muted, full, onzap, onfull, el = $bindable() } = $props();
   const err = $derived(!!T[P.active].error);
@@ -38,6 +39,10 @@
     {#if !err}
       <span class="tvtrk">{#await import('./LiveTracks.svelte') then M}<M.default look="bar" />{/await}</span>
     {/if}
+    <!-- multiview: the guide picks channels (mvtv.js) -->
+    <button onclick={() => startPick()} aria-label={tt('mv.addBtn')}>
+      <svg viewBox="0 0 24 24"><path d="M3 5h8v6H3zM13 5h8v6h-8zM3 13h8v6H3zM17 13v6M14 16h6" /></svg>
+    </button>
     <button onclick={exit} aria-label={tt('player.exitAria')}>
       <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
     </button>
