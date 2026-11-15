@@ -34,18 +34,19 @@ Version 0.5. Author: Brxdy22. MIT licence.
 
 ### New in 0.5
 
+- **Sign in with your Dispatcharr account:** Zapp asks for the username and password you use in Dispatcharr, and Dispatcharr checks them. No separate accounts, and Zapp never stores the password. "Remember me" keeps a device signed in for 90 days. Replaces the 0.5-dev PIN lock.
 - **Subtitles:** VOD text tracks as WebVTT, live captions the stream carries. Default language in Settings.
 - **Audio tracks:** pick the audio track on live channels and on movies and episodes.
 - **Source picker:** a title on several providers can play from any of them. Default follows Settings > Providers order, then the best match. A source that fails is skipped and the next one plays.
 - **Picture in picture** (`P`).
 - **Recent channels** row, and `Backspace` jumps back to the last channel.
-- **Profiles:** a "Who's watching?" picker. Each profile has its own favourites, watch later, liked, resume points, history and dashboard layouts. Catalog, settings and the PIN lock are shared.
+- **Profiles:** a "Who's watching?" picker. Each profile has its own favourites, watch later, liked, resume points, history and dashboard layouts. Catalog and settings are shared. Signing in with a Dispatcharr user picks the profile with the same name, if there is one.
 - **Accent colour** picker.
 - **Install as an app** (PWA) on desktop or phone.
 - **Media keys:** OS media keys and the lock screen control playback (Media Session API).
 - **EPG reminders:** set one from the guide (`R`). You get a browser notification when the programme starts, while a Zapp tab or the installed app is open.
 - **Translations:** English base, drop-in locale files. See [docs/I18N.md](docs/I18N.md).
-- **Backup / restore:** Settings > Data exports your data (favourites, watch later, liked, resume points, layouts, settings) as JSON and imports it again (merge or replace). No PIN, secrets or device tokens in the file.
+- **Backup / restore:** Settings > Data exports your data (favourites, watch later, liked, resume points, layouts, settings) as JSON and imports it again (merge or replace). No login sessions, secrets or device tokens in the file.
 - **Device pairing** for TV apps: a code or QR on the TV, approve in Zapp. See [docs/DEVICE_API.md](docs/DEVICE_API.md).
 - **Database migrations** with a schema version. See [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 - **Outage banner:** a small banner says when the Zapp server or Dispatcharr cannot be reached, and clears by itself once it is back. It costs no requests while all is well.
@@ -88,6 +89,7 @@ All config comes from environment variables.
 | `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read token) for title pages, genres, popularity and theme search | none |
 | `ZAPP_PUBLIC_URL` | Public base URL used in pairing links and QR codes, e.g. `https://zapp.example.com` | from the request |
 | `TRUSTED_PROXIES` | Comma list of IPs / CIDRs (or `*`) allowed to set `X-Forwarded-For`, `-Proto` and `-Host` | `127.0.0.1,::1` |
+| `LOGIN` | `on`: everyone signs in with a Dispatcharr account. `off`: no sign-in, anyone who reaches Zapp can use it (not advised) | `on` |
 
 Keep secrets such as `TMDB_KEY` and the password in an env file, not in the compose file:
 
@@ -108,7 +110,7 @@ Keep secrets such as `TMDB_KEY` and the password in an env file, not in the comp
 
 Zapp works behind Traefik, nginx or any other HTTP proxy. Point the proxy at port 8080.
 
-Set `TRUSTED_PROXIES` to the proxy's IP or its Docker subnet, for example `172.18.0.0/16`. Only these peers may set the forwarded headers. If the proxy runs in another container and is not trusted, Zapp sees the proxy as the client: client IPs, secure cookies and pairing URLs then use the direct connection. `*` trusts every peer; use it only when nothing else can reach Zapp.
+Set `TRUSTED_PROXIES` to the proxy's IP or its Docker subnet, for example `172.18.0.0/16`. Only these peers may set the forwarded headers. If the proxy runs in another container and is not trusted, Zapp sees the proxy as the client: client IPs, secure cookies and pairing URLs then use the direct connection, and every sign-in shares the proxy's rate limit. `*` trusts every peer; use it only when nothing else can reach Zapp.
 
 nginx example:
 
@@ -136,9 +138,12 @@ Set `ZAPP_PUBLIC_URL` if the proxy does not pass `X-Forwarded-Host` and pairing 
 
 ## Security
 
-- **PIN lock (optional, off by default):** Settings > Security. 4-12 digits, stored as a salted scrypt hash. Each browser unlocks once for 30 days (HttpOnly cookie). After 5 wrong tries the wait doubles (up to 5 min). One PIN covers all profiles. Forgot it: stop Zapp and run `sqlite3 zapp.db "DELETE FROM meta WHERE key='auth.pin'"` in the data folder.
+- **Sign-in with Dispatcharr:** every browser signs in with a Dispatcharr username and password. Zapp sends them to Dispatcharr's own login (`/api/accounts/token/`) and keeps neither the password nor Dispatcharr's tokens. Any Dispatcharr user that can log in to Dispatcharr can use Zapp; Dispatcharr's network rules for its UI apply too.
+- **Sessions:** a random token in an HttpOnly, SameSite=Lax cookie (Secure when the page came over HTTPS, see [Reverse proxy](#reverse-proxy)). Zapp stores only its SHA-256 hash. Without "Remember me" the cookie ends with the browser and the session after 1 day unused. With it, the session lasts 90 days after its last use and renews itself. Settings > Account shows who is signed in, lists the signed-in browsers (an admin sees everyone's) and signs any of them out. A user deleted or disabled in Dispatcharr loses every Zapp session (checked at app start, at most every 6 hours per user, when Zapp's own account is a Dispatcharr admin).
+- **Wrong passwords:** after 5 wrong tries from one IP or for one username the wait doubles each time (up to 5 min); 20 across all IPs trigger the same. Dispatcharr's own login limit (3 tries a minute per IP) also applies: Zapp passes the real client IP on.
+- **TV apps** do not sign in with a password: they pair with a code (see [docs/DEVICE_API.md](docs/DEVICE_API.md)).
 - Security headers on every response, and a Content Security Policy on the page.
-- The PIN is a simple lock. Use HTTPS or a VPN if Zapp is open to the internet.
+- Use HTTPS (or a VPN) if Zapp is open to the internet: the password travels to Zapp on the sign-in request.
 
 ## Good to know
 

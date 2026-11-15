@@ -1,7 +1,8 @@
 <script>
   // Profile switcher at the foot of the nav (bottom bar on phones): the active profile's avatar; click opens a
-  // small menu (other profiles, Manage profiles). Hidden with a single profile. No requests: main.js loaded P.
+  // small menu (other profiles, Manage profiles, Sign out). Hidden with a single profile. No requests: main.js loaded P.
   import { P, current, initial, switchTo } from './profiles.svelte.js';
+  import { who, signOut } from './session.js';
   // i18n (English catalogue) is not in the main bundle: loaded here only when the switcher shows
   let t = $state((k, v) => (k === 'profiles.switchTitle' ? v.name : ''));
   $effect(() => {
@@ -45,6 +46,9 @@
           </button>
         {/each}
         <a role="menuitem" href="#/settings" onclick={() => (open = false)}>{t('profiles.manage')}</a>
+        {#if who.enabled && who.user}
+          <button role="menuitem" onclick={signOut}>{t('login.signOut')}</button>
+        {/if}
       </div>
     {/if}
   </div>

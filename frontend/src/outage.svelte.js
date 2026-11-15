@@ -4,7 +4,7 @@ import { classify, isApi, suspect } from './outage-core.js';
 // well: it only watches fetch() results (no request of its own). A network error or a 502/503/504 from
 // an /api/ call triggers one /api/health check (at most every 5 s); the banner shows only when that
 // check confirms the outage, then health is polled every 10 s (paused while the tab is hidden) until
-// it clears. Open without a PIN session, so the lock never hides it.
+// it clears. Open without a login session, so the sign-in page never hides it.
 export const O = $state({ kind: '' }); // '' | 'server' | 'upstream'
 
 let f0 = null; // the unwrapped fetch: health checks never feed back into the watcher

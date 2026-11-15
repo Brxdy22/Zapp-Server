@@ -17,6 +17,24 @@ def _jwt_exp(token: str) -> float:
         return time.time() + 60
 
 
+class LoginError(Exception):
+    """A user login Dispatcharr refused or could not answer. status: 401 wrong, 403 network policy,
+    429 throttled (retry = seconds), 503 unreachable / odd answer. Never carries the password."""
+
+    def __init__(self, status: int, retry: int = 0):
+        super().__init__(status)
+        self.status = status
+        self.retry = retry
+
+
+def _fwd(client_ip):
+    """Real client IP for Dispatcharr's per-IP login throttle, network policy and logs. Dispatcharr believes
+    these only from a trusted proxy peer (loopback / private by default), which Zapp next to it is."""
+    if not client_ip or client_ip == "?":
+        return {}
+    return {"X-Real-IP": client_ip, "X-Forwarded-For": client_ip}
+
+
 PROBE_EVERY = 5.0  # s between health probes while down
 PROBE_TIMEOUT = 3.0
 
@@ -83,6 +101,67 @@ class Dispatcharr:
         data = r.json()
         self._access, self._refresh = data["access"], data["refresh"]
         self._exp = _jwt_exp(self._access)
+
+    async def user_login(self, username: str, password: str, client_ip: str | None = None) -> dict:
+        """Check a person's Dispatcharr login (web login page). -> {"uid", "username", "level"}; raises
+        LoginError. Dispatcharr's tokens are used once for users/me/ and dropped: nothing is kept."""
+        h = _fwd(client_ip)
+        try:
+            r = await self.http.post("/api/accounts/token/", json={"username": username, "password": password},
+                                     headers=h, timeout=15)
+        except httpx.HTTPError:
+            raise LoginError(503) from None
+        if r.status_code == 429:
+            try:
+                retry = int(float(r.headers.get("retry-after") or 60))
+            except ValueError:
+                retry = 60
+            raise LoginError(429, max(1, min(retry, 3600)))
+        if r.status_code in (400, 401):
+            raise LoginError(401)
+        if r.status_code == 403:
+            raise LoginError(403)
+        try:
+            access = r.json()["access"] if r.status_code == 200 else None
+        except (ValueError, KeyError, TypeError):
+            access = None
+        if not access:
+            raise LoginError(503)
+        user = {"uid": None, "username": username, "level": None}
+        try:
+            m = await self.http.get("/api/accounts/users/me/", headers={**h, "Authorization": f"Bearer {access}"},
+                                    timeout=10)
+            if m.status_code == 200:
+                d = m.json()
+                if isinstance(d.get("id"), int):
+                    user["uid"] = d["id"]
+                if isinstance(d.get("username"), str) and d["username"]:
+                    user["username"] = d["username"]
+                if isinstance(d.get("user_level"), int):
+                    user["level"] = d["user_level"]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass  # login itself was fine: keep the typed name
+        return user
+
+    async def user_lookup(self, uid: int):
+        """A Dispatcharr user by id, with Zapp's service account: {"username", "level"}, None when deleted /
+        disabled; raises on anything else (no admin right, down, odd answer) so the caller keeps its sessions.
+        Reads the users list (admin only), not users/<id>/: "gone" must come from a list that answered, never
+        from a 404 that could also mean "no such endpoint on this Dispatcharr version"."""
+        r = await self.get("/api/accounts/users/")
+        r.raise_for_status()
+        rows = r.json()
+        if isinstance(rows, dict):
+            rows = rows.get("results")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("unexpected users list")
+        for d in rows:
+            if isinstance(d, dict) and d.get("id") == uid:
+                if d.get("is_active") is False:
+                    return None
+                return {"username": d.get("username") if isinstance(d.get("username"), str) else None,
+                        "level": d.get("user_level") if isinstance(d.get("user_level"), int) else None}
+        return None
 
     async def _renew(self):
         if self._refresh:

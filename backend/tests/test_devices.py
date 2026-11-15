@@ -8,6 +8,7 @@ from pathlib import Path
 from starlette.testclient import TestClient
 
 from zapp import auth, db, devices, main
+from zapp.dispatcharr import LoginError
 from zapp.settings import Settings
 
 
@@ -107,7 +108,7 @@ class Api(unittest.TestCase):
         st = main._inner.state
         st.db = self.conn
         st.settings = Settings(self.conn)
-        st.auth = self.a = auth.Auth(self.conn)
+        st.auth = self.a = auth.Auth(self.conn, required=False)  # LOGIN=off; test_login_on turns it on
         st.devices = self.d = devices.Devices(self.conn)
         self.web = TestClient(main.app)
         self.tv = TestClient(main.app, raise_server_exceptions=False)  # TV routes hit missing state: 500 = allowed
@@ -152,10 +153,17 @@ class Api(unittest.TestCase):
         self.assertEqual(self.tv.get("/api/settings", headers=self.H("nope")).status_code, 401)
         self.assertEqual(self.web.delete("/api/devices/999").status_code, 404)
 
-    def test_lock_on(self):
-        self.assertEqual(self.web.post("/api/auth/pin", json={"pin": "1234"}).status_code, 200)
+    def test_login_on(self):
+        async def verify(user, pw, ip):
+            if (user, pw) != ("alice", "test-pass"):
+                raise LoginError(401)
+            return {"uid": 2, "username": user, "level": 1}
+
+        main._inner.state.auth = self.a = auth.Auth(self.conn, verify)
+        r = self.web.post("/api/auth/login", json={"username": "alice", "password": "test-pass"})
+        self.assertEqual(r.status_code, 200)
         stranger = TestClient(main.app)
-        # pairing start/poll are open; approve needs the PIN session
+        # pairing start/poll are open; approve needs a login session
         s = stranger.post("/api/device/pair/start").json()
         self.assertEqual(stranger.post("/api/device/pair/approve", json={"code": s["code"]}).status_code, 401)
         self.assertEqual(stranger.get("/api/devices").status_code, 401)
@@ -170,8 +178,9 @@ class Api(unittest.TestCase):
         self.assertEqual(self.tv.get("/api/live/1/index.m3u8", params={"dt": "bad"}).status_code, 401)
         self.assertEqual(self.tv.get("/api/channels", params={"dt": tok}).status_code, 401)  # dt: media URLs only
         for m, p, body in (("GET", "/api/settings", None), ("PUT", "/api/settings", {}),
-                           ("POST", "/api/settings/action/reindex", None), ("POST", "/api/auth/pin", {"pin": None}),
-                           ("POST", "/api/auth/login", {"pin": "1234"}), ("GET", "/api/devices", None),
+                           ("POST", "/api/settings/action/reindex", None), ("GET", "/api/auth/sessions", None),
+                           ("POST", "/api/auth/login", {"username": "alice", "password": "test-pass"}),
+                           ("POST", "/api/auth/logout", None), ("GET", "/api/devices", None),
                            ("DELETE", "/api/devices", None), ("DELETE", f"/api/devices/{dev['id']}", None),
                            ("POST", "/api/device/pair/approve", {"code": "AAAAAA"})):
             r = self.tv.request(m, p, headers=self.H(tok), json=body)

@@ -1,7 +1,7 @@
 """TV device pairing + device tokens (for the Android TV apps, 0.6+). See docs/DEVICE_API.md.
 
 Flow: the TV calls POST /api/device/pair/start (open, rate-limited) and shows the 6-char code plus a QR of
-approve_url. Someone signed in to the web app (PIN session if the lock is on) approves the code with a
+approve_url. Someone signed in to the web app (Dispatcharr login, see auth.py) approves the code with a
 device name. The TV polls GET /api/device/pair/poll and receives its token once; then it sends
 `Authorization: Bearer <token>` (or `?dt=<token>` on stream/image URLs only).
 
@@ -12,7 +12,7 @@ pairing codes (low entropy) are compared with hmac.compare_digest against every 
 last_seen is kept in memory and written at most once per SEEN_EVERY seconds per device, off the event loop.
 
 Scope: a device token may browse, play, use favourites, resume/progress, watch later/liked and stats; it
-may NOT touch settings, the PIN (/api/auth/*), approve pairings or manage devices (DENY below) -> 403.
+may NOT touch settings, the login (/api/auth/*), approve pairings or manage devices (DENY below) -> 403.
 """
 import asyncio
 import hashlib
@@ -362,8 +362,8 @@ async def pair_poll(request):
 
 
 async def pair_approve(request):
-    """POST {code, name} -> {"device": {...}}. Needs a PIN session when the lock is on (middleware + here);
-    never a device token (middleware 403). Wrong codes back off like wrong PINs."""
+    """POST {code, name} -> {"device": {...}}. Needs a login session (middleware + here);
+    never a device token (middleware 403). Wrong codes back off like wrong logins."""
     a = request.app.state.auth
     if a.enabled and not a.check(request.headers.get("cookie", "")):
         return _err("locked", 401)
@@ -440,4 +440,4 @@ async def device_me(request):
 ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/poll", pair_poll, ["GET"]),
           ("/api/device/pair/approve", pair_approve, ["POST"]), ("/api/device/me", device_me, ["GET", "DELETE"]),
           ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]))
-OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no PIN session needed
+OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no login session needed

@@ -19,6 +19,7 @@ from zapp.settings import Settings
 from zapp.stats import Stats
 from zapp.sync import FavSync, progress_of
 
+from test_auth import login_on
 from test_progress import ROWS, prog_value
 from test_shelves import NOW, Base
 from test_sync import FakeDC
@@ -53,7 +54,7 @@ class Api(unittest.TestCase):
         st = main._inner.state
         st.db = c
         st.settings = Settings(c)
-        st.auth = auth.Auth(c)
+        st.auth = auth.Auth(c, required=False)  # LOGIN=off; the login tests turn it on
         st.profiles = self.pr = profiles.Profiles(c)
         st.devices = self.dv = devices.Devices(c, self.pr)
         st.stats = self.st = FakeStats(Path(self.tmp.name) / "zapp.db")
@@ -235,8 +236,8 @@ class Api(unittest.TestCase):
         self.assertEqual(c.execute("SELECT profile_id FROM resume").fetchall(), [(1,)])
         self.assertEqual(c.execute("SELECT profile_id FROM plays").fetchall(), [(1,)])
 
-    def test_pin_lock_covers_profiles(self):
-        self.assertEqual(self.c.post("/api/auth/pin", json={"pin": "1234"}).status_code, 200)
+    def test_login_covers_profiles(self):
+        login_on(self.c, self.conn)
         other = TestClient(main.app)
         self.assertEqual(other.get("/api/profiles").status_code, 401)
         self.assertEqual(other.post("/api/profiles", json={"name": "X"}).status_code, 401)

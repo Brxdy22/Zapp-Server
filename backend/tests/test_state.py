@@ -14,6 +14,8 @@ from starlette.testclient import TestClient
 from zapp import auth, db, devices, main, profiles, state
 from zapp.settings import Settings
 
+from test_auth import login_on
+
 
 class FakeStats:
     def __init__(self, path):
@@ -39,7 +41,7 @@ class Api(unittest.TestCase):
         st = main._inner.state
         st.db = c
         st.settings = Settings(c)
-        st.auth = self.a = auth.Auth(c)
+        st.auth = self.a = auth.Auth(c, required=False)  # LOGIN=off; the login tests turn it on
         st.profiles = self.pr = profiles.Profiles(c)
         st.devices = devices.Devices(c, self.pr)
         st.stats = self.st = FakeStats(Path(self.tmp.name) / "zapp.db")
@@ -81,7 +83,7 @@ class Api(unittest.TestCase):
         return (client or self.c).post("/api/state/import", params=p, content=json.dumps(d))
 
     def test_export_contents_no_secrets(self):
-        self.assertEqual(self.c.post("/api/auth/pin", json={"pin": "1234"}).status_code, 200)
+        login_on(self.c, self.conn)
         self.conn.execute("INSERT INTO devices (name, hash, created) VALUES ('tv', 'deadbeefhash', 1)")
         self.conn.commit()
         r = self.export()
@@ -99,9 +101,10 @@ class Api(unittest.TestCase):
         self.assertEqual(x["resume"][0]["sid"], 20)
         self.assertEqual(x["layouts"]["server"]["order"], ["a"])
         txt = r.text
-        pin = self.conn.execute("SELECT value FROM meta WHERE key=?", (auth.PIN_KEY,)).fetchone()[0]
-        secret = self.conn.execute("SELECT value FROM meta WHERE key=?", (auth.SECRET_KEY,)).fetchone()[0]
-        for bad in ("deadbeefhash", secret, *(v for v in json.loads(pin).values() if isinstance(v, str) and len(v) > 8), "auth.", "plays", "devices"):
+        a = main._inner.state.auth
+        tok = self.c.cookies.get(auth.COOKIE)
+        for bad in ("deadbeefhash", tok, *(m["hash"] for m in a.meta.values()), "alice", "sessions", "plays",
+                    "devices"):
             self.assertNotIn(str(bad), txt)
 
     def test_roundtrip_replace_and_preview(self):
@@ -189,8 +192,8 @@ class Api(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT channel_id FROM favourites ORDER BY pos").fetchall(), [(5,), (2,)])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM liked").fetchone()[0], 1)
 
-    def test_pin_and_device_tokens(self):
-        self.assertEqual(self.c.post("/api/auth/pin", json={"pin": "1234"}).status_code, 200)
+    def test_login_and_device_tokens(self):
+        login_on(self.c, self.conn)
         other = TestClient(main.app)
         self.assertEqual(other.get("/api/state/export").status_code, 401)
         self.assertEqual(other.post("/api/state/import", content=b"{}").status_code, 401)

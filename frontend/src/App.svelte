@@ -135,7 +135,7 @@
         {#if route.kind === 'person'}
           {#await lazy(import('./Person.svelte'), 'person', 'title', 'vodfilter') then M}<M.default id={route.arg} />{/await}
         {:else if route.kind !== 'episode'}
-          {#await lazy(import('./Title.svelte'), 'title', 'vodfilter', 'providers') then M}<M.default id={route.arg} kind={route.kind} />{/await}
+          {#await lazy(import('./Title.svelte'), 'title', 'similar', 'vodfilter', 'providers') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
       {/key}
     {:else if route.page === 'myzapp'}
@@ -145,7 +145,7 @@
     {:else if route.page === 'pair'}
       {#await lazy(import('./Devices.svelte'), 'devices', 'profiles') then M}<M.default page code={route.code} />{/await}
     {:else if route.page === 'settings'}
-      {#await lazy(import('./Settings.svelte'), 'settings', 'tracks', 'auth', 'accent', 'pwa', 'reminders', 'profiles', 'providers', 'devices') then M}<M.default />{/await}
+      {#await lazy(import('./Settings.svelte'), 'settings', 'tracks', 'login', 'accent', 'pwa', 'reminders', 'profiles', 'providers', 'devices') then M}<M.default />{/await}
     {:else}
       <div class="soon-page">
         <h1>{t('app.nav.' + NAV.find((n) => n.id === route.page).key)}</h1>

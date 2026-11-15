@@ -50,6 +50,15 @@ function remember(id) {
   setCookie(id);
 }
 
+/** After a login: the profile named like the Dispatcharr user (id from the server) becomes this browser's
+ *  choice. No match (null): nothing changes, the picker works as before. */
+export function prefer(id) {
+  if (Number.isInteger(id) && id > 0) remember(id);
+}
+
+/** Sign out: drop this browser's profile choice. */
+export const forget = () => remember(0);
+
 /** Switch profile: store the choice, reload (fresh preloads and stores under the new profile). */
 export function switchTo(id) {
   remember(id);

@@ -1,108 +1,102 @@
 <script>
-  // Settings > Security: optional PIN lock (off by default). Turning off or changing needs the current PIN.
-  // Status is fetched once when the Settings tab opens; nothing runs elsewhere.
+  // Settings > Account: who is signed in (Dispatcharr account), Sign out, and the signed-in browsers
+  // (own ones; a Dispatcharr admin sees everyone's) with per-browser sign out. The list loads only on "Show".
   import { t } from './i18n.svelte.js';
+  import { who, signOut } from './session.js';
+  import { agentLabel } from './login-core.js';
 
-  let on = $state(null); // null until /api/auth/status answers
-  let mode = $state(''); // '' | 'on' | 'change' | 'off'
-  let cur = $state('');
-  let pin = $state('');
-  let pin2 = $state('');
+  let open = $state(false);
+  let rows = $state(null); // null until loaded
   let busy = $state(false);
   let msg = $state('');
   let bad = $state(false);
+  const others = $derived(rows ? rows.filter((r) => !r.current).length : 0);
+  const all = $derived(!!(who.user?.admin && rows?.some((r) => r.user.toLowerCase() !== who.user.name.toLowerCase())));
 
-  $effect(() => {
-    fetch('/api/auth/status', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && (on = d.enabled))
-      .catch(() => {});
-  });
+  const fmt = (ts) => new Date(ts * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  const agent = (ua) => agentLabel(ua) || t('login.unknownAgent');
 
-  const digits = (v) => v.replace(/\D/g, '').slice(0, 12);
-  function open(m) {
-    mode = m;
-    cur = pin = pin2 = '';
-    msg = '';
+  async function load() {
+    try {
+      const r = await fetch('/api/auth/sessions', { cache: 'no-store' });
+      if (r.ok) rows = (await r.json()).sessions;
+      else fail(r.status);
+    } catch {
+      fail(0);
+    }
   }
-  const ready = $derived(
-    (mode === 'off' || (pin.length >= 4 && pin === pin2)) && (mode === 'on' || cur.length >= 4)
-  );
+  function fail(status) {
+    bad = true;
+    msg = status ? t('common.failedHttp', { status }) : t('common.unreachable');
+  }
+  function toggle() {
+    open = !open;
+    msg = '';
+    if (open) load();
+  }
 
-  async function save(e) {
-    e.preventDefault();
-    if (!ready || busy) return;
+  async function end(id) {
+    if (busy) return;
     busy = true;
     msg = '';
     try {
-      const r = await fetch('/api/auth/pin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: mode === 'off' ? null : pin, current: cur || undefined }),
-      });
-      const d = await r.json().catch(() => ({}));
+      const r = await fetch(id == null ? '/api/auth/sessions' : `/api/auth/sessions/${id}`, { method: 'DELETE' });
       if (r.ok) {
         bad = false;
-        msg = t({ on: 'auth.doneOn', change: 'auth.doneChange', off: 'auth.doneOff' }[mode]);
-        on = d.enabled;
-        mode = '';
-      } else {
-        bad = true;
-        msg = r.status === 429 ? t('auth.tooMany', { s: d.wait || 5 }) : d.error || t('common.failedHttp', { status: r.status });
-      }
+        if (id == null) msg = t('login.signedOutOthers', { n: (await r.json()).revoked });
+        await load();
+      } else fail(r.status);
     } catch {
-      bad = true;
-      msg = t('common.unreachable');
+      fail(0);
     }
-    cur = pin = pin2 = '';
     busy = false;
-  }
-
-  async function lock() {
-    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
-    location.reload();
   }
 </script>
 
 <section>
-  <h2>{t('auth.title')}</h2>
-  <div class="row">
-    <div class="lbl">
-      <b>{t('auth.pinLock')}</b><small
-        >{on === null ? t('common.loading') : on ? t('auth.onHint') : t('auth.offHint')}</small
-      >
-    </div>
-    {#if on !== null}
-      <div class="act">
-        {#if on}
-          <button class="btn" onclick={lock}>{t('auth.lockNow')}</button>
-          <button class="btn" class:sel={mode === 'change'} onclick={() => open(mode === 'change' ? '' : 'change')}>{t('auth.change')}</button>
-          <button class="btn danger" class:sel={mode === 'off'} onclick={() => open(mode === 'off' ? '' : 'off')}>{t('auth.turnOff')}</button>
-        {:else}
-          <button class="btn" class:sel={mode === 'on'} onclick={() => open(mode === 'on' ? '' : 'on')}>{t('auth.turnOn')}</button>
-        {/if}
+  <h2>{t('login.account')}</h2>
+  {#if who.enabled && who.user}
+    <div class="row">
+      <div class="lbl">
+        <b>{t('login.signedInAs', { name: who.user.name })}</b>
+        <small>{who.user.admin ? t('login.admin') : t('login.user')} · {who.remember ? t('login.rememberedHere') : t('login.sessionHere')}</small>
       </div>
-    {/if}
-    {#if mode}
-      <form onsubmit={save}>
-        {#if mode !== 'on'}
-          <input type="password" inputmode="numeric" autocomplete="current-password" placeholder={t('auth.current')}
-            aria-label={t('auth.current')} maxlength="12" bind:value={cur} oninput={() => (cur = digits(cur))} />
+      <div class="act"><button class="btn" onclick={signOut}>{t('login.signOut')}</button></div>
+    </div>
+    <div class="row">
+      <div class="lbl">
+        <b>{t('login.sessions')}</b><small>{all ? t('login.sessionsAll') : t('login.sessionsHint')}</small>
+      </div>
+      <div class="act">
+        {#if open && others > 0}
+          <button class="btn danger" disabled={busy} onclick={() => end(null)}>{t('login.signOutOthers')}</button>
         {/if}
-        {#if mode !== 'off'}
-          <input type="password" inputmode="numeric" autocomplete="new-password" placeholder={t('auth.newPlaceholder')}
-            aria-label={t('auth.new')} maxlength="12" bind:value={pin} oninput={() => (pin = digits(pin))} />
-          <input type="password" inputmode="numeric" autocomplete="new-password" placeholder={t('auth.repeat')}
-            aria-label={t('auth.repeat')} maxlength="12" bind:value={pin2} oninput={() => (pin2 = digits(pin2))} />
+        <button class="btn" aria-expanded={open} onclick={toggle}>{open ? t('login.hideSessions') : t('login.showSessions')}</button>
+      </div>
+      {#if open}
+        {#if rows === null}
+          <p class="note">{t('common.loading')}</p>
+        {:else}
+          <ul>
+            {#each rows as r (r.id)}
+              <li>
+                <div class="lbl">
+                  <b>{agent(r.agent)}{#if all} · {r.user}{/if}</b>
+                  <small>{r.current ? t('login.thisBrowser') + ' · ' : ''}{r.remember ? t('login.remembered') : t('login.sessionOnly')} · {t('login.lastUsed', { seen: fmt(r.last_seen) })}</small>
+                </div>
+                <button class="btn" disabled={busy} onclick={() => (r.current ? signOut() : end(r.id))}>{t('login.signOut')}</button>
+              </li>
+            {/each}
+          </ul>
         {/if}
-        <button class="btn" class:danger={mode === 'off'} type="submit" disabled={!ready || busy}>
-          {busy ? t('common.working') : mode === 'off' ? t('auth.turnOffLock') : t('auth.save')}
-        </button>
-        <button class="btn" type="button" onclick={() => open('')}>{t('common.cancel')}</button>
-      </form>
-    {/if}
-    {#if msg}<span class="msg" class:bad>{msg}</span>{/if}
-  </div>
+      {/if}
+      {#if msg}<span class="msg" class:bad>{msg}</span>{/if}
+    </div>
+  {:else}
+    <div class="row">
+      <div class="lbl"><small>{t('login.offHint')}</small></div>
+    </div>
+  {/if}
 </section>
 
 <style>
@@ -129,6 +123,9 @@
     gap: 8px 16px;
     padding: 12px 0;
   }
+  .row + .row {
+    border-top: 1px solid var(--border);
+  }
   .lbl {
     display: flex;
     flex-direction: column;
@@ -136,12 +133,14 @@
     min-width: 0;
     flex: 1 1 260px;
   }
+  .lbl b {
+    overflow-wrap: anywhere;
+  }
   small {
     color: var(--muted);
     font-size: 0.8rem;
   }
-  .act,
-  form {
+  .act {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -149,20 +148,27 @@
     gap: 6px 8px;
     max-width: 100%;
   }
-  form {
+  ul {
     flex-basis: 100%;
+    list-style: none;
+    margin: 0;
+    padding: 0;
   }
-  input {
-    font: inherit;
-    font-size: 0.85rem;
-    padding: 6px 10px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: var(--block);
-    color: var(--text);
-    width: 11em;
-    max-width: 100%;
-    box-sizing: border-box;
+  li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+  }
+  li .lbl {
+    flex: 1 1 200px;
+  }
+  .note {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--muted);
   }
   .btn {
     background: var(--block);
@@ -176,9 +182,6 @@
   }
   .btn:hover:not(:disabled) {
     background: var(--block-hover);
-  }
-  .btn.sel {
-    border-color: var(--accent);
   }
   .btn:disabled {
     opacity: 0.5;

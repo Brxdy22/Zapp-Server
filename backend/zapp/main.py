@@ -632,7 +632,7 @@ async def lifespan(app):
     app.state.settings = Settings(app.state.db)
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.profiles = profiles.Profiles(app.state.db)
-    app.state.auth = auth.Auth(app.state.db)
+    app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
@@ -811,14 +811,14 @@ async def app(scope, receive, send):  # noqa: F811
             if did is None:
                 return await devices.reject(send)  # unknown / revoked: 401 at once
             if devices.denied(path):
-                return await devices.reject(send, scope_err=True)  # settings, PIN, pairing, devices: web only
+                return await devices.reject(send, scope_err=True)  # settings, login, pairing, devices: web only
             dv.seen(did)
             st = scope.setdefault("state", {})
             st["device"] = did
             st["profile"] = dv.profile_of(did)  # the token's profile wins
         else:
-            a = getattr(_inner.state, "auth", None)  # PIN lock: in-memory HMAC check, only when on
-            if a is not None and a.pin is not None and not path.startswith(auth.OPEN) and not path.startswith(
+            a = getattr(_inner.state, "auth", None)  # Dispatcharr login: session cookie, sha256 + dict lookup
+            if a is not None and a.required and not path.startswith(auth.OPEN) and not path.startswith(
                 devices.OPEN
             ) and not a.check(auth.cookie_of(scope)):
                 return await auth.deny(send)

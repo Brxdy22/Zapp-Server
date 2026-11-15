@@ -1,7 +1,7 @@
 // Which English strings ship in the main bundle (pure, no Vite: used by vite.config.js and i18n.test.js).
 // en.json stays ONE file. At build time it is split: SHELL (whole sections or single key paths) goes into
 // the main bundle, the rest of every other top-level section becomes its own lazy chunk. Keep SHELL to what
-// the first paint (App shell, Live tab, player, lock screen) needs; i18n.test.js checks that every literal
+// the first paint (App shell, Live tab, player, profile switch) needs; the sign-in page loads "login" with its chunk; i18n.test.js checks that every literal
 // key used by a statically imported module is in it.
 export const SHELL = [
   '_meta',
@@ -9,12 +9,13 @@ export const SHELL = [
   'common',
   'guide',
   'layout',
-  'lock',
   'pip',
   'player',
   'recent',
+  'spotlight',
   'sync',
   'catalog.live',
+  'login.signOut',
   'profiles.manage',
   'profiles.switchTitle',
 ];
