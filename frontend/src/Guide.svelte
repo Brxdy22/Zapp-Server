@@ -22,7 +22,7 @@
   import ColSplitter from './ColSplitter.svelte';
   import { t as tt } from './i18n.svelte.js';
   const guideDef = () => innerHeight * 0.32;
-  const dockH = $derived(P.dockH ?? guideDef());
+  const dockH = $derived(P.dockH ?? Math.min(dockLimits().max, guideDef() * (P.layout > 1 ? 1.55 : 1)));
 
   let { channelId = null } = $props();
 
@@ -474,7 +474,7 @@
 </script>
 
 <div class="guide" class:off={P.off}>
-  <div class="preview" class:wide bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{dockW}px">
+  <div class="preview" class:wide class:multi={P.layout > 1} bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{dockW}px">
     <div class="dock" use:dockTarget></div>
     {#if P.floating && P.ch}
       <div class="ph">
@@ -718,6 +718,10 @@
   .dock {
     flex: none;
     width: min(60%, var(--dock-w));
+  }
+  .preview.multi .dock,
+  .preview.multi .ph {
+    width: min(80%, var(--dock-w));
   }
   .dock:empty {
     display: none;
