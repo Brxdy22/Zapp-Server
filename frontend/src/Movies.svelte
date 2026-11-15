@@ -14,9 +14,10 @@
 </script>
 
 <script>
-  import { untrack } from 'svelte';
+  import { untrack, tick } from 'svelte';
   import { seed, PL, loadPlayed } from './vod.svelte.js';
   import { lift } from './lift.js';
+  import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery } from './vodfilter.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
@@ -167,6 +168,12 @@
     } finally {
       if (my === gen) loading = false;
     }
+    // sentinel may still be in range (page did not fill the view, or its report came
+    // while this page loaded): once the page is in the DOM, ask for a fresh report
+    if (my === gen && more && !error) {
+      await tick();
+      if (my === gen) end?.rearm();
+    }
   }
 
   // Filter change: hash + session updated, first page again (debounced for typing)
@@ -202,13 +209,14 @@
     });
   });
 
-  // Next page when the sentinel nears the viewport
+  // Next page when the sentinel nears the viewport (load() rearms it after each page)
+  let end = null;
   $effect(() => {
-    const io = new IntersectionObserver((e) => e[0].isIntersecting && more && !loading && load(false), {
-      rootMargin: '800px',
-    });
-    io.observe(sentinel);
-    return () => io.disconnect();
+    const w = (end = endWatch(sentinel, () => more && !loading && load(false)));
+    return () => {
+      w.stop();
+      if (end === w) end = null;
+    };
   });
 
   // Genres (once per session) + TMDB fill progress (polled only while filling)
