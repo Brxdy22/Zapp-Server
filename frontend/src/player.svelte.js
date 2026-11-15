@@ -100,6 +100,7 @@ const R = Array.from({ length: N }, () => ({
   pend: null, // channel waiting for the hls.js chunk
   ac: null, // AbortController for this start's media listeners
   dvr: false, // user seeked back: hls.js live catch-up is off until LIVE
+  wait: 0, // TV: staggered start pending (resumeOthers)
 }));
 
 // Server-side viewer ids: one per tile per page load
@@ -172,7 +173,9 @@ function applyAudio(i) {
     v.volume = P.volume;
     v.muted = P.muted;
   } else v.muted = true;
-  if (r.hls) r.hls.config.backBufferLength = i === P.active ? BACK_ACTIVE : 10;
+  if (!r.hls) return;
+  r.hls.config.backBufferLength = i === P.active ? BACK_ACTIVE : MUTED.back;
+  if (TV) r.hls.config.maxBufferLength = i === P.active ? 30 : MUTED.ahead; // read per fragment: no reload
 }
 
 // Undo an autoplay mute: back to the saved volume/mute
@@ -286,6 +289,8 @@ function serverReason(d) {
 const LIVE_SYNC = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).sync;
 const LIVE_MAX = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).max;
 const BACK_ACTIVE = 60; // s of played video kept for instant rewind (older parts reload from the server window)
+// Muted (multiview) tiles: TV keeps less buffer (memory of a 1 GB stick, decoder feed), the web as before
+const MUTED = TV ? { ahead: 10, back: 4 } : { ahead: 20, back: 10 };
 
 // Start channel ch in tile i (rebuild = retry after error, keeps try count)
 export function playIn(i, ch, rebuild = false) {
@@ -337,8 +342,8 @@ export function playIn(i, ch, rebuild = false) {
       liveMaxLatencyDuration: LIVE_MAX(),
       maxLiveSyncPlaybackRate: 1, // no speed-up catch-up (it drained the buffer)
       lowLatencyMode: false,
-      maxBufferLength: small ? 20 : 30,
-      backBufferLength: small ? 10 : BACK_ACTIVE,
+      maxBufferLength: small ? MUTED.ahead : 30,
+      backBufferLength: small ? MUTED.back : BACK_ACTIVE,
     }));
     // Cold start: the first playlist is short, so start near its end
     // (length - 2 s) instead of its very start; then back to the normal 12 s.
@@ -531,7 +536,19 @@ export function suspendOthers() {
   for (let i = 0; i < N; i++) if (i !== P.active && R[i].hls) stopHls(i);
 }
 export function resumeOthers() {
-  for (let i = 0; i < P.layout; i++) if (i !== P.active && T[i].ch && !R[i].hls) playIn(i, T[i].ch);
+  let k = 0;
+  for (let i = 0; i < P.layout; i++) {
+    const ch = T[i].ch;
+    if (i === P.active || !ch || R[i].hls) continue;
+    if (!TV) playIn(i, ch);
+    else if (!R[i].wait && !T[i].error) {
+      // TV: 300 ms apart, once (a failed tile waits for OK: no auto-retry against a busy provider)
+      R[i].wait = setTimeout(() => {
+        R[i].wait = 0;
+        if (T[i].ch === ch && !R[i].hls && i !== P.active) playIn(i, ch);
+      }, ++k * 300);
+    }
+  }
 }
 
 // TV multiview, one tile full screen: the others pause (no loading, kept mounted) and play on again after

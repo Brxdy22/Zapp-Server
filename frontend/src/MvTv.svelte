@@ -26,11 +26,14 @@
   const pc = (v) => `${Math.round(v * 10000) / 100}%`;
   const box = (r) => `left:${pc(r.x)};top:${pc(r.y)};width:${pc(r.w)};height:${pc(r.h)}`;
 
-  // Inline rects on Player.svelte's tile boxes (it sets no style on them)
+  // Inline rects on Player.svelte's tile boxes (it sets no style on them). Only a changed rect is written: a
+  // zap or a sound change touches no tile box (no style recalc / relayout of the videos).
+  const put = [];
   $effect(() => {
     rects.forEach((r, i) => {
       const el = stages[i];
-      if (el) el.style.cssText = r ? box(r) + (r.off ? ';visibility:hidden' : '') : '';
+      const css = r ? box(r) + (r.off ? ';visibility:hidden' : '') : '';
+      if (el && put[i] !== css) el.style.cssText = put[i] = css;
     });
   });
 

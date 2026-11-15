@@ -165,6 +165,18 @@ docs/             these notes
 - TV players (0.6-dev14): Back in live full screen leaves at once while only the banner shows (focus on the
   stage); with focus on the bar it hides the bar first. Focus coming back onto the live bar / VOD controls (a
   track menu closed) restarts their hide timer; VOD controls do not hide while a menu is open.
+- Multiview on TV (0.6-dev15..19, AerioTV style; the web dock is unchanged): no layout buttons, the layout
+  follows how many tiles have a channel (`mvnav.js`, tested: 2 side by side, 3 = big + 2, 4 = 2x2, spotlight =
+  hero). `P.layout` is the cap on TV, `MV.order` the screen order (newest last, saved in `zapp.tiles`). Tiles stay
+  positional: `MvTv.svelte` (lazy) writes inline rects on the tile boxes, no `<video>` ever moves. Full screen:
+  the tiles box is the one focus stop (`[data-hold="ok"]`); arrows move a white cursor (`neighbor()`), OK = sound
+  to that tile (accent badge), OK on the sound tile = control bar, CH+/- zap the sound tile (skipping channels
+  another tile shows), hold OK = tile menu (full screen this tile with the others paused, change channel,
+  spotlight, move, add, remove). Back: move mode, one tile, then "Leave multiview?" (Back to guide keeps all
+  playing / Exit keeps the sound tile). Adding = the guide in pick mode (`MvPick.svelte`: hold OK > Add to
+  multiview or the bar's multiview button; OK stages, Clear / Play / Done). Leaving Live keeps the tiles
+  (side spot grid); restored tiles start 300 ms apart. Muted TV tiles: 10 s buffer ahead, 4 s back. A failed
+  tile shows a short card, OK retries (no auto-retry). `localStorage zapp.mvprobe = 1` logs frames per tile.
 - Bundle: `tvnav-core.js` is imported by `tvnav.js` only (lazy TV chunk); App.svelte takes `HOLD_HREF` from
   `holdhref.js`. A module shared by the main bundle and a lazy chunk lands whole in the main bundle.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
