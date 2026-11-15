@@ -390,7 +390,7 @@ def refresh(s, pids=()):
     sy = getattr(s, "sync", None)
     if sy is not None and DEFAULT in pids:
         sy.rev += 1
-        sy.changed()  # favourites: push to AerioTV like a star toggle (no-op when sync is off)
+        sy.changed()  # favourites: push to Dispatcharr like a star toggle (no-op when sync is off)
 
 
 ROUTES = (("/api/state/export", export_route, ["GET"]), ("/api/state/import", import_route, ["POST"]))

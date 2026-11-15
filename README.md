@@ -11,7 +11,7 @@ Version 0.5. Author: Brxdy22. MIT licence.
 - Player that keeps playing across tabs, with a draggable, resizable mini player and about 2 minutes of rewind.
 - Multi view: 1, 2 or 4 tiles at once. One tile has sound.
 - Spotlight: in multi view, make one tile larger (tile button or `S`, again to clear). Sound stays on the active tile.
-- Favourite channels (two-way sync with AerioTV through Dispatcharr App Data).
+- Favourite channels (two-way Dispatcharr sync through Dispatcharr App Data, shared with AerioTV).
 
 **Movies and Series**
 - Poster grids built on a local SQLite index, fast with tens of thousands of titles.
@@ -85,7 +85,7 @@ All config comes from environment variables.
 | `VOD_GPU` | `off` = never try NVENC for transcodes; `auto` uses it when the GPU works | `auto` |
 | `VOD_MAXRATE` | Max video bitrate of transcodes | `8M` |
 | `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
-| `AERIO_SYNC` | AerioTV favourites sync: `on` (two-way), `read` (pull only) or `off` | `on` |
+| `DISPATCHARR_SYNC` | Dispatcharr favourites sync (shared with AerioTV): `on` (two-way), `read` (pull only) or `off`. The old name `AERIO_SYNC` still works as a deprecated fallback; `DISPATCHARR_SYNC` wins when both are set | `on` |
 | `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read token) for title pages, genres, popularity and theme search | none |
 | `ZAPP_PUBLIC_URL` | Public base URL used in pairing links and QR codes, e.g. `https://zapp.example.com` | from the request |
 | `TRUSTED_PROXIES` | Comma list of IPs / CIDRs (or `*`) allowed to set `X-Forwarded-For`, `-Proto` and `-Host` | `127.0.0.1,::1` |

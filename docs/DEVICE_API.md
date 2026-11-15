@@ -69,7 +69,7 @@ search, settings and the web login are shared.
 - When a profile is deleted, its TVs move to the Default profile (they keep working).
 - Web browsers choose with the cookie `zapp_p=<id>` (or header `X-Zapp-Profile: <id>`); unknown or missing means
   the Default profile.
-- AerioTV sync (favourites two-way, watch progress read-only) is tied to the **Default profile (id 1) only**. A TV
+- Dispatcharr sync (favourites two-way, watch progress read-only) is tied to the **Default profile (id 1) only**. A TV
   on another profile does not see AerioTV progress in its resume points / played marks, and its favourites never
   sync to AerioTV.
 

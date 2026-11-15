@@ -389,11 +389,14 @@
   .spot .screen:not(.sp) .thead {
     padding-left: 6px;
   }
+  /* Active ring: rounded like the player box, whose overflow clips square corners
+     away wherever a tile touches the player's rounded corners (any tile, any layout). */
   .screen.active::after {
     content: '';
     position: absolute;
     inset: 0;
     border: 2px solid var(--accent);
+    border-radius: var(--radius);
     pointer-events: none;
     z-index: 2;
   }

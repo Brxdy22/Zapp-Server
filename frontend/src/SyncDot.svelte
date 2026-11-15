@@ -1,5 +1,5 @@
 <script>
-  // Small AerioTV favourites sync status at the foot of the nav.
+  // Small Dispatcharr favourites sync status at the foot of the nav.
   import { S, startSync } from './data.svelte.js';
   import { t } from './i18n.svelte.js';
   import { onMount } from 'svelte';

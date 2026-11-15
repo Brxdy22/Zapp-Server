@@ -2,7 +2,7 @@
 layouts belong to one profile; the catalog, search, settings, login sessions and devices list are shared.
 
 Table `profiles` (id, name, color, emoji, created). Profile 1 ("Default") always exists and cannot be deleted:
-the data from before profiles lives there, and AerioTV sync (favourites two-way, progress read-only) only ever
+the data from before profiles lives there, and Dispatcharr sync (favourites two-way, progress read-only) only ever
 reads / writes profile 1.
 
 Active profile per request (main.app middleware, resolve()): a device token's profile wins; else the
@@ -37,7 +37,7 @@ DEFAULT_COLOR = "#3b82f6"
 COOKIE = "zapp_p"
 HEADER = b"x-zapp-profile"
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
-# per-profile tables (all keyed by profile_id); favourites first: AerioTV sync only touches profile 1's rows
+# per-profile tables (all keyed by profile_id); favourites first: Dispatcharr sync only touches profile 1's rows
 TABLES = ("favourites", "watchlater", "liked", "resume", "plays")
 _NS = {"Cache-Control": "no-store"}
 

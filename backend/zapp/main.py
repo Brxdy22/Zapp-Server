@@ -88,7 +88,7 @@ async def guide(request):
 
 
 async def favourites(request):
-    """The active profile's favourite channel ids, in order (default profile: the AerioTV-synced list)."""
+    """The active profile's favourite channel ids, in order (default profile: the Dispatcharr-synced list)."""
     pid = _pid(request)
     if pid == DEFAULT:
         ids = request.app.state.sync.local()
@@ -99,7 +99,7 @@ async def favourites(request):
 
 
 async def favourite(request):
-    """Star toggle: SQLite first (instant); for the default profile the AerioTV push follows in the background."""
+    """Star toggle: SQLite first (instant); for the default profile the Dispatcharr push follows in the background."""
     conn = request.app.state.db
     cid = request.path_params["cid"]
     pid = _pid(request)
@@ -110,7 +110,7 @@ async def favourite(request):
     else:
         conn.execute("DELETE FROM favourites WHERE profile_id = ? AND channel_id = ?", (pid, cid))
     conn.commit()
-    if pid == DEFAULT:  # AerioTV sync is the default profile's list only
+    if pid == DEFAULT:  # Dispatcharr sync is the default profile's list only
         request.app.state.sync.changed()
     return Response(status_code=204)
 

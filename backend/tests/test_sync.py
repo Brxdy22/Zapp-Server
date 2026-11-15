@@ -2,6 +2,7 @@
 python -m unittest discover -s backend/tests  (with backend/ on PYTHONPATH)"""
 import asyncio
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -173,6 +174,20 @@ class Flow(Base):
         self.assertEqual(st["state"], "readonly")
         self.assertEqual(dc.puts, [])
         self.assertEqual(s.local(), [1, 5])
+
+    def test_env_mode_alias_precedence(self):
+        from unittest import mock
+        dc = FakeDC({})
+        cases = [({}, "on"), ({"AERIO_SYNC": "read"}, "read"), ({"DISPATCHARR_SYNC": "OFF"}, "off"),
+                 ({"DISPATCHARR_SYNC": "read", "AERIO_SYNC": "off"}, "read")]  # new name wins over old alias
+        for env, want in cases:
+            with mock.patch.dict("os.environ", env, clear=False):
+                for k in ("DISPATCHARR_SYNC", "AERIO_SYNC"):
+                    if k not in env:
+                        os.environ.pop(k, None)
+                self.assertEqual(FavSync(dc, self.conn).mode, want, env)
+        with mock.patch.dict("os.environ", {"DISPATCHARR_SYNC": "off", "AERIO_SYNC": "off"}):
+            self.assertEqual(FavSync(dc, self.conn, "on").mode, "on")  # explicit arg beats both
 
     def test_legacy_key_read_only(self):
         self.set_local([5])

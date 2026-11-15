@@ -1,7 +1,7 @@
 import { loadPlayed } from './vod.svelte.js';
 import { t } from './i18n.svelte.js';
 
-// Shared channel list + favourites, loaded once per page load, plus AerioTV sync status.
+// Shared channel list + favourites, loaded once per page load, plus Dispatcharr sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
 // proxies (every read of 300+ channel objects stays a plain property read).
 class Data {
@@ -47,13 +47,13 @@ export function toggleFav(id) {
   const on = !isFav(id);
   D.favs = on ? [...D.favs, id] : D.favs.filter((x) => x !== id);
   fetch(`/api/favourites/${id}`, { method: on ? 'PUT' : 'DELETE' }).catch(() => {});
-  // the server pushes to AerioTV 5 s after the last toggle: check back after that
+  // the server pushes to Dispatcharr 5 s after the last toggle: check back after that
   S.pending = true;
   clearTimeout(checkTimer);
   checkTimer = setTimeout(() => syncNow('GET'), 7000);
 }
 
-// AerioTV favourites sync. All background: the star and the guide never wait on it.
+// Dispatcharr favourites sync (shared with AerioTV). All background: the star and the guide never wait on it.
 class Sync {
   state = $state('idle'); // idle | syncing | ok | error | skipped | readonly | off
   error = $state('');

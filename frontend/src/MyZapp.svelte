@@ -133,7 +133,7 @@
     return out;
   });
 
-  // Favourite channels, in their saved (AerioTV synced) order; opens the channel in Live
+  // Favourite channels, in their saved (Dispatcharr synced) order; opens the channel in Live
   const byId = $derived(new Map(D.channels.map((c) => [c.id, c])));
   const favs = $derived(D.favs.map((i) => byId.get(i)).filter(Boolean));
   const chNum = (n) => (n == null ? '' : String(Number.isInteger(n) ? n : +n.toFixed(1)));

@@ -244,7 +244,7 @@ class Api(unittest.TestCase):
         self.assertEqual(q("SELECT COUNT(*) FROM resume WHERE profile_id = ?", b), [(1,)])
         self.assertIsNotNone(q("SELECT 1 FROM meta WHERE key = ?", f"p{b}/dashboard.layout"))
         self.assertEqual(q("SELECT COUNT(*) FROM favourites WHERE profile_id = 1"), [(2,)])  # Default untouched
-        self.assertEqual(self.sy.n, 0)  # not the synced profile: no AerioTV push
+        self.assertEqual(self.sy.n, 0)  # not the synced profile: no Dispatcharr push
         # replace into b leaves the Default lists alone
         d["data"]["profiles"][0]["favourites"] = [9]
         self.c.post("/api/state/import", params={"mode": "replace", "to": str(b)}, content=json.dumps(d))

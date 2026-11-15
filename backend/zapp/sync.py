@@ -1,5 +1,5 @@
-"""Two-way favourites sync with AerioTV through Dispatcharr App Data
-(AerioTV docs/DispatcharrSyncSchema.md, schema v3). Favourites two-way;
+"""Dispatcharr sync: two-way favourites through Dispatcharr App Data, shared
+with AerioTV (AerioTV docs/DispatcharrSyncSchema.md, schema v3). Favourites two-way;
 watch progress (categories.progress) read-only: every pull hands its rows to
 on_progress (playback.Playback.set_aerio), Zapp never writes progress back.
 
@@ -196,8 +196,9 @@ class FavSync:
         self.dc = dc
         self.conn = conn
         self.backup_dir = backup_dir
-        # AERIO_SYNC: on (default) | read (pull only, never PUT) | off
-        self.mode = (mode or os.environ.get("AERIO_SYNC") or "on").lower()
+        # DISPATCHARR_SYNC: on (default) | read (pull only, never PUT) | off.
+        # AERIO_SYNC is the old name, still read as a deprecated fallback (DISPATCHARR_SYNC wins).
+        self.mode = (mode or os.environ.get("DISPATCHARR_SYNC") or os.environ.get("AERIO_SYNC") or "on").lower()
         self.lock = asyncio.Lock()
         self.key = None
         self.dirty = False
@@ -237,7 +238,7 @@ class FavSync:
         self._set_meta("aerio.base", json.dumps(ids))
 
     def local(self) -> list[int]:
-        """The default profile's favourites: the only list AerioTV sync reads or writes (PROFILE)."""
+        """The default profile's favourites: the only list Dispatcharr sync reads or writes (PROFILE)."""
         return [r[0] for r in self.conn.execute(
             "SELECT channel_id FROM favourites WHERE profile_id = ? ORDER BY pos, channel_id", (PROFILE,))]
 

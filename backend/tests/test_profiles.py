@@ -1,6 +1,6 @@
 """Profiles: API (add / rename / recolour / delete, limits, default protected), active profile resolution
 (header > cookie, device token wins), per-profile scoping of every list (watch later, liked, favourites, resume,
-played marks, because seeds, play log, layouts), cache isolation, delete cascade, AerioTV sync stays on
+played marks, because seeds, play log, layouts), cache isolation, delete cascade, Dispatcharr sync stays on
 profile 1. No network."""
 import json
 import sqlite3
@@ -195,7 +195,7 @@ class Api(unittest.TestCase):
         hb = {"X-Zapp-Profile": str(b)}
         self.assertEqual(self.c.put("/api/favourites/4", headers=hb).status_code, 204)
         self.assertEqual(self.c.put("/api/favourites/6", headers=hb).status_code, 204)
-        self.assertEqual(self.sy.n, 0)  # other profile: never pushed to AerioTV
+        self.assertEqual(self.sy.n, 0)  # other profile: never pushed to Dispatcharr
         self.assertEqual(self.c.put("/api/favourites/9").status_code, 204)
         self.assertEqual(self.sy.n, 1)
         self.assertEqual(self.c.get("/api/favourites", headers=hb).json(), [4, 6])
