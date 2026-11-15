@@ -1146,5 +1146,12 @@
     "full": "Multiview is full ({max} tiles)",
     "busy": "Provider busy: no free connection",
     "busyShort": "Provider busy"
+  },
+  "tvback": {
+    "ask": "What do you want to do?",
+    "exit": "Exit Zapp",
+    "reload": "Reload",
+    "dash": "Go to Dashboard",
+    "cancel": "Cancel"
   }
 }

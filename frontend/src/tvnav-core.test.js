@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -175,4 +175,13 @@ test('pickLine: Down takes the next line, nearest sideways (Settings rows)', () 
   assert.equal(pickLine(R(600, 100, 60, 24), [R(100, 140, 200, 18), R(620, 136, 60, 25), R(600, 300)], 'down'), 1);
   assert.equal(pickLine(R(0, 0), [R(0, -50)], 'down'), -1);
   assert.equal(pickLine(R(0, 0), [R(0, 50)], 'left'), -1);
+});
+
+test('backItems: hold-Back menu, Exit only with the APK bridge, Dashboard only off the Dashboard', () => {
+  assert.deepEqual(backItems('#/live', true), ['exit', 'reload', 'dash', 'cancel']);
+  assert.deepEqual(backItems('#/dashboard', true), ['exit', 'reload', 'cancel']);
+  assert.deepEqual(backItems('#/dashboard/server', true), ['exit', 'reload', 'cancel']);
+  assert.deepEqual(backItems('', true), ['exit', 'reload', 'cancel']);
+  assert.deepEqual(backItems(undefined, false), ['reload', 'cancel']);
+  assert.deepEqual(backItems('#/vod/movie/12?x=1', false), ['reload', 'dash', 'cancel']);
 });

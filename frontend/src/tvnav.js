@@ -3,13 +3,14 @@
 //   listener and yields to any handler that used the key (e.defaultPrevented): rows, Guide, menus, players.
 //   One rect batch per key (reads first, then focus + one instant scrollIntoView), max one move per frame.
 // - Focus memory per history entry (scrollkeep.js paths), first item on a new page, no focus lost to <body>.
-// - window.zappTV.back() for the APK's Back key; zappTV.keys() key probe; zappTV.zoom() TV scale.
+// - window.zappTV.back() for the APK's Back key, backHold() for a held one (backmenu.js); zappTV.keys() key probe; zappTV.zoom() TV scale.
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
+import { lazy } from './i18n.svelte.js';
 
 // Window size in rect px (old CSS zoom model: rects are style px, tv.js)
 const winW = () => innerWidth / rectScale();
@@ -492,6 +493,14 @@ function back() {
   return false;
 }
 
+// Held Back (APK 0.3.2+: zappTV.backHold() after 600 ms): "What do you want to do?" menu, own lazy chunk.
+// true: the web shows it (the APK falls back to its own Exit / Cancel dialog on false).
+let bm = null;
+function backHold() {
+  (bm ||= lazy(import('./backmenu.js'), 'tvback')).then((m) => m.open(backItems(location.hash, !!window.ZappApp?.exit))).catch(() => (bm = null));
+  return true;
+}
+
 // ---------- key probe + zoom (Settings > Layout in TV mode; ?tvkeys) ----------
 const ls = (k, v) => {
   try {
@@ -514,5 +523,5 @@ function zoom(v) {
   return z;
 }
 
-window.zappTV = { back, keys, zoom, focus: go }; // focus: a component moving the D-pad focus itself (ring fit + scroll)
+window.zappTV = { back, backHold, keys, zoom, focus: go }; // focus: a component moving the D-pad focus itself (ring fit + scroll)
 if (/[?&]tvkeys(=|&|$)/.test(location.search) || ls('zapp.tvkeys') === '1') import('./tvkeys.js').then((m) => (probe = m).show());

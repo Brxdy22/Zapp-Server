@@ -180,3 +180,16 @@ export function okKeys({ ms = 450, lost = 1000, set = setTimeout, clear = clearT
     },
   };
 }
+
+/**
+ * Hold-Back menu items (APK: a held Back key, backmenu.js), top to bottom. native: the APK bridge can close
+ * the app (window.ZappApp.exit). "Go to Dashboard" only when another page shows.
+ */
+export function backItems(hash, native) {
+  const page = (hash || '').replace(/^#\/?/, '').split(/[/?]/)[0] || 'dashboard';
+  const a = native ? ['exit'] : [];
+  a.push('reload');
+  if (page !== 'dashboard') a.push('dash');
+  a.push('cancel');
+  return a;
+}

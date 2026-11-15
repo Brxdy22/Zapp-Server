@@ -300,3 +300,45 @@ html.tv .tiles.mvtv .err .retry {
 html.tv .player:not(.tvfs) .tiles.mvtv .err p {
   display: none; /* small tile: MvTv.svelte's one-line label */
 }
+
+/* Hold-Back menu (backmenu.js): centred, over everything (full screen player and multiview too) */
+.tvbm {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483600;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.6);
+}
+.tvbm > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 320px;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+}
+.tvbm p {
+  margin: 0 4px 10px;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+.tvbm button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 1rem;
+  text-align: left;
+}
+.tvbm button:focus {
+  background: var(--hover);
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
