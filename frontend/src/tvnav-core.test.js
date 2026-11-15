@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -184,4 +184,22 @@ test('backItems: hold-Back menu, Exit only with the APK bridge, Dashboard only o
   assert.deepEqual(backItems('', true), ['exit', 'reload', 'cancel']);
   assert.deepEqual(backItems(undefined, false), ['reload', 'cancel']);
   assert.deepEqual(backItems('#/vod/movie/12?x=1', false), ['reload', 'dash', 'cancel']);
+});
+
+test('dblBack: second plain Back within 350 ms jumps; repeats, slow taps and busy states do not', () => {
+  const d = dblBack();
+  assert.equal(d.tap(1000, true), false); // first: normal step
+  assert.equal(d.tap(1200, true), true); // double tap
+  assert.equal(d.tap(1300, true), false); // a third starts over
+  assert.equal(d.tap(1700, true), false); // too slow (400 ms): normal step, new first
+  assert.equal(d.tap(1900, false), false); // busy (menu, player): normal step
+  assert.equal(d.tap(2000, true), false); // first after busy
+  assert.equal(d.tap(2030, true), false); // 30 ms: key repeat
+  assert.equal(d.tap(2200, true), true); // 170 ms after the repeat
+  const e = dblBack();
+  assert.equal(e.tap(0, true), false); // time 0 counts as no first tap (back() passes 1 at least)
+  assert.equal(e.tap(100, true), false);
+  assert.equal(e.tap(300, true), true);
+  assert.equal(e.tap(5000, false), false);
+  assert.equal(e.tap(5100, true), false); // first was busy
 });

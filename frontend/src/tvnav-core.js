@@ -193,3 +193,24 @@ export function backItems(hash, native) {
   a.push('cancel');
   return a;
 }
+
+/**
+ * Double-tap Back (TV): a second short Back within `ms` of the first, both on a plain page (no full-screen
+ * player, multiview, dialog, menu or keyboard), jumps to the top of the page instead of a step. The first
+ * press always does its normal step (no added delay). Gaps under `min` ms are key repeats (old APK sent one
+ * Back per repeat of a held key), never a double tap. tap(now, plain) -> true = jump.
+ */
+export function dblBack(ms = 350, min = 80) {
+  let last = 0;
+  return {
+    tap(now, plain) {
+      const gap = now - last;
+      if (plain && last && gap >= min && gap <= ms) {
+        last = 0;
+        return true;
+      }
+      last = plain ? now : 0;
+      return false;
+    },
+  };
+}

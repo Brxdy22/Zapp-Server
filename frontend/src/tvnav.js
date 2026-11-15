@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 import { lazy } from './i18n.svelte.js';
@@ -469,8 +469,30 @@ function tip(t) {
 // ---------- Back key (APK: evaluateJavascript("window.zappTV&&window.zappTV.back()")) ----------
 // true: the web used it (closed a menu / dialog / mini player, or moved to the rail). false: the APK goes
 // back in history or exits. Fullscreen video: false, the APK leaves its fullscreen view first.
+// Double-tap Back (dblBack): the second press jumps to the top of the page showing, on a plain page only
+// (full-screen players and multiview are [data-nav-trap], dialogs aria-modal; menus, hold-Back menu, multiview
+// pick banner, keyboard).
+const dbl = dblBack();
+const BUSY = `${MODAL}, [role="menu"], .tvbm, .mvpick`;
+const plain = () => !document.querySelector(BUSY) && !isText(document.activeElement);
+function toTop() {
+  const main = mainEl();
+  if (!main) return;
+  const a = document.activeElement;
+  const seed = main.contains(a) ? a : lastMain?.isConnected ? lastMain : null;
+  for (let n = seed?.parentElement; n && n !== main.parentElement; n = n.parentElement) if (n.scrollTop > 0) n.scrollTop = 0;
+  if (main.scrollTop > 0) main.scrollTop = 0;
+  if (document.scrollingElement?.scrollTop > 0) document.scrollingElement.scrollTop = 0;
+  const el = first(main) || railEl()?.querySelector('a.on');
+  if (el) go(el);
+}
+
 function back() {
   if (document.fullscreenElement) return false;
+  if (dbl.tap(performance.now() || 1, plain())) {
+    toTop();
+    return true;
+  }
   const t = document.activeElement || document.body;
   const ev = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
   if (!t.dispatchEvent(ev)) return true; // an Escape handler took it
