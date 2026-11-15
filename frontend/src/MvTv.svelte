@@ -6,7 +6,7 @@
   // (accent speaker badge), OK on the sound tile = its control bar. CH+/- zap the sound tile (Player.svelte).
   // Hold OK = tile menu (full screen this tile, spotlight, move, remove). One tile full screen: the others
   // pause (kept mounted, no reload on return). Back: move mode, one tile, then "Leave multiview?".
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { P, T, MV, mvHook, setActive, retry, closeTile, toggleSpotlight, holdTile, saveTiles } from './player.svelte.js';
   import { placeTiles, neighbor, swapTiles, backStep } from './mvnav.js';
   import { t as tt } from './i18n.svelte.js';
@@ -176,6 +176,30 @@
     };
   });
 
+  // Busy provider (502 busy): a short card, OK on it retries once (no auto-retry, it only fights for the slot)
+  const busy = (i) => T[i].error === tt('player.err.busy');
+
+  // Probe (localStorage zapp.mvprobe = 1): every 5 s per tile, decoded / dropped frames, size, buffer ahead.
+  // For tuning only (which TV keeps up with how many tiles); hls.js errors are logged by the player already.
+  onMount(() => {
+    let on = false;
+    try {
+      on = localStorage.getItem('zapp.mvprobe') === '1';
+    } catch {}
+    if (!on) return;
+    const id = setInterval(() => {
+      const out = stages.map((el, i) => {
+        const v = el?.querySelector('video');
+        if (!v || !T[i].ch) return null;
+        const q = v.getVideoPlaybackQuality?.();
+        const b = v.buffered.length ? v.buffered.end(v.buffered.length - 1) - v.currentTime : 0;
+        return `${i + 1}${i === P.active ? '*' : ''} ${v.videoWidth}x${v.videoHeight} rs${v.readyState} ${q ? `${q.droppedVideoFrames}/${q.totalVideoFrames}` : '-'} buf${b.toFixed(1)}${v.paused ? ' paused' : ''}`;
+      });
+      console.info('[mvprobe]', out.filter(Boolean).join(' | '));
+    }, 5000);
+    return () => clearInterval(id);
+  });
+
   onDestroy(() => {
     clearTimeout(chromeT);
     if (solo >= 0) T.forEach((t, j) => t.ch && holdTile(j, false));
@@ -194,6 +218,9 @@
         {/if}
         {#if full && chrome}
           <span class="name">{#if T[i].ch?.number != null}<b>{T[i].ch.number}</b>{/if}{T[i].ch?.name ?? ''}</span>
+        {/if}
+        {#if T[i].error && (busy(i) || !full)}
+          <span class="busy">{busy(i) ? tt(full ? 'mv.busy' : 'mv.busyShort') : tt('player.failed')}</span>
         {/if}
         {#if full && i === MV.cur && T[i].error && solo < 0}
           <span class="hint">{tt('mv.okRetry')}</span>
@@ -286,6 +313,25 @@
   .name b {
     margin-right: 8px;
     opacity: 0.8;
+  }
+  .busy {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    max-width: 90%;
+    padding: 3px 10px;
+    border-radius: 6px;
+    background: #000;
+    font-size: 0.65rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .full .busy {
+    font-size: 1rem;
+    white-space: normal;
+    text-align: center;
   }
   .hint {
     position: absolute;

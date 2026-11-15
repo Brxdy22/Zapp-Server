@@ -1143,6 +1143,8 @@
     "play": "Play",
     "done": "Done",
     "already": "Already in multiview",
-    "full": "Multiview is full ({max} tiles)"
+    "full": "Multiview is full ({max} tiles)",
+    "busy": "Provider busy: no free connection",
+    "busyShort": "Provider busy"
   }
 }

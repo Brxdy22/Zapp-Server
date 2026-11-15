@@ -286,3 +286,17 @@ html.tv .tiles.mvtv:focus-visible {
 html.tv .am {
   z-index: 130;
 }
+/* Multiview tile that failed: a short card (no long text or Retry button in a small tile; OK on the tile in
+   the full-screen grid retries). A busy provider gets its own one-line label (MvTv.svelte). */
+html.tv .tiles.mvtv .err {
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 8% 4px 4px;
+}
+html.tv .tiles.mvtv .err small,
+html.tv .tiles.mvtv .err .retry {
+  display: none;
+}
+html.tv .player:not(.tvfs) .tiles.mvtv .err p {
+  display: none; /* small tile: MvTv.svelte's one-line label */
+}
