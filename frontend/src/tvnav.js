@@ -32,7 +32,12 @@ function scopeOf(t) {
   return all.length ? all[all.length - 1] : document.body;
 }
 
-const shown = (el) => !el.closest('[inert], [aria-hidden="true"]') && (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true }));
+// visibility: hidden checked by hand too: checkVisibility's visibilityProperty is Chrome 121+ (Fire TV WebView
+// 118 ignores it, so the D-pad moved onto the hidden control bar under the docked player and stuck there)
+const shown = (el) =>
+  !el.closest('[inert], [aria-hidden="true"]') &&
+  (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true })) &&
+  getComputedStyle(el).visibility !== 'hidden';
 
 // Focusables in scope whose rect lies within one screen of the viewport (skips 0-size / display:none)
 // rail: true = only rail items, false = no rail items, null = both
@@ -108,7 +113,7 @@ function move(t, dir) {
   const { els, rs } = collect(scope, t, rail);
   const from = t.getBoundingClientRect();
   // Right is strict (end of a row stays put, no diagonal jump); the others may go diagonal (Left -> rail)
-  for (let n = 0; n < 4; n++) {
+  for (let n = 0; n < 16; n++) { // skips hidden ones (eg a whole hidden control bar) one by one
     const i = pick(from, rs, dir, dir !== 'right');
     if (i < 0) return false;
     if (shown(els[i])) {

@@ -178,6 +178,16 @@ html.tv .player.tvfs .grab {
   display: none;
 }
 
+/* Square player boxes: TV WebViews (Fire TV) show hardware video on a surface under the page through a
+   see-through hole; a rounded clip (border-radius + overflow hidden) around the video cannot be punched
+   and the picture stays black (audio only) */
+html.tv .player,
+html.tv .vp,
+html.tv .vp.mini,
+html.tv .player .screen.active::after {
+  border-radius: 0;
+}
+
 /* Live player box: anchor for its control bar (TvBar.svelte) while docked */
 html.tv .player {
   position: relative;

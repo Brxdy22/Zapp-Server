@@ -133,7 +133,10 @@
     untrack(() => {
       const onBar = !!barEl?.contains(document.activeElement);
       if (onBar) return barFor();
-      if (on) barFor(3000);
+      if (on) {
+        keep(); // set from the guide (OK on the playing channel): Back returns there
+        barFor(3000);
+      }
       else hideBar();
       queueMicrotask(() => (on ? focus(stage()) : backTo()));
     });
@@ -200,7 +203,12 @@
     if (k === 'Escape') {
       if (bar) hideBar();
       else if (P.full) toFull(false);
-      else return false; // docked / side spot: tvnav.js Back
+      else if (docked && !P.floating) {
+        // Live dock: Back = the guide grid (not the rail)
+        const g = document.querySelector('.guide .grid');
+        if (!g) return false;
+        focus(g);
+      } else return false; // side spot: tvnav.js Back
       return true;
     }
     if (onBar) {

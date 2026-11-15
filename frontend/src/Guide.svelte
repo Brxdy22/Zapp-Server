@@ -5,6 +5,9 @@
     ro.observe(node);
     return { destroy: () => ro.disconnect() };
   }
+  // TV: where the guide was (group, selection, scroll) when Live was left; put back when it opens again
+  // (Back out of Live, another page, the player). Lives for the app session. Desktop: not used.
+  const keep = { on: false, group: null, sel: null, pin: null, top: 0, left: 0, follow: true, ch: null };
 </script>
 
 <script>
@@ -23,7 +26,9 @@
   import { t as tt, lazy } from './i18n.svelte.js';
   import { TV, zoom, unzoom } from './tv.js';
   const guideDef = () => (innerHeight / zoom()) * 0.32;
-  const dockH = $derived(P.dockH ?? guideDef());
+  // TV: dock size fixed (no resize bar), the guide keeps the rest of the screen
+  const dockH = $derived(TV ? guideDef() : (P.dockH ?? guideDef()));
+  const mem = TV && keep.on ? { ...keep } : null; // TV: restore this mount from the last visit
 
   let { channelId = null } = $props();
 
@@ -65,9 +70,9 @@
   // Big payload: $state.raw (no deep proxy), replaced whole on reload
   let guide = $state.raw(null);
   let gerr = $state('');
-  let group = $state(null);
+  let group = $state(mem ? mem.group : null);
   let now = $state(Date.now());
-  let sel = $state.raw({ r: 0, p: 0 }); // always replaced, never mutated
+  let sel = $state.raw(mem?.sel ?? { r: 0, p: 0 }); // always replaced, never mutated
   let gridEl = $state();
   let scrollTop = $state(0);
   let viewH = $state(600);
@@ -79,7 +84,7 @@
   const xa = $derived((xq - 1) * XSTEP);
   const xb = $derived((xq + 2) * XSTEP + (gridW || 2000));
   const inX = (progs, a, b) => progs.filter((p) => p.x < b && p.x + p.w > a);
-  let scrolledToNow = false;
+  let scrolledToNow = !!mem; // TV restore: selection is already where it was
   let selS = null; // start of the selected program across a guide reload
 
   function loadGuide() {
@@ -199,10 +204,10 @@
 
   const nowX = $derived(win ? ((now - win.s) / MIN) * PX : 0);
   // Details: a selected program, or what is airing now on a pinned channel
-  let pin = $state(null);
+  let pin = $state(mem ? mem.pin : null);
 
   // Wide mode: full-width player, details in a bar under it (persisted)
-  const wide = $derived(S.guideWide);
+  const wide = $derived(!TV && S.guideWide); // TV: player top right, guide below (never full width)
   let previewEl = $state();
   const setWide = (v) => setSetting('guideWide', v);
   // Double-click a channel cell: player to max height (same path as dragging
@@ -244,10 +249,12 @@
     return row && row.progs[sel.p] ? { ch: row.ch, prog: row.progs[sel.p] } : null;
   });
 
+  let pinSkipped = false;
   // A channel started some other way (Live, hash link): show what it airs now
   $effect(() => {
     const id = P.ch?.id;
     if (id == null) return;
+    if (mem && id === mem.ch && !pinSkipped) return void (pinSkipped = true); // TV restore keeps its spot
     untrack(() => {
       pin = id;
       const r = rows.findIndex((x) => x.ch.id === id);
@@ -280,7 +287,7 @@
 
   // Auto-follow the now line; paused by a manual horizontal scroll,
   // resumed by the Now button or scrolling back near the line.
-  let follow = $state(true);
+  let follow = $state(mem ? mem.follow : true);
   let autoLeft = -1; // scrollLeft we last set while following
   let settleT;
   const followX = () => Math.max(0, nowX - (gridEl.clientWidth - CH_W) * LEAD);
@@ -292,6 +299,21 @@
     if (!gridEl || !win || !follow) return;
     void nowX, CH_W, gridW; // re-run on tick, window roll, column or viewport resize
     applyFollow();
+  });
+
+  // TV: back to where the guide was on the last visit (scroll), then keep that spot up to date
+  let restored2 = !mem;
+  $effect(() => {
+    if (restored2 || !gridEl || !win || !rows.length) return;
+    restored2 = true;
+    untrack(() => {
+      gridEl.scrollTop = mem.top;
+      if (!follow) gridEl.scrollLeft = mem.left;
+    });
+  });
+  $effect(() => {
+    if (!TV) return;
+    Object.assign(keep, { on: true, group, sel, pin, follow, ch: P.ch?.id ?? null });
   });
 
   // Window rolled forward: keep the view on the same times when not following
@@ -315,6 +337,10 @@
 
   function measure() {
     scrollTop = gridEl.scrollTop;
+    if (TV && restored2) {
+      keep.top = scrollTop;
+      keep.left = gridEl.scrollLeft;
+    }
     viewH = gridEl.clientHeight;
     if (gridEl.clientWidth !== gridW) gridW = gridEl.clientWidth;
     const q = Math.floor(gridEl.scrollLeft / XSTEP);
@@ -350,7 +376,7 @@
   const playingRow = () => rows.findIndex((x) => x.ch.id === P.ch?.id);
 
   // Scroll to the playing channel on open and when it changes
-  let shownId = null;
+  let shownId = mem?.ch ?? null; // TV restore: the playing channel was shown already
   $effect(() => {
     const id = P.ch?.id;
     if (id == null || id === shownId || !gridEl || !win || !rows.length) return;
@@ -402,8 +428,16 @@
     tipEl.style.visibility = 'visible';
   });
 
+  let asked = null; // TV: channel OK just started (P.ch follows on the route change)
+  let fullFor = $state(null);
+  $effect(() => {
+    if (fullFor == null) return;
+    if (P.ch?.id === fullFor && !P.off) P.full = true;
+    if (P.ch?.id === fullFor || asked !== fullFor) fullFor = null;
+  });
   function playRow(r) {
     if (!r) return;
+    asked = r.ch.id;
     const h = `#/live/${r.ch.id}`;
     if (location.hash === h) {
       P.handled = r.ch.id;
@@ -496,8 +530,12 @@
       p = p < 0 ? -1 : nowIndex(rows[r].progs, t);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      // TV: OK on the channel already playing = its control bar (Player.svelte)
-      if (TV && P.ch?.id === row.ch.id && !P.off) return P.ctl++;
+      // TV: OK on the channel already playing (or just started: OK twice) = full screen. Its control bar
+      // is OK on the player itself (Player.svelte).
+      if (TV && !P.off && (P.ch?.id === row.ch.id || asked === row.ch.id)) {
+        if (P.ch?.id === row.ch.id) return (P.full = true);
+        return (fullFor = row.ch.id); // still switching: full screen once it is on
+      }
       return playRow(row);
     } else if (e.key === 'r' || e.key === 'R') {
       if (toggleReminder(row.ch, row.progs[p])) e.preventDefault(); // future programme only
@@ -531,9 +569,11 @@
           {detail.ch.name}
         </p>
         {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
-        <button class="play" onclick={() => playRow({ ch: detail.ch })}>
-          {P.ch?.id === detail.ch.id ? tt('guide.watching') : tt('guide.watch')}
-        </button>
+        {#if !TV}<!-- TV: OK on the guide plays; one focus stop less between guide and player -->
+          <button class="play" onclick={() => playRow({ ch: detail.ch })}>
+            {P.ch?.id === detail.ch.id ? tt('guide.watching') : tt('guide.watch')}
+          </button>
+        {/if}
         {#if !detail.prog.none && detail.prog.s > now}
           {#await lazy(import('./RemindBtn.svelte'), 'reminders') then M}<M.default ch={detail.ch} prog={detail.prog} />{/await}
         {/if}
@@ -542,8 +582,9 @@
       {/if}
     </details>
   </div>
+  {#if !TV || LAYOUTS.length > 1}
   <div class="barrow">
-    <Splitter def={guideDef} onchange={snap} />
+    {#if !TV}<Splitter def={guideDef} onchange={snap} />{/if}
     {#if LAYOUTS.length > 1}
       <div class="layouts" role="group" aria-label={tt('guide.layoutAria')}>
         {#each LAYOUTS as n (n)}
@@ -551,8 +592,11 @@
         {/each}
       </div>
     {/if}
-    <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? tt('guide.normal') : tt('guide.wide')}</button>
+    {#if !TV}
+      <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? tt('guide.normal') : tt('guide.wide')}</button>
+    {/if}
   </div>
+  {/if}
 
   {#if distinct >= 3}
     <p class="hint">{tt('guide.connHint')}</p>

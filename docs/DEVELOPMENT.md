@@ -98,12 +98,20 @@ docs/             these notes
   a dropdown (`GroupPick.svelte`). Zaps replace the history entry; `#/live/<ch>` counts as a rail page for Back.
 - Player (TV): no pop-out. The Live dock sits top right; on Movies, Series, My Zapp, Settings the player (live
   or movie mini) sits in a fixed side spot top right and `main.tvside` keeps a right gutter for it. The
-  Dashboard stops playback. OK on the live tile (or on the playing guide row, `P.ctl`) brings up the control bar
+  Dashboard stops playback. OK on the live tile brings up the control bar
   (`TvBar.svelte`, a `data-nav-trap`): live rewind (jump back / forward by the skip step, LIVE; `SeekBar.svelte`
   with `tv`), play, channel down/up (Live page), mute, tracks, stop, full screen. Full screen = the player box
   covers the screen by CSS (`P.full`, not the Fullscreen API): Up/Down and CH+/- zap (`zap.step`), OK / Left /
   Right bring up the bar. Back hides the bar, then leaves full screen; focus goes back where it came from.
   Movie full page: OK / Up / Down bring up the controls, Left / Right skip, Back hides them, then mini player.
+  Guide on TV: OK on the playing (or just picked) channel = full screen; no resize bar, no wide mode, the dock
+  has a fixed size. Back on the docked tile goes to the grid. Leaving Live keeps the guide spot (group,
+  selection, scroll) in memory for the app session and puts it back on return.
+- Video on Fire TV: hardware video plays on a surface under the page and shows through a hole the WebView
+  punches. Keep player boxes square on TV (no `border-radius` + `overflow: hidden` around a `<video>`) and
+  never give the APK WebView a hardware layer, or the picture is black with audio.
+- WebView 118 ignores `checkVisibility({ visibilityProperty })`: `tvnav.js` also reads `visibility` itself so a
+  hidden control bar is never a D-pad target.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without
