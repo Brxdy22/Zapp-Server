@@ -78,3 +78,58 @@ export function zoomOf(stored, w) {
   const z = stored == null || stored === '' ? NaN : +stored;
   return z >= 0.5 && z <= 3 ? z : autoZoom(w);
 }
+
+/**
+ * OK (Enter) presses on a TV remote. A held OK reaches the page as more keydowns before the keyup, often with
+ * e.repeat false (Sony WebView 157: keydown, keydown, keyup), so "held" is tracked here. One OK = one action:
+ * every keydown after the first, until the keyup, is swallowed (a held OK on a menu button never fires the
+ * menu's first item too). A hold target ([data-hold]) owns its press: no native click on keydown; a long press
+ * (ms after the first keydown, or the first repeat, whichever comes first) calls onHold(el) once, a short one
+ * returns 'click' on the keyup. A keyup lost (focus left the app) is forgiven after `lost` ms without keys.
+ * down(el|null, now) -> 'pass' | 'own' | 'swallow'; up() -> { act: 'pass' | 'click' | 'swallow', el }.
+ */
+export function okKeys({ ms = 450, lost = 1000, set = setTimeout, clear = clearTimeout, onHold }) {
+  let isDown = false,
+    el = null,
+    fired = false,
+    timer = 0,
+    last = 0;
+  const fire = () => {
+    if (!el || fired) return;
+    fired = true;
+    clear(timer);
+    onHold(el);
+  };
+  return {
+    down(target, now) {
+      if (isDown && now - last < lost) {
+        last = now;
+        fire();
+        return 'swallow';
+      }
+      clear(timer);
+      isDown = true;
+      fired = false;
+      last = now;
+      el = target || null;
+      if (!el) return 'pass';
+      timer = set(fire, ms);
+      return 'own';
+    },
+    up() {
+      const was = el,
+        f = fired;
+      clear(timer);
+      isDown = false;
+      el = null;
+      fired = false;
+      return { act: !was ? 'pass' : f ? 'swallow' : 'click', el: was };
+    },
+    reset() {
+      clear(timer);
+      isDown = false;
+      el = null;
+      fired = false;
+    },
+  };
+}

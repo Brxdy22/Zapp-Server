@@ -29,6 +29,7 @@ test('Settings hides every admin section behind shows(who, ...)', () => {
     data: "act('reindex'",
     backup: '<StateIO />',
     devices: "import('./Devices.svelte')",
+    dsync: "t('settings.dsync.title')",
   };
   for (const [sec, mark] of Object.entries(gate)) {
     const at = s.indexOf(mark, s.indexOf('</script>'));

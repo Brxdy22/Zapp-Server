@@ -381,6 +381,8 @@ class Api(unittest.TestCase):
             self.assertEqual(self.c.get("/api/devices").status_code, 200)
             self.assertTrue(auth.admin_only("/api/settings", "PUT"))
             self.assertFalse(auth.admin_only("/api/settings", "GET"))
+            self.assertTrue(auth.admin_only("/api/sync/mode", "PUT"))  # Dispatcharr sync interval: admins (and TVs)
+            self.assertFalse(auth.admin_only("/api/sync", "POST"))  # Sync now: everyone
             self.assertFalse(auth.admin_only("/api/device/pair/approve", "POST"))
             for name in ("clear-continue", "clear-history"):  # own active profile only: every signed-in user
                 self.assertFalse(auth.admin_only("/api/settings/action/" + name, "POST"))

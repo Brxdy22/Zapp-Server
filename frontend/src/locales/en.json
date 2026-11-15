@@ -136,6 +136,25 @@
           }
         }
       }
+    },
+    "dsync": {
+      "title": "Dispatcharr sync",
+      "mode": "Auto sync",
+      "modeHint": "How often Zapp looks for changes on Dispatcharr (channels, guide, favourites). Automatic checks every few seconds with small requests and only reloads what changed.",
+      "m_auto": "Automatic",
+      "m_1": "1 min",
+      "m_5": "5 min",
+      "m_15": "15 min",
+      "m_60": "1 h",
+      "m_off": "Off",
+      "now": "Sync now",
+      "nowHint": "Look for changes on Dispatcharr right away.",
+      "stateOk": "In sync as of {time}",
+      "stateErr": "Last check failed: {error}",
+      "stateIdle": "Not checked yet",
+      "stateOff": "Off: only on page load and Sync now",
+      "lastChange": "Last change pulled in: {time}",
+      "refused": "Could not change it (admin only)"
     }
   },
   "login": {
@@ -856,15 +875,28 @@
   "sync": {
     "idle": "Dispatcharr sync: starting",
     "syncing": "Dispatcharr sync: syncing",
-    "ok": "Dispatcharr favourites in sync",
+    "ok": "Dispatcharr in sync",
     "error": "Dispatcharr sync error",
     "skipped": "Dispatcharr sync paused",
     "readonly": "Dispatcharr sync: read only",
     "off": "Dispatcharr sync off",
     "waiting": "Dispatcharr sync: change waiting",
     "label": "Dispatcharr sync",
-    "last": ". Last sync {time}",
-    "short": "Sync"
+    "short": "Synced",
+    "short_err": "Sync error",
+    "ago_now": "just now",
+    "ago_min": "{n} min ago",
+    "ago_h": "{n} h ago",
+    "watchOff": "Auto sync off",
+    "watchErr": "Change check failed: {error}",
+    "every_auto": "Auto sync: Dispatcharr changes show within seconds",
+    "every_1": "Auto sync every minute",
+    "every_5": "Auto sync every 5 minutes",
+    "every_15": "Auto sync every 15 minutes",
+    "every_60": "Auto sync every hour",
+    "lastOk": "In sync as of {time}",
+    "lastChange": "Last change pulled in {time}",
+    "clickNow": "Click to sync now"
   },
   "player": {
     "mini": "Mini player (arrows move, shift+arrows resize)",
@@ -1072,6 +1104,8 @@
     "epToggle": "Watched: {name}",
     "continue": "Continue watching",
     "left": "{time} left",
-    "open": "Open {name}"
+    "open": "Open {name}",
+    "resume": "Resume",
+    "details": "Open details"
   }
 }

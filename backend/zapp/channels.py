@@ -66,6 +66,11 @@ class Channels:
                 raise
             self.fetched = time.time() - TTL + 30  # stale: retry in 30 s, not every call
 
+    async def refresh(self):
+        """Fetch now (Dispatcharr changed, dwatch.py)."""
+        async with self.lock:
+            await self._refresh()
+
     async def _background(self):
         async with self.lock:
             if time.time() - self.fetched > TTL:

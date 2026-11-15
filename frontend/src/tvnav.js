@@ -6,7 +6,7 @@
 // - window.zappTV.back() for the APK's Back key; zappTV.keys() key probe; zappTV.zoom() TV scale.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, fieldLeaves, isRoot, zoomOf } from './tvnav-core.js';
+import { DIRS, pick, fieldLeaves, isRoot, zoomOf, okKeys } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 
@@ -276,6 +276,35 @@ add.call(
 const mem = new Map(); // history entry key -> { path, sig }
 let typed = 0; // user keys seen (a running restore stops at the first one)
 add.call(window, 'keydown', () => typed++, true);
+
+// ---------- OK presses: one OK = one action; long press (hold) on [data-hold] sends it a 'tvhold' event ----------
+// Capture phase, before every page handler. Text fields keep their own Enter (keyboard).
+const ok = okKeys({ onHold: (el) => el.isConnected && el.dispatchEvent(new CustomEvent('tvhold', { bubbles: true })) });
+const okStop = (e) => (e.preventDefault(), e.stopImmediatePropagation());
+add.call(
+  window,
+  'keydown',
+  (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const t = document.activeElement;
+    if (isText(t)) return;
+    if (ok.down(t?.hasAttribute?.('data-hold') ? t : null, e.timeStamp || performance.now()) !== 'pass') okStop(e);
+  },
+  true,
+);
+add.call(
+  window,
+  'keyup',
+  (e) => {
+    if (e.key !== 'Enter') return;
+    const { act, el } = ok.up();
+    if (act === 'pass') return;
+    okStop(e);
+    if (act === 'click' && el.isConnected) el.click();
+  },
+  true,
+);
+addEventListener('blur', () => ok.reset());
 
 addEventListener('focusin', (e) => {
   const t = e.target;

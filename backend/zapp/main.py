@@ -33,6 +33,7 @@ from .sources import ROUTES as SOURCE_ROUTES, Sources
 from .playback import Playback
 from .stats import Stats
 from .sync import FavSync
+from .dwatch import DWatch
 from .tmdb import IMG_CC, Tmdb
 from .vod import MAX_AUDIO, MODES, Vod
 
@@ -116,11 +117,25 @@ async def favourite(request):
 
 
 async def sync_status(request):
-    """GET: sync status. POST: pull now (merge + push if needed), then status.
-    The browser calls POST on load, on focus after 5 min, every 15 min."""
-    s = request.app.state.sync
-    st = await s.pull() if request.method == "POST" else s.status()
-    return JSONResponse(st, headers={"Cache-Control": "no-store"})
+    """GET: sync status (favourites sync + the Dispatcharr change watch under "dw"; in memory, cheap: the
+    indicator polls it). POST: pull now (merge + push if needed) and look for Dispatcharr changes, then status.
+    The browser calls POST on load, on focus after 5 min and on the indicator's click."""
+    s, w = request.app.state.sync, request.app.state.dwatch
+    if request.method == "POST":
+        st, _ = await asyncio.gather(s.pull(), w.run_once())
+    else:
+        st = s.status()
+    return JSONResponse({**st, "dw": w.status()}, headers={"Cache-Control": "no-store"})
+
+
+async def sync_mode(request):
+    """PUT {"mode": "auto"|"1"|"5"|"15"|"60"|"off"}: how often Zapp looks for Dispatcharr changes (minutes; auto =
+    every few seconds). Admins on the web, and paired TVs (their Settings). Answers like GET /api/sync."""
+    d = await _small_json(request, 128)
+    if not (isinstance(d, dict) and request.app.state.dwatch.set_mode(d.get("mode"))):
+        return JSONResponse({"error": "bad mode"}, status_code=400)
+    return JSONResponse({**request.app.state.sync.status(), "dw": request.app.state.dwatch.status()},
+                        headers={"Cache-Control": "no-store"})
 
 
 async def _channel(request):
@@ -688,9 +703,12 @@ async def lifespan(app):
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
+    app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync)
+    app.state.dwatch.start()
     try:
         yield
     finally:
+        await app.state.dwatch.close()
         await app.state.sync.close()
         await app.state.stats.close()
         await app.state.guide.close()
@@ -791,6 +809,7 @@ app = Starlette(
         Route("/api/favourites", favourites),
         Route("/api/favourites/{cid:int}", favourite, methods=["PUT", "DELETE"]),
         Route("/api/sync", sync_status, methods=["GET", "POST"]),
+        Route("/api/sync/mode", sync_mode, methods=["PUT"]),
         Route("/api/live/{cid:int}/index.m3u8", live_playlist),
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
@@ -857,6 +876,9 @@ async def app(scope, receive, send):  # noqa: F811
     media = path.startswith("/api/vod/src/") or devices.is_media(path)
     send = edge.secure_send(send, _csp, media)
     if path.startswith("/api/"):
+        w = getattr(_inner.state, "dwatch", None)
+        if w is not None and path != "/api/health":
+            w.touch()  # someone uses Zapp: the Dispatcharr change watch runs (dwatch.py)
         # Device token (Bearer, or ?dt= on media URLs): sha256 + dict lookup, works with the lock on or off.
         # WebView apps send it as cookie zapp_dt: a bad cookie is dropped and the web login path runs instead.
         tok, from_cookie = devices.token_src(scope, path)

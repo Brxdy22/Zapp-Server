@@ -39,6 +39,8 @@
       return close();
     }
     if (e.key === 'Tab') return close(false);
+    // a held Enter (key repeat) that opened the menu must not pick its first item too (TV: tvnav.js okKeys)
+    if (e.key === 'Enter' && e.repeat) return e.preventDefault();
     const els = [...menu.querySelectorAll('button')];
     const j = menuMove(e.key, els.indexOf(document.activeElement), els.length);
     if (j < 0) return;

@@ -8,7 +8,7 @@
   // Few focus stops on purpose (TV). OK opens the title page (Resume is there). Data: GET /api/vod/continue
   // (server-cached, local tables); again after a change (CW.n) or when the player closes (V.id).
   import { t } from './i18n.svelte.js';
-  import { V } from './vod.svelte.js';
+  import { V, play } from './vod.svelte.js';
   import { TV } from './tv.js';
   import { CW, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
 
@@ -45,10 +45,20 @@
     const m = Math.max(1, Math.round((c.dur - c.pos) / 60));
     return t('watch.left', { time: m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m` });
   }
+  const acts = (c) => [
+    { label: t('watch.hide'), run: () => hideCont(...contKey(c)) },
+    { label: t('watch.markWatched'), run: () => markWatched([{ kind: c.kind, id: c.id, sid: c.sid }], true) },
+  ];
   function more(e, c) {
+    openActs(e.currentTarget, acts(c));
+  }
+  // TV: long press (hold OK) on a card, tvnav.js 'tvhold': Resume / details first (harmless if OK is still down)
+  function hold(e, c) {
+    const h = hrefOf(c);
     openActs(e.currentTarget, [
-      { label: t('watch.hide'), run: () => hideCont(...contKey(c)) },
-      { label: t('watch.markWatched'), run: () => markWatched([{ kind: c.kind, id: c.id, sid: c.sid }], true) },
+      { label: t('watch.resume'), run: () => play(c.kind, c.id) },
+      ...(h ? [{ label: t('watch.details'), run: () => (location.hash = h) }] : []),
+      ...acts(c),
     ]);
   }
   const ctx = (e, c) => {
@@ -65,7 +75,7 @@
     <div class="row" role="group" onkeydown={key}>
       {#each items as c, i (c.kind + c.id)}
         <div class="cc" class:big={i === 0}>
-          <a class="card" href={hrefOf(c)} oncontextmenu={(e) => ctx(e, c)} aria-label={[c.name, c.sub, left(c)].filter(Boolean).join(', ')}>
+          <a class="card" href={hrefOf(c)} data-hold={TV ? '' : undefined} ontvhold={(e) => hold(e, c)} oncontextmenu={(e) => ctx(e, c)} aria-label={[c.name, c.sub, left(c)].filter(Boolean).join(', ')}>
             <div class="art">
               {#if thumb(c)}<img src={thumb(c)} alt="" decoding="async" onerror={hide} />{/if}
               <div class="txt" aria-hidden="true">

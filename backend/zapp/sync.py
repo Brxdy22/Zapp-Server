@@ -213,6 +213,7 @@ class FavSync:
         self._retry = None
         self.on_progress = None  # async (rows) -> None; set by main (Playback.set_aerio in a thread)
         self.prog_rev = 0  # bumps when pulled progress changed (frontend refetches played marks)
+        self.seen = None  # hash of the value as last read (peek / dwatch.py)
         self.device_id = self._meta("aerio.deviceId")
         if not self.device_id:
             self.device_id = str(uuid.uuid4()).upper()
@@ -277,10 +278,25 @@ class FavSync:
                 raise RuntimeError("no username")
         return self.key
 
+    @staticmethod
+    def _sig(r) -> str:
+        return "404" if r.status_code == 404 else hashlib.sha1(r.content).hexdigest()
+
+    async def peek(self) -> str | None:
+        """Hash of the App Data value as Dispatcharr has it now (one small GET, nothing merged), for the change
+        watch (dwatch.py): it differs from `seen` when someone else changed it. None when sync is off."""
+        if self.mode == "off":
+            return None
+        r = await self.dc.get(f"{BASE}{await self._key()}/", timeout=TIMEOUT)
+        if r.status_code != 404:
+            r.raise_for_status()
+        return self._sig(r)
+
     async def _fetch(self):
         """(value or None if absent, read_only reason or None)."""
         key = await self._key()
         r = await self.dc.get(f"{BASE}{key}/", timeout=TIMEOUT)
+        self.seen = self._sig(r)  # what the change watch compares with (peek)
         if r.status_code == 404:
             # Not moved to <user>.aeriotv yet: read the legacy key, but never write
             # (an AerioTV device does the one-time move, spec 6.5)

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -109,4 +109,42 @@ test('desktop bundle: TV code only behind dynamic import()', () => {
     assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvkeys)\.js['"]/m, f);
     assert.doesNotMatch(src, /^\s*import\s+['"]\.\/tv\.css['"]/m, f);
   }
+});
+
+test('okKeys: one OK = one action, long press on a hold target', () => {
+  let timers = [];
+  const set = (fn) => (timers.push(fn), timers.length);
+  const clear = (i) => i && (timers[i - 1] = null);
+  const held = [];
+  const k = okKeys({ set, clear, onHold: (el) => held.push(el) });
+  const card = { id: 'card' };
+  // short press on a hold target: owned, click on keyup, no hold
+  assert.equal(k.down(card, 0), 'own');
+  assert.deepEqual(k.up(), { act: 'click', el: card });
+  assert.deepEqual(held, []);
+  // held: the timer fires once, the repeats and the keyup are swallowed
+  assert.equal(k.down(card, 1000), 'own');
+  timers.at(-1)();
+  assert.deepEqual(held, [card]);
+  assert.equal(k.down(card, 1500), 'swallow');
+  assert.equal(k.down(card, 1550), 'swallow');
+  assert.equal(held.length, 1);
+  assert.equal(k.up().act, 'swallow');
+  // Sony / adb long press: keydown, keydown (no repeat flag), keyup within ms: the repeat fires the hold
+  assert.equal(k.down(card, 5000), 'own');
+  assert.equal(k.down(card, 5004), 'swallow');
+  assert.equal(held.length, 2);
+  assert.equal(k.up().act, 'swallow');
+  // plain button: native OK, but a held OK fires it only once (the repeats are swallowed)
+  assert.equal(k.down(null, 9000), 'pass');
+  assert.equal(k.down(null, 9500), 'swallow');
+  assert.equal(k.down(null, 9550), 'swallow');
+  assert.equal(k.up().act, 'pass');
+  assert.equal(k.down(null, 9700), 'pass');
+  k.up();
+  // a keyup that never came: forgiven after a quiet second
+  assert.equal(k.down(null, 20000), 'pass');
+  assert.equal(k.down(null, 22000), 'pass');
+  k.reset();
+  assert.equal(held.length, 2);
 });

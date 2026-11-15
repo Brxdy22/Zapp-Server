@@ -6,7 +6,7 @@
   // Apple TV+ style (0.5): poster wall first billboard slide, wide Continue watching / Live TV cards
   // (WideRow), Top 10 movies / series (ranked Shelf), genre tiles (GenreTiles, lazy fetch), portrait
   // poster rows, section titles link to the full list when locked (catrows.boxLink).
-  import { V, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
+  import { V, play, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
   import { CW as CWV, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
   import { kindName, fromStart, infoOf, metaOf, artFirst, titleSlide, stable } from './slides.js';
   import BoxGrid from './BoxGrid.svelte';
@@ -229,11 +229,20 @@
   const topSeries = $derived(topByKind(popular, 'series').map(tileOf));
   // Continue watching: wide cards, "S1, E3 · 41m left" + progress; a click opens the title page (Resume is
   // there), the more button: remove from the row / mark watched
-  const contMore = (r) => (btn) =>
-    openActs(btn, [
-      { label: t('watch.hide'), run: () => hideCont(...contKey(r)) },
-      { label: t('watch.markWatched'), run: () => markWatched([{ kind: r.kind, id: r.id, sid: r.sid }], true) },
+  const contActs = (r) => [
+    { label: t('watch.hide'), run: () => hideCont(...contKey(r)) },
+    { label: t('watch.markWatched'), run: () => markWatched([{ kind: r.kind, id: r.id, sid: r.sid }], true) },
+  ];
+  const contMore = (r) => (btn) => openActs(btn, contActs(r));
+  // TV long press on the card: Resume / details first (harmless if OK is still down), then the more actions
+  const contHold = (r) => (card) => {
+    const h = infoOf(r);
+    openActs(card, [
+      { label: t('watch.resume'), run: () => play(r.kind, r.id) },
+      ...(h ? [{ label: t('watch.details'), run: () => (location.hash = h) }] : []),
+      ...contActs(r),
     ]);
+  };
   const contCards = $derived(
     resume.map((r) => {
       const ep = r.kind === 'episode' ? epCode(r.sub) : null;
@@ -242,6 +251,7 @@
         key: `${r.kind}:${r.id}`,
         href: infoOf(r) || playHash(r.kind, r.id),
         more: contMore(r),
+        hold: contHold(r),
         img: thumbOf(r.backdrop) || r.poster,
         name: r.name || t('dash.cat.untitled'),
         label: [ep ? t('catalog.ep', ep) : '', left].filter(Boolean).join(' · '),

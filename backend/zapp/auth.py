@@ -499,7 +499,7 @@ def admin_only(path: str, method: str) -> bool:
         return False
     if path.startswith(_ADMIN_ALL):
         return True
-    return method not in ("GET", "HEAD") and (path == "/api/settings" or path.startswith("/api/profiles"))
+    return method not in ("GET", "HEAD") and (path in ("/api/settings", "/api/sync/mode") or path.startswith("/api/profiles"))
 
 
 _FORBID = (b'{"error":"admin only","code":"admin"}', [(b"content-type", b"application/json"),

@@ -2,7 +2,8 @@
   import { smooth } from './motion.js';
   // Dashboard Catalog tab: one row of wide landscape cards (Apple TV style), used by Continue watching and
   // Live TV. items: [{key, href, onclick?, img?, logo?, hue?, name, label?, pill?, live?, prog (0..1)|null,
-  // more?(button)}]: more = a "more" button on the card (and right-click on it) opens its action menu.
+  // more?(button), hold?(card)}]: more = a "more" button on the card (and right-click on it) opens its action menu;
+  // hold = TV long press on the card (tvnav.js 'tvhold') opens a fuller one.
   // img: backdrop art (cover); logo: channel logo centred on a tinted ground (hue) when there is no img.
   // Static data (comes with the /api/playback poll), so no fetch here; images lazy, fixed 16:9 boxes (no
   // shift), the row skips layout/paint while off screen (content-visibility). Arrow keys move between
@@ -57,6 +58,7 @@
       {#each items as c (c.key)}
         <div class="wc">
         <a class="w lift" href={c.href} onclick={c.onclick} aria-label={[c.name, c.label].filter(Boolean).join(', ')}
+          data-hold={TV && c.hold ? '' : undefined} ontvhold={c.hold ? (e) => c.hold(e.currentTarget) : undefined}
           oncontextmenu={c.more ? (e) => (e.preventDefault(), c.more(e.currentTarget.nextElementSibling)) : undefined}>
           <div class="art lift-art" class:logo={!c.img} class:tint={c.hue != null} style:--h={c.hue ?? null}>
             {#if c.img}

@@ -13,6 +13,7 @@
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
   import { TV } from './tv.js';
+  import { S as SY, syncClick, setSyncMode } from './data.svelte.js';
 
   // TV mode only (html.tv, tv.js): key probe + scale, both kept in this browser's localStorage (tvnav.js)
   const ZOOMS = ['', '0.6', '0.7', '0.75', '0.8', '0.9', '1', '1.25', '1.5', '2']; // '' = auto (width / 1280)
@@ -38,6 +39,14 @@
   const LAT = ['low', 'normal', 'safe']; // labels: settings.player.lat.<v> / <v>Hint
   const STEPS = [10, 15, 20, 30];
   const THEMES = ['dark', 'light']; // labels: settings.layout.theme_<v>
+  // Dispatcharr sync (server change watch, dwatch.py): auto | minutes | off. Paired TVs may change it too.
+  const DSYNC = ['auto', '1', '5', '15', '60', 'off']; // labels: settings.dsync.m_<v>
+  let dsMsg = $state('');
+  async function pickSync(v) {
+    dsMsg = '';
+    if (!(await setSyncMode(v))) dsMsg = t('settings.dsync.refused');
+  }
+  const hm = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   function tiles(n) {
     setSetting('maxTiles', n);
@@ -286,6 +295,31 @@
       </div>
     {/if}
   </section>
+
+  {#if shows(who, 'dsync')}
+    <section>
+      <h2>{t('settings.dsync.title')}</h2>
+      <div class="row">
+        <div class="lbl"><b>{t('settings.dsync.mode')}</b><small>{t('settings.dsync.modeHint')}</small></div>
+        <div class="seg" role="group" aria-label={t('settings.dsync.mode')}>
+          {#each DSYNC as v (v)}
+            <button class:on={SY.dw.mode === v} aria-pressed={SY.dw.mode === v} onclick={() => pickSync(v)}>{t(`settings.dsync.m_${v}`)}</button>
+          {/each}
+        </div>
+      </div>
+      <div class="row">
+        <div class="lbl">
+          <b>{t('settings.dsync.now')}</b><small
+            >{SY.dw.mode === 'off' ? t('settings.dsync.stateOff') : SY.dw.state === 'error' ? t('settings.dsync.stateErr', { error: SY.dw.error })
+              : SY.dw.ok ? t('settings.dsync.stateOk', { time: hm(SY.dw.ok) }) : t('settings.dsync.stateIdle')}{SY.dw.changed
+              ? ` · ${t('settings.dsync.lastChange', { time: hm(SY.dw.changed) })}` : ''}</small
+          >
+        </div>
+        <button class="btn" disabled={SY.busy} onclick={syncClick}>{t('settings.dsync.now')}</button>
+      </div>
+      {#if dsMsg}<p class="msg bad">{dsMsg}</p>{/if}
+    </section>
+  {/if}
 
   <C3Settings />
 

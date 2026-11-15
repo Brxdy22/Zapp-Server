@@ -82,6 +82,11 @@ class Guide:
         self.conn.commit()
         self.data, self.fetched, self.memo = data, now, {}
 
+    async def refresh(self):
+        """Fetch now (channels or EPG changed on Dispatcharr, dwatch.py); errors raise to the caller."""
+        async with self.lock:
+            await self._refresh()
+
     async def _background(self):
         try:
             async with self.lock:

@@ -52,6 +52,7 @@ docs/             these notes
 | `auth.py` | Web login with the Dispatcharr account: sessions (hashed, sliding expiry), rate limits, `/api/auth/*`, admin-only paths (`admin_only`, mirrored by `frontend/src/access.js`) |
 | `devices.py` | TV pairing and device tokens (see [DEVICE_API.md](DEVICE_API.md)) |
 | `sync.py` | Dispatcharr favourites sync through Dispatcharr App Data (shared with AerioTV) |
+| `dwatch.py` | Dispatcharr change watch: one server loop, three small GETs per check (channel summary, EPG sources, App Data hash); a change runs only the matching heavy refresh (channels + guide, guide, favourites merge). Mode in meta `dwatch.mode`: auto (5 s) / 1 / 5 / 15 / 60 min / off (`PUT /api/sync/mode`, admins and paired TVs). No calls while nobody used `/api/` for 10 min; errors back off to 5 min. Status under `dw` in `/api/sync` |
 | `body.py` | JSON bodies gzipped once and served with an ETag |
 
 ## Frontend
@@ -61,6 +62,9 @@ docs/             these notes
 - Lazy chunks: Movies, Title, Person, My Zapp, Dashboard, Settings, Devices, Keys help, the VOD player,
   the lock screen and the profile picker load with `import()` on first use. Smaller extras (live text
   tracks, reminders runner, other languages) load the same way.
+- Sync indicator (`SyncDot.svelte`, foot of the nav): "Synced" + how long ago Zapp last matched Dispatcharr; a click
+  syncs now. `data.svelte.js` polls the in-memory `GET /api/sync` while visible (auto: 5 s, fixed interval: 60 s,
+  off: never); a new `dw.rev` refetches the channel list (ETag) and bumps `D.gen` (the guide reloads).
 - `stale.js`: after a deploy an open tab reloads once if a lazy chunk is gone.
 - `outage.svelte.js`: watches `fetch()` results only. A network error or 502/503/504 from `/api/` runs one
   `/api/health` check; the banner (inline in `App.svelte`, so it works while the server is down) shows only
@@ -128,6 +132,11 @@ docs/             these notes
   never give the APK WebView a hardware layer, or the picture is black with audio.
 - WebView 118 ignores `checkVisibility({ visibilityProperty })`: `tvnav.js` also reads `visibility` itself so a
   hidden control bar is never a D-pad target.
+- OK presses (`tvnav-core.js` `okKeys`, capture phase): a held OK arrives as more keydowns before the keyup, often with
+  `repeat` false (Sony WebView 157), so one OK = one action: keydowns after the first are swallowed until the keyup.
+  `[data-hold]` elements (Continue watching cards) own their press: a long press (450 ms, or the first repeat) sends a
+  `tvhold` event (menu: Resume, Open details, Remove from Continue watching, Mark as watched), a short one clicks on keyup.
+  Test with `adb shell input keyevent --longpress 23`.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

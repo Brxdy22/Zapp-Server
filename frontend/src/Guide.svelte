@@ -117,6 +117,11 @@
     };
   });
 
+  // Dispatcharr's channels / EPG changed (server change watch, data.svelte.js): fresh guide at once
+  $effect(() => {
+    if (D.gen) loadGuide();
+  });
+
   // Window aligned to 30-min slots
   const win = $derived.by(() => {
     if (!guide) return null;
