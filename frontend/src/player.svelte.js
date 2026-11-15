@@ -9,6 +9,7 @@
 import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
 import { t as tt } from './i18n.svelte.js';
+import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 
 let Hls = null;
 let hlsP = null;
@@ -48,6 +49,7 @@ export const P = $state({
   paused: true, // active tile paused
   active: 0,
   layout: 1, // 1, 2 or 4 tiles
+  spot: -1, // spotlight tile index (drawn larger), -1 = none; audio stays on the active tile
   floating: false, // user popped out while on the Live page
   dockEl: null, // Live page dock target (null on other routes)
   handled: null, // last routed channel id acted on
@@ -123,6 +125,7 @@ P.volume = typeof vol.volume === 'number' ? Math.min(1, Math.max(0, vol.volume))
 P.muted = !!vol.muted;
 P.dockH = load('zapp.dockH', null);
 P.layout = [1, 2, 4].includes(load('zapp.layout', 1)) ? Math.min(load('zapp.layout', 1), maxTiles()) : 1;
+P.spot = validSpot(load('zapp.spot', -1), P.layout);
 
 // Saved channel ids of all tiles + active index (restored by the Live page)
 export const savedTiles = load('zapp.tiles', { ids: [], active: 0 });
@@ -411,7 +414,20 @@ export function setActive(i) {
   setHash();
 }
 
+// Spotlight (multiview): CSS only, the same video elements keep playing
+function setSpot(i) {
+  if (P.spot === i) return;
+  P.spot = i;
+  save('zapp.spot', i);
+}
+export function toggleSpotlight(i = P.active) {
+  const n = toggleSpot(P.spot, i, P.layout);
+  if (n >= 0 && !T[n].ch) return; // empty tile: nothing to spotlight
+  setSpot(n);
+}
+
 export function closeTile(i = P.active) {
+  setSpot(spotAfterClose(P.spot, i));
   stopHls(i);
   T[i].ch = null;
   T[i].error = '';
@@ -443,6 +459,7 @@ export function exit() {
     Object.assign(T[i], { ch: null, error: '', blocked: false, autoMuted: false });
   }
   P.active = 0;
+  setSpot(-1);
   P.floating = false;
   P.off = true;
   sync();
@@ -459,6 +476,7 @@ export function setLayout(n) {
   if (![1, 2, 4].includes(n) || n > maxTiles()) return;
   P.layout = n;
   save('zapp.layout', n);
+  setSpot(spotAfterLayout(P.spot, n));
   if (P.active >= n) {
     // keep the playing channel: move it into tile 0
     const ch = T[P.active].ch;

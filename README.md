@@ -10,6 +10,7 @@ Version 0.5. Author: Brxdy22. MIT licence.
 - TV guide grid (12 h window, now line), channel groups, search, details panel.
 - Player that keeps playing across tabs, with a draggable, resizable mini player and about 2 minutes of rewind.
 - Multi view: 1, 2 or 4 tiles at once. One tile has sound.
+- Spotlight: in multi view, make one tile larger (tile button or `S`, again to clear). Sound stays on the active tile.
 - Favourite channels (two-way sync with AerioTV through Dispatcharr App Data).
 
 **Movies and Series**

@@ -4,8 +4,9 @@
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
-    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit,
+    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight,
   } from './player.svelte.js';
+  import { shownSpot } from './spotlight.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { lt } from './c3.svelte.js';
@@ -75,13 +76,17 @@
   }
 
   // Player keys (not while typing; element handlers that used the key win):
-  // 1-4 tile, space/k play-pause, m mute, f fullscreen, up/down volume, Esc close mini player
+  // 1-4 tile, s spotlight (multiview), space/k play-pause, m mute, f fullscreen, up/down volume, Esc close mini player
   $effect(() => {
     const on = (e) => {
       const t = e.target;
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
       if (docked && !P.off && /^[1-4]$/.test(e.key)) return setActive(+e.key - 1);
+      if (multi && (e.key === 's' || e.key === 'S') && !e.shiftKey) {
+        e.preventDefault();
+        return toggleSpotlight();
+      }
       if (!P.ch) return;
       // space and arrows keep their normal job (buttons, scrolling, native
       // video controls) unless focus is on the page itself or a player tile
@@ -101,6 +106,8 @@
   });
 
   const multi = $derived(docked && P.layout > 1);
+  // Spotlight tile (-1 none): only classes change, the videos stay put
+  const spot = $derived(shownSpot(P.spot, P.layout, multi, !!T[P.spot]?.ch));
   const muted = $derived(P.muted || T[P.active].autoMuted);
 
   $effect(() => {
@@ -227,7 +234,7 @@
       </button>
     </div>
   {/if}
-  <div class="tiles" class:multi class:four={multi && P.layout === 4}>
+  <div class="tiles" class:multi class:four={multi && P.layout === 4} class:spot={spot >= 0} class:spot2={spot >= 0 && P.layout === 2} class:spot4={spot >= 0 && P.layout === 4}>
     {#each [0, 1, 2, 3] as i (i)}
       {@const t = T[i]}
       {@const act = i === P.active}
@@ -235,6 +242,7 @@
       <div
         class="screen"
         class:active={multi && act}
+        class:sp={i === spot}
         hidden={!(docked ? i < P.layout : act)}
         onpointerdown={() => setActive(i)}
         onkeydown={(e) => {
@@ -263,6 +271,15 @@
               <svg viewBox="0 0 24 24"
                 ><path d={act && !muted ? 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8' : 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6'} /></svg
               >
+            </button>
+            <button
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={() => toggleSpotlight(i)}
+              aria-pressed={i === spot}
+              aria-label={i === spot ? tt('spotlight.off') : tt('spotlight.on', { n: i + 1 })}
+              title={i === spot ? tt('spotlight.off') : tt('spotlight.on', { n: i + 1 })}
+            >
+              <svg viewBox="0 0 24 24"><path d={i === spot ? 'M3 5h18v14H3zM12 5v14M3 12h18' : 'M3 5h18v14H3zM15 5v14M15 9.7h6M15 14.3h6'} /></svg>
             </button>
             <button onpointerdown={(e) => e.stopPropagation()} onclick={() => closeTile(i)} aria-label={tt('player.closeTile')} title={tt('player.closeTile')}>
               <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -341,6 +358,36 @@
   }
   .screen[hidden] {
     display: none;
+  }
+  /* Spotlight: one tile larger, the rest beside it (CSS only, no reload).
+     4 tiles: 3fr + 1fr columns fit three 16:9 tiles exactly beside one. */
+  .tiles.spot2 {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: center;
+  }
+  .tiles.spot4 {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 1fr);
+    align-content: center;
+  }
+  .spot .screen {
+    grid-column: 2;
+  }
+  .spot .screen.sp {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .spot4 .screen.sp {
+    grid-row: 1 / span 3;
+    align-items: center;
+  }
+  .spot4 video {
+    max-height: calc(var(--dock-h, 55vh) / 3 - 2px);
+  }
+  .spot .sp video {
+    max-height: var(--dock-h, 55vh);
+  }
+  .spot .screen:not(.sp) .thead {
+    padding-left: 6px;
   }
   .screen.active::after {
     content: '';
@@ -607,6 +654,25 @@
     .vol,
     .grip {
       display: none;
+    }
+    /* narrow: spotlight full width on top, the others in a row under it */
+    .tiles.spot2 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .tiles.spot4 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .spot .screen {
+      grid-column: auto;
+      grid-row: 2;
+    }
+    .spot2 .screen:not(.sp) {
+      grid-column: 2 / span 2;
+    }
+    .spot .screen.sp,
+    .spot4 .screen.sp {
+      grid-column: 1 / -1;
+      grid-row: 1;
     }
   }
 </style>

@@ -321,6 +321,11 @@
     "exit": "Leave picture in picture (P)",
     "key": "Picture in picture on / off"
   },
+  "spotlight": {
+    "on": "Spotlight tile {n} (S)",
+    "off": "Clear spotlight (S)",
+    "key": "Multiview: spotlight the active tile on / off"
+  },
   "recent": {
     "title": "Recent",
     "aria": "Recent channels",
