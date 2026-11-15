@@ -24,11 +24,15 @@ class Clean(unittest.TestCase):
         self.assertEqual(clean({}), {})
         for a in ("", "teal", "violet"):
             self.assertEqual(clean({"accent": a}), {"accent": a})
+        self.assertEqual(DEFAULTS["theme"], "dark")
+        for v in ("dark", "light"):
+            self.assertEqual(clean({"theme": v}), {"theme": v})
 
     def test_bad(self):
         for bad in ({"maxTiles": 3}, {"maxTiles": "2"}, {"maxTiles": True}, {"skipStep": 11}, {"autoNext": 1},
                     {"guideWide": "yes"}, {"liveLatency": "fast"},
-                    {"accent": "lime"}, {"accent": "#ff0000"}, {"accent": None}, {"accent": 1}, [], "x", None):
+                    {"accent": "lime"}, {"accent": "#ff0000"}, {"accent": None}, {"accent": 1},
+                    {"theme": "system"}, {"theme": ""}, {"theme": True}, [], "x", None):
             self.assertIsNone(clean(bad), bad)
 
     def test_lang_keys(self):

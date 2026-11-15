@@ -246,22 +246,22 @@
     text-align: center;
     color: var(--bad);
   }
-  @media (prefers-color-scheme: light) {
-    :global(body) {
-      background: #f4f5f7;
-      color: #15181c;
-      color-scheme: light;
-    }
-    main {
-      --card: #fff;
-      --line: #d9dde3;
-      --field: #e9ecf1;
-      --muted: #5c636d;
-      --accent: #0077b3;
-      --on-accent: #fff;
-      --bad: #c62828;
-    }
+  /* light theme (Settings > Layout > Theme): html.light */
+  :global(html.light body) {
+    background: #f4f5f7;
+    color: #15181c;
+    color-scheme: light;
   }
+  :global(html.light) main {
+    --card: #fff;
+    --line: #d9dde3;
+    --field: #e9ecf1;
+    --muted: #5c636d;
+    --accent: #0077b3;
+    --on-accent: #fff;
+    --bad: #c62828;
+  }
+
   @media (min-width: 900px) {
     form {
       padding: 34px 30px 18px;

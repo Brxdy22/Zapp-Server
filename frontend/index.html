@@ -7,8 +7,17 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f7" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1114" />
+    <meta name="theme-color" content="#0f1114" />
+    <!-- Theme before paint: dark unless the saved settings copy (localStorage zapp.settings, see settings.svelte.js)
+      says light. html.light swaps the colour tokens (App.svelte, accent.css); c3.svelte.js keeps it in step. -->
+    <script>(function () {
+        try {
+          if ((JSON.parse(localStorage.getItem('zapp.settings') || 'null') || {}).theme === 'light') {
+            document.documentElement.classList.add('light');
+            document.querySelector('meta[name=theme-color]').content = '#f4f5f7';
+          }
+        } catch (e) {}
+      })();</script>
     <!-- TV mode before paint: the Android TV app's UA carries ZappTV/<ver>; ?tv=1 or localStorage zapp.tv=1 to test
       on a desktop. Sets html.tv and --tvzoom (localStorage zapp.tvzoom 0.5-3, else auto: width / 1280, 0.5-2;
       same rule as autoZoom in tvnav-core.js). main.js then loads the TV chunk (tvnav.js). -->

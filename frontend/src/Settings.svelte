@@ -37,6 +37,7 @@
   const TILES = [1, 2, 4];
   const LAT = ['low', 'normal', 'safe']; // labels: settings.player.lat.<v> / <v>Hint
   const STEPS = [10, 15, 20, 30];
+  const THEMES = ['dark', 'light']; // labels: settings.layout.theme_<v>
 
   function tiles(n) {
     setSetting('maxTiles', n);
@@ -244,6 +245,16 @@
 
   <section>
     <h2>{t('settings.layout.title')}</h2>
+    <div class="row">
+      <div class="lbl"><b>{t('settings.layout.theme')}</b><small>{t('settings.layout.themeHint')}</small></div>
+      <div class="seg" role="group" aria-label={t('settings.layout.theme')}>
+        {#each THEMES as v (v)}
+          <button class:on={S.theme === v} aria-pressed={S.theme === v} onclick={() => setSetting('theme', v)}
+            >{t(`settings.layout.theme_${v}`)}</button
+          >
+        {/each}
+      </div>
+    </div>
     <div class="row">
       <div class="lbl"><b>{t('settings.language.title')}</b><small>{t('settings.language.hint')}</small></div>
       <select aria-label={t('settings.language.title')} value={locale()} onchange={(e) => setLocale(e.currentTarget.value)}>
@@ -474,10 +485,10 @@
   .msg.bad {
     color: #ff8a80;
   }
-  @media (prefers-color-scheme: light) {
-    .btn.danger,
-    .msg.bad {
-      color: #c62828;
-    }
+  /* light theme (Settings > Layout > Theme): html.light */
+  :global(html.light) .btn.danger,
+  :global(html.light) .msg.bad {
+    color: #c62828;
   }
+
 </style>

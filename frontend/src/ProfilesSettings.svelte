@@ -315,10 +315,10 @@
   .msg.bad {
     color: #ff8a80;
   }
-  @media (prefers-color-scheme: light) {
-    .btn.danger,
-    .msg.bad {
-      color: #c62828;
-    }
+  /* light theme (Settings > Layout > Theme): html.light */
+  :global(html.light) .btn.danger,
+  :global(html.light) .msg.bad {
+    color: #c62828;
   }
+
 </style>

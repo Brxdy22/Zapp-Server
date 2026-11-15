@@ -26,6 +26,14 @@ html.tv :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+/* Segmented choices (Settings): the group clips (overflow hidden), so the ring goes inside; on the picked
+   (accent-filled) segment it takes the on-accent colour, else it would vanish into the fill */
+html.tv .seg button:focus-visible {
+  outline-offset: -3px;
+}
+html.tv .seg button.on:focus-visible {
+  outline-color: var(--on-accent);
+}
 html.tv .lift:focus-visible {
   outline: none;
 }

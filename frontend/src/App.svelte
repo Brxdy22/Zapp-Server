@@ -203,24 +203,24 @@
     --radius: 12px;
     color-scheme: dark;
   }
-  @media (prefers-color-scheme: light) {
-    :global(:root) {
-      --bg: #f4f5f7;
-      --surface: #ffffff;
-      --hover: #eceef2;
-      --border: #d9dde3;
-      --text: #15181c;
-      --muted: #5c636d;
-      --accent: #0071aa; /* 4.5:1+ on bg, panel and hover (WCAG AA small text) */
-      --accent-soft: rgba(0, 119, 179, 0.12);
-      --on-accent: #ffffff;
-      --panel: #f0f2f5;
-      --block: #e9ecf1;
-      --block-hover: #dde2e9;
-      --divider: #e3e7ec;
-      color-scheme: light;
-    }
+  /* light theme (Settings > Layout > Theme): html.light */
+  :global(html.light) {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --hover: #eceef2;
+    --border: #d9dde3;
+    --text: #15181c;
+    --muted: #5c636d;
+    --accent: #0071aa; /* 4.5:1+ on bg, panel and hover (WCAG AA small text) */
+    --accent-soft: rgba(0, 119, 179, 0.12);
+    --on-accent: #ffffff;
+    --panel: #f0f2f5;
+    --block: #e9ecf1;
+    --block-hover: #dde2e9;
+    --divider: #e3e7ec;
+    color-scheme: light;
   }
+
   :global(body) {
     margin: 0;
     font-family: system-ui, sans-serif;

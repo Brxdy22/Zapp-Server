@@ -73,14 +73,14 @@
     font-family: system-ui, sans-serif;
     outline: none;
   }
-  @media (prefers-color-scheme: light) {
-    .pp:not(.overlay) {
-      --pbg: #f4f5f7;
-      --ptext: #15181c;
-      --pmuted: #5c636d;
-      --pacc: #0071aa;
-    }
+  /* light theme (Settings > Layout > Theme): html.light */
+  :global(html.light) .pp:not(.overlay) {
+    --pbg: #f4f5f7;
+    --ptext: #15181c;
+    --pmuted: #5c636d;
+    --pacc: #0071aa;
   }
+
   .overlay {
     position: fixed;
     inset: 0;

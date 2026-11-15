@@ -29,8 +29,18 @@ addEventListener('appinstalled', () => {
 const root = document.documentElement;
 const setAccent = (a) => (a ? (root.dataset.accent = a) : delete root.dataset.accent);
 setAccent(S.accent);
+// Theme: html.light (set before paint by index.html from the cached setting), dark otherwise. One class flip,
+// no transition: every colour is a token in App.svelte / accent.css.
+const meta = document.querySelector('meta[name=theme-color]');
+const setTheme = (th) => {
+  const l = th === 'light';
+  root.classList.toggle('light', l);
+  meta?.setAttribute('content', l ? '#f4f5f7' : '#0f1114');
+};
+setTheme(S.theme);
 $effect.root(() => {
   $effect(() => setAccent(S.accent));
+  $effect(() => setTheme(S.theme));
 });
 
 // Backspace: last channel. P: picture in picture (VOD player if open, else the live tile). Not while typing.

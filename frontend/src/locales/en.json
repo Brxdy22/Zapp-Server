@@ -45,6 +45,10 @@
     },
     "layout": {
       "title": "Layout / UI",
+      "theme": "Theme",
+      "themeHint": "Dark or light colours for every page. Video stays as is.",
+      "theme_dark": "Dark",
+      "theme_light": "Light",
       "wide": "Wide Live player",
       "wideHint": "Full-width player, channel details under it.",
       "boxes": "Dashboard boxes",
