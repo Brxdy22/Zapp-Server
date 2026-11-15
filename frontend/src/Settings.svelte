@@ -7,6 +7,8 @@
   import AuthSettings from './AuthSettings.svelte';
   import StateIO from './StateIO.svelte';
   import C3Settings from './C3Settings.svelte';
+  import { who } from './session.js';
+  import { shows } from './access.js';
   import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
@@ -175,7 +177,7 @@
 
 <div class="set">
   <h1>{t('settings.title')}</h1>
-  {#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}
+  {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
 
   <section>
     <h2>{t('settings.player.title')}</h2>
@@ -217,7 +219,7 @@
     {/each}
   </section>
 
-  {#await import('./ProviderOrder.svelte') then M}<M.default />{/await}
+  {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
 
   <section>
     <h2>{t('settings.layout.title')}</h2>
@@ -243,6 +245,7 @@
 
   <C3Settings />
 
+  {#if shows(who, 'data')}
   <section>
     <h2>{t('settings.data.title')}</h2>
     <div class="row">
@@ -273,10 +276,11 @@
       {@render act('clear-history', t('settings.clear'), true, t('settings.data.historyConfirm'))}
     </div>
   </section>
+  {/if}
 
-  <StateIO />
+  {#if shows(who, 'backup')}<StateIO />{/if}
   <AuthSettings />
-  {#await import('./Devices.svelte') then M}<M.default />{/await}
+  {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
 </div>
 
 <style>

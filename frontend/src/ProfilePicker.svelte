@@ -5,6 +5,8 @@
   import { onMount } from 'svelte';
   import { P, initial, switchTo } from './profiles.svelte.js';
   import { t } from './i18n.svelte.js';
+  import { who } from './session.js';
+  import { shows } from './access.js';
 
   let { overlay = false, onclose = null } = $props();
   let grid;
@@ -46,7 +48,7 @@
     {/each}
   </div>
   <div class="foot">
-    <button class="link" onclick={manage}>{t('profiles.manage')}</button>
+    {#if shows(who, 'profiles')}<button class="link" onclick={manage}>{t('profiles.manage')}</button>{/if}
     {#if overlay}<button class="link" onclick={() => onclose?.()}>{t('common.close')}</button>{/if}
   </div>
 </div>

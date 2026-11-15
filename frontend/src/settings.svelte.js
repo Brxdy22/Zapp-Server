@@ -3,6 +3,8 @@
 // after first paint (idle) and never blocks playback; a change applies at once and is PUT in the background.
 
 import { ACCENTS } from './c3-core.js';
+import { who } from './session.js';
+import { isAdmin } from './access.js';
 
 const KEY = 'zapp.settings';
 export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false, accent: '',
@@ -68,7 +70,7 @@ function flush() {
   timer = 0;
   const body = pending;
   pending = {};
-  if (!Object.keys(body).length) return;
+  if (!Object.keys(body).length || !isAdmin(who)) return; // non-admin: prefs stay in this browser (server: 403)
   fetch('/api/settings', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -89,19 +91,24 @@ export function setSetting(k, v) {
 }
 
 // Server copy, once per page load, off the first-paint path. Server wins for keys it has saved;
-// keys only this browser has (first visit after upgrade) are pushed up.
+// keys only this browser has (first visit after upgrade) are pushed up. A signed-in non-admin keeps own prefs
+// in this browser only (shared copy fills gaps once, nothing is PUT: the server answers 403).
 const idle = globalThis.requestIdleCallback || ((f) => setTimeout(f, 200));
 idle(
   () =>
-    fetch('/api/settings')
+    Promise.resolve(globalThis.__zappAuth) // login state first (main.js sets `who` from the same answer)
+      .then(() => fetch('/api/settings'))
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d) return;
         const srv = pick(d.settings);
         const saved = new Set(Array.isArray(d.saved) ? d.saved : []);
         const up = {};
+        const own = !isAdmin(who); // non-admin: this browser's own prefs win, the shared copy only fills gaps
         for (const k in OK) {
-          if (saved.has(k)) {
+          if (own) {
+            if (saved.has(k) && !touched.has(k) && !(k in local) && S[k] !== srv[k]) S[k] = srv[k];
+          } else if (saved.has(k)) {
             if (touched.has(k)) continue; // a change made meanwhile is newer
             if (S[k] !== srv[k]) S[k] = srv[k];
           } else if (k in local && S[k] !== DEFAULTS[k]) up[k] = S[k];

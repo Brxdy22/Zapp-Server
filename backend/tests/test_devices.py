@@ -155,9 +155,9 @@ class Api(unittest.TestCase):
 
     def test_login_on(self):
         async def verify(user, pw, ip):
-            if (user, pw) != ("alice", "test-pass"):
+            if user not in ("alice", "boss") or pw != "test-pass":
                 raise LoginError(401)
-            return {"uid": 2, "username": user, "level": 1}
+            return {"uid": 2 if user == "alice" else 3, "username": user, "level": 1 if user == "alice" else 10}
 
         main._inner.state.auth = self.a = auth.Auth(self.conn, verify)
         r = self.web.post("/api/auth/login", json={"username": "alice", "password": "test-pass"})
@@ -187,8 +187,19 @@ class Api(unittest.TestCase):
             self.assertEqual(r.status_code, 403, (m, p))
         self.assertIn(dev["id"], self.d.meta)
         self.assertTrue(self.a.enabled)
-        # revoke all from the web
-        self.assertEqual(self.web.delete("/api/devices").json(), {"revoked": 1})
+        # a signed-in non-admin approved the pairing above (QR link) but may not list / revoke devices
+        for m, p in (("GET", "/api/devices"), ("DELETE", "/api/devices"), ("DELETE", f"/api/devices/{dev['id']}"),
+                     ("PUT", f"/api/devices/{dev['id']}")):
+            r = self.web.request(m, p, json={"profile": 1} if m == "PUT" else None)
+            self.assertEqual(r.status_code, 403, (m, p))
+            self.assertEqual(r.json()["code"], "admin")
+        self.assertIn(dev["id"], self.d.meta)
+        # revoke all from the web, as a Dispatcharr admin
+        boss = TestClient(main.app)
+        self.assertEqual(boss.post("/api/auth/login", json={"username": "boss", "password": "test-pass"}).status_code,
+                         200)
+        self.assertEqual(boss.get("/api/devices").status_code, 200)
+        self.assertEqual(boss.delete("/api/devices").json(), {"revoked": 1})
         self.assertEqual(self.tv.get("/api/channels", headers=self.H(tok)).status_code, 401)
 
     def test_device_self_unpair(self):

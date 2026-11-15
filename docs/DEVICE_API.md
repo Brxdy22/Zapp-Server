@@ -83,6 +83,10 @@ A device token may: browse (channels, guide, logos, movies, series, search, shel
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
 (web login and sessions), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
 
+Web side: any signed-in user may approve a pairing (the TV's QR link). Listing, re-assigning and revoking
+devices (`/api/devices*`) is for Dispatcharr admins (user_level 10+) only while the login is on: others get
+**403** `{"error":"admin only","code":"admin"}`.
+
 ## Limits
 
 - start: 10 per minute per IP; at most 20 outstanding pairing requests in total.

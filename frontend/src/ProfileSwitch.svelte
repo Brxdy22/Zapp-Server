@@ -3,6 +3,7 @@
   // small menu (other profiles, Manage profiles, Sign out). Hidden with a single profile. No requests: main.js loaded P.
   import { P, current, initial, switchTo } from './profiles.svelte.js';
   import { who, signOut } from './session.js';
+  import { shows } from './access.js';
   // i18n (English catalogue) is not in the main bundle: loaded here only when the switcher shows
   let t = $state((k, v) => (k === 'profiles.switchTitle' ? v.name : ''));
   $effect(() => {
@@ -45,7 +46,7 @@
             <span class="av sm" style:background={p.color}>{p.emoji || initial(p)}</span>{p.name}
           </button>
         {/each}
-        <a role="menuitem" href="#/settings" onclick={() => (open = false)}>{t('profiles.manage')}</a>
+        {#if shows(who, 'profiles')}<a role="menuitem" href="#/settings" onclick={() => (open = false)}>{t('profiles.manage')}</a>{/if}
         {#if who.enabled && who.user}
           <button role="menuitem" onclick={signOut}>{t('login.signOut')}</button>
         {/if}

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import httpx
 from starlette.testclient import TestClient
 
-from zapp import auth, db, main, profiles
+from zapp import auth, db, devices, main, profiles
 from zapp.dispatcharr import Dispatcharr, LoginError
 from zapp.settings import Settings
 
@@ -44,11 +44,12 @@ class Fake:
         return {"username": next(u for u, x in USERS.items() if x[1] == uid), "level": 1}
 
 
-def login_on(client, conn):
-    """Turn the login on for main.app and sign `client` in (fake Dispatcharr). For the other test modules."""
+def login_on(client, conn, user="boss"):
+    """Turn the login on for main.app and sign `client` in (fake Dispatcharr; boss = admin, alice = not).
+    For the other test modules."""
     f = Fake()
     main._inner.state.auth = a = auth.Auth(conn, f.verify, f.lookup)
-    r = client.post("/api/auth/login", json={"username": "alice", "password": PW})
+    r = client.post("/api/auth/login", json={"username": user, "password": PW})
     assert r.status_code == 200, r.text
     return a
 
@@ -340,8 +341,52 @@ class Api(unittest.TestCase):
 
     def test_profile_by_name(self):
         self.assertIsNone(self.login().json()["profile"])  # no match: plain picker
-        pid = self.c.post("/api/profiles", json={"name": "Alice"}).json()["profile"]["id"]
+        boss = TestClient(main.app)
+        self.login(boss, user="boss")  # profile create: admin only
+        pid = boss.post("/api/profiles", json={"name": "Alice"}).json()["profile"]["id"]
         self.assertEqual(self.login(TestClient(main.app)).json()["profile"], pid)
+
+    def test_admin_only(self):
+        """Settings changes, Data buttons, profile edits, devices, backup: Dispatcharr admins (level 10+) only."""
+        main._inner.state.devices = devices.Devices(self.conn, self.pr)
+        boss = TestClient(main.app)
+        self.login()
+        self.login(boss, user="boss")
+        admin = (("PUT", "/api/settings", {"skipStep": 15}), ("POST", "/api/settings/action/nope", None),
+                 ("POST", "/api/profiles", {"name": "Kids"}), ("PUT", "/api/profiles/1", {"name": "Main"}),
+                 ("DELETE", "/api/profiles/99", None), ("GET", "/api/devices", None),
+                 ("DELETE", "/api/devices", None), ("PUT", "/api/devices/9", {"profile": 1}),
+                 ("DELETE", "/api/devices/9", None), ("GET", "/api/state/export", None),
+                 ("POST", "/api/state/import", None))
+        try:
+            for m, p, body in admin:
+                r = self.c.request(m, p, json=body)
+                self.assertEqual(r.status_code, 403, (m, p))
+                self.assertEqual(r.json(), {"error": "admin only", "code": "admin"})
+                self.assertNotIn("x-zapp-locked", r.headers)  # signed in: no reload to the sign-in page
+                if not p.startswith("/api/state/"):  # backup as admin: test_state (login_on signs in boss)
+                    self.assertNotEqual(boss.request(m, p, json=body).status_code, 403, (m, p))
+            self.assertEqual(boss.put("/api/settings", json={"skipStep": 15}).status_code, 200)
+            self.assertEqual(boss.get("/api/devices").status_code, 200)
+            # what every signed-in user keeps: settings read, profile list, own sessions, pairing approval
+            for p in ("/api/settings", "/api/profiles", "/api/auth/sessions", "/api/auth/status"):
+                self.assertEqual(self.c.get(p).status_code, 200, p)
+            self.assertEqual(self.c.post("/api/device/pair/approve", json={"code": "AAAAAA"}).status_code, 404)
+            self.assertEqual(self.c.get("/api/settings").json()["settings"]["skipStep"], 15)
+            # a level change seen by the Dispatcharr user check applies at once
+            sid = next(i for i, m in self.a.meta.items() if m["user"] == "alice")
+            self.a.meta[sid]["level"] = 10
+            self.assertEqual(self.c.get("/api/devices").status_code, 200)
+            self.assertTrue(auth.admin_only("/api/settings", "PUT"))
+            self.assertFalse(auth.admin_only("/api/settings", "GET"))
+            self.assertFalse(auth.admin_only("/api/device/pair/approve", "POST"))
+        finally:
+            del main._inner.state.devices
+
+    def test_admin_only_login_off(self):
+        main._inner.state.auth = auth.Auth(self.conn, self.f.verify, required=False)
+        self.assertEqual(self.c.put("/api/settings", json={"skipStep": 20}).status_code, 200)
+        self.assertEqual(self.c.post("/api/profiles", json={"name": "Kids"}).status_code, 200)
 
     def test_login_off(self):
         main._inner.state.auth = auth.Auth(self.conn, self.f.verify, required=False)

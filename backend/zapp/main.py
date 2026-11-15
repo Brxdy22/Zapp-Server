@@ -820,8 +820,12 @@ async def app(scope, receive, send):  # noqa: F811
             a = getattr(_inner.state, "auth", None)  # Dispatcharr login: session cookie, sha256 + dict lookup
             if a is not None and a.required and not path.startswith(auth.OPEN) and not path.startswith(
                 devices.OPEN
-            ) and not a.check(auth.cookie_of(scope)):
-                return await auth.deny(send)
+            ):
+                sid = a.session(auth.cookie_value(auth.cookie_of(scope)))
+                if sid is None:
+                    return await auth.deny(send)
+                if auth.admin_only(path, scope.get("method", "GET")) and not a.is_admin(sid):
+                    return await auth.forbid(send)  # signed in, not a Dispatcharr admin
             pr = getattr(_inner.state, "profiles", None)  # active profile: header / cookie + one dict lookup
             if pr is not None:
                 st = scope.setdefault("state", {})

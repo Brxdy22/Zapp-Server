@@ -46,7 +46,7 @@ Version 0.5. Author: Brxdy22. MIT licence.
 - **Media keys:** OS media keys and the lock screen control playback (Media Session API).
 - **EPG reminders:** set one from the guide (`R`). You get a browser notification when the programme starts, while a Zapp tab or the installed app is open.
 - **Translations:** English base, drop-in locale files. See [docs/I18N.md](docs/I18N.md).
-- **Backup / restore:** Settings > Data exports your data (favourites, watch later, liked, resume points, layouts, settings) as JSON and imports it again (merge or replace). No login sessions, secrets or device tokens in the file.
+- **Backup / restore:** Settings > Data exports your data (favourites, watch later, liked, resume points, layouts, settings) as JSON and imports it again (merge or replace). No login sessions, secrets or device tokens in the file. Dispatcharr admins only while the login is on.
 - **Device pairing** for TV apps: a code or QR on the TV, approve in Zapp. See [docs/DEVICE_API.md](docs/DEVICE_API.md).
 - **Database migrations** with a schema version. See [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
 - **Outage banner:** a small banner says when the Zapp server or Dispatcharr cannot be reached, and clears by itself once it is back. It costs no requests while all is well.
@@ -140,6 +140,7 @@ Set `ZAPP_PUBLIC_URL` if the proxy does not pass `X-Forwarded-Host` and pairing 
 
 - **Sign-in with Dispatcharr:** every browser signs in with a Dispatcharr username and password. Zapp sends them to Dispatcharr's own login (`/api/accounts/token/`) and keeps neither the password nor Dispatcharr's tokens. Any Dispatcharr user that can log in to Dispatcharr can use Zapp; Dispatcharr's network rules for its UI apply too.
 - **Sessions:** a random token in an HttpOnly, SameSite=Lax cookie (Secure when the page came over HTTPS, see [Reverse proxy](#reverse-proxy)). Zapp stores only its SHA-256 hash. Without "Remember me" the cookie ends with the browser and the session after 1 day unused. With it, the session lasts 90 days after its last use and renews itself. Settings > Account shows who is signed in, lists the signed-in browsers (an admin sees everyone's) and signs any of them out. A user deleted or disabled in Dispatcharr loses every Zapp session (checked at app start, at most every 6 hours per user, when Zapp's own account is a Dispatcharr admin).
+- **Admins and users:** with the login on, only a Dispatcharr admin (user level 10+) changes shared settings, runs the Data buttons, adds or edits profiles, manages TV devices and uses backup / restore; others get 403 and do not see those sections. Every signed-in user keeps their own player and layout prefs (kept in that browser), language, profile switch, sign out and their own session list, and may approve a TV pairing from its QR link. With `LOGIN=off` everything is open.
 - **Wrong passwords:** after 5 wrong tries from one IP or for one username the wait doubles each time (up to 5 min); 20 across all IPs trigger the same. Dispatcharr's own login limit (3 tries a minute per IP) also applies: Zapp passes the real client IP on.
 - **TV apps** do not sign in with a password: they pair with a code (see [docs/DEVICE_API.md](docs/DEVICE_API.md)).
 - Security headers on every response, and a Content Security Policy on the page.

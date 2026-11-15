@@ -49,7 +49,7 @@ docs/             these notes
 | `profiles.py` | Profiles and the active profile per request |
 | `settings.py` | Server-side settings, shared by every browser |
 | `state.py` | Export / import (Settings > Data) |
-| `auth.py` | Web login with the Dispatcharr account: sessions (hashed, sliding expiry), rate limits, `/api/auth/*` |
+| `auth.py` | Web login with the Dispatcharr account: sessions (hashed, sliding expiry), rate limits, `/api/auth/*`, admin-only paths (`admin_only`, mirrored by `frontend/src/access.js`) |
 | `devices.py` | TV pairing and device tokens (see [DEVICE_API.md](DEVICE_API.md)) |
 | `sync.py` | AerioTV favourites sync through Dispatcharr App Data |
 | `body.py` | JSON bodies gzipped once and served with an ETag |

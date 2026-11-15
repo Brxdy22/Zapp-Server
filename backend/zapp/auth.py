@@ -152,6 +152,11 @@ class Auth:
             _bg(self._write_seen, sid, now)
         return sid
 
+    def is_admin(self, sid) -> bool:
+        """Dispatcharr admin (user_level 10+) behind session sid. The level is refreshed by the lazy user check."""
+        m = self.meta.get(sid)
+        return m is not None and (m["level"] or 0) >= ADMIN_LEVEL
+
     def check(self, cookie_header: str) -> bool:
         """True if the gate is off or the Cookie header carries a live session."""
         if not self.required:
@@ -480,6 +485,29 @@ ROUTES = (("/api/auth/status", status, ["GET"]), ("/api/auth/login", login, ["PO
           ("/api/auth/logout", logout, ["POST"]), ("/api/auth/sessions", sessions, ["GET", "DELETE"]),
           ("/api/auth/sessions/{sid:int}", session_one, ["DELETE"]))
 OPEN = ("/api/auth/", "/api/health", "/api/vod/src/")  # vod/src: local ffmpeg link with its own secret key
+# Admin only (Dispatcharr user_level 10+) while the login is on: Settings changes and Data/Server buttons,
+# profile create / edit / delete, TV device list / revoke, backup export / import. Reads every signed-in
+# user needs (GET /api/settings for player prefs, GET /api/profiles for the switcher) stay open; pairing
+# approval (/api/device/pair/approve, the TV's QR link) stays open to any signed-in user.
+_ADMIN_ALL = ("/api/settings/action/", "/api/devices", "/api/state/")
+
+
+def admin_only(path: str, method: str) -> bool:
+    if path.startswith(_ADMIN_ALL):
+        return True
+    return method not in ("GET", "HEAD") and (path == "/api/settings" or path.startswith("/api/profiles"))
+
+
+_FORBID = (b'{"error":"admin only","code":"admin"}', [(b"content-type", b"application/json"),
+                                                      (b"cache-control", b"no-store"), (b"content-length", b"37")])
+
+
+async def forbid(send):
+    body, headers = _FORBID
+    await send({"type": "http.response.start", "status": 403, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
 _LOCKED = (b'{"error":"locked"}', [(b"content-type", b"application/json"), (b"cache-control", b"no-store"),
                                    (b"x-zapp-locked", b"1"), (b"content-length", b"18")])
 
