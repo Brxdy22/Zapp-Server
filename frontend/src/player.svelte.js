@@ -8,6 +8,7 @@
 // Settings the full build loads instead (its CEA-608/708 captions).
 import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
+import { zoom } from './tv.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 
@@ -57,7 +58,12 @@ export const P = $state({
   volume: 0.5,
   dockH: null, // docked preview height px; null = page default
   off: true, // no dock/preview until a channel starts or is exited: guide takes the whole Live tab (not saved)
+  full: false, // TV mode: docked player fills the screen (CSS, not the Fullscreen API; Player.svelte)
 });
+
+// Channel up/down (TV remote: CH+/-, Up/Down in full screen). The Live page lends its step function
+// (next / previous channel of its current group or search); null on other pages.
+export const zap = { step: null };
 
 // Per-tile reactive state
 // autoMuted: autoplay with sound was refused, playing muted until a tap
@@ -462,6 +468,7 @@ export function exit() {
   setSpot(-1);
   P.floating = false;
   P.off = true;
+  P.full = false;
   sync();
   savedTiles.ids = []; // a later Live page mount must not restore them
   persistTiles();
@@ -583,7 +590,7 @@ export function dockTarget(node) {
 }
 
 export function dockLimits() {
-  return { min: 160, max: Math.max(160, Math.round(innerHeight * 0.6)) };
+  return { min: 160, max: Math.max(160, Math.round((innerHeight / zoom()) * 0.6)) };
 }
 export function setDockH(h, persist = true) {
   if (h == null) P.dockH = null;

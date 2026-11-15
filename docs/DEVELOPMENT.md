@@ -85,11 +85,21 @@ docs/             these notes
 - Back key: the app calls `window.zappTV.back()` and gets `true` when the web used it (a synthetic Escape that
   some handler `preventDefault`ed: menu, dialog, mini player, search; or on a rail page, focus moved to the rail).
   `false`: the app goes back in its history or exits. Escape handlers must `preventDefault` when they act.
-- Scale: one CSS `zoom` on `<body>` from `--tvzoom`. Default: 1 up to a 1599 px wide CSS viewport, then
-  width / 1280 (max 2). Override per TV: Settings > Layout > TV scale, or `localStorage zapp.tvzoom` (0.5-3).
+- Scale: one CSS `zoom` on `<body>` from `--tvzoom`. Default: width / 1280 (0.5-2), so the app lays out like a
+  1280 px desktop (a 960 px TV WebView gets 0.75). Override per TV: Settings > Layout > TV scale, or
+  `localStorage zapp.tvzoom` (0.5-3). Under zoom, `getBoundingClientRect` / `clientX` / `innerWidth` are screen
+  px but style px are screen px / zoom: JS that places fixed boxes uses `zoom()` / `unzoom()` from `tv.js`.
+- Text fields get `inputmode="none"` while focus only passes by (the on-screen keyboard would eat the D-pad);
+  OK opens the keyboard. A new page prefers `[data-nav-first]`, then the first non-text item.
+- Live (TV): the guide grid lets Left (channel column) and Up (first row) go to the global nav; Right from the
+  channel lands on the programme on now; Left walks back to it, then the channel, then the rail. Group chips are
+  a dropdown (`GroupPick.svelte`). OK on the docked tile (or on the playing row) = full screen: the docked box
+  covers the screen by CSS (`P.full`, not the Fullscreen API). Full screen: Up/Down and CH+/- zap through the
+  guide's current list (`zap.step`), OK / Left / Right show the bar (`TvBar.svelte`), Back hides the bar, then
+  leaves full screen. Zaps replace the history entry; `#/live/<ch>` counts as a rail page for Back.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
-- `tv.css` (TV only): 4 px focus ring, bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without
+- `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without
   soft shadow on tiles, drag-only UI hidden, `cursor: none`.
 
 ## Performance rules

@@ -6,6 +6,7 @@
   import { tick } from 'svelte';
   import { t, locale } from './i18n.svelte.js';
   import { label } from './tracks.js';
+  import { zoom, unzoom } from './tv.js';
 
   // look: 'bar' (VOD control bar), 'head' (mini player header), 'overlay' (on the live video)
   let { ctl, look = 'bar' } = $props();
@@ -34,9 +35,10 @@
   }
   function place() {
     if (!btn) return;
-    const r = btn.getBoundingClientRect();
-    const vw = innerWidth;
-    const vh = innerHeight;
+    const z = zoom(); // TV scale: style px = screen px / zoom
+    const r = unzoom(btn.getBoundingClientRect(), z);
+    const vw = innerWidth / z;
+    const vh = innerHeight / z;
     const w = Math.min(280, vw - 16);
     const left = Math.max(8, Math.min(r.right - w, vw - w - 8));
     const up = r.top > vh - r.bottom; // more room above: open upwards
@@ -79,13 +81,15 @@
     if (!open) return;
     const down = (e) => !menu?.contains(e.target) && !btn?.contains(e.target) && hide(false);
     const away = (e) => !(e.target instanceof Node && menu?.contains(e.target)) && hide(false);
+    // only a scroll that moves the button (page, its scroller), not eg the guide grid following the clock
+    const moved = (e) => (e.target === document || (e.target instanceof Node && e.target.contains(btn))) && away(e);
     addEventListener('pointerdown', down, true);
     addEventListener('resize', away);
-    addEventListener('scroll', away, { capture: true, passive: true });
+    addEventListener('scroll', moved, { capture: true, passive: true });
     return () => {
       removeEventListener('pointerdown', down, true);
       removeEventListener('resize', away);
-      removeEventListener('scroll', away, { capture: true });
+      removeEventListener('scroll', moved, { capture: true });
     };
   });
 </script>

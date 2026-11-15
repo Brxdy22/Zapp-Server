@@ -20,6 +20,7 @@
   import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery } from './vodfilter.js';
+  import { zoom } from './tv.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -239,7 +240,7 @@
           if (!on) return;
           const r = on.getBoundingClientRect(),
             c = catRow.getBoundingClientRect();
-          if (r.left < c.left || r.right > c.right) catRow.scrollLeft += r.left - c.left - (c.width - r.width) / 2;
+          if (r.left < c.left || r.right > c.right) catRow.scrollLeft += (r.left - c.left - (c.width - r.width) / 2) / zoom();
         });
       })
       .catch(() => {});

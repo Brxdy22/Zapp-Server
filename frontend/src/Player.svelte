@@ -2,9 +2,10 @@
   import { UI } from './settings.svelte.js';
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
+  import { TV, zoom } from './tv.js';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
-    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight,
+    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight, zap,
   } from './player.svelte.js';
   import { shownSpot } from './spotlight.js';
   import SeekBar from './SeekBar.svelte';
@@ -37,8 +38,8 @@
   }
   // Reactive window size: geometry (and the default corner) follows resizes
   function clamp(g) {
-    const vw = innerWidth.current ?? window.innerWidth;
-    const vh = innerHeight.current ?? window.innerHeight;
+    const vw = (innerWidth.current ?? window.innerWidth) / zoom(); // TV scale: style px
+    const vh = (innerHeight.current ?? window.innerHeight) / zoom();
     const w = Math.min(Math.max(MIN_W, g.w), vw - 16);
     const h = (w * 9) / 16 + HEAD;
     return {
@@ -50,8 +51,8 @@
   const pos = $derived.by(() => {
     if (geo) return clamp(geo);
     const w = 360;
-    const vw = innerWidth.current ?? window.innerWidth;
-    const vh = innerHeight.current ?? window.innerHeight;
+    const vw = (innerWidth.current ?? window.innerWidth) / zoom(); // TV scale: style px
+    const vh = (innerHeight.current ?? window.innerHeight) / zoom();
     return clamp({ w, x: vw - w - 16, y: vh - (w * 9) / 16 - HEAD - 16 });
   });
 
@@ -67,7 +68,58 @@
     untrack(() => (d ? resumeOthers() : suspendOthers()));
   });
 
+  // ---- TV full screen (TV mode only): the docked player box covers the screen by CSS (no Fullscreen API,
+  // no Android custom view), so our keys keep working. Stage = the active tile; bar = info + controls.
+  // Stage: Up/Down channel, OK / Left / Right controls, Back leaves. Bar: Left/Right move (tvnav.js inside
+  // data-nav-trap), OK presses, Up/Down channel, Back hides the bar. The bar hides itself after BAR_MS.
+  const BAR_MS = 5000;
+  let stages = [];
+  let bar = $state(false);
+  let barT = 0;
+  let barEl = $state();
+  const stage = () => stages[P.active];
+  function barFor(ms = BAR_MS) {
+    bar = true;
+    clearTimeout(barT);
+    barT = setTimeout(() => (barEl?.querySelector('[role="menu"]') ? barFor() : hideBar()), ms); // open track menu: stay
+  }
+  function hideBar() {
+    clearTimeout(barT);
+    if (!bar) return;
+    bar = false;
+    if (barEl?.contains(document.activeElement)) stage()?.focus({ preventScroll: true });
+  }
+  function showBar() {
+    barFor();
+    queueMicrotask(() => barEl?.querySelector('button')?.focus({ preventScroll: true }));
+  }
+  function toFull(on) {
+    P.full = on;
+    if (!on) hideBar();
+  }
+  // Enter / leave: focus the stage (in full screen) or the docked tile (after), info shows briefly
+  let wasFull = false;
+  $effect(() => {
+    const on = P.full;
+    if (!TV || on === wasFull) return;
+    wasFull = on;
+    untrack(() => {
+      if (on) barFor(3000);
+      queueMicrotask(() => stage()?.focus({ preventScroll: true }));
+    });
+  });
+  // Full screen ends with the dock (page left, pop out, player exited)
+  $effect(() => {
+    if (P.full && (!docked || !P.ch || P.off)) untrack(() => toFull(false));
+  });
+  function zapBy(d) {
+    if (!zap.step?.(d)) return false;
+    if (P.full) barFor(3000); // channel banner
+    return true;
+  }
+
   function fullscreen() {
+    if (TV) return docked && P.ch && toFull(!P.full);
     const v = activeVideo();
     if (!v) return;
     if (document.fullscreenElement) document.exitFullscreen?.();
@@ -82,6 +134,7 @@
       const t = e.target;
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
       if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+      if (TV && tvKey(e, t)) return e.preventDefault();
       if (docked && !P.off && /^[1-4]$/.test(e.key)) return setActive(+e.key - 1);
       if (multi && (e.key === 's' || e.key === 'S') && !e.shiftKey) {
         e.preventDefault();
@@ -90,7 +143,8 @@
       if (!P.ch) return;
       // space and arrows keep their normal job (buttons, scrolling, native
       // video controls) unless focus is on the page itself or a player tile
-      const free = t === document.body || t === document.documentElement || (box.contains(t) && t.tagName !== 'BUTTON' && t.tagName !== 'VIDEO');
+      // (TV: never; Up/Down move focus, the remote has its own volume keys)
+      const free = !TV && (t === document.body || t === document.documentElement || (box.contains(t) && t.tagName !== 'BUTTON' && t.tagName !== 'VIDEO'));
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (k === 'k' || (k === ' ' && free)) togglePlay();
       else if (k === 'm') setMuted(!P.muted);
@@ -104,6 +158,30 @@
     addEventListener('keydown', on);
     return () => removeEventListener('keydown', on);
   });
+
+  // TV remote keys; true = used. CH+/- work whenever a live channel plays on the Live page.
+  const CH = { ChannelUp: 1, ChannelDown: -1, MediaTrackNext: 1, MediaTrackPrevious: -1 };
+  function tvKey(e, t) {
+    const k = e.key;
+    if (CH[k] && P.ch) return zapBy(CH[k]);
+    if (!P.full) {
+      // OK on the docked tile: full screen
+      return k === 'Enter' && docked && P.ch && t === stage() && (toFull(true), true);
+    }
+    const onBar = !!barEl?.contains(t);
+    if (k === 'ArrowUp' || k === 'ArrowDown') return zapBy(k === 'ArrowUp' ? 1 : -1) || true;
+    if (k === 'Escape') {
+      if (bar && onBar) hideBar();
+      else toFull(false);
+      return true;
+    }
+    if (onBar) {
+      barFor(); // keys on the bar keep it up; tvnav.js moves Left/Right, OK presses
+      return false;
+    }
+    if (k === 'Enter' || k === 'ArrowLeft' || k === 'ArrowRight') return (showBar(), true);
+    return false;
+  }
 
   const multi = $derived(docked && P.layout > 1);
   // Spotlight tile (-1 none): only classes change, the videos stay put
@@ -134,8 +212,8 @@
     const flush = () => {
       raf = 0;
       if (!last) return;
-      const dx = last.clientX - start.px;
-      const dy = last.clientY - start.py;
+      const dx = (last.clientX - start.px) / zoom();
+      const dy = (last.clientY - start.py) / zoom();
       last = null;
       geo = clamp(mode === 'move' ? { ...start, x: start.x + dx, y: start.y + dy } : { ...start, w: start.w + dx });
     };
@@ -179,7 +257,7 @@
   function popDrag(e) {
     if (e.button !== 0) return;
     const w = clamp({ x: 0, y: 0, w: geo?.w ?? 360 }).w;
-    geo = clamp({ w, x: e.clientX - w / 2, y: e.clientY - HEAD / 2 });
+    geo = clamp({ w, x: e.clientX / zoom() - w / 2, y: e.clientY / zoom() - HEAD / 2 });
     P.floating = true;
     drag(e, 'move', false);
   }
@@ -192,6 +270,8 @@
   class="player"
   class:docked
   class:floating={!docked}
+  class:tvfs={TV && P.full}
+  data-nav-trap={TV && P.full ? '' : undefined}
   hidden={!show}
   style={docked ? '' : `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px`}
 >
@@ -251,12 +331,13 @@
             setActive(i);
           }
         }}
-        tabindex={multi ? 0 : -1}
+        bind:this={stages[i]}
+        tabindex={(multi || (TV && docked && act && t.ch)) && !(TV && P.full) ? 0 : -1}
         role="group"
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} controls={docked && act && !!t.ch} autoplay playsinline></video>
+        <video bind:this={videos[i]} controls={docked && act && !!t.ch && !TV} autoplay playsinline></video>
         {#if docked && !t.ch}
           <div class="empty">{tt('player.pick')}</div>
         {/if}
@@ -297,7 +378,7 @@
             <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
           </button>
         {/if}
-        {#if act && t.ch && !t.error}
+        {#if act && t.ch && !t.error && !(TV && P.full)}
           <!-- audio/subtitle menu (lazy chunk) -->
           <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}</span>
         {/if}
@@ -323,6 +404,9 @@
       </div>
     {/each}
   </div>
+  {#if TV && P.full}
+    {#await import('./TvBar.svelte') then M}<M.default on={bar} {muted} onzap={zapBy} onexit={() => toFull(false)} bind:el={barEl} />{/await}
+  {/if}
   {#if !docked}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="grip" onpointerdown={(e) => drag(e, 'size')}></div>

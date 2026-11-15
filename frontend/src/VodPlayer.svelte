@@ -13,6 +13,7 @@
   // title page asked "Play from start" (FS); a mode switch keeps the current spot.
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
+  import { zoom } from './tv.js';
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
@@ -480,8 +481,8 @@
     return null;
   }
   function clamp(g) {
-    const vw = innerWidth.current ?? window.innerWidth;
-    const vh = innerHeight.current ?? window.innerHeight;
+    const vw = (innerWidth.current ?? window.innerWidth) / zoom(); // TV scale: style px
+    const vh = (innerHeight.current ?? window.innerHeight) / zoom();
     const w = Math.min(Math.max(MIN_W, g.w), vw - 16);
     const h = (w * 9) / 16 + HEAD;
     return { w, x: Math.min(Math.max(8, g.x), vw - w - 8), y: Math.min(Math.max(8, g.y), vh - h - 8) };
@@ -490,8 +491,8 @@
     if (full) return null;
     if (geo) return clamp(geo);
     const w = 360;
-    const vw = innerWidth.current ?? window.innerWidth;
-    const vh = innerHeight.current ?? window.innerHeight;
+    const vw = (innerWidth.current ?? window.innerWidth) / zoom(); // TV scale: style px
+    const vh = (innerHeight.current ?? window.innerHeight) / zoom();
     return clamp({ w, x: vw - w - 16, y: vh - (w * 9) / 16 - HEAD - 16 });
   });
   function moveBox(e, how) {
@@ -508,8 +509,8 @@
     const flush = () => {
       raf = 0;
       if (!last) return;
-      const dx = last.clientX - st.px;
-      const dy = last.clientY - st.py;
+      const dx = (last.clientX - st.px) / zoom();
+      const dy = (last.clientY - st.py) / zoom();
       last = null;
       geo = clamp(how === 'move' ? { ...st, x: st.x + dx, y: st.y + dy } : { ...st, w: st.w + dx });
     };

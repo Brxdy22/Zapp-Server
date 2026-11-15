@@ -10,7 +10,7 @@
 <script>
   import { untrack } from 'svelte';
   import {
-    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles,
+    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap,
   } from './player.svelte.js';
   import { S, setSetting } from './settings.svelte.js';
   import { D, loadData, inGroup, FAV } from './data.svelte.js';
@@ -21,7 +21,8 @@
   import Splitter from './Splitter.svelte';
   import ColSplitter from './ColSplitter.svelte';
   import { t as tt, lazy } from './i18n.svelte.js';
-  const guideDef = () => innerHeight * 0.32;
+  import { TV, zoom, unzoom } from './tv.js';
+  const guideDef = () => (innerHeight / zoom()) * 0.32;
   const dockH = $derived(P.dockH ?? guideDef());
 
   let { channelId = null } = $props();
@@ -37,7 +38,7 @@
 
   // Channel column width: drag handle, persisted
   const CH_KEY = 'zapp.guideChW';
-  const CH_DEF = typeof innerWidth !== 'undefined' && innerWidth < 700 ? 128 : 220;
+  const CH_DEF = typeof innerWidth !== 'undefined' && innerWidth / zoom() < 700 ? 128 : 220;
   const CH_MIN = 64;
   const CH_ICON = 112; // below this width: logo only
   const CH_CAP = 480;
@@ -342,6 +343,10 @@
     if (top - HEAD_H >= gridEl.scrollTop && top + ROW_H <= gridEl.scrollTop + gridEl.clientHeight) return;
     gridEl.scrollTop = Math.max(0, top - HEAD_H - (gridEl.clientHeight - HEAD_H - ROW_H) / 2);
   }
+  // TV group dropdown (GroupPick.svelte): same order as the chips
+  const groupItems = $derived(
+    TV ? [{ id: FAV, name: tt('guide.favs') }, ...D.groups.map((g) => ({ id: g.id, name: g.name })), { id: null, name: tt('guide.all') }] : [],
+  );
   const playingRow = () => rows.findIndex((x) => x.ch.id === P.ch?.id);
 
   // Scroll to the playing channel on open and when it changes
@@ -353,6 +358,7 @@
       const r = playingRow();
       if (r < 0) return;
       shownId = id;
+      if (TV && sel.r !== r) sel = { r, p: sel.p < 0 ? -1 : nowIndex(rows[r].progs, now) };
       revealRow(r);
     });
   });
@@ -384,11 +390,14 @@
   const tipGroup = $derived(tip ? D.groups.find((g) => g.id === tip.ch.group_id)?.name : null);
   $effect(() => {
     if (!tip || !tipEl) return;
-    const b = tipEl.getBoundingClientRect();
-    let x = tip.r + 8;
-    if (x + b.width > innerWidth - 8) x = tip.l - b.width - 8;
-    x = Math.max(8, Math.min(x, innerWidth - b.width - 8));
-    const y = Math.max(8, Math.min(tip.y - b.height / 2, innerHeight - b.height - 8));
+    const z = zoom(); // TV scale: style px = screen px / zoom
+    const b = unzoom(tipEl.getBoundingClientRect(), z);
+    const vw = innerWidth / z,
+      vh = innerHeight / z;
+    let x = tip.r / z + 8;
+    if (x + b.width > vw - 8) x = tip.l / z - b.width - 8;
+    x = Math.max(8, Math.min(x, vw - b.width - 8));
+    const y = Math.max(8, Math.min(tip.y / z - b.height / 2, vh - b.height - 8));
     tipEl.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
     tipEl.style.visibility = 'visible';
   });
@@ -399,8 +408,22 @@
     if (location.hash === h) {
       P.handled = r.ch.id;
       if (P.ch?.id !== r.ch.id) play(r.ch);
-    } else location.hash = h;
+    } else if (TV && location.hash.startsWith('#/live')) location.replace(h); // TV: Back leaves Live, not zaps
+    else location.hash = h;
   }
+
+  // TV remote: channel up/down (Player.svelte) walks this page's list (group / search) and wraps
+  $effect(() => {
+    if (!TV) return;
+    zap.step = (d) => {
+      const n = rows.length;
+      if (!n) return false;
+      const i = rows.findIndex((x) => x.ch.id === P.ch?.id);
+      playRow(rows[i < 0 ? (d > 0 ? 0 : n - 1) : (i + d + n) % n]);
+      return true;
+    };
+    return () => (zap.step = null);
+  });
 
   // Multiview: restore other tiles' channels once channels load
   let restored = false;
@@ -441,16 +464,31 @@
     if (top - HEAD_H < gridEl.scrollTop) gridEl.scrollTop = top - HEAD_H;
     else if (top + ROW_H > gridEl.scrollTop + gridEl.clientHeight) gridEl.scrollTop = top + ROW_H - gridEl.clientHeight;
     if (!p) return;
+    // Sideways only when too little of the programme shows: a long show that started earlier keeps the
+    // timeline still while Up/Down walk the channels (no jitter)
     const vw = gridEl.clientWidth - CH_W;
-    if (p.x < gridEl.scrollLeft) gridEl.scrollLeft = p.x;
-    else if (p.x + Math.min(p.w, vw) > gridEl.scrollLeft + vw) gridEl.scrollLeft = p.x + Math.min(p.w, vw) - vw;
+    const x0 = gridEl.scrollLeft;
+    const need = Math.min(p.w, TV ? 64 : vw / 3);
+    if (p.x + p.w < x0 + need) gridEl.scrollLeft = Math.max(p.x, p.x + p.w - vw);
+    else if (p.x > x0 + vw - need) gridEl.scrollLeft = p.x + Math.min(p.w, vw) - vw;
   }
 
   function onKey(e) {
     const row = rows[sel.r];
     if (!row) return;
     let { r, p } = sel;
-    if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
+    // TV: Left from the channel column and Up from the first row leave the grid (tvnav.js: rail, filters)
+    if (TV && ((e.key === 'ArrowLeft' && p < 0) || (e.key === 'ArrowUp' && r === 0))) return;
+    // TV: Right from the channel lands on the first programme in view (not hours back); Left walks back
+    // to the programme on now (or the first in view), then the channel, then the rail
+    const x0 = TV ? (gridEl?.scrollLeft ?? 0) + 4 : -Infinity;
+    const seen = (q) => q && (q.x + q.w > x0 || q.e > now);
+    if (TV && e.key === 'ArrowRight' && p < 0) {
+      const j = nowIndex(row.progs, now); // on now if in view, else the first in view
+      p = row.progs[j] && row.progs[j].x + row.progs[j].w > x0 ? j : Math.max(0, row.progs.findIndex(seen));
+    }
+    else if (TV && e.key === 'ArrowLeft') p = seen(row.progs[p - 1]) ? p - 1 : -1;
+    else if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
     else if (e.key === 'ArrowLeft') p = Math.max(-1, p - 1);
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const t = Math.max(row.progs[p]?.s ?? now, win.s);
@@ -458,6 +496,8 @@
       p = p < 0 ? -1 : nowIndex(rows[r].progs, t);
     } else if (e.key === 'Enter') {
       e.preventDefault();
+      // TV: OK on the channel already playing in the dock = full screen
+      if (TV && P.ch?.id === row.ch.id && P.dockEl && !P.floating && !P.off) return (P.full = true);
       return playRow(row);
     } else if (e.key === 'r' || e.key === 'R') {
       if (toggleReminder(row.ch, row.progs[p])) e.preventDefault(); // future programme only
@@ -530,6 +570,9 @@
     bind:this={searchEl}
     onkeydown={searchKey}
   />
+  {#if TV}
+    {#await import('./GroupPick.svelte') then M}<M.default items={groupItems} value={group} label={tt('guide.groupAria')} onpick={(id) => (group = id)} />{/await}
+  {:else}
   <div class="chips">
     <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
     {#each D.groups as g (g.id)}
@@ -537,6 +580,7 @@
     {/each}
     <button class="chip" class:on={group === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
   </div>
+  {/if}
   <button
     class="mode now-btn"
     class:on={follow}
@@ -564,6 +608,7 @@
     onscroll={measure}
     onkeydown={onKey}
     tabindex="0"
+    data-nav-first
     role="grid"
     aria-label={tt('guide.aria')}
     use:observe

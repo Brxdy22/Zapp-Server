@@ -54,11 +54,22 @@ const inView = (el) => {
   return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
 };
 
-// First focusable in DOM order that is on screen
+// Text fields: focus passing by must not open the on-screen keyboard (it eats the D-pad); OK opens it
+const TEXT = /^(text|search|email|url|tel|password|)$/;
+const isText = (el) => el?.tagName === 'TEXTAREA' || (el?.tagName === 'INPUT' && TEXT.test((el.getAttribute('type') || '').toLowerCase()));
+
+// First focusable in DOM order that is on screen, a text field only if there is nothing else
 function first(scope) {
   if (!scope) return null;
-  for (const el of scope.querySelectorAll(SEL)) if (el.tabIndex >= 0 && inView(el) && shown(el)) return el;
-  return null;
+  const pref = scope.querySelector('[data-nav-first]'); // a page's main spot (Live: the guide grid)
+  if (pref && inView(pref) && shown(pref)) return pref;
+  let field = null;
+  for (const el of scope.querySelectorAll(SEL)) {
+    if (el.tabIndex < 0 || !inView(el) || !shown(el)) continue;
+    if (!isText(el)) return el;
+    field ||= el;
+  }
+  return field;
 }
 
 function go(el) {
@@ -93,7 +104,9 @@ function move(t, dir) {
     const i = pick(from, rs, dir, dir !== 'right');
     if (i < 0) return false;
     if (shown(els[i])) {
-      go(els[i]);
+      // into the rail from the page: its current item (Live, Movies...), not the one that happens to be level
+      const on = !fromRail && railEl()?.contains(els[i]) && railEl().querySelector('a.on');
+      go(on || els[i]);
       return true;
     }
     els.splice(i, 1);
@@ -145,6 +158,38 @@ window.addEventListener = function (type, fn, opt) {
   }
 };
 add.call(window, 'keydown', onKey);
+
+// inputmode=none while focus only passes by; OK (capture phase, before the field's own Enter) brings the keyboard
+let kb = null; // field the user opened the keyboard on
+addEventListener('focusin', (e) => {
+  const t = e.target;
+  if (t !== kb && isText(t) && !t.hasAttribute('inputmode')) {
+    t.setAttribute('inputmode', 'none');
+    t.dataset.tvim = '';
+  }
+});
+addEventListener('focusout', (e) => {
+  const t = e.target;
+  if (t === kb) kb = null;
+  if (t.dataset && 'tvim' in t.dataset) {
+    t.removeAttribute('inputmode');
+    delete t.dataset.tvim;
+  }
+});
+add.call(
+  window,
+  'keydown',
+  (e) => {
+    const t = e.target;
+    if (e.key !== 'Enter' || !t?.dataset || !('tvim' in t.dataset) || e.isComposing) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    t.blur(); // focusout drops inputmode=none
+    kb = t;
+    t.focus({ preventScroll: true }); // focus again: the keyboard opens
+  },
+  true,
+);
 
 // ---------- focus memory, new pages, watchdog ----------
 const mem = new Map(); // history entry key -> { path, sig }

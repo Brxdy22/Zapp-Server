@@ -12,6 +12,7 @@
   import { tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { cached, peek, pick, nextIndex, uniq, within } from './sources.js';
+  import { zoom, unzoom } from './tv.js';
 
   let { base, acct = null, open = $bindable(false), onpick, page = false } = $props();
 
@@ -125,13 +126,16 @@
   let pos = $state('');
   function place() {
     if (!page || !btn) return (pos = '');
-    const r = btn.getBoundingClientRect();
-    const w = Math.min(320, innerWidth - 32);
-    const left = Math.max(16, Math.min(r.left, innerWidth - w - 16));
-    const below = innerHeight - r.bottom - 12;
+    const z = zoom(); // TV scale: style px = screen px / zoom
+    const r = unzoom(btn.getBoundingClientRect(), z);
+    const vw = innerWidth / z,
+      vh = innerHeight / z;
+    const w = Math.min(320, vw - 32);
+    const left = Math.max(16, Math.min(r.left, vw - w - 16));
+    const below = vh - r.bottom - 12;
     pos = below >= 180 || below >= r.top
       ? `left:${left}px;top:${r.bottom + 6}px;max-height:${Math.max(120, below - 6)}px`
-      : `left:${left}px;bottom:${innerHeight - r.top + 6}px;max-height:${Math.max(120, r.top - 18)}px`;
+      : `left:${left}px;bottom:${vh - r.top + 6}px;max-height:${Math.max(120, r.top - 18)}px`;
   }
   $effect(() => {
     if (!open || !page) return;

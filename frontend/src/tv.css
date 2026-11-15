@@ -1,7 +1,8 @@
 /* TV mode only (html.tv), loaded with the TV chunk (tvnav.js); a desktop never downloads it.
    10-foot layout, cheap paint for a weak TV GPU: no blur, no smooth scroll, ring without soft shadow.
    Scale: one CSS zoom on <body> from --tvzoom (index.html: localStorage zapp.tvzoom 0.5-3, else auto
-   from the CSS viewport width). Viewport units scale with zoom, so full-height boxes divide by it. */
+   width / 1280: the app lays out like a 1280 px desktop). Viewport units scale with zoom, so full-height
+   boxes divide by it. JS that places fixed boxes from rects divides by zoom() (tv.js). */
 html.tv body {
   zoom: var(--tvzoom, 1);
   cursor: none;
@@ -20,24 +21,38 @@ html.tv * {
   backdrop-filter: none !important;
 }
 
-/* Focus ring: thick, always visible */
+/* Focus ring: thick, always visible (3 px at zoom 0.75 = about 4.5 device px on a 1080p screen) */
 html.tv :focus-visible {
-  outline: 4px solid var(--accent);
-  outline-offset: 3px;
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
 html.tv .lift:focus-visible {
   outline: none;
 }
 html.tv .lift:focus-visible .lift-art {
-  box-shadow: 0 0 0 4px var(--accent);
+  box-shadow: 0 0 0 3px var(--accent);
 }
 
-/* Rail: bigger labels */
-html.tv .app > nav {
-  width: 104px;
-}
+/* Rail: desktop width, labels a bit bigger */
 html.tv .app > nav a {
-  font-size: 0.9rem;
+  font-size: 0.8rem;
+}
+
+/* Live guide: the grid itself has no ring, the selected cell carries it, and only while the grid has focus */
+html.tv .grid:focus-visible {
+  outline: none;
+}
+html.tv .grid:not(:focus) .sel {
+  outline: none;
+}
+html.tv .grid:focus .sel {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+/* Docked live tile: ring inside (the player box clips outside) */
+html.tv .player .screen:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
 }
 
 /* Drag / hover-only bits a remote cannot use */
@@ -65,7 +80,7 @@ html.tv .screen:focus-within .thead {
   border-radius: 6px;
   background: #000;
   color: #fff;
-  font: 600 18px/1.2 system-ui, sans-serif;
+  font: 600 16px/1.2 system-ui, sans-serif;
   white-space: nowrap;
   pointer-events: none;
 }
@@ -96,4 +111,35 @@ html.tv .screen:focus-within .thead {
   margin: 0;
   font: inherit;
   white-space: pre-wrap;
+}
+
+/* Live TV full screen (Player.svelte P.full): the docked player box covers the screen, video letterboxed */
+html.tv .player.tvfs {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  border-radius: 0;
+}
+html.tv .tvfs .tiles {
+  height: 100%;
+  align-content: center;
+}
+html.tv .tvfs .tiles:not(.multi) .screen {
+  height: 100%;
+}
+html.tv .player.tvfs .tiles:not(.multi) video {
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  object-fit: contain;
+}
+html.tv .player.tvfs .multi video {
+  max-height: none;
+}
+html.tv .player.tvfs .screen:focus-visible {
+  outline: none;
+}
+html.tv .player.tvfs .exit,
+html.tv .player.tvfs .grab {
+  display: none;
 }

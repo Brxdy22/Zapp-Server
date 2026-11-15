@@ -65,12 +65,13 @@ export function fieldLeaves(key, tag, type, start, end, len) {
   return start === len;
 }
 
-// Rail pages: Back from their content goes to the rail first (then the app's history / exit)
-const ROOT = /^#?\/?(dashboard|live|movies|series|myzapp|settings)?\/?$/;
+// Rail pages: Back from their content goes to the rail first (then the app's history / exit).
+// #/live/<ch> too: a playing channel is the Live page itself (TV zaps replace the entry).
+const ROOT = /^#?\/?(dashboard|live|live\/\d+|movies|series|myzapp|settings)?\/?$/;
 export const isRoot = (hash) => ROOT.test((hash || '').split('?')[0]);
 
-/** Default TV zoom from the CSS viewport width: 1 up to 1599 px, then width / 1280 (max 2). */
-export const autoZoom = (w) => (w >= 1600 ? Math.min(2, Math.round(w / 12.8) / 100) : 1);
+/** Default TV zoom: the app lays out 1280 CSS px wide at any viewport (960 -> 0.75, 1920 -> 1.5), 0.5-2. */
+export const autoZoom = (w) => Math.min(2, Math.max(0.5, Math.round(w / 12.8) / 100));
 
 /** Stored override (localStorage zapp.tvzoom) if it is a number 0.5-3, else autoZoom. */
 export function zoomOf(stored, w) {

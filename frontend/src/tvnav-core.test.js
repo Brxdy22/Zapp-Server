@@ -74,27 +74,30 @@ test('field caret rule', () => {
 });
 
 test('root pages', () => {
-  for (const h of ['', '#/', '#/dashboard', '#/live', '#/movies?g=1', '#/series', '#/myzapp', '#/settings', '#/live/'])
+  for (const h of ['', '#/', '#/dashboard', '#/live', '#/movies?g=1', '#/series', '#/myzapp', '#/settings', '#/live/', '#/live/12'])
     assert.equal(isRoot(h), true, h);
-  for (const h of ['#/live/12', '#/vod/movie/3', '#/dashboard/server', '#/myzapp/later', '#/pair'])
+  for (const h of ['#/live/x', '#/vod/movie/3', '#/dashboard/server', '#/myzapp/later', '#/pair'])
     assert.equal(isRoot(h), false, h);
 });
 
 test('zoom: auto from width, override 0.5-3 only', () => {
-  assert.equal(autoZoom(960), 1);
+  assert.equal(autoZoom(960), 0.75);
   assert.equal(autoZoom(1280), 1);
+  assert.equal(autoZoom(1440), 1.13);
+  assert.equal(autoZoom(400), 0.5);
   assert.equal(autoZoom(1920), 1.5);
   assert.equal(autoZoom(3840), 2);
   assert.equal(zoomOf('1.25', 960), 1.25);
   assert.equal(zoomOf('9', 1920), 1.5);
   assert.equal(zoomOf('abc', 1920), 1.5);
-  assert.equal(zoomOf(null, 960), 1);
-  assert.equal(zoomOf('', 960), 1);
+  assert.equal(zoomOf(null, 960), 0.75);
+  assert.equal(zoomOf('', 960), 0.75);
+  assert.equal(zoomOf('1', 960), 1);
 });
 
 test('index.html inline zoom matches autoZoom', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /innerWidth >= 1600 \? Math\.min\(2, Math\.round\(innerWidth \/ 12\.8\) \/ 100\) : 1/);
+  assert.match(html, /Math\.min\(2, Math\.max\(0\.5, Math\.round\(innerWidth \/ 12\.8\) \/ 100\)\)/);
   assert.match(html, /ZappTV\\\//);
 });
 

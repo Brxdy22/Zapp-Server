@@ -15,7 +15,7 @@
   import { TV } from './tv.js';
 
   // TV mode only (html.tv, tv.js): key probe + scale, both kept in this browser's localStorage (tvnav.js)
-  const ZOOMS = ['', '0.75', '1', '1.25', '1.5', '1.75', '2']; // '' = auto
+  const ZOOMS = ['', '0.6', '0.7', '0.75', '0.8', '0.9', '1', '1.25', '1.5', '2']; // '' = auto (width / 1280)
   const lsGet = (k) => {
     try {
       return localStorage.getItem(k) || '';

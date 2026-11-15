@@ -7,6 +7,7 @@
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { menuSorts, RATINGS, WATCH, menuMove, placeBox, placeSide } from './vodfilter.js';
+  import { zoom, unzoom } from './tv.js';
 
   let { anchor, sort, r, ws, idx = true, hasQ = false, onset, onclose } = $props();
 
@@ -24,11 +25,12 @@
 
   function place() {
     if (!anchor) return;
-    pos = placeBox(anchor.getBoundingClientRect(), W, 420, innerWidth, innerHeight);
+    const z = zoom(); // TV scale: style px = screen px / zoom
+    pos = placeBox(unzoom(anchor.getBoundingClientRect(), z), W, 420, innerWidth / z, innerHeight / z);
     if (sub) side = sideOf(sub);
   }
   const sideOf = (k) =>
-    menu && rows[k] ? placeSide(menu.getBoundingClientRect(), rows[k].getBoundingClientRect(), SW, innerWidth, innerHeight) : null;
+    menu && rows[k] ? placeSide(unzoom(menu.getBoundingClientRect()), unzoom(rows[k].getBoundingClientRect()), SW, innerWidth / zoom(), innerHeight / zoom()) : null;
 
   onMount(() => {
     place();
