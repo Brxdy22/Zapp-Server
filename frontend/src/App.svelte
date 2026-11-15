@@ -6,7 +6,7 @@
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
   import * as SK from './scrollkeep.js';
-  import { t } from './i18n.svelte.js';
+  import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
 
   const NAV = [
@@ -128,24 +128,24 @@
     {:else if route.page === 'movies' || route.page === 'series'}
       <!-- lazy chunks: the Live tab never loads VOD code -->
       {#key route.page}
-        {#await import('./Movies.svelte') then M}<M.default kind={route.page === 'series' ? 'series' : 'movie'} />{/await}
+        {#await lazy(import('./Movies.svelte'), 'vodfilter') then M}<M.default kind={route.page === 'series' ? 'series' : 'movie'} />{/await}
       {/key}
     {:else if route.page === 'vod'}
       {#key route.kind + route.arg}
         {#if route.kind === 'person'}
-          {#await import('./Person.svelte') then M}<M.default id={route.arg} />{/await}
+          {#await lazy(import('./Person.svelte'), 'person', 'title', 'vodfilter') then M}<M.default id={route.arg} />{/await}
         {:else if route.kind !== 'episode'}
-          {#await import('./Title.svelte') then M}<M.default id={route.arg} kind={route.kind} />{/await}
+          {#await lazy(import('./Title.svelte'), 'title', 'vodfilter', 'providers') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
       {/key}
     {:else if route.page === 'myzapp'}
-      {#await import('./MyZapp.svelte') then M}<M.default row={route.row} />{/await}
+      {#await lazy(import('./MyZapp.svelte'), 'mine', 'catalog', 'shelf', 'title') then M}<M.default row={route.row} />{/await}
     {:else if route.page === 'dashboard'}
-      {#await import('./Dashboard.svelte') then M}<M.default tab={route.tab} svc={route.svc} all={route.all} />{/await}
+      {#await lazy(import('./Dashboard.svelte'), 'dash', 'catalog', 'shelf', 'search', 'profiles') then M}<M.default tab={route.tab} svc={route.svc} all={route.all} />{/await}
     {:else if route.page === 'pair'}
-      {#await import('./Devices.svelte') then M}<M.default page code={route.code} />{/await}
+      {#await lazy(import('./Devices.svelte'), 'devices', 'profiles') then M}<M.default page code={route.code} />{/await}
     {:else if route.page === 'settings'}
-      {#await import('./Settings.svelte') then M}<M.default />{/await}
+      {#await lazy(import('./Settings.svelte'), 'settings', 'tracks', 'auth', 'accent', 'pwa', 'reminders', 'profiles', 'providers', 'devices') then M}<M.default />{/await}
     {:else}
       <div class="soon-page">
         <h1>{t('app.nav.' + NAV.find((n) => n.id === route.page).key)}</h1>
@@ -163,11 +163,11 @@
   </div>
 {/if}
 {#if keys}
-  {#await import('./Keys.svelte') then M}<M.default onclose={() => (keys = false)} />{/await}
+  {#await lazy(import('./Keys.svelte'), 'keys') then M}<M.default onclose={() => (keys = false)} />{/await}
 {/if}
 {#if V.id}
   <!-- one title at a time: a new id remounts (old one stops + releases first) -->
-  {#await import('./VodPlayer.svelte') then M}
+  {#await lazy(import('./VodPlayer.svelte'), 'vod', 'providers', 'tracks') then M}
     {#key V.kind + V.id}<M.default id={V.id} kind={V.kind} full={vodFull} />{/key}
   {/await}
 {/if}
