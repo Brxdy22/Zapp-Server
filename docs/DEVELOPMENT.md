@@ -162,6 +162,11 @@ docs/             these notes
   reorders. Profile editor: opens on its name field, Back cancels, focus goes back to Edit / Add profile.
   Backup / restore is hidden (no file picker, no downloads in the WebView). Focus whose element got disabled
   or removed goes to the nearest one on screen (`back2`), not the page top.
+- TV players (0.6-dev14): Back in live full screen leaves at once while only the banner shows (focus on the
+  stage); with focus on the bar it hides the bar first. Focus coming back onto the live bar / VOD controls (a
+  track menu closed) restarts their hide timer; VOD controls do not hide while a menu is open.
+- Bundle: `tvnav-core.js` is imported by `tvnav.js` only (lazy TV chunk); App.svelte takes `HOLD_HREF` from
+  `holdhref.js`. A module shared by the main bundle and a lazy chunk lands whole in the main bundle.
 - Key probe: Settings > Layout > Remote key probe (TV mode), or `?tvkeys` with TV mode on. Shows key, code,
   keyCode, repeat, Media Session actions, CSS viewport, DPR and zoom.
 - `tv.css` (TV only): 3 px focus ring, slightly bigger rail labels, no `backdrop-filter`, no smooth scroll, ring without

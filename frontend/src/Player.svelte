@@ -108,6 +108,15 @@
     if (P.full) focus(stage());
     else backTo();
   }
+  // Focus moving back onto the bar (a track menu closed, its button gets focus again): a fresh BAR_MS, so the
+  // bar does not vanish right after (its timer may have run out while the menu was open). One listener per bar.
+  $effect(() => {
+    const el = barEl;
+    if (!TV || !el) return;
+    const on = () => bar && barFor();
+    el.addEventListener('focusin', on);
+    return () => el.removeEventListener('focusin', on);
+  });
   function showBar() {
     keep();
     barFor();
@@ -203,7 +212,8 @@
     const onBar = !!barEl?.contains(t);
     if (!P.full && !onBar && t !== stage()) return false;
     if (k === 'Escape') {
-      if (bar) hideBar();
+      // the bar with focus on it: Back hides it; the banner only (entering full screen, a zap): Back leaves at once
+      if (bar && (onBar || !P.full)) hideBar();
       else if (P.full) toFull(false);
       else if (docked && !P.floating) {
         // Live dock: Back = the guide grid (not the rail)

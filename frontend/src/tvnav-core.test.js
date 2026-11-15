@@ -106,7 +106,7 @@ test('desktop bundle: TV code only behind dynamic import()', () => {
   for (const f of readdirSync(dir)) {
     if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js') || /^tv(nav|keys)/.test(f)) continue;
     const src = readFileSync(new URL(f, dir), 'utf8');
-    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvkeys)\.js['"]/m, f);
+    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvnav-core|tvkeys)\.js['"]/m, f);
     assert.doesNotMatch(src, /^\s*import\s+['"]\.\/tv\.css['"]/m, f);
   }
 });

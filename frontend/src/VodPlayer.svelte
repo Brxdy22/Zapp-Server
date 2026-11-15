@@ -384,8 +384,17 @@
   function wake() {
     idle = false;
     clearTimeout(idleT);
-    idleT = setTimeout(() => (idle = !video?.paused), TV ? 5000 : 2500);
+    idleT = setTimeout(() => (idle = !video?.paused && !(TV && root?.querySelector('[role="menu"]'))), TV ? 5000 : 2500);
   }
+  // TV: controls stay while a track / source menu is open; focus coming back onto them (the menu closed) is a
+  // fresh 5 s. One listener on the player box.
+  $effect(() => {
+    const el = root;
+    if (!TV || !el) return;
+    const on = () => full && !idle && wake();
+    el.addEventListener('focusin', on);
+    return () => el.removeEventListener('focusin', on);
+  });
 
   // ---- TV (full page): the stage holds focus while the controls are hidden. OK / Up / Down bring them up
   // (focus on play), Left / Right skip, Back leaves (mini player). With the controls up the D-pad moves

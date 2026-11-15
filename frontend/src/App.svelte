@@ -8,7 +8,7 @@
   import { AM } from './watch.svelte.js';
   import { P, exit as exitLive } from './player.svelte.js';
   import { TV } from './tv.js';
-  import { HOLD_HREF } from './tvnav-core.js';
+  import { HOLD_HREF } from './holdhref.js';
   import * as SK from './scrollkeep.js';
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';

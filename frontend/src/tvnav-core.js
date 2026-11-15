@@ -1,5 +1,8 @@
 // Pure helpers for TV mode (tvnav.js): D-pad picker, text field caret rule, Back on root pages, zoom.
 // No DOM here, so node --test covers it (tvnav-core.test.js).
+// Imported by tvnav.js only (lazy TV chunk); title / channel hold links: holdhref.js (shared with App.svelte).
+import { HOLD_HREF } from './holdhref.js';
+export { HOLD_HREF };
 
 export const DIRS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 
@@ -111,9 +114,6 @@ export function zoomOf(stored, w) {
   return z >= 0.5 && z <= 3 ? z : autoZoom(w);
 }
 
-// Title and channel links that get the long press (hold OK) menu without their own handler (App.svelte
-// listens for 'tvhold' / 'contextmenu' on them): #/vod/movie/<id>, #/vod/series/<id>, #/live/<id>
-export const HOLD_HREF = /^#\/(?:vod\/(movie|series)|(live))\/(\d+)$/;
 
 /**
  * How a long press works on el ({ getAttribute(name) } or null): null = not a hold target (native OK),
