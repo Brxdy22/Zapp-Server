@@ -538,7 +538,7 @@ export function resumeOthers() {
 export function holdTile(i, on) {
   const r = R[i];
   if (!r.video || !T[i].ch) return;
-  if (on) return r.video.pause();
+  if (on) return r.token++, r.video.pause(); // new token: a pending autoplay retry must not start it again
   if (!r.hls && !r.pend) return playIn(i, T[i].ch);
   tryPlay(i);
 }

@@ -4,17 +4,25 @@
   // rects on the positional tile boxes (CSS only: no <video> moves, no reload). Full screen: the tiles box is
   // the one focus stop; arrows move a white cursor ring to the nearest tile, OK gives that tile the sound
   // (accent speaker badge), OK on the sound tile = its control bar. CH+/- zap the sound tile (Player.svelte).
-  import { onDestroy } from 'svelte';
-  import { P, T, MV, mvHook, setActive, retry } from './player.svelte.js';
-  import { placeTiles, neighbor } from './mvnav.js';
+  // Hold OK = tile menu (full screen this tile, spotlight, move, remove). One tile full screen: the others
+  // pause (kept mounted, no reload on return). Back: move mode, one tile, then "Leave multiview?".
+  import { onDestroy, tick } from 'svelte';
+  import { P, T, MV, mvHook, setActive, retry, closeTile, toggleSpotlight, holdTile, saveTiles } from './player.svelte.js';
+  import { placeTiles, neighbor, swapTiles, backStep } from './mvnav.js';
   import { t as tt } from './i18n.svelte.js';
+  import { openActs } from './watch.svelte.js';
   import { cap, count } from './mvtv.js';
 
   let { host, stages, full, onbar, onfull, refocus } = $props();
 
   const DIRS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+  let solo = $state(-1); // tile shown full screen, -1 = the grid
+  let move = $state(false); // move mode: arrows swap the cursor tile
+  let dlg = $state(false); // "Leave multiview?"
+  let dlgEl = $state();
+  let anc = $state(); // menu anchor (cursor tile)
   const filled = $derived(T.map((t) => !!t.ch));
-  const rects = $derived(placeTiles(MV.order, filled, P.spot, -1));
+  const rects = $derived(placeTiles(MV.order, filled, P.spot, solo));
   const pc = (v) => `${Math.round(v * 10000) / 100}%`;
   const box = (r) => `left:${pc(r.x)};top:${pc(r.y)};width:${pc(r.w)};height:${pc(r.h)}`;
 
@@ -48,33 +56,125 @@
     wake();
   });
 
+  // One tile full screen: it gets the sound, the others pause; back to the grid = they play on
+  function toSolo(i) {
+    if (!T[i]?.ch) return;
+    solo = i;
+    move = false;
+    setActive(i);
+    T.forEach((t, j) => j !== i && t.ch && holdTile(j, true));
+  }
+  function endSolo() {
+    if (solo < 0) return;
+    MV.cur = solo;
+    solo = -1;
+    T.forEach((t, j) => t.ch && holdTile(j, false));
+  }
+  $effect(() => {
+    if (solo >= 0 && (!T[solo].ch || !full)) endSolo(); // removed, or full screen left by the bar
+  });
+  $effect(() => {
+    if (!full) (move = false), (dlg = false);
+  });
+
+  function swap(j) {
+    const r = swapTiles(MV.order, P.spot, MV.cur, j);
+    MV.order = r.order;
+    if (r.spot !== P.spot) toggleSpotlight(r.spot);
+    saveTiles();
+  }
+
+  // Leave dialog
+  let dlgAt = 0;
+  function openDlg() {
+    dlg = true;
+    dlgAt = Date.now();
+    tick().then(() => dlgEl?.querySelector('button')?.focus({ preventScroll: true }));
+  }
+  function closeDlg() {
+    dlg = false;
+    host?.focus({ preventScroll: true });
+  }
+  function toGuide() {
+    dlg = false;
+    onfull(false); // tiles keep playing in the dock
+  }
+  function exitMv() {
+    dlg = false;
+    T.forEach((t, j) => j !== P.active && t.ch && closeTile(j)); // the sound tile stays, full screen
+  }
+
+  // Back: one step per press; a held Back (fast repeats) takes one step only
+  let lastEsc = 0;
+  function back() {
+    const now = Date.now();
+    const held = now - lastEsc < 250;
+    lastEsc = now;
+    if (held) return true;
+    wake();
+    const st = backStep({ dlg, move, solo: solo >= 0 });
+    if (st === 'dlg') {
+      if (now - dlgAt > 400) closeDlg();
+    } else if (st === 'move') move = false;
+    else if (st === 'solo') endSolo();
+    else openDlg();
+    return true;
+  }
+
   mvHook.key = (e, t, onBar) => {
-    if (!full || onBar || t !== host) return undefined;
+    if (!full || onBar) return undefined;
+    if (dlg) return e.key === 'Escape' ? back() : !dlgEl?.contains(t); // in the dialog: tvnav moves, OK presses
+    if (t !== host) return undefined;
+    if (e.key === 'Escape') return back();
+    if (solo >= 0) return undefined; // Up/Down zap, Left/Right control bar (Player.svelte)
     const d = DIRS[e.key];
     if (!d) return undefined;
     wake();
     const j = neighbor(rects, MV.cur, d);
-    if (j >= 0) MV.cur = j;
+    if (j >= 0) move ? swap(j) : (MV.cur = j);
     return true;
   };
 
   function ok() {
     wake();
+    if (move) return (move = false);
+    if (solo >= 0) return onbar();
     const i = MV.cur;
     if (!T[i]?.ch) return;
     if (T[i].error) return retry(i);
     if (i === P.active) onbar();
     else setActive(i);
   }
+  // Hold OK: menu of the cursor tile (ActMenu, focus back on the grid)
+  function hold() {
+    wake();
+    const i = solo >= 0 ? solo : MV.cur;
+    if (!T[i]?.ch || move) return;
+    const items =
+      solo >= 0
+        ? [{ label: tt('mv.grid'), run: endSolo }]
+        : [
+            { label: tt('mv.solo'), run: () => toSolo(i) },
+            { label: tt(P.spot === i ? 'mv.spotOff' : 'mv.spotOn'), run: () => toggleSpotlight(i) },
+            { label: tt('mv.move'), run: () => ((MV.cur = i), (move = true)) },
+          ];
+    items.push({ label: tt('mv.remove'), run: () => closeTile(i) });
+    openActs(anc || host, items, host);
+  }
   $effect(() => {
     const h = host;
     if (!h) return;
     h.addEventListener('tvok', ok);
-    return () => h.removeEventListener('tvok', ok);
+    h.addEventListener('tvhold', hold);
+    return () => {
+      h.removeEventListener('tvok', ok);
+      h.removeEventListener('tvhold', hold);
+    };
   });
 
   onDestroy(() => {
     clearTimeout(chromeT);
+    if (solo >= 0) T.forEach((t, j) => t.ch && holdTile(j, false));
     if (mvHook.key) mvHook.key = null;
     stages.forEach((el) => el && (el.style.cssText = ''));
     queueMicrotask(refocus); // back to one tile in full screen: its stage takes the focus
@@ -85,25 +185,37 @@
   {#each rects as r, i (i)}
     {#if r && !r.off}
       <div class="cell" style={box(r)}>
-        {#if i === P.active}
+        {#if i === P.active && solo < 0}
           <span class="aud"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8" /></svg></span>
         {/if}
         {#if full && chrome}
           <span class="name">{#if T[i].ch?.number != null}<b>{T[i].ch.number}</b>{/if}{T[i].ch?.name ?? ''}</span>
         {/if}
-        {#if full && i === MV.cur && T[i].error}
+        {#if full && i === MV.cur && T[i].error && solo < 0}
           <span class="hint">{tt('mv.okRetry')}</span>
         {/if}
       </div>
     {/if}
   {/each}
   {#if full && rects[MV.cur]}
-    <div class="ring" style={box(rects[MV.cur])}></div>
+    <div class="anc" class:ring={solo < 0} class:move style={box(solo >= 0 ? rects[solo] : rects[MV.cur])} bind:this={anc}></div>
   {/if}
-  {#if full && chrome}
-    <div class="chip">{tt('mv.count', { n: count(), max: cap() })} · {tt('mv.backExit')}</div>
+  {#if full && (chrome || move)}
+    <div class="chip">
+      {#if move}{tt('mv.moving')}{:else if solo >= 0}{tt('mv.backGrid')}{:else}{tt('mv.count', { n: count(), max: cap() })} · {tt('mv.backExit')}{/if}
+    </div>
   {/if}
 </div>
+{#if dlg}
+  <div class="dlg" role="dialog" aria-modal="true" aria-label={tt('mv.leaveQ')} bind:this={dlgEl}>
+    <p>{tt('mv.leaveQ')}</p>
+    <div class="btns">
+      <button onclick={toGuide}>{tt('mv.toGuide')}</button>
+      <button onclick={exitMv}>{tt('mv.exit')}</button>
+    </div>
+    <small>{tt('mv.exitHint')}</small>
+  </div>
+{/if}
 
 <style>
   /* Over the tiles, same box (the player has no header on TV). No transitions: cheap paint, hole punch safe. */
@@ -115,13 +227,17 @@
     color: #fff;
   }
   .cell,
-  .ring {
+  .anc {
     position: absolute;
     box-sizing: border-box;
   }
   .ring {
     border: 4px solid #fff;
     box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.6);
+  }
+  .ring.move {
+    border-color: var(--accent);
+    border-style: dashed;
   }
   .aud {
     position: absolute;
@@ -189,5 +305,46 @@
     background: rgb(0 0 0 / 0.75);
     font-size: 0.95rem;
     white-space: nowrap;
+  }
+  .dlg {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    z-index: 8;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    min-width: 360px;
+    padding: 24px 32px;
+    border-radius: 14px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .dlg p {
+    margin: 0;
+    font-size: 1.3rem;
+    font-weight: 600;
+  }
+  .dlg small {
+    color: var(--muted);
+  }
+  .btns {
+    display: flex;
+    gap: 12px;
+  }
+  .btns button {
+    padding: 10px 22px;
+    font: inherit;
+    border: 0;
+    border-radius: 999px;
+    background: var(--hover);
+    color: var(--text);
+  }
+  .btns button:focus-visible {
+    background: var(--accent);
+    color: var(--on-accent);
   }
 </style>

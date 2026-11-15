@@ -1119,6 +1119,18 @@
   "mv": {
     "count": "{n} / {max}",
     "backExit": "Back to exit",
-    "okRetry": "OK to retry"
+    "okRetry": "OK to retry",
+    "backGrid": "Back: all tiles",
+    "solo": "Full screen this tile",
+    "grid": "Back to all tiles",
+    "spotOn": "Spotlight this tile",
+    "spotOff": "Remove spotlight",
+    "move": "Move tile",
+    "moving": "Move tile: arrows swap · OK done",
+    "remove": "Remove tile",
+    "leaveQ": "Leave multiview?",
+    "toGuide": "Back to guide",
+    "exit": "Exit multiview",
+    "exitHint": "Back to guide keeps all tiles playing. Exit keeps the sound tile only."
   }
 }
