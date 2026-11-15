@@ -804,12 +804,20 @@ async def app(scope, receive, send):  # noqa: F811
     send = edge.secure_send(send, _csp, media)
     if path.startswith("/api/"):
         # Device token (Bearer, or ?dt= on media URLs): sha256 + dict lookup, works with the lock on or off.
-        tok = devices.token_of(scope, path)
+        # WebView apps send it as cookie zapp_dt: a bad cookie is dropped and the web login path runs instead.
+        tok, from_cookie = devices.token_src(scope, path)
+        did = None
         if tok is not None:
             dv = getattr(_inner.state, "devices", None)
             did = dv.check(tok) if dv is not None else None
             if did is None:
-                return await devices.reject(send)  # unknown / revoked: 401 at once
+                if not from_cookie:
+                    return await devices.reject(send)  # unknown / revoked: 401 at once
+                send = devices.clearing_send(send)
+        if did is not None:
+            if path == "/api/auth/status" and scope.get("method") == "GET":
+                dv.seen(did)
+                return await devices.device_status(send)  # the SPA boots without a login page
             if devices.denied(path):
                 return await devices.reject(send, scope_err=True)  # settings, login, pairing, devices: web only
             dv.seen(did)

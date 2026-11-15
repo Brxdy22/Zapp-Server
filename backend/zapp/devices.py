@@ -3,7 +3,7 @@
 Flow: the TV calls POST /api/device/pair/start (open, rate-limited) and shows the 6-char code plus a QR of
 approve_url. Someone signed in to the web app (Dispatcharr login, see auth.py) approves the code with a
 device name. The TV polls GET /api/device/pair/poll and receives its token once; then it sends
-`Authorization: Bearer <token>` (or `?dt=<token>` on stream/image URLs only).
+`Authorization: Bearer <token>` (or `?dt=<token>` on stream/image URLs only, or cookie `zapp_dt` for WebView apps).
 
 Storage: table `devices` holds only sha256(token) (tokens are 32 random bytes, so a plain hash is enough).
 All hashes are loaded into a dict, so the per-request check is one sha256 + one dict lookup: no DB hit.
@@ -259,18 +259,58 @@ class Devices:
 
 
 # ---------- middleware helpers ----------
-def token_of(scope, path):
-    """Bearer token from the Authorization header, else ?dt= on media URLs only. None = none sent."""
+COOKIE = "zapp_dt"  # WebView apps: the token as a cookie (img/video requests cannot carry a header)
+
+
+def token_src(scope, path):
+    """(token, from_cookie). Bearer header first, else ?dt= on media URLs, else cookie zapp_dt on any /api/ path.
+    token None = none sent."""
+    ck = None
     for k, v in scope.get("headers") or ():
         if k == b"authorization":
             s = v.decode("latin-1")
-            return s[7:].strip() if s[:7].lower() == "bearer " else ""
+            return (s[7:].strip() if s[:7].lower() == "bearer " else ""), False
+        if k == b"cookie" and ck is None:
+            ck = v
     qs = scope.get("query_string") or b""
     if b"dt=" in qs and is_media(path):
         for k, v in parse_qsl(qs.decode("latin-1")):
             if k == "dt":
-                return v
-    return None
+                return v, False
+    if ck is not None and b"zapp_dt=" in ck:
+        for part in ck.decode("latin-1").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return (v or None), True
+    return None, False
+
+
+def token_of(scope, path):
+    """Device token sent with the request (header, ?dt= on media URLs, cookie zapp_dt). None = none sent."""
+    return token_src(scope, path)[0]
+
+
+_CLEAR = (b"set-cookie", b"zapp_dt=; Max-Age=0; Path=/")
+
+
+def clearing_send(send):
+    """Wrap send: drop a bad zapp_dt cookie on the response (unknown / revoked token, web path goes on)."""
+    async def s(msg):
+        if msg["type"] == "http.response.start":
+            msg = {**msg, "headers": [*msg.get("headers", ()), _CLEAR]}
+        await send(msg)
+    return s
+
+
+_STATUS = (b'{"enabled":false,"ok":true,"user":null,"remember":false,"device":true}',
+           [(b"content-type", b"application/json"), (b"cache-control", b"no-store"), (b"content-length", b"70")])
+
+
+async def device_status(send):
+    """GET /api/auth/status for a device token: no login page, the token is the login."""
+    body, headers = _STATUS
+    await send({"type": "http.response.start", "status": 200, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
 
 
 def denied(path) -> bool:

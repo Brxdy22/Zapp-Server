@@ -202,6 +202,52 @@ class Api(unittest.TestCase):
         self.assertEqual(boss.delete("/api/devices").json(), {"revoked": 1})
         self.assertEqual(self.tv.get("/api/channels", headers=self.H(tok)).status_code, 401)
 
+    def test_cookie_token(self):
+        async def verify(user, pw, ip):
+            if user != "boss" or pw != "test-pass":
+                raise LoginError(401)
+            return {"uid": 3, "username": user, "level": 10}
+
+        main._inner.state.auth = self.a = auth.Auth(self.conn, verify)
+        boss = TestClient(main.app)
+        self.assertEqual(boss.post("/api/auth/login", json={"username": "boss", "password": "test-pass"}).status_code,
+                         200)
+        self.web = boss
+        tok, dev = self.pair()
+        C = {"Cookie": f"zapp_p=2; {devices.COOKIE}={tok}"}
+        # cookie works on any /api/ path (WebView: img/video cannot set headers)
+        for p in ("/api/channels", "/api/favourites", "/api/logo/1", "/api/live/1/index.m3u8", "/api/device/me"):
+            self.assertNotIn(self.tv.get(p, headers=C).status_code, (401, 403), p)
+        self.assertEqual(self.tv.get("/api/device/me", headers=C).json()["id"], dev["id"])
+        # auth/status: the one /api/auth/* a device may call; SPA boots with no login page
+        r = self.tv.get("/api/auth/status", headers=C)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {"enabled": False, "ok": True, "user": None, "remember": False, "device": True})
+        self.assertEqual(self.tv.get("/api/auth/status", headers=self.H(tok)).json()["device"], True)
+        for m, p in (("GET", "/api/settings"), ("GET", "/api/auth/sessions"), ("POST", "/api/auth/logout"),
+                     ("POST", "/api/auth/status"), ("GET", "/api/devices"), ("POST", "/api/device/pair/approve")):
+            self.assertEqual(self.tv.request(m, p, headers=C).status_code, 403, (m, p))
+        # header wins over cookie; bad header still 401s at once
+        self.assertEqual(self.tv.get("/api/channels", headers={**C, **self.H("nope")}).status_code, 401)
+        # bad / revoked cookie: no hard 401 loop, falls to the web login path and the cookie is cleared
+        bad = {"Cookie": f"{devices.COOKIE}=nope"}
+        r = self.tv.get("/api/auth/status", headers=bad)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["enabled"], True)
+        self.assertFalse(r.json()["ok"])
+        self.assertIn("zapp_dt=; Max-Age=0", r.headers.get("set-cookie", ""))
+        self.assertEqual(self.tv.get("/api/channels", headers=bad).status_code, 401)  # login on, no session
+        self.assertNotIn("bad device token", self.tv.get("/api/channels", headers=bad).text)
+        # signed-in browser with a stale zapp_dt still works
+        boss.cookies.set(devices.COOKIE, "nope")
+        r = boss.get("/api/auth/status")
+        self.assertTrue(r.json()["ok"])
+        self.assertIn("zapp_dt=; Max-Age=0", r.headers.get("set-cookie", ""))
+        self.assertNotIn(boss.get("/api/settings").status_code, (401, 403))
+        # empty cookie = none sent
+        self.assertIsNone(devices.token_of({"headers": [(b"cookie", b"zapp_dt=")]}, "/api/channels"))
+        self.assertEqual(devices.token_src({"headers": [(b"cookie", b"a=1; zapp_dt=xyz")]}, "/api/x"), ("xyz", True))
+
     def test_device_self_unpair(self):
         tok, dev = self.pair()
         self.assertEqual(self.tv.delete("/api/device/me", headers=self.H(tok)).status_code, 204)

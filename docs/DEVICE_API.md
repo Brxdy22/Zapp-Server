@@ -25,6 +25,7 @@ within the code window (at least 2 minutes after approval) is dropped and the de
 | POST | `/api/device/pair/start` | none | `{code, poll_id, approve_url, expires_in, interval}`; 429 + `Retry-After` when rate limited |
 | GET | `/api/device/pair/poll?poll_id=` | none | `{"status":"pending"}` / `{"status":"approved","token":"..."}` (once) / `{"status":"expired"}` |
 | POST | `/api/device/pair/approve` `{code, name, profile?}` | web (login session); never a device token | `{"device":{id,name,created,profile}}`; 400 unknown profile; 404 bad code; 429 backoff; 409 device limit (50) |
+| GET | `/api/auth/status` | device token (header or cookie) | `{"enabled":false,"ok":true,"user":null,"remember":false,"device":true}` |
 | GET | `/api/device/me` | device token | `{id, name, created, profile, profile_name}`; 401 if the token is unknown/revoked |
 | DELETE | `/api/device/me` | device token | 204; the TV unpairs itself ("Sign out") |
 | GET | `/api/devices` | web | `{"devices":[{id,name,created,last_seen,profile}]}` |
@@ -49,6 +50,16 @@ the public name.
   `/api/vod/{movies|episodes}/<id>/play` + `/hls/...`. HLS playlists fetched with `?dt=` get `dt` added to
   every segment URL. Prefer the header (ExoPlayer: `DefaultHttpDataSource.Factory().setDefaultRequestProperties`);
   query tokens can end up in proxy logs.
+- WebView apps: cookie `zapp_dt`. A WebView cannot add a header to `<img>` / `<video>` requests, so the app may
+  set the cookie `zapp_dt=<token>` (e.g. Android `CookieManager`, `Path=/`, `HttpOnly`, `SameSite=Lax`,
+  `Secure` on https) and load the web app. The cookie works on **every** `/api/` path, with the same scopes as the
+  header. Order: `Authorization` header, then `?dt=` (media URLs), then the cookie. `GET /api/auth/status` with a
+  device token answers `{"enabled":false,"ok":true,"user":null,"remember":false,"device":true}`, so the SPA boots
+  with no login page; every other `/api/auth/*` stays 403.
+  A bad or revoked **cookie** token does not 401: it counts as no token (normal web login path) and the answer
+  clears it (`Set-Cookie: zapp_dt=; Max-Age=0; Path=/`). Check `GET /api/device/me` (401 = pair again).
+  CSRF: there is no CSRF token (the web session cookie relies on `SameSite=Lax` too). Set the cookie
+  `SameSite=Lax` or `Strict` so other sites cannot send it on POST/PUT/DELETE.
 - A token works with or without the web login (`LOGIN`); the TV never sees a password. An unknown or revoked token gets **401** at once
   (`{"error":"bad device token"}`, `WWW-Authenticate: Bearer error="invalid_token"`): drop it and pair again.
   Do not send the header to the pairing endpoints.
@@ -81,7 +92,7 @@ A device token may: browse (channels, guide, logos, movies, series, search, shel
 `/api/device/me`, `GET /api/profiles` (its own profile). All per-profile data is the token's profile.
 
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
-(web login and sessions), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
+(web login and sessions; only `GET /api/auth/status` is allowed), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
 
 Web side: any signed-in user may approve a pairing (the TV's QR link). Listing, re-assigning and revoking
 devices (`/api/devices*`) is for Dispatcharr admins (user_level 10+) only while the login is on: others get
