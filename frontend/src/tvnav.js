@@ -137,6 +137,10 @@ function onKey(e) {
     if (t?.hasAttribute?.('data-nav') && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(t.tagName)) {
       e.preventDefault();
       t.click();
+    } else if (t?.tagName === 'INPUT' && t.type === 'search') {
+      // the keyboard's action key (Fire TV "Next") on a search box nobody used it on (Movies / Series filter):
+      // down to the results, focus leaving the field closes the keyboard
+      if (move(t, 'down')) e.preventDefault();
     }
     return;
   }
@@ -172,20 +176,31 @@ window.addEventListener = function (type, fn, opt) {
 };
 add.call(window, 'keydown', onKey);
 
-// inputmode=none while focus only passes by; OK (capture phase, before the field's own Enter) brings the keyboard
+// inputmode=none only while the focus lands (newer WebViews open the keyboard on a D-pad focus), then
+// dropped: the WebView handles OK (DPAD_CENTER) on a text field natively and opens the keyboard, and Fire TV
+// (WebView 118) never sends that OK to the page, and with inputmode=none it did nothing at all.
+// Fallback: an OK that does reach the page as Enter (capture phase, before the field's own Enter) while
+// inputmode=none is still on re-focuses the field without it, which opens the keyboard.
 let kb = null; // field the user opened the keyboard on
+let imT = 0;
 addEventListener('focusin', (e) => {
   const t = e.target;
   if (t !== kb && isText(t) && !t.hasAttribute('inputmode')) {
     t.setAttribute('inputmode', 'none');
     t.dataset.tvim = '';
+    clearTimeout(imT);
+    imT = setTimeout(() => {
+      if (document.activeElement !== t || t.getAttribute('inputmode') !== 'none') return;
+      t.removeAttribute('inputmode');
+      delete t.dataset.tvim; // from now on OK is the WebView's, and an Enter (keyboard action key) the field's
+    }, 250);
   }
 });
 addEventListener('focusout', (e) => {
   const t = e.target;
   if (t === kb) kb = null;
   if (t.dataset && 'tvim' in t.dataset) {
-    t.removeAttribute('inputmode');
+    if (t.getAttribute('inputmode') === 'none') t.removeAttribute('inputmode');
     delete t.dataset.tvim;
   }
 });
@@ -194,7 +209,7 @@ add.call(
   'keydown',
   (e) => {
     const t = e.target;
-    if (e.key !== 'Enter' || !t?.dataset || !('tvim' in t.dataset) || e.isComposing) return;
+    if (e.key !== 'Enter' || !e.isTrusted || !t?.dataset || !('tvim' in t.dataset) || e.isComposing) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     t.blur(); // focusout drops inputmode=none

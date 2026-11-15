@@ -6,6 +6,7 @@
   // Enter opens, Esc closes, a click outside closes.
   import { t, tp } from './i18n.svelte.js';
   import { buildRows, totalOf, whyChip } from './searchrows.js';
+  import { TV } from './tv.js';
 
   const MIN = 2;
   const WAIT = 180;
@@ -96,6 +97,15 @@
       }
       return;
     }
+    // TV: the rows take real focus (D-pad nav, OK opens); Down or the keyboard's action key goes to the first
+    if (TV) {
+      if ((e.key === 'ArrowDown' || e.key === 'Enter') && !e.isComposing && rows.length && q.trim().length >= MIN) {
+        e.preventDefault();
+        open = true;
+        requestAnimationFrame(() => panel?.querySelector('[data-i="0"]')?.focus());
+      }
+      return;
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (!rows.length) return;
       e.preventDefault();
@@ -111,6 +121,25 @@
       e.preventDefault();
       go(rows[act >= 0 ? act : 0]);
     }
+  }
+  // TV rows: Up from the first goes back to the box, the panel keeps the D-pad (no jump to the page under
+  // it), Back closes it and goes back to the box
+  function tvKey(e) {
+    const i = +(e.target.dataset?.i ?? -1);
+    if (i < 0) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      input?.focus(); // first: its focus handler reopens the panel
+      close();
+    } else if (e.key === 'ArrowUp' && i === 0) {
+      e.preventDefault();
+      input?.focus();
+    } else if (e.key === 'ArrowDown' && i === rows.length - 1) e.preventDefault();
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') e.preventDefault();
+  }
+  // TV: focus leaving the box and its rows closes the panel
+  function tvOut(e) {
+    if (root && !root.contains(e.relatedTarget)) close();
   }
   function onfocus() {
     if (q.trim().length >= MIN && (res || busy)) open = true;
@@ -145,6 +174,7 @@
     class:act={act === i}
     class:all={r.all}
     tabindex="-1"
+    data-nav={TV || undefined}
     onclick={(e) => {
       e.preventDefault();
       go(r);
@@ -183,7 +213,7 @@
   {/if}
 {/snippet}
 
-<div class="cs" bind:this={root}>
+<div class="cs" bind:this={root} onkeydown={TV ? tvKey : undefined} onfocusout={TV ? tvOut : undefined}>
   <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"
     ><path d="M10 4a6 6 0 1 0 3.9 10.6l4.7 4.7 1.4-1.4-4.7-4.7A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z" /></svg
   >

@@ -34,6 +34,20 @@ html.tv .seg button:focus-visible {
 html.tv .seg button.on:focus-visible {
   outline-color: var(--on-accent);
 }
+/* Sub tab rows (Dashboard Catalog/Server + services, Movies/Series categories, seasons, search results): their
+   rows scroll sideways (overflow clips), so the ring goes inside too */
+html.tv .tabs a:focus-visible,
+html.tv .subtabs a:focus-visible,
+html.tv .cats button:focus-visible,
+html.tv .seasons button:focus-visible,
+html.tv .cs .panel a:focus-visible {
+  outline: 3px solid var(--accent) !important; /* beats the components' own scoped ring */
+  outline-offset: -3px !important;
+}
+/* Movies / Series: the toolbar sits at the very top of the scroll box, room for the ring above it */
+html.tv .vod > header {
+  padding-top: 6px;
+}
 html.tv .lift:focus-visible {
   outline: none;
 }

@@ -91,8 +91,13 @@ docs/             these notes
   px but style px are screen px / zoom: JS that places fixed boxes uses `zoom()` / `unzoom()` from `tv.js`.
   Old zoom model (Chrome < 128, eg Fire TV WebView 118): rects come back in style px already; `tv.js`
   detects it (`oldZoom()`, `rectScale()`, `rz()`) and `unzoom()` / `tvnav.js` follow.
-- Text fields get `inputmode="none"` while focus only passes by (the on-screen keyboard would eat the D-pad);
-  OK opens the keyboard. A new page prefers `[data-nav-first]`, then the first non-text item.
+- Text fields get `inputmode="none"` for 250 ms when focus lands (a newer WebView may open the keyboard on a
+  D-pad focus), then it is dropped: the WebView handles OK (DPAD_CENTER) on a text field itself and opens the
+  keyboard; that OK never reaches the page (Fire TV WebView 118), and with `inputmode="none"` still on it did
+  nothing. The keyboard's action key (Fire TV "Next") sends Enter: Guide search goes to the grid, the Catalog
+  search box to its first result row (rows take real focus on TV, Back closes the panel), a Movies / Series
+  search box moves down. A new page prefers `[data-nav-first]`, then the first non-text item.
+- Sub tab rows (Dashboard tabs and services, categories, seasons, search rows) clip: the TV ring goes inside.
 - Live (TV): the guide grid lets Left (channel column) and Up (first row) go to the global nav; Right from the
   channel lands on the programme on now; Left walks back to it, then the channel, then the rail. Group chips are
   a dropdown (`GroupPick.svelte`). Zaps replace the history entry; `#/live/<ch>` counts as a rail page for Back.
