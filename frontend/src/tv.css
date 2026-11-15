@@ -26,6 +26,29 @@ html.tv :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
+/* Room for the ring when a page scroll box brings an item in (instant scrollIntoView 'nearest'): without
+   it the item stops flush at the box edge and the ring is cut */
+html.tv :is(a[href], button, input, select, textarea, [tabindex], [data-nav]) {
+  scroll-margin: 10px;
+}
+/* A clip the item sits at the edge of would still cut the ring (row start, grid edge): tvnav.js fit() sets
+   .tvin and the ring goes inside; a tile drops its lift and gets an inside ring on its art */
+html.tv .tvin:focus-visible {
+  outline-offset: -3px !important;
+}
+html.tv .lift.tvin:focus-visible .lift-art {
+  box-shadow: none;
+  outline: none;
+}
+html.tv .lift.tvin:focus-visible .lift-art::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5; /* over the art's own image / shade layers */
+  border: 3px solid var(--accent);
+  border-radius: inherit;
+  pointer-events: none;
+}
 /* Segmented choices (Settings): the group clips (overflow hidden), so the ring goes inside; on the picked
    (accent-filled) segment it takes the on-accent colour, else it would vanish into the fill */
 html.tv .seg button:focus-visible {
@@ -48,10 +71,20 @@ html.tv .cs .panel a:focus-visible {
 html.tv .vod > header {
   padding-top: 6px;
 }
+/* ...and room at its sides, so the poster rings in the first / last column are not cut either */
+html.tv .vod {
+  padding-inline: 5px;
+  margin-inline: -5px;
+}
 html.tv .lift:focus-visible {
   outline: none;
 }
+/* Tiles: no lift on TV (cheap paint, and the rows' room is enough for the ring alone) */
+html.tv .lift-art {
+  transition: none;
+}
 html.tv .lift:focus-visible .lift-art {
+  transform: none;
   box-shadow: 0 0 0 3px var(--accent);
 }
 
@@ -108,6 +141,12 @@ html.tv .vp.mini {
   bottom: auto !important;
   width: var(--tvside-w) !important;
   box-shadow: none;
+}
+
+/* Movies / Series Genres popover: Genres sits at the right end of the toolbar on a TV, so open leftwards */
+html.tv .genres .pop {
+  left: auto;
+  right: 0;
 }
 
 /* Drag / hover-only bits a remote cannot use */

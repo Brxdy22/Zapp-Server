@@ -45,7 +45,7 @@ docs/             these notes
 | `catalog.py` | Local movie and series indexes for the grids |
 | `themes.py`, `search.py` | FTS5 theme index and the search box |
 | `tmdb.py`, `shows.py` | Title, person and series pages with TMDB data |
-| `playback.py`, `shelves.py`, `stats.py` | Dashboard Catalog and Server tabs |
+| `playback.py`, `shelves.py`, `stats.py` | Dashboard Catalog and Server tabs; resume rows, played marks, Continue watching (hide: meta `cw.hidden` per profile; mark watched / unwatched: resume row at the end / at 0) |
 | `profiles.py` | Profiles and the active profile per request |
 | `settings.py` | Server-side settings, shared by every browser |
 | `state.py` | Export / import (Settings > Data) |
@@ -98,6 +98,17 @@ docs/             these notes
   search box to its first result row (rows take real focus on TV, Back closes the panel), a Movies / Series
   search box moves down. A new page prefers `[data-nav-first]`, then the first non-text item.
 - Sub tab rows (Dashboard tabs and services, categories, seasons, search rows) clip: the TV ring goes inside.
+- Any other ring a clip would cut: `tvnav.js` `fit()` checks on each focus (after the scroll) whether the ring
+  (outline, or a `.lift` tile's 3 px box-shadow) reaches past an `overflow` ancestor; then `.tvin` puts it inside
+  (`tv.css`; a tile gets a border layer over its art). Focusables carry `scroll-margin` so page scroll boxes stop
+  short of the edge. No tile lift on TV. Movies / Series grid (`.vod`) has 5 px side room.
+- Left from the page: only a target in the same row (strict), else the rail's current item. Arrows leave a text
+  field at once unless its keyboard was opened (a remote has no caret to move).
+- A restore after a route change (Back) holds off the focus watchdog, so the remembered spot wins.
+- Continue watching on Movies / Series (`ContCards.svelte`): Down from the header's last row and Up from the
+  grid's first row land on it. Its cards and the Dashboard's (`WideRow` `more`) have a "more" button: on TV
+  `tabindex=-1`, reached with Right from its card (row key handlers), so Up / Down never stop on it.
+  `ActMenu.svelte` (lazy, one at a time, `watch.svelte.js` `AM`) is its menu; Esc / Back / Left / Right close it.
 - Live (TV): the guide grid lets Left (channel column) and Up (first row) go to the global nav; Right from the
   channel lands on the programme on now; Left walks back to it, then the channel, then the rail. Group chips are
   a dropdown (`GroupPick.svelte`). Zaps replace the history entry; `#/live/<ch>` counts as a rail page for Back.

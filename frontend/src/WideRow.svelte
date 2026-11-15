@@ -1,13 +1,15 @@
 <script>
   import { smooth } from './motion.js';
   // Dashboard Catalog tab: one row of wide landscape cards (Apple TV style), used by Continue watching and
-  // Live TV. items: [{key, href, onclick?, img?, logo?, hue?, name, label?, pill?, live?, prog (0..1)|null}].
+  // Live TV. items: [{key, href, onclick?, img?, logo?, hue?, name, label?, pill?, live?, prog (0..1)|null,
+  // more?(button)}]: more = a "more" button on the card (and right-click on it) opens its action menu.
   // img: backdrop art (cover); logo: channel logo centred on a tinted ground (hue) when there is no img.
   // Static data (comes with the /api/playback poll), so no fetch here; images lazy, fixed 16:9 boxes (no
   // shift), the row skips layout/paint while off screen (content-visibility). Arrow keys move between
   // cards (D-pad); hover / focus lift shared with the other rows (lift.js).
   import { t } from './i18n.svelte.js';
   import { lift } from './lift.js';
+  import { TV } from './tv.js';
 
   let { items = [], label = '' } = $props();
   let scroller = $state(null);
@@ -34,12 +36,12 @@
     const step = c.offsetWidth + parseFloat(getComputedStyle(s).columnGap || '0');
     s.scrollBy({ left: dir * Math.max(1, Math.floor(s.clientWidth / step)) * step, behavior: smooth() });
   }
-  // D-pad / arrow keys: previous / next card in the row
+  // D-pad / arrow keys: previous / next card in the row (a card's more button in between)
   function key(e) {
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    const a = d && e.target.closest?.('.w');
+    const a = d && e.target.closest?.('.w, .more');
     if (!a) return;
-    const all = [...scroller.querySelectorAll('.w')];
+    const all = [...scroller.querySelectorAll('.w, .more')];
     const n = all[all.indexOf(a) + d];
     if (!n) return;
     e.preventDefault();
@@ -53,7 +55,9 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (arrow keys move between the card links) -->
     <div class="sc" bind:this={scroller} onscroll={onScroll} onkeydown={key} role="group" aria-label={label || undefined} use:lift>
       {#each items as c (c.key)}
-        <a class="w lift" href={c.href} onclick={c.onclick} aria-label={[c.name, c.label].filter(Boolean).join(', ')}>
+        <div class="wc">
+        <a class="w lift" href={c.href} onclick={c.onclick} aria-label={[c.name, c.label].filter(Boolean).join(', ')}
+          oncontextmenu={c.more ? (e) => (e.preventDefault(), c.more(e.currentTarget.nextElementSibling)) : undefined}>
           <div class="art lift-art" class:logo={!c.img} class:tint={c.hue != null} style:--h={c.hue ?? null}>
             {#if c.img}
               <img src={c.img} alt="" loading="lazy" decoding="async" onerror={hide} />
@@ -70,6 +74,12 @@
             {#if c.prog != null}<div class="pbar"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
           </div>
         </a>
+        {#if c.more}
+          <button class="more" type="button" tabindex={TV ? -1 : undefined} aria-label={t('watch.more')} title={t('watch.more')} onclick={(e) => c.more(e.currentTarget)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+          </button>
+        {/if}
+        </div>
       {/each}
     </div>
     <button type="button" class="nav l" class:on={canL} tabindex="-1" aria-label={t('catalog.scrollL')} onclick={() => page(-1)}>
@@ -119,13 +129,54 @@
       --n: 4.2;
     }
   }
-  .w {
+  .wc {
+    position: relative;
     flex: none;
+    scroll-snap-align: start;
+  }
+  .w {
+    display: block;
     width: calc((100cqw - var(--gap) * (var(--n) - 1)) / var(--n));
     color: #fff;
     text-decoration: none;
-    scroll-snap-align: start;
     outline: none;
+  }
+  .more {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 0.6);
+    color: #fff;
+    cursor: pointer;
+    opacity: 0;
+  }
+  .wc:hover .more,
+  .more:focus-visible,
+  .w:focus-visible + .more,
+  :global(html.tv) .more {
+    opacity: 1;
+  }
+  .more:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .more svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+  }
+  @media (hover: none) {
+    .more {
+      opacity: 1;
+    }
   }
   .art {
     position: relative;

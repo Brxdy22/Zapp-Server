@@ -1058,5 +1058,20 @@
       "upstream": "Dispatcharr not reachable. Live TV and movies may not load. Retrying…",
       "retry": "Retry now"
     }
+  },
+  "watch": {
+    "more": "More actions",
+    "hide": "Remove from Continue watching",
+    "markWatched": "Mark as watched",
+    "markUnwatched": "Mark as unwatched",
+    "markEp": "Mark {ep} as watched",
+    "seriesWatched": "Mark series as watched",
+    "seriesUnwatched": "Mark series as unwatched",
+    "seasonWatched": "Mark season as watched",
+    "seasonUnwatched": "Mark season as unwatched",
+    "epToggle": "Watched: {name}",
+    "continue": "Continue watching",
+    "left": "{time} left",
+    "open": "Open {name}"
   }
 }

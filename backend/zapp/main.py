@@ -428,6 +428,57 @@ async def vod_resume(request):
     return Response(status_code=204)
 
 
+async def vod_continue(request):
+    """Continue watching cards of the active profile (Movies / Series pages): [{kind, id, sid?, name, sub?,
+    pos, dur, poster, backdrop, ...}], newest first. ?kind=movie|episode keeps one kind."""
+    rows = await request.app.state.playback.resume_list(_pid(request))
+    k = request.query_params.get("kind")
+    if k in ("movie", "episode"):
+        rows = [r for r in rows if r.get("kind") == k]
+    return JSONResponse(rows, headers={"Cache-Control": "no-store"})
+
+
+MARK_MAX = 64 * 1024  # bytes: a whole long series in one mark
+_posint = lambda x: isinstance(x, int) and not isinstance(x, bool) and 0 < x < 2 ** 53  # noqa: E731
+
+
+async def _small_json(request, limit):
+    raw = await request.body()
+    if len(raw) > limit:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+async def vod_continue_hide(request):
+    """POST {"kind": "movie"|"series"|"episode", "id"}: leave it out of Continue watching (resume spot kept) until
+    it is played again. 204."""
+    d = await _small_json(request, 256)
+    if not (isinstance(d, dict) and d.get("kind") in ("movie", "series", "episode") and _posint(d.get("id"))):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    await asyncio.to_thread(request.app.state.playback.hide, d["kind"], d["id"], _pid(request))
+    return Response(status_code=204)
+
+
+async def vod_watched(request):
+    """POST {"watched": bool, "items": [{"kind": "movie"|"episode", "id", "sid"?}]} (max 5000): mark watched
+    (resume spot at the end) or unwatched (back to 0). 204."""
+    d = await _small_json(request, MARK_MAX)
+    items = d.get("items") if isinstance(d, dict) else None
+    if not (isinstance(items, list) and 0 < len(items) <= 5000 and isinstance(d.get("watched"), bool)):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    out = []
+    for x in items:
+        if not (isinstance(x, dict) and x.get("kind") in ("movie", "episode") and _posint(x.get("id"))
+                and (x.get("sid") is None or _posint(x.get("sid")))):
+            return JSONResponse({"error": "bad item"}, status_code=400)
+        out.append((x["kind"], x["id"], x.get("sid") if x["kind"] == "episode" else None))
+    await asyncio.to_thread(request.app.state.playback.mark, out, d["watched"], _pid(request))
+    return Response(status_code=204)
+
+
 # Title/person pages: a short browser cache keeps back/forward instant
 PAGE_CC = "private, max-age=300"
 
@@ -782,6 +833,9 @@ app = Starlette(
         Route("/api/vod/src/{key}", vod_src),
         Route("/api/vod/resume", vod_resume, methods=["POST"]),
         Route("/api/vod/played", vod_played),
+        Route("/api/vod/continue", vod_continue),
+        Route("/api/vod/continue/hide", vod_continue_hide, methods=["POST"]),
+        Route("/api/vod/watched", vod_watched, methods=["POST"]),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,
@@ -850,7 +904,7 @@ class _NoLiveAccess(logging.Filter):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/vod/played", "/api/vod/shelf", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
+                                     "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
         ))
 
 

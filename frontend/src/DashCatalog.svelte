@@ -6,7 +6,8 @@
   // Apple TV+ style (0.5): poster wall first billboard slide, wide Continue watching / Live TV cards
   // (WideRow), Top 10 movies / series (ranked Shelf), genre tiles (GenreTiles, lazy fetch), portrait
   // poster rows, section titles link to the full list when locked (catrows.boxLink).
-  import { V, play, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
+  import { V, playHash, loadPlayed, clock as hms } from './vod.svelte.js';
+  import { CW as CWV, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
   import { kindName, fromStart, infoOf, metaOf, artFirst, titleSlide, stable } from './slides.js';
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
@@ -28,6 +29,7 @@
 
   $effect(() => {
     const q = scopeQ('&'); // activity filter: a change restarts the poll at once
+    CWV.n; // Continue watching changed (removed / marked watched): same
     let timer = null;
     let ctl = null;
     let dead = false;
@@ -225,20 +227,21 @@
   // Top 10 movies / series (popular has POP_N = 10 of each kind)
   const topMovies = $derived(topByKind(popular, 'movie').map(tileOf));
   const topSeries = $derived(topByKind(popular, 'series').map(tileOf));
-  const playClick = (kind, id) => (e) => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    play(kind, id);
-  };
-  // Continue watching: wide cards, "S1, E3 · 41m left" + progress; a click resumes in the player
+  // Continue watching: wide cards, "S1, E3 · 41m left" + progress; a click opens the title page (Resume is
+  // there), the more button: remove from the row / mark watched
+  const contMore = (r) => (btn) =>
+    openActs(btn, [
+      { label: t('watch.hide'), run: () => hideCont(...contKey(r)) },
+      { label: t('watch.markWatched'), run: () => markWatched([{ kind: r.kind, id: r.id, sid: r.sid }], true) },
+    ]);
   const contCards = $derived(
     resume.map((r) => {
       const ep = r.kind === 'episode' ? epCode(r.sub) : null;
       const left = r.dur ? t('catalog.left', { time: shortDur(r.dur - r.pos) }) : '';
       return {
         key: `${r.kind}:${r.id}`,
-        href: playHash(r.kind, r.id),
-        onclick: playClick(r.kind, r.id),
+        href: infoOf(r) || playHash(r.kind, r.id),
+        more: contMore(r),
         img: thumbOf(r.backdrop) || r.poster,
         name: r.name || t('dash.cat.untitled'),
         label: [ep ? t('catalog.ep', ep) : '', left].filter(Boolean).join(' · '),

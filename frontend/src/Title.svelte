@@ -10,6 +10,7 @@
   import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock, SRC } from './vod.svelte.js';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
   import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
+  import { markWatched, hideCont, openActs, isWatched } from './watch.svelte.js';
   import { t, tp } from './i18n.svelte.js';
   import { simId, seedOf, whenIdle } from './similar.js';
 
@@ -90,6 +91,20 @@
   function playMain(fromStart = false) {
     if (target) play(target.kind, target.id, fromStart);
   }
+  // More: watched / unwatched (movie, or every episode of the series), out of Continue watching
+  function more(e) {
+    const acts = [];
+    if (!series) {
+      const w = isWatched('movie', id);
+      acts.push({ label: t(w ? 'watch.markUnwatched' : 'watch.markWatched'), run: () => markWatched([{ kind: 'movie', id }], !w) });
+    } else if (eps.length) {
+      const all = eps.map((e) => ({ kind: 'episode', id: e.id, sid: id }));
+      acts.push({ label: t('watch.seriesWatched'), run: () => markWatched(all, true) });
+      acts.push({ label: t('watch.seriesUnwatched'), run: () => markWatched(all, false) });
+    }
+    if (at) acts.push({ label: t('watch.hide'), run: () => hideCont(series ? 'series' : 'movie', id) });
+    if (acts.length) openActs(e.currentTarget, acts);
+  }
   // Source (provider) for what Play starts: the list loads when the browser is idle (lazy chunk)
   const srcBase = $derived(target ? `/api/vod/${target.kind === 'episode' ? 'episodes' : 'movies'}/${target.id}` : '');
   // the title plays now: the player switches itself (old stream stopped first, error shown there)
@@ -163,7 +178,7 @@
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">{t('vodfilter.loading')}</p>{/if}
         {#if error}<p class="plot muted">{error}</p>{/if}
         <div class="actions">
-          <button class="play" onclick={() => playMain()} disabled={series && !eps.length}>
+          <button class="play" data-nav-first onclick={() => playMain()} disabled={series && !eps.length}>
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
             {playText}
           </button>
@@ -182,6 +197,11 @@
             aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
           </button>
+          {#if !series || eps.length}
+            <button class="play ghost more" onclick={more} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+            </button>
+          {/if}
           {#if series && d && !eps.length}<span class="muted">{t('title.noEps')}</span>{/if}
           {#if srcBase && d}
             {#await import('./SourcePick.svelte') then M}
@@ -418,7 +438,8 @@
   .later .lt.off {
     visibility: hidden;
   }
-  .like {
+  .like,
+  .more {
     padding: 0;
     width: 44px;
     justify-content: center;
@@ -440,6 +461,10 @@
   }
   .play svg {
     fill: currentColor;
+  }
+  .play.more svg {
+    width: 20px;
+    height: 20px;
   }
   .crew {
     margin: 14px 0 0;

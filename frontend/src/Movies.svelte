@@ -17,10 +17,11 @@
   import { untrack, tick } from 'svelte';
   import { seed, PL, loadPlayed } from './vod.svelte.js';
   import { lift } from './lift.js';
+  import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery } from './vodfilter.js';
-  import { rz } from './tv.js';
+  import { rz, TV } from './tv.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -281,6 +282,26 @@
     f.c = c;
   }
   const filling = $derived(fill && fill.on && fill.pct < 100 ? t('vodfilter.filling', { pct: Math.floor(fill.pct) }) : '');
+
+  // TV: Continue watching sits left under the header, so the D-pad's spatial pick would skip it from the
+  // right half: Down from the header's last row and Up from the grid's first row land on its first card
+  const cwCard = () => box?.querySelector('.cw .card');
+  function cwDown(e) {
+    if (e.key !== 'ArrowDown' || e.defaultPrevented) return;
+    const last = e.currentTarget.querySelector('.cats') ? e.target.closest('.cats') : e.target.closest('.top') && !open;
+    const c = last && cwCard();
+    if (!c) return;
+    e.preventDefault();
+    c.focus();
+  }
+  function cwUp(e) {
+    if (e.key !== 'ArrowUp' || e.defaultPrevented) return;
+    const a = e.target.closest('.card');
+    const c = a && a.offsetTop === e.currentTarget.firstElementChild?.offsetTop && cwCard();
+    if (!c) return;
+    e.preventDefault();
+    c.focus();
+  }
 </script>
 
 <svelte:window onclick={(e) => gOpen && !e.target.closest?.('.genres') && (gOpen = false)} />
@@ -290,7 +311,8 @@
 {/if}
 
 <div class="vod" bind:this={box}>
-  <header>
+  <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into Continue watching) -->
+  <header onkeydown={TV ? cwDown : undefined}>
     <div class="top">
       <input type="search" placeholder={t('vodfilter.search', { noun })} bind:value={f.q} aria-label={t('vodfilter.search', { noun })} />
       <div class="pills">
@@ -340,7 +362,13 @@
           {#each YEARS as y (y)}<option value={String(y)}>{y}</option>{/each}
         </select>
       </label>
-      <details class="genres" bind:open={gOpen}>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions (Esc / TV Back closes the popover) -->
+      <details class="genres" bind:open={gOpen} onkeydown={(e) => {
+        if (e.key !== 'Escape' || !gOpen) return;
+        e.preventDefault();
+        gOpen = false;
+        e.currentTarget.querySelector('summary')?.focus();
+      }}>
         <summary class:on={f.g.length}>{t('vodfilter.genres')}{f.g.length ? ` (${f.g.length})` : ''}</summary>
         <div class="pop">
           {#if f.g.length > 1}
@@ -377,7 +405,10 @@
     </div>
   </header>
 
-  <div class="grid" use:lift>
+  {#if !f.q.trim() && !active && !f.c}<ContCards kind={movies ? 'movie' : 'episode'} />{/if}
+
+  <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: up into Continue watching) -->
+  <div class="grid" use:lift onkeydown={TV ? cwUp : undefined}>
     {#each items as m (m.id)}
       {@const pm = movies ? PL.d.m[m.id] : null}
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>

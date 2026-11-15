@@ -85,6 +85,40 @@ function first(scope) {
 function go(el) {
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  fit(el); // after the scroll: where it really sits
+}
+
+// ---------- focus ring that a clipping box would cut ----------
+// The ring (outline, or the .lift tile's box-shadow + lift) reaches past the box. A scroll box / overflow
+// clip it sits at the edge of (row start, page edge) would cut it: then .tvin puts the ring inside
+// (tv.css). Page scroll boxes mostly leave room on their own (scroll-margin in tv.css). One ancestor walk
+// per focus, reads only.
+const clips = (s) => s.overflowX !== 'visible' || s.overflowY !== 'visible' || /paint|strict|content/.test(s.contain);
+function fit(el) {
+  if (!el?.classList || el === document.body) return;
+  const was = el.classList.contains('tvin');
+  if (was) el.classList.remove('tvin'); // measure the outside ring
+  const cs = getComputedStyle(el);
+  let tgt = el,
+    reach = 0;
+  if (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) reach = parseFloat(cs.outlineWidth) + parseFloat(cs.outlineOffset);
+  else if (el.classList.contains('lift')) {
+    tgt = el.querySelector('.lift-art');
+    const a = tgt && getComputedStyle(tgt); // box-shadow ring 3 px (no lift on TV, tv.css), or the art's outline
+    reach = a ? Math.max(3, a.outlineStyle !== 'none' ? parseFloat(a.outlineWidth) + parseFloat(a.outlineOffset) : 0) : 0;
+  }
+  if (!tgt || reach <= 0) return;
+  const r = tgt.getBoundingClientRect();
+  if (!r.width) return;
+  const m = (reach * r.width) / (tgt.offsetWidth || r.width) - 0.5; // style px -> rect px
+  for (let p = tgt.parentElement; p && p !== document.body && p !== de; p = p.parentElement) {
+    if (!clips(getComputedStyle(p))) continue;
+    const b = p.getBoundingClientRect();
+    if (r.left - m < b.left || r.right + m > b.right || r.top - m < b.top || r.bottom + m > b.bottom) {
+      el.classList.add('tvin');
+      return;
+    }
+  }
 }
 
 // Player box outside the page (TV side spot, live or movie), not a full screen one (data-nav-trap)
@@ -109,9 +143,27 @@ function move(t, dir) {
     go(lastMain);
     return true;
   }
-  const rail = scope !== document.body ? null : fromRail ? dir !== 'right' : dir === 'left' ? null : false;
+  // Left from the page: only a target in the same row of the page (strict), else the rail (left column)
+  const toRail = dir === 'left' && !fromRail && scope === document.body;
+  const rail = scope !== document.body ? null : fromRail ? dir !== 'right' : false;
   const { els, rs } = collect(scope, t, rail);
   const from = t.getBoundingClientRect();
+  if (toRail) {
+    for (let n = 0; n < 16; n++) {
+      const i = pick(from, rs, dir, false);
+      if (i < 0) break;
+      if (shown(els[i])) {
+        go(els[i]);
+        return true;
+      }
+      els.splice(i, 1);
+      rs.splice(i, 1);
+    }
+    const a = railEl()?.querySelector('a.on') || railEl()?.querySelector('a');
+    if (!a) return false;
+    go(a);
+    return true;
+  }
   // Right is strict (end of a row stays put, no diagonal jump); the others may go diagonal (Left -> rail)
   for (let n = 0; n < 16; n++) { // skips hidden ones (eg a whole hidden control bar) one by one
     const i = pick(from, rs, dir, dir !== 'right');
@@ -146,7 +198,8 @@ function onKey(e) {
   }
   const dir = DIRS[e.key];
   if (!dir) return;
-  if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) {
+  // a text field the keyboard is not open on: no caret to move with a remote, the arrows move on
+  if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !(isText(t) && t !== kb && t.tagName === 'INPUT')) {
     let s = null,
       en = null;
     try {
@@ -230,6 +283,7 @@ addEventListener('focusin', (e) => {
     lastMain = t;
     lastKey = history.state?.zk ?? null;
   }
+  fit(t);
   tip(t);
 });
 
@@ -250,17 +304,21 @@ addEventListener('hashchange', () => {
 // After a route change: put focus back on the remembered spot (Back), or the first item of the page.
 // Only while focus is on <body> or the rail, and never after the user pressed a key.
 let stopR = 0;
+let pend = false; // a restore runs: the focus watchdog below leaves the page to it
 function restore(wait = WAIT) {
   cancelAnimationFrame(stopR);
   const t0 = performance.now(),
     k0 = typed;
+  pend = true;
   const tick = () => {
+    pend = false;
     if (typed !== k0) return;
     const a = document.activeElement;
     // something else took focus (a player tile left behind by the page change does not count)
     if (a && a !== document.body && a !== de && !railEl()?.contains(a) && !sideOf(a)) return;
     const main = mainEl();
     const late = performance.now() - t0 > wait;
+    pend = !late;
     if (!main) return late || (stopR = requestAnimationFrame(tick)); // app not mounted yet
     const s = mem.get(history.state?.zk);
     let el = null;
@@ -269,7 +327,11 @@ function restore(wait = WAIT) {
       if (n && sigOf(n) === s.sig && n.isConnected) el = n;
     }
     if (!el && (!s || late)) el = first(main);
-    if (el) return el.focus({ preventScroll: true }); // scrollkeep.js puts the scroll back
+    if (el) {
+      pend = false;
+      el.focus({ preventScroll: true }); // scrollkeep.js puts the scroll back
+      return fit(el);
+    }
     if (!late) stopR = requestAnimationFrame(tick);
   };
   stopR = requestAnimationFrame(tick);
@@ -280,7 +342,7 @@ addEventListener('focusout', (e) => {
   if (e.relatedTarget) return;
   requestAnimationFrame(() => {
     const a = document.activeElement;
-    if (a && a !== document.body && a !== de) return;
+    if (pend || (a && a !== document.body && a !== de)) return;
     const el = (lastMain?.isConnected && inView(lastMain) && lastMain) || first(mainEl()) || first(scopeOf(null));
     el?.focus({ preventScroll: true });
   });

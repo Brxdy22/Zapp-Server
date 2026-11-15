@@ -7,6 +7,7 @@
   // renders at once; TMDB names, stills, plots and runtimes of the picked
   // season fill in. An episode click plays it (an in-progress one resumes at its saved spot).
   import { play, PL, clock } from './vod.svelte.js';
+  import { markWatched, openActs } from './watch.svelte.js';
   import { t } from './i18n.svelte.js';
 
   let { sid, seasons, pick = null, playing = null } = $props();
@@ -30,6 +31,16 @@
       .catch(() => {});
     return () => (alive = false);
   });
+
+  // watched marks: one episode (check button per row), the whole season (more menu)
+  const epItem = (e) => ({ kind: 'episode', id: e.id, sid });
+  function seasonMore(ev) {
+    const all = season.eps.map(epItem);
+    openActs(ev.currentTarget, [
+      { label: t('watch.seasonWatched'), run: () => markWatched(all, true) },
+      { label: t('watch.seasonUnwatched'), run: () => markWatched(all, false) },
+    ]);
+  }
 
   // per-row labels, hoisted (one lookup per language change, not per episode)
   const L = $derived({ watched: t('vodfilter.watch.watched'), playing: t('providers.playing'), watchedLow: t('title.watchedLow') });
@@ -72,10 +83,14 @@
     {:else}
       <span class="muted">{season.name}</span>
     {/if}
+    <button class="smore" onclick={seasonMore} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
+    </button>
   </div>
   <ol>
     {#each rows as e (e.id)}
       {@const pm = PL.d.e[e.id]}
+      {@const done = pm?.[0] >= 1}
       <li>
         <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={pm?.[3] ? t('title.resumeTip', { name: e.title, time: clock(pm[3]) }) : t('recent.play', { name: e.title })}>
           <div class="still">
@@ -88,6 +103,10 @@
             <div class="m">{[e.len, e.date].filter(Boolean).join(' · ')}{playing === e.id ? ` · ${L.playing}` : pm?.[0] >= 1 ? ` · ${L.watchedLow}` : pm?.[3] ? ` · ${t('title.resumeLow', { time: clock(pm[3]) })}` : ''}</div>
             {#if e.text}<p>{e.text}</p>{/if}
           </div>
+        </button>
+        <button class="wk" class:on={done} aria-pressed={done} aria-label={t('watch.epToggle', { name: e.title })} title={done ? t('watch.markUnwatched') : t('watch.markWatched')}
+          onclick={() => markWatched([epItem(e)], !done)}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
         </button>
       </li>
     {/each}
@@ -154,9 +173,54 @@
     gap: 6px;
     max-width: 1100px;
   }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .wk,
+  .smore {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .wk svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .smore svg {
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+  }
+  .wk:hover,
+  .smore:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .wk.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent, #fff);
+  }
   .ep {
     display: flex;
     gap: 14px;
+    flex: 1;
+    min-width: 0;
     width: 100%;
     padding: 8px;
     text-align: left;

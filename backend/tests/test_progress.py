@@ -128,6 +128,34 @@ class Store(unittest.TestCase):
         ep = rows[1]
         self.assertEqual((ep["sid"], ep["sub"]), (9, "S3E18 · Title"))
 
+    def test_hide_until_played_again(self):
+        self.st.conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        self.pb.hide("series", 9)
+        self.assertEqual([(c["kind"], c["id"]) for c in self.pb._res()], [("movie", 101)])
+        self.assertEqual(json.loads(self.pb.played())["e"]["201"][3], 1000)  # resume spot kept
+        self.pb.hide("movie", 101, pid=2)  # other profile: own list
+        self.assertEqual(len(self.pb._res()), 1)
+        self.pb.hide("movie", 101)
+        self.assertEqual(self.pb._res(), [])
+        time.sleep(0.01)
+        self.pb.report("movie", 101, None, 1900.0, 6000.0)  # played again: back
+        self.assertEqual([(c["kind"], c["id"]) for c in self.pb._res()], [("movie", 101)])
+
+    def test_mark_watched_unwatched(self):
+        self.pb.mark([("movie", 101, None), ("episode", 201, 9)], True)
+        d = json.loads(self.pb.played())
+        self.assertEqual((d["m"]["101"][0], d["m"]["101"][2]), (1, 0))
+        self.assertEqual(d["e"]["201"][0], 1)
+        self.assertEqual(self.pb._res(), [])  # finished: out of Continue watching
+        self.pb.mark([("movie", 102, None), ("episode", 200, 9), ("movie", 555, None)], False)
+        d = json.loads(self.pb.played())
+        self.assertNotIn("102", d["m"])  # AerioTV said finished; the newer local row wins
+        self.assertNotIn("200", d["e"])
+        self.assertNotIn("555", d["m"])
+        self.pb.mark([("movie", 555, None)], True)  # never played, no duration known
+        self.assertEqual(json.loads(self.pb.played())["m"]["555"][0], 1)
+        self.assertIsNone(self.pb.resume_of("movie", 555))
+
     def test_replace_whole(self):
         self.pb.set_aerio([])
         self.assertEqual(json.loads(self.pb.played()), {"m": {}, "e": {}})

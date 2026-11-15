@@ -88,7 +88,7 @@ search, settings and the web login are shared.
 
 A device token may: browse (channels, guide, logos, movies, series, search, shelves, details, images), play
 (live HLS, VOD play/HLS/direct, release), favourites, watch later, liked, resume/progress
-(`/api/vod/resume`, `/api/vod/played`), stats/playback reporting (`/api/stats`, `/api/playback`),
+(`/api/vod/resume`, `/api/vod/played`, `/api/vod/continue`, `/api/vod/continue/hide`, `/api/vod/watched`), stats/playback reporting (`/api/stats`, `/api/playback`),
 `/api/device/me`, `GET /api/profiles` (its own profile). All per-profile data is the token's profile.
 
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`

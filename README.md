@@ -31,6 +31,7 @@ Version 0.5. Author: Brxdy22. MIT licence.
 
 **My Zapp**
 - Continue watching, Watch later, Liked titles and Favourite channels, each with a View all page.
+- Continue watching on the Movies and Series pages too (one large card, a few at most). Remove a title from Continue watching (its resume spot stays), mark movies, episodes, a season or a whole series watched or unwatched: the "more" button on the cards and title pages, the check button per episode.
 
 ### New in 0.5
 

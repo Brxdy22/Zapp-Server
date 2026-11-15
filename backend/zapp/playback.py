@@ -30,7 +30,7 @@ import sqlite3
 import time
 
 from . import db as dbm
-from .profiles import DEFAULT
+from .profiles import DEFAULT, layout_prefix
 
 log = logging.getLogger("zapp.playback")
 
@@ -47,6 +47,7 @@ POP_N = 10  # popular titles per kind
 RES_N = 12  # in-progress titles
 RES_MIN, RES_MAX = 0.03, 0.92  # in progress between these shares of the duration
 RES_KEEP = 365 * 86400
+HIDE_MAX = 500  # hidden Continue watching titles kept per profile
 WARM_EVERY = 600  # s between background TMDB fetches for popular titles without art
 OVERVIEW = 280
 RESUME_SCHEMA = """
@@ -458,6 +459,64 @@ class Playback:
         self.marks_memo[pid] = out
         return out
 
+    # ---------- Continue watching management: hide a title, mark watched / unwatched ----------
+    @staticmethod
+    def _hid_key(pid):
+        return layout_prefix(pid) + "cw.hidden"  # meta; dropped with the profile (profiles.delete)
+
+    def _hidden(self, pid):
+        """{"<kind>:<id>": hidden at} of profile pid (stats.dblock held). kind: movie | series | episode."""
+        r = self._q("SELECT value FROM meta WHERE key = ?", self._hid_key(pid))
+        try:
+            d = json.loads(r[0][0]) if r else {}
+        except (TypeError, ValueError):
+            d = {}
+        return d if isinstance(d, dict) else {}
+
+    def hide(self, kind, item, pid=DEFAULT):
+        """Leave a title out of Continue watching (resume spot kept) until it is played again (a newer report).
+        kind: movie | series (all its episodes) | episode (series unknown). Worker thread."""
+        now = time.time()
+        with self.st.dblock:
+            d = {k: v for k, v in self._hidden(pid).items() if isinstance(v, (int, float)) and v > now - RES_KEEP}
+            d[f"{kind}:{item}"] = now
+            if len(d) > HIDE_MAX:
+                d = dict(sorted(d.items(), key=lambda kv: kv[1])[-HIDE_MAX:])
+            self.st.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                                 (self._hid_key(pid), json.dumps(d, separators=(",", ":"))))
+            self.st.conn.commit()
+        self._changed()
+
+    def mark(self, items, watched, pid=DEFAULT):
+        """Mark movies / episodes watched (resume row at its end) or unwatched (row at 0), newest row so it also
+        beats an older AerioTV row. items: [(kind, id, sid or None)]. Worker thread."""
+        now = time.time()
+        with self.st.dblock:
+            c = self.st.conn
+            for kind, item, sid in items:
+                cond = "kind = ? AND item = ?"
+                durs = [r[0] for r in self._q(f"SELECT dur FROM resume WHERE profile_id = ? AND {cond}", pid, kind, item)]
+                if pid == DEFAULT:
+                    durs += [r[0] for r in self._q(f"SELECT dur FROM aerio_progress WHERE {cond}", kind, item)]
+                dur = max([x for x in durs if x and x > 0] or [1.0])
+                c.execute(
+                    "INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) "
+                    "VALUES (?, ?, ?, ?, NULL, ?, ?, ?) "
+                    "ON CONFLICT (profile_id, kind, item) DO UPDATE SET sid = COALESCE(excluded.sid, sid), "
+                    "pos = excluded.pos, dur = excluded.dur, updated = excluded.updated",
+                    (pid, kind, item, sid, dur if watched else 0.0, dur, now))
+            c.commit()
+        self._changed()
+
+    async def resume_list(self, pid=DEFAULT):
+        """Continue watching cards of profile pid (the Catalog row; Movies / Series pages)."""
+        st, kr = self.st, f"res:{pid}"
+        st._kick(kr, lambda: self._res(pid))
+        t = st.tasks.get(kr)
+        if t and not t.done():
+            await asyncio.wait([t], timeout=1.5)
+        return (st.pieces.get(kr) or (0, None))[1] or []
+
     def resume_of(self, kind, item, pid=DEFAULT):
         """{"pos", "dur"} when the title is in progress for profile pid, else None (worker thread)."""
         with self.st.dblock:
@@ -472,6 +531,7 @@ class Playback:
             q = self._q
             q("DELETE FROM resume WHERE updated < ?", now - RES_KEEP)
             rows = self._merged(pid)
+            hid = self._hidden(pid)
             shows = getattr(self.s, "shows", None)
             out, seen = [], set()
             for r in rows:
@@ -483,6 +543,9 @@ class Playback:
                     continue
                 seen.add(key)  # latest row per title: a finished latest episode drops the series
                 if not in_progress(r):
+                    continue
+                h = hid.get(f"{key[0]}:{key[1]}")
+                if isinstance(h, (int, float)) and h >= upd:  # hidden, not played since
                     continue
                 c = {"kind": kind, "id": item, "pos": round(pos), "dur": round(dur), "updated": upd}
                 if kind == "episode":
