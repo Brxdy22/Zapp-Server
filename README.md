@@ -34,7 +34,7 @@ Version 0.5. Author: Brxdy22. MIT licence.
 
 ### New in 0.5
 
-- **Sign in with your Dispatcharr account:** Zapp asks for the username and password you use in Dispatcharr, and Dispatcharr checks them. No separate accounts, and Zapp never stores the password. "Remember me" keeps a device signed in for 90 days. Replaces the 0.5-dev PIN lock.
+- **Sign in with your Dispatcharr account:** Zapp asks for the username and password you use in Dispatcharr, and Dispatcharr checks them. No separate accounts, and Zapp never stores the password. "Remember me" keeps a device signed in for 90 days.
 - **Subtitles:** VOD text tracks as WebVTT, live captions the stream carries. Default language in Settings.
 - **Audio tracks:** pick the audio track on live channels and on movies and episodes.
 - **Source picker:** a title on several providers can play from any of them. Default follows Settings > Providers order, then the best match. A source that fails is skipped and the next one plays.
@@ -63,7 +63,7 @@ cp docker-compose.example.yml docker-compose.yml   # fill in your values
 docker compose up -d
 ```
 
-Open `http://192.168.1.10:8080` (your host's address). The example uses the prebuilt image `brxdy22/zapp`. To build from source, use `build: .` and `docker compose up -d --build`.
+Open `http://192.168.1.10:8080` (your host's address). The example uses the prebuilt image `brxdy22/zapp:latest`. To build from source, use `build: .` and `docker compose up -d --build`.
 
 Run Zapp next to Dispatcharr (same Docker network or network mode) and set `DISPATCHARR_URL` to an address Zapp can reach, for example `http://dispatcharr:9191`.
 
