@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 import { lazy } from './i18n.svelte.js';
@@ -521,30 +521,76 @@ const unscroll = (from, stop) => {
     if (n.scrollLeft > 0) n.scrollLeft = 0;
   }
 };
-function toTop() {
-  const main = mainEl();
-  if (!main) return;
-  const a = document.activeElement;
-  const seed = main.contains(a) ? a : lastMain?.isConnected ? lastMain : null;
-  unscroll(seed?.parentElement, main);
-  if (main.scrollTop > 0) main.scrollTop = 0;
-  if (document.scrollingElement?.scrollTop > 0) document.scrollingElement.scrollTop = 0;
-  const el = entryOf(entries(main), usable);
-  if (el) {
-    unscroll(el.parentElement, main);
-    el.dispatchEvent(new CustomEvent('tvtop'));
-    return go(el);
-  }
-  const f = first(main) || railEl()?.querySelector('a.on');
-  if (f) go(f);
+// Scroll the page back up, then focus its first entry, waiting (each frame, up to 1.5 s) for the page the
+// jump is for (want: its hash; a history step being undone) and for its entry (lazy page chunk, API data).
+let topR = 0;
+function toTop(want = null) {
+  cancelAnimationFrame(topR);
+  const t0 = performance.now();
+  let reset = false;
+  const tick = () => {
+    const main = mainEl();
+    const late = performance.now() - t0 > 1500;
+    if (!main || (want != null && location.hash !== want)) return late || (topR = requestAnimationFrame(tick));
+    if (!reset) {
+      reset = true;
+      const a = document.activeElement;
+      const seed = main.contains(a) ? a : lastMain?.isConnected ? lastMain : null;
+      unscroll(seed?.parentElement, main);
+      if (main.scrollTop > 0) main.scrollTop = 0;
+      if (document.scrollingElement?.scrollTop > 0) document.scrollingElement.scrollTop = 0;
+    }
+    const el = entryOf(entries(main), usable);
+    if (!el && !late && want != null) return (topR = requestAnimationFrame(tick)); // page still coming
+    cancelAnimationFrame(stopR); // a route restore never moves it afterwards
+    pend = false;
+    if (el) {
+      if (el === got) return settle(el);
+      unscroll(el.parentElement, main);
+      el.dispatchEvent(new CustomEvent('tvtop'));
+      go((got = el));
+      return settle(el);
+    }
+    const f = first(main) || railEl()?.querySelector('a.on');
+    if (f && document.activeElement !== f) go((got = f));
+    settle(f);
+  };
+  // Settle (up to 1 s): rows that come in later (profiles, Continue watching) can put a new first entry above;
+  // follow it while the focus still sits where this jump put it
+  let got = null;
+  const settle = (el) => {
+    if (performance.now() - t0 < 1000 && document.activeElement === el) topR = requestAnimationFrame(tick);
+  };
+  tick();
+}
+// A first Back that left the page (history step by the APK), for a double tap that follows (dblPage)
+let step = null;
+let guardOff = null;
+function undoStep(want) {
+  if (location.hash !== want) history.forward();
+  toTop(want);
 }
 
 function back() {
   if (document.fullscreenElement) return false;
-  if (dbl.tap(performance.now() || 1, plain())) {
-    toTop();
+  const now = performance.now() || 1;
+  if (dbl.tap(now, plain())) {
+    const how = dblPage(step, location.hash, now);
+    const want = step?.hash;
+    step = null;
+    guardOff?.();
+    if (how === 'forward') undoStep(want);
+    else if (how === 'guard') {
+      // the APK's history step lands after this: undo it then (one hashchange, within 600 ms)
+      const on = () => (guardOff(), undoStep(want));
+      const tm = setTimeout(() => guardOff(), 600);
+      addEventListener('hashchange', on);
+      guardOff = () => (removeEventListener('hashchange', on), clearTimeout(tm), (guardOff = null));
+      toTop(want);
+    } else toTop();
     return true;
   }
+  step = null;
   const t = document.activeElement || document.body;
   const ev = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
   if (!t.dispatchEvent(ev)) return true; // an Escape handler took it
@@ -564,6 +610,7 @@ function back() {
       return true;
     }
   }
+  step = { hash: location.hash, at: now }; // the APK goes back in history (or exits)
   return false;
 }
 

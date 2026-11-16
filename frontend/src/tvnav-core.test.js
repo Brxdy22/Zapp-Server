@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fireTV, chMode } from './tv.js';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, selRows, selStep } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -262,4 +262,11 @@ test('chMode: stored choice wins, else D-pad on Fire TV (no CH keys) and CH+/- o
   assert.equal(chMode('ch', fire), 'ch'); // user choice wins
   assert.equal(chMode('dpad', sony), 'dpad');
   assert.equal(chMode('junk', onn), 'ch');
+});
+
+test('dblPage: a double tap after a history step jumps on the page the user was on', () => {
+  assert.equal(dblPage(null, '#/myzapp', 1000), 'here'); // first Back stayed (rail, menu)
+  assert.equal(dblPage({ hash: '#/settings', at: 900 }, '#/myzapp', 1100), 'forward'); // APK stepped back already
+  assert.equal(dblPage({ hash: '#/settings', at: 900 }, '#/settings', 1100), 'guard'); // step still on its way
+  assert.equal(dblPage({ hash: '#/settings', at: 100 }, '#/myzapp', 1100), 'here'); // old step
 });

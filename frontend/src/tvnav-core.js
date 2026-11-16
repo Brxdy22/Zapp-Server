@@ -216,6 +216,17 @@ export function dblBack(ms = 350, min = 80) {
 }
 
 /**
+ * Double-tap Back after a first Back that went back in history (zappTV.back() said false, the APK stepped
+ * back): the jump belongs to the page the user was on. step = { hash, at } of that first Back (or null).
+ * 'forward': the route already changed, go forward to it first; 'guard': not yet (the APK step is still on its
+ * way), undo it when it lands; 'here': no history step, jump on the page showing.
+ */
+export function dblPage(step, hash, now, ms = 500) {
+  if (!step || now - step.at > ms) return 'here';
+  return step.hash === hash ? 'guard' : 'forward';
+}
+
+/**
  * First entry of a page (double-tap Back target): groups are candidate lists in priority order (tvnav.js:
  * [data-nav-first] spots, then the focusables of each [data-nav-list] content box in DOM order); ok(el) =
  * usable (on screen, enabled, not a text field, not in [data-nav-skip] like a shelf's View all link).
