@@ -18,7 +18,7 @@
   import { openActs } from './watch.svelte.js';
   import { remOk } from './c3-core.js';
   import { S, setSetting } from './settings.svelte.js';
-  import { D, loadData, inGroup, FAV, isFav, toggleFav } from './data.svelte.js';
+  import { D, loadData, inGroup, FAV, isFav, toggleFav, hide as hideMark } from './data.svelte.js';
   import { RC } from './recent.svelte.js';
   import { hasRem, toggleReminder } from './reminders.svelte.js';
   import Star from './Star.svelte';
@@ -574,7 +574,20 @@
     items.push({ label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) });
     if (prog && remOk(prog, Date.now()))
       items.push({ label: tt(hasRem(ch.id, prog.s) ? 'guide.remindOff' : 'guide.remind'), run: () => toggleReminder(ch, prog) });
+    // Hide (Settings > Hidden brings it back): this profile only, the row leaves the list at once
+    items.push({ label: tt('guide.hideCh'), run: () => hideIt('channel', ch.id) });
+    const gname = ch.group_id != null && D.groups.find((g) => g.id === ch.group_id)?.name;
+    if (gname) items.push({ label: tt('guide.hideGroup', { name: gname }), run: () => hideIt('group', ch.group_id) });
     openActs(anchor || gridEl, items, TV ? gridEl : null);
+  }
+  let hideMsg = $state('');
+  let hideT = 0;
+  async function hideIt(kind, id) {
+    const r = await hideMark(kind, id);
+    hideMsg = r === 'ok' ? tt('guide.hidden') : r === 'all' ? tt('guide.hideAll') : tt('guide.hideErr');
+    clearTimeout(hideT);
+    hideT = setTimeout(() => (hideMsg = ''), 5000);
+    if (r === 'ok' && TV) queueMicrotask(() => gridEl?.focus({ preventScroll: true })); // the row is gone: stay in the grid
   }
   function holdSel() {
     rowActs(sel.r, sel.p, gridEl?.querySelector('.chanbtn.sel, .prog.sel'));
@@ -679,6 +692,7 @@
   {#if distinct >= 3}
     <p class="hint">{tt('guide.connHint')}</p>
   {/if}
+  {#if hideMsg}<p class="hint" role="status">{hideMsg}</p>{/if}
   {#if RC.list.some((c) => c.id !== P.ch?.id)}
     {#await import('./RecentRow.svelte') then M}<M.default />{/await}
   {/if}

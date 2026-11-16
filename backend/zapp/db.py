@@ -22,7 +22,6 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS favourites (profile_id INTEGER NOT NULL DEFAULT 1, channel_id INTEGER NOT NULL, pos INTEGER,
   PRIMARY KEY (profile_id, channel_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT, fetched REAL);
-CREATE TABLE IF NOT EXISTS chan_keys (id INTEGER PRIMARY KEY, uuid TEXT, tvg_id TEXT);
 CREATE TABLE IF NOT EXISTS watchlater (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, id INTEGER NOT NULL,
   added REAL, PRIMARY KEY (profile_id, kind, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS liked (profile_id INTEGER NOT NULL DEFAULT 1, kind TEXT NOT NULL, id INTEGER NOT NULL,
@@ -168,12 +167,23 @@ def _m3_login(conn):
     conn.execute("DELETE FROM meta WHERE key IN ('auth.pin', 'auth.secret')")
 
 
+def _m4_hidden(conn):
+    """0.6 hidden channels / groups per profile (hidden.py) and chan_keys (channels.py: favourites and hidden
+    marks follow a channel Dispatcharr made again under a new id). Additive: an older Zapp ignores them."""
+    from . import hidden
+
+    for st in _stmts(hidden.SCHEMA):
+        conn.execute(st)
+    conn.execute("CREATE TABLE IF NOT EXISTS chan_keys (id INTEGER PRIMARY KEY, uuid TEXT, tvg_id TEXT)")
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
     _m1_baseline,
     _m2_profiles,
     _m3_login,
+    _m4_hidden,
 ]
 VERSION = len(MIGRATIONS)
 

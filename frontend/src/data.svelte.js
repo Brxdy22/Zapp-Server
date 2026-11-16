@@ -42,6 +42,32 @@ export function reloadData() {
   loadData();
 }
 
+/** Channels list again (an unhide: the server's per-profile list brings it back). */
+export const reloadChannels = () => loadChannels().catch(() => {});
+
+/**
+ * Hide a channel ("channel") or a whole group ("group") for this profile: gone from the list at once (guide,
+ * rails, search, recents, CH+/-, multiview all read D.channels), server mark after. Resolves 'ok', 'all' (the
+ * server refused: it would hide every channel; nothing changed) or 'error'.
+ */
+export async function hide(kind, id) {
+  const before = [D.channels, D.groups];
+  const ch = D.channels.filter((c) => (kind === 'channel' ? c.id !== id : c.group_id !== id));
+  if (!ch.length) return 'all';
+  const used = new Set(ch.map((c) => c.group_id));
+  D.channels = ch;
+  D.groups = D.groups.filter((g) => used.has(g.id));
+  try {
+    const r = await fetch(`/api/hidden/${kind}/${id}`, { method: 'PUT' });
+    if (r.ok) return 'ok';
+    [D.channels, D.groups] = before;
+    return r.status === 409 ? 'all' : 'error';
+  } catch {
+    [D.channels, D.groups] = before;
+    return 'error';
+  }
+}
+
 export function isFav(id) {
   return D.favs.includes(id);
 }

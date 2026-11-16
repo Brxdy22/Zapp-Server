@@ -262,6 +262,8 @@
 
   {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
 
+  {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
+
   <section>
     <h2>{t('settings.layout.title')}</h2>
     <div class="row">

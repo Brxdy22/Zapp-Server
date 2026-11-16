@@ -36,7 +36,13 @@ $effect.root(() => {
   });
 });
 
-export const lastChannel = () => lastOf(RC.list, P.ch?.id);
+// Hidden channels (gone from D.channels once it loaded) never show as recent
+export function shownRecent() {
+  if (!D.loaded) return RC.list;
+  const ids = new Set(D.channels.map((c) => c.id));
+  return RC.list.filter((c) => ids.has(c.id));
+}
+export const lastChannel = () => lastOf(shownRecent(), P.ch?.id);
 
 /** Play a channel by id: the Live page follows its route; elsewhere the mini player switches. */
 export function goChannel(c) {

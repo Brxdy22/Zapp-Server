@@ -38,7 +38,7 @@ COOKIE = "zapp_p"
 HEADER = b"x-zapp-profile"
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 # per-profile tables (all keyed by profile_id); favourites first: Dispatcharr sync only touches profile 1's rows
-TABLES = ("favourites", "watchlater", "liked", "resume", "plays")
+TABLES = ("favourites", "watchlater", "liked", "resume", "plays", "hidden_channels", "hidden_groups")
 _NS = {"Cache-Control": "no-store"}
 
 

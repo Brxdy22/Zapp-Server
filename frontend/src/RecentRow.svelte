@@ -3,10 +3,10 @@
   // playing now). One tab stop; arrow keys move between chips; Enter / click plays.
   import { t } from './i18n.svelte.js';
   import { P } from './player.svelte.js';
-  import { RC, goChannel } from './recent.svelte.js';
+  import { goChannel, shownRecent } from './recent.svelte.js';
 
   const SHOW = 8;
-  const items = $derived(RC.list.filter((c) => c.id !== P.ch?.id).slice(0, SHOW));
+  const items = $derived(shownRecent().filter((c) => c.id !== P.ch?.id).slice(0, SHOW));
   let focusI = $state(0);
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 

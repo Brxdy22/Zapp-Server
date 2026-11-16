@@ -30,6 +30,7 @@ from .settings import Settings
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
 from .sources import ROUTES as SOURCE_ROUTES, Sources
+from .hidden import ROUTES as HIDDEN_ROUTES, Hidden
 from .playback import Playback
 from .stats import Stats
 from .sync import FavSync
@@ -70,6 +71,9 @@ async def channels(request):
     global _channels_body
     try:
         data = await request.app.state.channels.get()
+        own = request.app.state.hidden.body(data, _pid(request))  # this profile's hidden channels / groups out
+        if own is not None:
+            return own.response(request)
         if _channels_body[0] is not data:
             _channels_body = (data, Body(data))
         return _channels_body[1].response(request)
@@ -332,7 +336,7 @@ async def vod_shelf(request):
 
 async def search(request):
     """Catalog page search box: ?q= (2+ chars) -> top channels, movies and series plus total counts."""
-    return (await request.app.state.search.body(request.query_params.get("q") or "")).response(request)
+    return (await request.app.state.search.body(request.query_params.get("q") or "", _pid(request))).response(request)
 
 
 async def vod_services(request):
@@ -722,6 +726,8 @@ async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
     app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
     app.state.channels = Channels(app.state.dc, app.state.db)
+    app.state.hidden = Hidden(app.state.db)
+    app.state.channels.on_remap = app.state.hidden.reload
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
@@ -846,6 +852,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),

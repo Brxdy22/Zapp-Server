@@ -652,6 +652,11 @@
   },
   "guide": {
     "numNone": "No channel",
+    "hideCh": "Hide channel",
+    "hideGroup": "Hide group {name}",
+    "hidden": "Hidden. Settings > Hidden channels brings it back.",
+    "hideAll": "Not hidden: that would hide every channel.",
+    "hideErr": "Could not hide (server unreachable).",
     "loadErr": "Could not load guide.",
     "loadChannels": "Could not load channels.",
     "noData": "No guide data",
@@ -1176,5 +1181,14 @@
     "reload": "Reload",
     "dash": "Go to Dashboard",
     "cancel": "Cancel"
+  },
+  "hiddenset": {
+    "title": "Hidden channels",
+    "hint": "Hidden for this profile: not in the guide, rails, search, recents or channel up/down. Hide one from a channel's menu (hold OK or right-click).",
+    "none": "Nothing hidden.",
+    "group": "group, {n} channels",
+    "unhide": "Unhide",
+    "gone": "{n} hidden channels are no longer on Dispatcharr (kept in case they come back).",
+    "err": "Could not reach the server."
   }
 }

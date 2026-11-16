@@ -43,6 +43,7 @@ class Channels:
         self.data = None  # parsed cache, valid until self.fetched + TTL
         self.fetched = 0.0
         self.task = None
+        self.on_remap = None  # main: hidden marks read again after a channel id moved
 
     def _load(self):
         row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (KEY,)).fetchone()
@@ -87,6 +88,8 @@ class Channels:
                     c.execute(f"UPDATE OR IGNORE {t} SET channel_id = ? WHERE channel_id = ?", (new, old))
                     c.execute(f"DELETE FROM {t} WHERE channel_id = ?", (old,))
                 log.info("channel %s is now %s: its favourites / hidden marks moved", old, new)
+                if self.on_remap:
+                    self.on_remap()
         c.executemany("INSERT OR REPLACE INTO chan_keys (id, uuid, tvg_id) VALUES (?, ?, ?)",
                       [(ch["id"], ch.get("uuid"), ch.get("tvg_id")) for ch in chans])
         c.commit()

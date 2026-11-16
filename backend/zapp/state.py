@@ -30,6 +30,7 @@ from . import settings as zsettings
 from .settings import clean_layout, layout_key
 from . import profiles as zprof
 from .profiles import DEFAULT, layout_prefix
+from . import hidden as zhidden
 
 FORMAT = "zapp-state"
 VERSION = 2  # file format version; bump on a breaking change, keep reading older ones (1: no profiles)
@@ -74,6 +75,7 @@ def _profile_data(conn, pid) -> dict:
                    for k, i, s, n, p, d, u in q("SELECT kind, item, sid, name, pos, dur, updated FROM resume "
                                                 "WHERE profile_id = ? ORDER BY updated DESC")],
         "layouts": {},
+        "hidden": zhidden.export_marks(conn, pid),
     }
     pre = layout_prefix(pid)
     for k, raw in conn.execute("SELECT key, value FROM meta WHERE key = ? OR key LIKE ?",
@@ -167,8 +169,12 @@ def _lists(src, now) -> dict:
         lay = clean_layout(lay)
         if key and lay is not None:
             lays[key] = lay
+    try:
+        hid = zhidden.clean_marks(src.get("hidden"))
+    except ValueError:
+        raise Bad("bad hidden")
     return {"favourites": favs, "watchlater": titles("watchlater"), "liked": titles("liked"), "resume": resume,
-            "layouts": lays}
+            "layouts": lays, "hidden": hid}
 
 
 def parse(raw: bytes) -> dict:
@@ -304,6 +310,7 @@ def _apply_one(conn, pid, data, mode):
         "WHERE excluded.updated > updated", [(pid, *r) for r in data["resume"]])
     conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                      [(pre + k, json.dumps(v)) for k, v in data["layouts"].items()])
+    zhidden.apply_marks(conn, pid, data.get("hidden"), mode == "replace")
 
 
 # ---------- routes ----------
@@ -381,6 +388,9 @@ async def import_route(request):
 
 def refresh(s, pids=()):
     """Drop every in-memory copy of what an import changed."""
+    hd = getattr(s, "hidden", None)
+    if hd is not None:
+        hd.reload()
     sh = getattr(s, "shelves", None)
     if sh is not None:
         sh.changed()

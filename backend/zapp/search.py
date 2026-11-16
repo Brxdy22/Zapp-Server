@@ -157,7 +157,7 @@ class Search:
         return total, [{"kind": x["kind"], "id": x["id"], "name": x["name"], "year": x["year"], "poster": x["poster"]}
                        for x in cat.cards(rows)]
 
-    async def body(self, q: str) -> Body:
+    async def body(self, q: str, pid=None) -> Body:
         q = " ".join((q or "").split())[:MAX_Q]
         st = self.state
         data = None
@@ -166,6 +166,9 @@ class Search:
                 data = await st.channels.get()
             except Exception:
                 data = st.channels.data  # Dispatcharr down: whatever is cached (maybe nothing)
+            hid = getattr(st, "hidden", None)
+            if hid is not None and pid is not None:
+                data = hid.view(data, pid)  # hidden channels / groups never show in search
         m, s = st.catalog, st.series
         th = getattr(st, "themes", None)
         key = (q.casefold(), id(data), m.gen, m.built_at, s.gen, s.built_at, th.gen if th else 0)

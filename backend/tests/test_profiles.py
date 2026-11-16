@@ -132,6 +132,8 @@ class Api(unittest.TestCase):
             c.execute("INSERT INTO plays (kind, item, name, start, stop, secs, profile_id) "
                       "VALUES ('live', '5', 'x', 1, 2, 1, ?)", (pid,))
             c.execute("INSERT INTO meta VALUES (?, '{}')", (profiles.layout_prefix(pid) + "dashboard.layout",))
+            c.execute("INSERT INTO hidden_channels (profile_id, channel_id) VALUES (?, 5)", (pid,))
+            c.execute("INSERT INTO hidden_groups (profile_id, group_id) VALUES (?, 2)", (pid,))
         c.execute("INSERT INTO meta VALUES ('p1/x', '1')")  # never matched by p1x-style prefixes of other ids
         c.commit()
         tok = "t" * 43
@@ -140,7 +142,7 @@ class Api(unittest.TestCase):
         main._inner.state.devices = self.dv = devices.Devices(c, self.pr)
         r = self.c.delete(f"/api/profiles/{b}")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json(), {"deleted": b, "rows": 6})
+        self.assertEqual(r.json(), {"deleted": b, "rows": 8})
         for t in profiles.TABLES:
             got = sorted(x[0] for x in c.execute(f"SELECT profile_id FROM {t}"))
             self.assertEqual(got, [1, k], t)
