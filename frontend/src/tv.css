@@ -94,6 +94,16 @@ html.tv .lift:focus-visible .lift-art {
   box-shadow: 0 0 0 3px var(--accent);
 }
 
+/* My Zapp favourite channel cards: one ring, around the logo art (like posters), not a second one around
+   the whole card with its label */
+html.tv a.ccard:focus-visible {
+  outline: none;
+}
+html.tv a.ccard:focus-visible .logo {
+  transform: none !important; /* beats the card's scoped lift */
+  box-shadow: 0 0 0 3px var(--accent) !important;
+}
+
 /* Rail: desktop width, labels a bit bigger */
 html.tv .app > nav a {
   font-size: 0.8rem;

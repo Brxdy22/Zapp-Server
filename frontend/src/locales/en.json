@@ -793,6 +793,7 @@
     "movies": "Movies",
     "series": "Series",
     "tmdbFill": "{label} TMDB fill",
+    "tmdbOk": "{n} matched",
     "idxBuilding": "{label}: building index…",
     "indexed": "{label}: indexed {ago}",
     "idxNone": "{label}: not indexed yet",
@@ -814,7 +815,6 @@
     "index": "Index",
     "recent": "Recent",
     "withTmdb": "{label} with TMDB id",
-    "tmdbDetails": "{label} TMDB details",
     "lastIndex": "Last index: {date}",
     "noPlays": "No plays yet.",
     "box": {
@@ -965,10 +965,15 @@
     "every_60": "Auto sync every hour",
     "lastOk": "In sync as of {time}",
     "lastChange": "Last change pulled in {time}",
-    "clickNow": "Click to sync now"
+    "clickNow": "Click to sync now",
+    "clickErr": "Click for the reason",
+    "noReason": "Dispatcharr did not answer. Check that it is running and reachable.",
+    "retry": "Retry"
   },
   "player": {
     "reconnecting": "Reconnecting...",
+    "slowStart": "Still trying to start this channel…",
+    "slowHint": "The source is slow or not sending. Zapp keeps trying; Retry starts it again.",
     "mini": "Mini player (arrows move, shift+arrows resize)",
     "play": "Play",
     "pause": "Pause",
@@ -1171,7 +1176,8 @@
     "outage": {
       "server": "Zapp server not reachable. Retrying…",
       "upstream": "Dispatcharr not reachable. Live TV and movies may not load. Retrying…",
-      "retry": "Retry now"
+      "retry": "Retry now",
+      "since": "since {time}"
     }
   },
   "watch": {

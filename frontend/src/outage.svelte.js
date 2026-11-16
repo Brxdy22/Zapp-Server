@@ -5,7 +5,7 @@ import { classify, isApi, suspect } from './outage-core.js';
 // an /api/ call triggers one /api/health check (at most every 5 s); the banner shows only when that
 // check confirms the outage, then health is polled every 10 s (paused while the tab is hidden) until
 // it clears. Open without a login session, so the sign-in page never hides it.
-export const O = $state({ kind: '' }); // '' | 'server' | 'upstream'
+export const O = $state({ kind: '', since: 0 }); // kind '' | 'server' | 'upstream'; since: ms the outage was first seen
 
 let f0 = null; // the unwrapped fetch: health checks never feed back into the watcher
 let last = 0;
@@ -25,6 +25,8 @@ async function check() {
   busy = false;
   const was = O.kind;
   O.kind = classify(h);
+  if (!O.kind) O.since = 0;
+  else if (!was) O.since = Date.now();
   clearTimeout(timer);
   if (O.kind) timer = setTimeout(tick, 10000);
   else if (was) onUp?.();

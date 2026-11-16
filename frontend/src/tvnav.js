@@ -223,7 +223,7 @@ function move(t, dir) {
     if (shown(els[i])) {
       // into the rail from the page: its current item (Live, Movies...), not the one that happens to be level
       const on = !fromRail && railEl()?.contains(els[i]) && railEl().querySelector('a.on');
-      go(on || els[i]);
+      go(on || rowEntry(els[i], t, dir));
       return true;
     }
     els.splice(i, 1);
@@ -231,6 +231,25 @@ function move(t, dir) {
   }
   return false;
 }
+
+// Chip / tab rows ([data-nav-row]: Live groups, Movies categories, Dashboard tabs): Up / Down into the row from
+// outside lands on the chip last focused in it, else the selected one, else the first, never the one that
+// happens to sit under the focus (mid-row). Moves inside the row are untouched.
+function rowEntry(el, t, dir) {
+  if (dir !== 'up' && dir !== 'down') return el;
+  const row = el.closest?.('[data-nav-row]');
+  if (!row || row.contains(t)) return el;
+  const last = row._navLast;
+  if (last?.isConnected && row.contains(last) && shown(last)) return last;
+  const on = row.querySelector('.on, [aria-current="page"], [aria-pressed="true"]');
+  if (on && shown(on)) return on;
+  for (const c of row.querySelectorAll(SEL)) if ((c.tabIndex >= 0 || c.hasAttribute('data-nav')) && shown(c)) return c;
+  return el;
+}
+addEventListener('focusin', (e) => {
+  const r = e.target?.closest?.('[data-nav-row]');
+  if (r) r._navLast = e.target;
+});
 
 let busy = false;
 function onKey(e) {

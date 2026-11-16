@@ -42,16 +42,39 @@
       S.dw.mode === 'off' ? t('sync.watchOff') : dwBad ? t('sync.watchErr', { error: S.dw.error }) : t(`sync.every_${S.dw.mode}`),
       last ? t('sync.lastOk', { time: hm(last) }) : '',
       S.dw.changed ? t('sync.lastChange', { time: hm(S.dw.changed) }) : '',
-      t('sync.clickNow'),
+      t(kind === 'bad' ? 'sync.clickErr' : 'sync.clickNow'),
     ].filter(Boolean).join('. '),
   );
+  // Sync error: a click opens a small panel with the reason (TV / touch cannot hover the title) and Retry
+  const reason = $derived([S.state === 'error' ? S.error : '', dwBad ? S.dw.error : ''].filter(Boolean).join(' · '));
+  let open = $state(false);
+  $effect(() => {
+    if (kind !== 'bad') open = false;
+  });
+  function click() {
+    if (kind === 'bad') open = !open;
+    else syncClick();
+  }
+  const retry = () => (syncClick(), (open = false));
 </script>
 
 {#if S.state !== 'off' || S.dw.mode !== 'off'}
-  <button type="button" class="sync {kind}" {title} aria-label={title} tabindex={TV ? -1 : undefined} onclick={syncClick}>
-    <span class="top"><span class="dot"></span><span class="txt">{dwBad ? t('sync.short_err') : t('sync.short')}</span></span>
+  <button type="button" class="sync {kind}" {title} aria-label={title} aria-expanded={kind === 'bad' ? open : undefined}
+    tabindex={TV && kind !== 'bad' ? -1 : undefined} onclick={click}>
+    <span class="top"><span class="dot"></span><span class="txt">{kind === 'bad' ? t('sync.short_err') : t('sync.short')}</span></span>
     {#if line}<span class="ago">{line}</span>{/if}
   </button>
+  {#if open}
+    <div class="why" role="alert">
+      <b>{t('sync.error')}</b>
+      <p>{reason || t('sync.noReason')}</p>
+      {#if last}<p class="ago">{t('sync.lastOk', { time: hm(last) })}</p>{/if}
+      <div class="acts">
+        <button type="button" onclick={retry}>{t('sync.retry')}</button>
+        <button type="button" onclick={() => (open = false)}>{t('common.close')}</button>
+      </div>
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -73,6 +96,56 @@
   }
   .sync:hover {
     background: var(--hover);
+  }
+  .bad {
+    font-size: 0.75rem;
+  }
+  .bad .txt {
+    text-decoration: underline dotted;
+  }
+  .why {
+    position: fixed;
+    left: 96px;
+    bottom: 12px;
+    z-index: 70; /* over the players (50-60) */
+    width: 280px;
+    max-width: calc(100vw - 112px);
+    box-sizing: border-box;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.85rem;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  }
+  .why p {
+    margin: 6px 0 0;
+    overflow-wrap: anywhere;
+    color: var(--muted);
+  }
+  .acts {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .acts button {
+    font: inherit;
+    padding: 5px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--hover);
+    color: var(--text);
+    cursor: pointer;
+  }
+  @media (max-width: 700px) {
+    .why {
+      left: 8px;
+      right: 8px;
+      bottom: 64px;
+      width: auto;
+      max-width: none;
+    }
   }
   .top {
     display: flex;

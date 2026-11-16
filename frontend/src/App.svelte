@@ -139,7 +139,15 @@
   }
 </script>
 
-<div class="app">
+{#if O.kind}
+  <!-- outage bar: inline (a lazy chunk could not load while the server is down); a full-width bar above the
+       rail and page that pushes them down (.app.out), on every page, never over a page header -->
+  <div class="outage" role="status" aria-live="polite">
+    <span>{t(O.kind === 'server' ? 'app.outage.server' : 'app.outage.upstream')}{#if O.since}<span class="since"> · {t('app.outage.since', { time: new Date(O.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</span>{/if}</span>
+    <button onclick={recheck}>{t('app.outage.retry')}</button>
+  </div>
+{/if}
+<div class="app" class:out={!!O.kind}>
   <nav aria-label={t('app.nav.aria')}>
     <div class="brand">Zapp</div>
     {#each NAV as n (n.id)}
@@ -183,13 +191,6 @@
   </main>
 </div>
 <Player />
-{#if O.kind}
-  <!-- outage banner: inline (a lazy chunk could not load while the server is down) -->
-  <div class="outage" role="status" aria-live="polite">
-    <span>{t(O.kind === 'server' ? 'app.outage.server' : 'app.outage.upstream')}</span>
-    <button onclick={recheck}>{t('app.outage.retry')}</button>
-  </div>
-{/if}
 {#if keys}
   {#await lazy(import('./Keys.svelte'), 'keys') then M}<M.default onclose={() => (keys = false)} />{/await}
 {/if}
@@ -259,23 +260,34 @@
       scroll-behavior: auto !important;
     }
   }
+  /* in the flow, fixed height (.app.out takes it off the page height); z-index: still over full-screen players */
   .outage {
-    position: fixed;
-    top: calc(10px + env(safe-area-inset-top, 0px));
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 90; /* over the players (50-60) and menus */
+    position: relative;
+    z-index: 90;
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 12px;
-    max-width: calc(100vw - 24px);
+    height: 40px;
     box-sizing: border-box;
-    padding: 8px 10px 8px 14px;
-    border-radius: var(--radius);
+    padding: 0 10px 0 14px;
     background: #7a1d1d;
     color: #fff;
     font-size: 0.9rem;
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+  }
+  .outage > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .since {
+    opacity: 0.8;
+  }
+  .app.out {
+    height: calc(100vh - 40px);
+    height: calc(100dvh - 40px);
   }
   .outage button {
     flex: none;
@@ -370,7 +382,8 @@
     margin-top: 0;
   }
   @media (max-width: 700px) {
-    .app {
+    .app,
+    .app.out {
       flex-direction: column-reverse;
       height: auto;
       min-height: 100dvh;

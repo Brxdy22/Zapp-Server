@@ -426,7 +426,7 @@
       {#if active}<button class="link" onclick={reset}>{t('vodfilter.reset')}</button>{/if}
     </div>
     {#if cats.length && idx}
-      <div class="cats" bind:this={catRow} role="toolbar" aria-label={t('vodfilter.categories')}>
+      <div class="cats" data-nav-row bind:this={catRow} role="toolbar" aria-label={t('vodfilter.categories')}>
         <button class="chip" class:on={!f.c} onclick={() => pick('')}>{t('vodfilter.all')}</button>
         {#each cats as c (c.name)}
           <button class="chip" class:on={f.c === c.name} onclick={() => pick(c.name)}

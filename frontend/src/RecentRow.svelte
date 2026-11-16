@@ -4,19 +4,20 @@
   import { t } from './i18n.svelte.js';
   import { P } from './player.svelte.js';
   import { goChannel, shownRecent } from './recent.svelte.js';
+  import { rowStep } from './rowstep.js';
 
   const SHOW = 8;
   const items = $derived(shownRecent().filter((c) => c.id !== P.ch?.id).slice(0, SHOW));
   let focusI = $state(0);
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 
+  // Left at the first chip / Right at the last: key not used, tvnav moves on (Left -> the rail)
   function key(e) {
-    const n = items.length;
-    const d = { ArrowRight: 1, ArrowLeft: -1, Home: -n, End: n }[e.key];
-    if (!d || !n) return;
+    const j = rowStep(e.key, Math.min(focusI, items.length - 1), items.length);
+    if (j < 0) return;
     e.preventDefault();
-    focusI = Math.max(0, Math.min(n - 1, focusI + d));
-    e.currentTarget.querySelectorAll('button')[focusI]?.focus();
+    focusI = j;
+    e.currentTarget.querySelectorAll('button')[j]?.focus();
   }
 </script>
 

@@ -175,7 +175,7 @@
 <div class="dash" bind:this={dashEl}>
   <header>
     <h1>{t('dash.title')}</h1>
-    <nav class="tabs" aria-label={t('dash.sections')}>
+    <nav class="tabs" data-nav-row aria-label={t('dash.sections')}>
       {#each TABS as tb (tb.id)}
         <a href={tb.href} class:on={tab === tb.id} aria-current={tab === tb.id ? 'page' : undefined}>{t(tb.key)}</a>
       {/each}
@@ -190,7 +190,7 @@
   {#if tab === 'catalog'}<CatSearch />{/if}
 
   {#if tab === 'catalog' && svcNames.length}
-    <nav class="subtabs" aria-label={t('dash.services')} bind:this={subBar}>
+    <nav class="subtabs" data-nav-row aria-label={t('dash.services')} bind:this={subBar}>
       <a href={subHref(null)} class:on={!svcOn && !svcWait} aria-current={!svcOn && !svcWait ? 'page' : undefined}>{t('dash.all')}</a>
       {#each svcNames as n (n)}
         <a href={subHref(n)} class:on={svcOn === n} aria-current={svcOn === n ? 'page' : undefined}>{n}</a>
@@ -337,7 +337,7 @@
       {#each [[t('dash.movies'), s.index.movies, s.catalog.movies], [t('dash.series'), s.index.series, s.catalog.series]] as [label, ix, c] (label)}
         {#if c && c.tmdb_ids}
           {@render meter(t('dash.tmdbFill', { label }), c.filled, c.tmdb_ids,
-            `${pct(c.filled, c.tmdb_ids)}% (${n(c.filled)} / ${n(c.tmdb_ids)})${ix.filling ? ` · ${ix.rate || 0}/s` : ''}`)}
+            `${pct(c.filled, c.tmdb_ids)}% (${n(c.filled)} / ${n(c.tmdb_ids)}) · ${t('dash.tmdbOk', { n: n(c.matched) })}${ix.filling ? ` · ${ix.rate || 0}/s` : ''}`)}
         {/if}
         <p class="muted small">
           {ix.building ? t('dash.idxBuilding', { label }) : ix.ready ? t('dash.indexed', { label, ago: ago(ix.built_at) }) : t('dash.idxNone', { label })}
@@ -467,7 +467,7 @@
               {#each [[t('dash.movies'), s.catalog.movies, s.index.movies], [t('dash.series'), s.catalog.series, s.index.series]] as [label, c, ix] (label)}
                 {#if c}
                   {@render meter(t('dash.withTmdb', { label }), c.with_tmdb, c.count, `${pct(c.with_tmdb, c.count)}% (${n(c.with_tmdb)})`)}
-                  {@render meter(t('dash.tmdbDetails', { label }), c.matched, c.tmdb_ids, `${pct(c.matched, c.tmdb_ids)}% (${n(c.matched)})`)}
+                  <!-- TMDB details fill: once, in the Index box (bIndex), not here too -->
                   <p class="muted small">{t('dash.lastIndex', { date: ix.built_at ? new Date(ix.built_at * 1000).toLocaleString() : t('dash.never') })}</p>
                 {/if}
               {/each}

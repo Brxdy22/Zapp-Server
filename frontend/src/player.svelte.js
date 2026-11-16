@@ -87,8 +87,10 @@ class Tile {
   blocked = $state(false);
   autoMuted = $state(false);
   wait = $state(false); // live stalled > STALL_MS while meant to play: "Reconnecting..." chip
+  slow = $state(false); // cold start with no picture after SLOW_MS: "Still trying" note + Retry (no endless spinner)
 }
 const STALL_MS = 3000;
+export const SLOW_MS = 15000;
 export const T = Array.from({ length: N }, () => new Tile()); // fixed length, never replaced
 
 // Per-tile runtime (not reactive)
@@ -105,6 +107,7 @@ const R = Array.from({ length: N }, () => ({
   ac: null, // AbortController for this start's media listeners
   dvr: false, // user seeked back: hls.js live catch-up is off until LIVE
   wait: 0, // TV: staggered start pending (resumeOthers)
+  slow: 0, // cold start timer (watchSlow)
 }));
 
 // Server-side viewer ids: one per tile per page load
@@ -246,6 +249,7 @@ export function attach(i, el) {
   el.addEventListener('playing', () => {
     r.played = true;
     unstall();
+    unslow(i);
   });
   el.addEventListener('emptied', unstall);
   el.addEventListener('pause', () => {
@@ -260,6 +264,21 @@ export function attach(i, el) {
     T[i].blocked = false;
     resume(i);
   });
+}
+
+// Cold start watch: one timer per start (rebuilds keep it), cleared by the first 'playing', an error, a new
+// channel or stop. No polling.
+function unslow(i) {
+  clearTimeout(R[i].slow);
+  R[i].slow = 0;
+  if (T[i].slow) T[i].slow = false;
+}
+function watchSlow(i, ch) {
+  unslow(i);
+  R[i].slow = setTimeout(() => {
+    R[i].slow = 0;
+    if (!R[i].played && T[i].ch === ch && !T[i].error && !T[i].blocked && !R[i].wasPaused) T[i].slow = true;
+  }, SLOW_MS);
 }
 
 // Autoplay with a per-start token so stale retries are ignored. AbortError
@@ -308,6 +327,7 @@ export function tryPlay(i = P.active, my = R[i].token) {
 
 function stopHls(i) {
   const r = R[i];
+  unslow(i);
   r.token++;
   r.ac?.abort();
   r.ac = null;
@@ -377,6 +397,7 @@ export function playIn(i, ch, rebuild = false) {
     r.tries = 0;
     r.played = false;
     T[i].wait = false;
+    watchSlow(i, ch);
   }
   if (r.hls) r.hls.destroy();
   r.hls = null;

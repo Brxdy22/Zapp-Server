@@ -739,7 +739,7 @@
   {#if TV}
     {#await import('./GroupPick.svelte') then M}<M.default items={groupItems} value={gsel} label={tt('guide.groupAria')} onpick={(id) => (group = id)} />{/await}
   {:else}
-  <div class="chips">
+  <div class="chips" data-nav-row>
     <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
     <button class="chip" class:on={gsel === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
     {#each chipSet.chips as g (g.id)}

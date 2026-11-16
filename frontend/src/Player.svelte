@@ -487,6 +487,12 @@
           </div>
         {:else if t.wait}
           <div class="wait" role="status">{tt('player.reconnecting')}</div>
+        {:else if t.slow}
+          <div class="err slow" role="status">
+            <p>{tt('player.slowStart')}</p>
+            <small>{tt('player.slowHint')}</small>
+            <button class="retry" onclick={() => retry(i)} onpointerdown={(e) => e.stopPropagation()}>{tt('player.retry')}</button>
+          </div>
         {:else if t.autoMuted && act}
           <button class="chip" onclick={() => unmuteAuto(i)} onpointerdown={(e) => e.stopPropagation()}>
             <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6" /></svg>
@@ -794,6 +800,9 @@
   .err p {
     margin: 0;
     font-weight: 600;
+  }
+  .err.slow {
+    background: rgba(0, 0, 0, 0.55);
   }
   .err small {
     color: #bbb;

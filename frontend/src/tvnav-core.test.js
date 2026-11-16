@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fireTV, chMode } from './tv.js';
 import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep, numKey, numPush, numFind } from './tvnav-core.js';
+import { rowStep } from './rowstep.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -296,4 +297,21 @@ test('channel number entry: digits, push, find', () => {
   assert.equal(numFind(list, ''), null);
   assert.equal(numFind(null, '7'), null);
   assert.equal(numFind([{ id: 9, number: '' }], '0'), null);
+});
+
+test('rowStep: chips move inside the row, edges yield (Left at the first recent chip -> rail)', () => {
+  assert.equal(rowStep('ArrowRight', 0, 3), 1);
+  assert.equal(rowStep('ArrowLeft', 2, 3), 1);
+  assert.equal(rowStep('ArrowLeft', 0, 3), -1); // not used: tvnav takes Left to the rail
+  assert.equal(rowStep('ArrowRight', 2, 3), -1); // end of row: not used
+  assert.equal(rowStep('Home', 2, 3), 0);
+  assert.equal(rowStep('End', 0, 3), 2);
+  assert.equal(rowStep('Home', 0, 3), -1);
+  assert.equal(rowStep('ArrowUp', 1, 3), -1);
+  assert.equal(rowStep('ArrowLeft', 0, 0), -1);
+});
+
+test('RecentRow uses rowStep (no preventDefault on a row edge)', () => {
+  const src = readFileSync(new URL('./RecentRow.svelte', import.meta.url), 'utf8');
+  assert.match(src, /rowStep\(/);
 });
