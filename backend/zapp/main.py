@@ -523,11 +523,17 @@ async def vod_watched(request):
 PAGE_CC = "private, max-age=300"
 
 
+def _down(cat, cid):
+    """502 when Dispatcharr fails: the index card (name, year, poster) rides along so the page still
+    shows the title and Play."""
+    return JSONResponse({"error": "dispatcharr unavailable", "basic": cat.card(cid)}, status_code=502)
+
+
 async def vod_details(request):
     try:
         b = await request.app.state.tmdb.details(request.path_params["mid"])
     except Exception:
-        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+        return _down(request.app.state.catalog, request.path_params["mid"])
     if b is None:
         raise HTTPException(404)
     return b.response(request, PAGE_CC)
@@ -537,7 +543,7 @@ async def series_details(request):
     try:
         b = await request.app.state.shows.details(request.path_params["sid"])
     except Exception:
-        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+        return _down(request.app.state.series, request.path_params["sid"])
     if b is None:
         raise HTTPException(404)
     return b.response(request, PAGE_CC)

@@ -1,6 +1,11 @@
 // TV mode flag: index.html sets html.tv before paint (Android TV app UA ZappTV/<ver>, ?tv=1 or localStorage zapp.tv=1).
 export const TV = typeof document !== 'undefined' && document.documentElement.classList.contains('tv');
 
+// TV text size (Settings > Layout, localStorage zapp.tvtext): root font px, layout untouched. 'm' is the
+// default and sits above a desktop's 16 px (10-foot reading); index.html sets --tvfs from the same map.
+export const TVTEXT = { s: 16, m: 17.5, l: 19, xl: 21 };
+export const tvText = (v) => TVTEXT[v] || TVTEXT.m;
+
 // TV scale: CSS zoom on <body> (tv.css, --tvzoom). getBoundingClientRect / clientX / innerWidth are screen px,
 // style px (left/top/width of fixed boxes, scrollLeft) are screen px / zoom. Desktop: always 1.
 export const zoom = () => (TV && +document.documentElement.style.getPropertyValue('--tvzoom')) || 1;

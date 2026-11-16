@@ -12,7 +12,7 @@
   import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
-  import { TV, CHKEYS, chMode, fireTV } from './tv.js';
+  import { TV, CHKEYS, chMode, fireTV, TVTEXT } from './tv.js';
   import { S as SY, syncClick, setSyncMode } from './data.svelte.js';
 
   // TV mode only (html.tv, tv.js): key probe + scale, both kept in this browser's localStorage (tvnav.js)
@@ -26,6 +26,11 @@
   };
   let tvKeys = $state(TV && lsGet('zapp.tvkeys') === '1');
   let tvZoom = $state(TV ? lsGet('zapp.tvzoom') : '');
+  let tvTxt = $state(TV ? lsGet('zapp.tvtext') || 'm' : 'm');
+  function pickText(v) {
+    tvTxt = v;
+    window.zappTV?.text(v === 'm' ? '' : v);
+  }
   function flipKeys() {
     tvKeys = !tvKeys;
     window.zappTV?.keys(tvKeys);
@@ -295,6 +300,12 @@
       {@render act('float', t('settings.reset'), false, '')}
     </div>
     {#if TV}
+      <div class="row">
+        <div class="lbl"><b>{t('settings.layout.tvText')}</b><small>{t('settings.layout.tvTextHint')}</small></div>
+        <select aria-label={t('settings.layout.tvText')} value={tvTxt} onchange={(e) => pickText(e.currentTarget.value)}>
+          {#each Object.keys(TVTEXT) as v (v)}<option value={v}>{t(`settings.layout.tvText_${v}`)}</option>{/each}
+        </select>
+      </div>
       <div class="row">
         <div class="lbl"><b>{t('settings.layout.tvZoom')}</b><small>{t('settings.layout.tvZoomHint')}</small></div>
         <select aria-label={t('settings.layout.tvZoom')} value={tvZoom} onchange={(e) => pickZoom(e.currentTarget.value)}>

@@ -22,16 +22,19 @@
       on a desktop. Sets html.tv and --tvzoom (localStorage zapp.tvzoom 0.5-3, else auto: width / 1280, 0.5-2;
       same rule as autoZoom in tvnav-core.js). main.js then loads the TV chunk (tvnav.js). -->
     <script>(function () {
-        var tv = /ZappTV\//.test(navigator.userAgent) || /[?&]tv=1(&|$)/.test(location.search), z = null;
+        var tv = /ZappTV\//.test(navigator.userAgent) || /[?&]tv=1(&|$)/.test(location.search), z = null, f;
         try {
           tv = tv || localStorage.getItem('zapp.tv') === '1';
           z = localStorage.getItem('zapp.tvzoom');
+          f = { s: 16, m: 17.5, l: 19, xl: 21 }[localStorage.getItem('zapp.tvtext')];
         } catch (e) {}
         if (!tv) return;
         z = z ? +z : NaN;
         if (!(z >= 0.5 && z <= 3)) z = Math.min(2, Math.max(0.5, Math.round(innerWidth / 12.8) / 100));
         document.documentElement.classList.add('tv');
         document.documentElement.style.setProperty('--tvzoom', z);
+        document.documentElement.style.setProperty('--tvfs', (f || 17.5) + 'px'); // text size (tv.js TVTEXT)
+        document.documentElement.style.fontSize = (f || 17.5) + 'px'; // before tv.css loads: no text jump
       })();</script>
     <!-- Login state (Dispatcharr account), fetched alongside the JS download (main.js waits for it before mounting) -->
     <script>window.__zappAuth = fetch('/api/auth/status', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);

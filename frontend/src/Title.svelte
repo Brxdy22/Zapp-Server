@@ -26,13 +26,22 @@
   const error = $derived(!err ? '' : err === 404 ? t(series ? 'title.notFoundSeries' : 'title.notFoundMovie') : t('title.error'));
   let bgOn = $state(false);
   const s = seed.get(ck);
+  let fb = $state.raw(null); // index card (name, year, poster) the server sends with a failed details answer
+  let tries = $state(0); // Retry re-runs the fetch
 
   $effect(() => {
+    tries;
     if (cache.has(ck)) return;
     let alive = true;
     fetch(`/api/vod/${series ? 'series' : 'movies'}/${id}/details`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(async (r) => {
+        if (r.ok) return r.json();
+        const j = r.status === 502 ? await r.json().catch(() => null) : null;
+        if (alive && j?.basic) fb = j.basic;
+        return Promise.reject(r.status);
+      })
       .then((x) => {
+        err = 0;
         if (!alive) return;
         cache.set(ck, x);
         if (!seed.has(ck)) seed.set(ck, { id, name: x.name, year: x.year, poster: x.poster });
@@ -144,11 +153,11 @@
   );
 
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
-  const name = $derived(d?.name ?? s?.name ?? '');
-  const year = $derived(d?.year ?? s?.year);
-  const rating = $derived(d?.rating ?? s?.rating);
+  const name = $derived(d?.name ?? s?.name ?? fb?.name ?? '');
+  const year = $derived(d?.year ?? s?.year ?? fb?.year);
+  const rating = $derived(d?.rating ?? s?.rating ?? fb?.rating);
   const posterId = $derived(d?.poster ?? s?.poster);
-  const poster = $derived(posterId ? `/api/vod/poster/${posterId}` : d?.poster_tmdb ? img('poster', d.poster_tmdb) : '');
+  const poster = $derived(posterId ? `/api/vod/poster/${posterId}` : d?.poster_tmdb ? img('poster', d.poster_tmdb) : fb?.poster || '');
   const runtime = (m) => (!m ? '' : m >= 60 ? `${Math.floor(m / 60)}h ${m % 60 ? `${m % 60}m` : ''}`.trim() : `${m}m`);
   const years = $derived(
     series && year ? `${year}${d?.year_end ? `–${d.year_end}` : d?.status === 'Returning Series' ? '–' : ''}` : year,
@@ -214,7 +223,12 @@
         {/if}
         {#if d?.tagline}<p class="tagline">{d.tagline}</p>{/if}
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">{t('vodfilter.loading')}</p>{/if}
-        {#if error}<p class="plot muted">{error}</p>{/if}
+        {#if error}
+          <p class="plot muted note" role="status">
+            {error}
+            {#if err !== 404}<button class="retry" onclick={() => tries++}>{t('player.retry')}</button>{/if}
+          </p>
+        {/if}
         <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into the episodes) -->
         <div class="actions" data-nav-list onkeydown={TV && series ? actDown : undefined}>
           <button class="play" data-nav-first onclick={() => playMain()} disabled={series && !eps.length}>
@@ -429,6 +443,24 @@
     margin: 10px 0 0;
     max-width: 70ch;
     line-height: 1.5;
+  }
+  .note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.9rem;
+  }
+  .retry {
+    padding: 4px 12px;
+    font: inherit;
+    color: var(--text);
+    background: var(--block);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .retry:hover {
+    background: var(--block-hover);
   }
   .muted {
     color: var(--muted);

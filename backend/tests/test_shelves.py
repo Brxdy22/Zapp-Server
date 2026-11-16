@@ -120,22 +120,29 @@ class Shelf(Base):
 
     async def test_tags(self):
         d = {(x["kind"], x["id"]): x["tag"] for x in (await self.get("new"))["items"]}
-        self.assertEqual(d[("movie", 2)], "New")  # this year
+        self.assertEqual(d[("movie", 2)], "New release")  # this year
         self.assertIsNone(d[("movie", 1)])
         self.conn.execute("UPDATE movies SET added = ? WHERE id = 6", (NOW - 86400,))
         self.conn.execute("UPDATE series SET year = 2019, ryear = ? WHERE id = 11", (YEAR,))
         self.conn.commit()
         self.m._bump(True)
         d = {(x["kind"], x["id"]): x["tag"] for x in (await self.get("new"))["items"]}
-        self.assertEqual(d[("movie", 6)], "Recently Added")
-        self.assertEqual(d[("series", 11)], "New Episodes")
+        self.assertEqual(d[("movie", 6)], "Just added")
+        self.assertEqual(d[("series", 11)], "New episodes")
+
+    def test_card_fallback(self):
+        # title page fallback (details 502): one index card by id, None when unknown
+        c = self.m.card(1)
+        self.assertEqual((c["id"], c["name"], c["year"], c["poster"]), (1, "Old", 1990, "/api/vod/poster/11"))
+        self.assertEqual(self.s.card(10)["name"], "Show A")
+        self.assertIsNone(self.m.card(999))
 
     def test_tag_rules(self):
         from zapp.playback import card_tag, recent_cutoff
         cut = recent_cutoff(NOW - 3600, NOW)  # whole library imported an hour ago: nothing is "recent"
         self.assertIsNone(card_tag("movie", 2000, None, NOW - 60, cut, YEAR))
         cut = recent_cutoff(NOW - 400 * 86400, NOW)
-        self.assertEqual(card_tag("movie", 2000, None, NOW - 86400, cut, YEAR), "Recently Added")
+        self.assertEqual(card_tag("movie", 2000, None, NOW - 86400, cut, YEAR), "Just added")
         self.assertIsNone(card_tag("movie", 2000, None, NOW - 20 * 86400, cut, YEAR))
         self.assertIsNone(recent_cutoff(None))
 

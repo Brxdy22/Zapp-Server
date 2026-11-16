@@ -656,8 +656,8 @@
       <summary>{detail ? detail.prog.title : tt('guide.details')}</summary>
       {#if detail}
         <p class="meta">
-          {#if !detail.prog.none}{range(detail.prog.s, detail.prog.e)} · {/if}{detail.ch.number ?? ''}
-          {detail.ch.name}
+          <!-- one string: whitespace before {/if} is trimmed ("4:30 AM ·7 NBC") -->
+          {[detail.prog.none ? '' : `${range(detail.prog.s, detail.prog.e)} ·`, detail.ch.number, detail.ch.name].filter((x) => x != null && x !== '').join(' ')}
         </p>
         {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
         {#if !TV}<!-- TV: OK on the guide plays; one focus stop less between guide and player -->
@@ -679,12 +679,12 @@
     {#if LAYOUTS.length > 1}
       <div class="layouts" role="group" aria-label={tt('guide.layoutAria')}>
         {#each LAYOUTS as n (n)}
-          <button class="mode" class:on={P.layout === n} aria-pressed={P.layout === n} onclick={() => setLayout(n)}>{n}</button>
+          <button class="mode" class:on={P.layout === n} aria-pressed={P.layout === n} aria-label={tt('guide.tilesAria', { n })} title={tt('guide.tilesAria', { n })} onclick={() => setLayout(n)}>{n}</button>
         {/each}
       </div>
     {/if}
     {#if !TV}
-      <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide}>{wide ? tt('guide.normal') : tt('guide.wide')}</button>
+      <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide} title={tt('guide.widthTitle')}>{wide ? tt('guide.normal') : tt('guide.wide')}</button>
     {/if}
   </div>
   {/if}
@@ -832,7 +832,7 @@
     <div class="tip" role="tooltip" bind:this={tipEl}>
       <b>{tip.ch.name}</b>
       {#if tip.ch.number != null || tipGroup}
-        <small>{#if tip.ch.number != null}{tt('guide.ch', { n: tip.ch.number })}{/if}{#if tip.ch.number != null && tipGroup} · {/if}{tipGroup ?? ''}</small>
+        <small>{#if tip.ch.number != null}{tt('guide.ch', { n: tip.ch.number })}{/if}{#if tip.ch.number != null && tipGroup}{' · '}{/if}{tipGroup ?? ''}</small>
       {/if}
     </div>
   {/if}
@@ -1214,6 +1214,7 @@
     justify-content: center;
     padding: 0 8px;
     overflow: hidden;
+    overflow: clip; /* not a scroll box (hidden is one): the sticky title below pins to the grid */
     font: inherit;
     text-align: left;
     color: var(--text);
@@ -1240,6 +1241,13 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    /* A show that began left of the view keeps its title + time readable: pinned just right of the sticky
+       channel column until the cell ends (compositor only, no scroll handler) */
+    position: sticky;
+    left: calc(var(--cw) + 8px);
+    align-self: flex-start;
+    max-width: 100%;
+    box-sizing: border-box;
   }
   .prog b {
     font-weight: 500;

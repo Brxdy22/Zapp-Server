@@ -428,7 +428,7 @@
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} controls={docked && act && !!t.ch && !TV} autoplay playsinline></video>
+        <video bind:this={videos[i]} controls={docked && act && !!t.ch && !TV} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
         {#if docked && !t.ch}
           <div class="empty">{tt('player.pick')}</div>
         {/if}
@@ -628,6 +628,13 @@
   }
   .docked video {
     max-height: var(--dock-h, 55vh);
+  }
+  /* Docked live: the browser's own bar shows "0:00" and a seek line that mean nothing on a live stream.
+     Keep play, volume and full screen; drop the time and timeline (Chromium; others ignore it) */
+  video::-webkit-media-controls-timeline,
+  video::-webkit-media-controls-current-time-display,
+  video::-webkit-media-controls-time-remaining-display {
+    display: none;
   }
   .head {
     display: flex;

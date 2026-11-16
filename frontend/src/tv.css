@@ -3,7 +3,13 @@
    Scale: one CSS zoom on <body> from --tvzoom (index.html: localStorage zapp.tvzoom 0.5-3, else auto
    width / 1280: the app lays out like a 1280 px desktop). Viewport units scale with zoom, so full-height
    boxes divide by it. JS that places fixed boxes from rects divides by zoom() (tv.js). */
+/* Text size (--tvfs, Settings > Layout > Text size): rem text follows the root, body text keeps the desktop
+   15:16 ratio. Boxes stay put: only type grows. */
+html.tv {
+  font-size: var(--tvfs, 17.5px);
+}
 html.tv body {
+  font-size: calc(var(--tvfs, 17.5px) * 0.9375);
   zoom: var(--tvzoom, 1);
   cursor: none;
 }

@@ -132,7 +132,7 @@ def _img(kind, p):
     return f"/api/vod/image/{kind}/{p.lstrip('/')}" if isinstance(p, str) and PATH_RE.match(p) else None
 
 
-RECENT_DAYS = 14  # "Recently Added" tag window
+RECENT_DAYS = 14  # "Just added" tag window
 BULK_DAYS = 2  # titles added within this of the oldest add date count as the first import, never "recent"
 
 
@@ -145,15 +145,16 @@ def recent_cutoff(oldest, now=None):
 
 def card_tag(kind, year, ryear, added, cutoff, cur=None):
     """Tile badge from index data only: series still airing this year after an earlier start ->
-    "New Episodes", added lately (not the first import) -> "Recently Added", released this year
-    -> "New". None when nothing supports one."""
+    "New episodes", added lately (not the first import) -> "Just added", released this year
+    -> "New release". Distinct words so the two "new" meanings never read alike. None when
+    nothing supports one."""
     cur = cur or time.localtime().tm_year
     if kind == "series" and ryear == cur and year and year < cur:
-        return "New Episodes"
+        return "New episodes"
     if added and cutoff is not None and added >= cutoff:
-        return "Recently Added"
+        return "Just added"
     if year == cur:
-        return "New"
+        return "New release"
     return None
 
 

@@ -102,6 +102,17 @@ test('index.html inline zoom matches autoZoom', () => {
   assert.match(html, /ZappTV\\\//);
 });
 
+test('index.html inline text size map matches tv.js TVTEXT', async () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const { TVTEXT, tvText } = await import('./tv.js');
+  const m = html.match(/f = (\{[^}]*\})\[localStorage\.getItem\('zapp\.tvtext'\)\]/);
+  assert.ok(m);
+  assert.deepEqual(Function(`return ${m[1]}`)(), TVTEXT);
+  assert.match(html, new RegExp(`\\(f \\|\\| ${TVTEXT.m}\\)`));
+  assert.equal(tvText('l'), 19);
+  assert.equal(tvText('bogus'), TVTEXT.m);
+});
+
 test('desktop bundle: TV code only behind dynamic import()', () => {
   const dir = new URL('.', import.meta.url);
   for (const f of readdirSync(dir)) {

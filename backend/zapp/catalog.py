@@ -707,6 +707,14 @@ class Catalog:
                         "tag": card_tag(self.k.kind, r[2], r[8], r[7], cut, cur)})
         return out
 
+    def card(self, cid: int):
+        """One title's lean card from the local index (title page fallback when details fail), or None."""
+        try:
+            rows = self.rd().execute(f"SELECT {self._ccols()} FROM {self.k.table} WHERE id = ?", (cid,)).fetchall()
+        except Exception:  # index not built yet
+            return None
+        return self.cards(rows)[0] if rows else None
+
     def shelf(self, sort, genres=(), page=0, n=20) -> list:
         """One shelf page of this kind as lean cards. sort: new|added|popular|genre
         (genre: any of `genres`)."""

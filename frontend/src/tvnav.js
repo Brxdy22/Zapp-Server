@@ -9,7 +9,7 @@
 import './tv.css';
 import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
-import { rectScale } from './tv.js';
+import { rectScale, tvText } from './tv.js';
 import { lazy } from './i18n.svelte.js';
 import { numKeydown, cancel as numCancel } from './tvnum.js';
 
@@ -658,5 +658,11 @@ function zoom(v) {
   return z;
 }
 
-window.zappTV = { back, backHold, keys, zoom, focus: go }; // focus: a component moving the D-pad focus itself (ring fit + scroll)
+function text(v) {
+  ls('zapp.tvtext', v || null);
+  de.style.setProperty('--tvfs', tvText(v) + 'px');
+  de.style.fontSize = tvText(v) + 'px';
+}
+
+window.zappTV = { back, backHold, keys, zoom, text, focus: go }; // focus: a component moving the D-pad focus itself (ring fit + scroll)
 if (/[?&]tvkeys(=|&|$)/.test(location.search) || ls('zapp.tvkeys') === '1') import('./tvkeys.js').then((m) => (probe = m).show());
