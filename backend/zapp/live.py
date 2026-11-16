@@ -212,12 +212,14 @@ class Remux:
         self.switched = False  # next_stream already asked in this outage
         self.can_next = True  # until Dispatcharr says we are no admin
         self.reconnecting = False  # between a lost upstream and its next byte (clients show "Reconnecting")
+        self.acopy = None  # audio passed through (AAC) or encoded to AAC, set at spawn
 
     async def start(self):
         self.dir.mkdir(parents=True)
         self.pump = asyncio.create_task(self._pump())
 
     async def _spawn(self, copy_audio: bool):
+        self.acopy = copy_audio
         audio = ["-c:a", "copy"] if copy_audio else ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]
         self.proc = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
@@ -470,6 +472,17 @@ class Remux:
             log.debug("%s: stop_client skipped: %s", self.name, type(e).__name__)
 
 
+STATS = ("stream_name", "m3u_profile_name", "video_codec", "resolution", "source_fps", "source_bitrate",
+         "audio_codec", "audio_channels", "avg_bitrate", "ffmpeg_speed")
+
+
+def pick_stats(raw) -> dict:
+    """Only known, plain fields of a Dispatcharr channel status (its url / clients / ids stay server side)."""
+    if not isinstance(raw, dict):
+        return {}
+    return {k: raw[k] for k in STATS if isinstance(raw.get(k), (str, int, float)) and not isinstance(raw.get(k), bool)}
+
+
 def _seq(seg: list[str]) -> int:
     try:
         return int(seg[-1].rsplit("/", 1)[-1].split(".", 1)[0])
@@ -655,6 +668,19 @@ class Live:
         if not job or job.tracks is None:
             return {"audio": None, "tracks": None}
         return {"audio": job.audio, "tracks": job.tracks}
+
+    async def stats(self, uuid: str) -> dict:
+        """Stream info for the player's info panel: Dispatcharr's channel status (whitelisted: never the
+        upstream URL) plus what our job does with the audio. Asked only while the panel is open."""
+        job = self.jobs.get(uuid)
+        try:
+            raw = await self.dc.get_json(f"/proxy/ts/status/{uuid}", timeout=2)
+        except Exception:
+            raw = None
+        out = pick_stats(raw)
+        out["audio_out"] = None if not job or job.acopy is None else ("copy" if job.acopy else "aac")
+        out["reconnecting"] = bool(job and job.reconnecting)
+        return out
 
     def release(self, uuid: str, vid: str):
         job = self.jobs.get(uuid)

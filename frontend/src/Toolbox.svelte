@@ -1,0 +1,386 @@
+<script>
+  // Player toolbox (live and VOD players, TV bar too). Lazy chunk next to the track menu. One button; the
+  // panel holds stream info (refreshed every 2 s only while open: no timer, no request when closed), picture
+  // shape (kept per channel / for VOD, aspect.js), VOD speed and subtitle delay, sleep timer, Go live, and an
+  // optional night mode (WebAudio compressor, off by default). Esc / Back closes back to the button.
+  import { tick } from 'svelte';
+  import { t } from './i18n.svelte.js';
+  import { zoom, unzoom } from './tv.js';
+  import { P, T, liveState, goLive } from './player.svelte.js';
+  import { MODES, aspectOf, setAspect } from './aspect.js';
+  import { SLEEP, setSleep } from './sleep.svelte.js';
+  import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
+  import { nightOk, nightOn, setNight } from './night.js';
+
+  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs()}
+  let { live = false, video, hls = () => null, akey, vod = null, look = 'bar' } = $props();
+
+  let open = $state(false);
+  let rows = $state.raw([]);
+  let recon = $state(false);
+  let dvr = $state(false);
+  let aspect = $state('fit');
+  let speed = $state(1);
+  let delay = $state(0);
+  let night = $state(false);
+  let btn;
+  let panel = $state();
+  let pos = $state('');
+  let srv = null; // last live server stats
+  let srvBusy = false;
+  let srcName = '';
+  let sub = null; // subfeed.js once loaded (VOD subtitles)
+
+  async function show() {
+    open = true;
+    const v = video();
+    aspect = aspectOf(akey());
+    speed = v?.playbackRate || 1;
+    night = nightOn(v);
+    if (vod && vod.subs()) {
+      sub = await import('./subfeed.js');
+      delay = sub.subDelay(v);
+    }
+    if (!vod) srv = null;
+    else srcVod();
+    place();
+    refresh();
+    await tick();
+    place();
+    panel?.querySelector('button:not(:disabled)')?.focus();
+  }
+  function hide(focus = true) {
+    open = false;
+    if (focus) btn?.focus();
+  }
+  function place() {
+    if (!btn) return;
+    const z = zoom();
+    const r = unzoom(btn.getBoundingClientRect(), z);
+    const vw = innerWidth / z;
+    const vh = innerHeight / z;
+    const w = Math.min(340, vw - 16);
+    const left = Math.max(8, Math.min(r.right - w, vw - w - 8));
+    const up = r.top > vh - r.bottom;
+    const max = Math.max(140, (up ? r.top : vh - r.bottom) - 16);
+    pos = `left:${left}px;width:${w}px;max-height:${max}px;` + (up ? `bottom:${vh - r.top + 6}px` : `top:${r.bottom + 6}px`);
+  }
+
+  async function srcVod() {
+    try {
+      const sm = await import('./sources.js');
+      const st = sm.peek(vod.base) || (await sm.cached(vod.base));
+      const a = st?.actual ?? vod.info?.acct;
+      srcName = (a != null && sm.nameOf(vod.base, a)) || '';
+      if (open) refresh(false);
+    } catch {}
+  }
+  async function server() {
+    const ch = T[P.active].ch;
+    if (!ch || srvBusy) return;
+    srvBusy = true;
+    try {
+      const r = await fetch(`/api/live/${ch.id}/info`, { cache: 'no-store' });
+      srv = r.ok ? await r.json() : null;
+    } catch {
+      srv = null;
+    } finally {
+      srvBusy = false;
+    }
+    if (open) refresh(false);
+  }
+  // ask: also ask the server (live) - the local numbers are cheap, read on every tick
+  function refresh(ask = true) {
+    const v = video();
+    if (!v) return;
+    const q = v.getVideoPlaybackQuality?.();
+    const h = hls();
+    const lv = h?.levels?.[h.currentLevel] ?? h?.levels?.[0];
+    rows = infoRows({
+      el: { w: v.videoWidth, h: v.videoHeight, dropped: q?.droppedVideoFrames ?? 0, total: q?.totalVideoFrames ?? 0, buf: ahead(v.buffered, v.currentTime) },
+      hls: lv ? { bitrate: lv.bitrate, vcodec: lv.videoCodec, acodec: lv.audioCodec } : null,
+      live: live ? srv : null,
+      vod: vod?.info ?? null,
+      src: srcName,
+    });
+    recon = !!(live && srv?.reconnecting);
+    dvr = !!(live && liveState()?.dvr);
+    if (ask && live) server();
+  }
+  $effect(() => {
+    if (!open) return;
+    const iv = setInterval(refresh, 2000);
+    return () => clearInterval(iv);
+  });
+  // outside click / resize closes (as the track menu)
+  $effect(() => {
+    if (!open) return;
+    const down = (e) => !panel?.contains(e.target) && !btn?.contains(e.target) && hide(false);
+    const away = () => hide(false);
+    addEventListener('pointerdown', down, true);
+    addEventListener('resize', away);
+    return () => {
+      removeEventListener('pointerdown', down, true);
+      removeEventListener('resize', away);
+    };
+  });
+
+  function key(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    } else if (e.key === ' ' || e.key === 'Enter') {
+      // handled here: the players' own Space (play/pause) must not see it
+      e.preventDefault();
+      e.stopPropagation();
+      if (document.activeElement instanceof HTMLButtonElement && panel.contains(document.activeElement)) document.activeElement.click();
+    }
+  }
+  // focus leaving the panel (Tab, D-pad down to the bar) closes it
+  const out = (e) => e.relatedTarget && !panel?.contains(e.relatedTarget) && e.relatedTarget !== btn && hide(false);
+  function btnKey(e) {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      open ? hide() : show();
+    }
+  }
+
+  const pickAspect = (m) => ((aspect = m), setAspect(akey(), m, video()));
+  function pickSpeed(x) {
+    const v = video();
+    if (!v) return;
+    v.defaultPlaybackRate = v.playbackRate = speed = x; // default: kept over a new src (source / mode switch)
+  }
+  const moveDelay = (by) => sub && (delay = sub.setSubDelay(video(), delay + by));
+  const pickNight = () => setNight(video(), !night) && (night = !night);
+  const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+</script>
+
+<button
+  bind:this={btn}
+  class="tbtn {look}"
+  aria-haspopup="dialog"
+  aria-expanded={open}
+  aria-label={t('tools.button')}
+  title={t('tools.button')}
+  onpointerdown={(e) => e.stopPropagation()}
+  onclick={() => (open ? hide() : show())}
+  onkeydown={btnKey}
+>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" /></svg>
+</button>
+
+{#if open}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div
+    bind:this={panel}
+    class="tbox"
+    role="dialog"
+    tabindex="-1"
+    aria-label={t('tools.button')}
+    style={pos}
+    onkeydown={key}
+    onfocusout={out}
+    onpointerdown={(e) => e.stopPropagation()}
+  >
+    <section>
+      <b>{t('tools.info')}</b>
+      {#if rows.length}
+        <dl>
+          {#each rows as [k, v] (k)}<dt>{t(`tools.row.${k}`)}</dt><dd>{v}</dd>{/each}
+        </dl>
+      {:else}
+        <p class="hint">{t('tools.noInfo')}</p>
+      {/if}
+      {#if recon}<p class="warn">{t('tools.reconnecting')}</p>{/if}
+    </section>
+
+    {#if live}
+      <section class="row">
+        <button class="wide" disabled={!dvr} onclick={() => (goLive(), (dvr = false))}>{t(dvr ? 'tools.goLive' : 'tools.atLive')}</button>
+      </section>
+    {/if}
+
+    <section>
+      <b>{t('tools.aspect')}</b>
+      <div class="row">
+        {#each MODES as m (m)}
+          <button aria-pressed={aspect === m} onclick={() => pickAspect(m)}>{t(`tools.mode.${m}`)}</button>
+        {/each}
+      </div>
+      <p class="hint">{t(live ? 'tools.aspectCh' : 'tools.aspectVod')}</p>
+    </section>
+
+    {#if vod}
+      <section>
+        <b>{t('tools.speed')}</b>
+        <div class="row">
+          {#each SPEEDS as x (x)}
+            <button aria-pressed={speed === x} onclick={() => pickSpeed(x)}>{x}×</button>
+          {/each}
+        </div>
+      </section>
+      {#if sub}
+        <section>
+          <b>{t('tools.subDelay')}</b>
+          <div class="row">
+            <button onclick={() => moveDelay(-0.25)} aria-label={t('tools.earlier')}>−0.25</button>
+            <span class="val">{delay > 0 ? '+' : ''}{delay.toFixed(2)} s</span>
+            <button onclick={() => moveDelay(0.25)} aria-label={t('tools.later')}>+0.25</button>
+          </div>
+        </section>
+      {/if}
+    {/if}
+
+    <section>
+      <b>{t('tools.sleep')}</b>
+      <div class="row">
+        {#each SLEEPS as n (n)}
+          <button aria-pressed={n === 0 ? !SLEEP.at : false} onclick={() => setSleep(n)}>{n ? t('tools.sleepMin', { n }) : t('tools.sleepOff')}</button>
+        {/each}
+      </div>
+      {#if SLEEP.at}<p class="hint">{t('tools.sleepAt', { time: clock(SLEEP.at) })}</p>{/if}
+    </section>
+
+    {#if nightOk()}
+      <section>
+        <b>{t('tools.night')}</b>
+        <div class="row">
+          <button class="wide" aria-pressed={night} onclick={pickNight}>{t(night ? 'tools.on' : 'tools.off')}</button>
+        </div>
+        <p class="hint">{t('tools.nightHint')}</p>
+      </section>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .tbtn {
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    font: inherit;
+    cursor: pointer;
+    color: #fff;
+  }
+  .tbtn.bar {
+    padding: 5px 10px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .tbtn.bar:hover,
+  .tbtn.bar[aria-expanded='true'] {
+    background: rgba(255, 255, 255, 0.24);
+  }
+  .tbtn.overlay {
+    width: 30px;
+    height: 30px;
+    background: none;
+  }
+  .tbtn.overlay:hover,
+  .tbtn.overlay[aria-expanded='true'] {
+    background: rgba(255, 255, 255, 0.15);
+  }
+  .tbtn:focus-visible {
+    outline: 2px solid var(--accent, #4c8dff);
+    outline-offset: 1px;
+  }
+  .tbtn svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .tbox {
+    position: fixed;
+    z-index: 200;
+    overflow-y: auto;
+    padding: 6px 10px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border, #333);
+    background: var(--surface, #161616);
+    color: var(--text, #fff);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    font-size: 0.85rem;
+  }
+  section + section {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--divider, #2a2a2a);
+  }
+  b {
+    display: block;
+    padding: 4px 0;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #aaa);
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px 12px;
+    margin: 0;
+  }
+  dt {
+    color: var(--muted, #aaa);
+  }
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .row button {
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .row button.wide {
+    flex: 1;
+  }
+  .row button:hover,
+  .row button:focus-visible {
+    background: rgba(255, 255, 255, 0.2);
+    outline: none;
+  }
+  .row button:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent, #4c8dff);
+  }
+  .row button[aria-pressed='true'] {
+    background: var(--accent, #4c8dff);
+    color: #fff;
+  }
+  .row button:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .val {
+    min-width: 5em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .hint,
+  .warn {
+    margin: 4px 0 0;
+    font-size: 0.75rem;
+    color: var(--muted, #aaa);
+  }
+  .warn {
+    color: #f6b26b;
+  }
+</style>

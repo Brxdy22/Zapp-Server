@@ -5,7 +5,7 @@
   import { TV, zoom, dpadZaps } from './tv.js';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
-    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight, zap, mvHook,
+    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook,
   } from './player.svelte.js';
   import { shownSpot } from './spotlight.js';
   import SeekBar from './SeekBar.svelte';
@@ -107,7 +107,7 @@
   function barFor(ms = BAR_MS) {
     bar = true;
     clearTimeout(barT);
-    barT = setTimeout(() => (barEl?.querySelector('[role="menu"]') ? barFor() : hideBar()), ms); // open track menu: stay
+    barT = setTimeout(() => (barEl?.querySelector('[role="menu"], .tbox') ? barFor() : hideBar()), ms); // open track menu: stay
   }
   // Bar gone (Back or timeout): focus back where it came from (stage in full screen)
   function hideBar() {
@@ -471,7 +471,7 @@
         {/if}
         {#if act && t.ch && !t.error && !TV}
           <!-- audio/subtitle menu (lazy chunk) -->
-          <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}</span>
+          <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}{#await import('./Toolbox.svelte') then M}<M.default live look="overlay" video={activeVideo} hls={activeHls} akey={() => `ch:${T[P.active].ch?.id}`} />{/await}</span>
         {/if}
         {#if !docked && act && t.ch && !t.error && !TV}
           <SeekBar />

@@ -7,6 +7,28 @@ import { parseVtt } from './tracks.js';
 
 const EVERY = 3000; // ms between polls while playing
 const tracks = new WeakMap(); // video -> its one TextTrack (addTextTrack cannot be undone)
+const delays = new WeakMap(); // video -> subtitle delay in s (+ = later), toolbox
+export const DELAY_MAX = 10;
+
+/** Delay d rounded to 0.05 s and kept within +-DELAY_MAX. */
+export const clampDelay = (d) => Math.max(-DELAY_MAX, Math.min(DELAY_MAX, Math.round((+d || 0) * 20) / 20));
+export const subDelay = (video) => delays.get(video) || 0;
+
+/** Shift the shown and the coming cues of video by d s (replaces the previous delay). */
+export function setSubDelay(video, d) {
+  d = clampDelay(d);
+  const by = d - subDelay(video);
+  delays.set(video, d);
+  const c = tracks.get(video)?.cues;
+  if (!by || !c) return d;
+  for (let k = 0; k < c.length; k++) {
+    const q = c[k];
+    // end first when moving later (start may not pass end)
+    if (by > 0) (q.endTime += by), (q.startTime += by);
+    else (q.startTime = Math.max(0, q.startTime + by)), (q.endTime = Math.max(q.startTime, q.endTime + by));
+  }
+  return d;
+}
 
 function trackOf(video) {
   let tt = tracks.get(video);
@@ -61,7 +83,8 @@ export function subsOn(video, base, i) {
           if (seen.has(k) || !Cue) continue;
           seen.add(k);
           try {
-            tt.addCue(new Cue(c.start, c.end, c.text));
+            const d = subDelay(video);
+            tt.addCue(new Cue(Math.max(0, c.start + d), Math.max(0, c.end + d), c.text));
           } catch {}
         }
       }

@@ -12,6 +12,7 @@ import { TV, zoom } from './tv.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 import { wakeAct, WAKE_MS } from './wake.js';
+import { applyAspect, aspectOf } from './aspect.js';
 
 let Hls = null;
 let hlsP = null;
@@ -344,6 +345,7 @@ export function playIn(i, ch, rebuild = false) {
   if (r.cur != null && r.cur !== ch.id) release(i); // zap: free the old channel now
   r.cur = ch.id;
   T[i].ch = ch;
+  applyAspect(video, aspectOf(`ch:${ch.id}`)); // picture shape kept per channel (toolbox)
   T[i].blocked = false;
   T[i].error = '';
   if (!rebuild) {
@@ -615,6 +617,7 @@ export function setVolume(x) {
 }
 
 export const activeVideo = () => R[P.active].video;
+export const activeHls = () => R[P.active].hls; // toolbox stream info
 
 // Live window of the active tile for the seek bar: seekable range from the
 // playlist, "live" = where hls.js normally sits (edge - 12 s).

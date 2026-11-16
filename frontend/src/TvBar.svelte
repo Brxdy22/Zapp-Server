@@ -3,7 +3,7 @@
   // OK on the playing tile (docked, side spot or full screen) brings it up. Rows: channel info (full screen),
   // live rewind (jump back / forward by the skip step, LIVE; SeekBar.svelte), then play/pause, channel
   // down/up (Live page), mute, audio/subtitles, full screen on/off. data-nav-trap while up: the D-pad stays in.
-  import { P, T, togglePlay, setMuted, exit } from './player.svelte.js';
+  import { P, T, togglePlay, setMuted, exit, activeVideo, activeHls } from './player.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import SeekBar from './SeekBar.svelte';
   import { startPick } from './mvtv.js';
@@ -13,6 +13,7 @@
   const err = $derived(!!T[P.active].error);
   // full screen: the Live recents (RecentRow.svelte, last 8 other channels) under the buttons; a chip zaps the
   // same tile (no extra stream, nothing preloaded)
+  const akey = () => `ch:${T[P.active].ch?.id}`;
   const recents = $derived(full && RC.list.some((c) => c.id !== P.ch?.id));
 </script>
 
@@ -42,6 +43,8 @@
     </button>
     {#if !err}
       <span class="tvtrk">{#await import('./LiveTracks.svelte') then M}<M.default look="bar" />{/await}</span>
+      <!-- player toolbox: stream info, picture, sleep, Go live (lazy) -->
+      <span class="tvtrk">{#await import('./Toolbox.svelte') then M}<M.default live look="bar" video={activeVideo} hls={activeHls} akey={akey} />{/await}</span>
     {/if}
     <!-- multiview: the guide picks channels (mvtv.js) -->
     <button onclick={() => startPick()} aria-label={tt('mv.addBtn')}>

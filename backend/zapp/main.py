@@ -196,6 +196,11 @@ async def live_tracks(request):
                         headers={"Cache-Control": "no-store"})
 
 
+async def live_info(request):
+    return JSONResponse(await request.app.state.live.stats((await _channel(request))["uuid"]),
+                        headers={"Cache-Control": "no-store"})
+
+
 async def live_segment(request):
     f = request.app.state.live.segment((await _channel(request))["uuid"], request.path_params["seq"])
     if f is None:
@@ -868,6 +873,7 @@ app = Starlette(
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
         Route("/api/live/{cid:int}/tracks", live_tracks),
+        Route("/api/live/{cid:int}/info", live_info),
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),
         Route("/api/vod/movies", vod_movies),

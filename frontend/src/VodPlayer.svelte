@@ -21,6 +21,7 @@
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import { VodTracks } from './vodtracks.svelte.js';
+  import { applyAspect, aspectOf } from './aspect.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -190,6 +191,7 @@
       status = tt('vod.starting');
       video.volume = P.volume;
       video.muted = P.muted;
+      applyAspect(video, aspectOf('vod')); // picture shape (toolbox), one for all VOD
       // t: the resume spot, so the server's warm start opens upstream there (one open per start, not 0 then the spot)
       const src = `${base}/play?mode=${use}${tr.q()}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
       if (use === 'direct') {
@@ -424,7 +426,7 @@
   function wake() {
     idle = false;
     clearTimeout(idleT);
-    idleT = setTimeout(() => (idle = !video?.paused && !(TV && root?.querySelector('[role="menu"]'))), TV ? 5000 : 2500);
+    idleT = setTimeout(() => (idle = !video?.paused && !(TV && root?.querySelector('[role="menu"], .tbox'))), TV ? 5000 : 2500);
   }
   // TV: controls stay while a track / source menu is open; focus coming back onto them (the menu closed) is a
   // fresh 5 s. One listener on the player box.
@@ -795,6 +797,7 @@
           {/if}
           <span class="grow"></span>
           {#if info && tr.has}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tr.ctl(() => pickMode(mode), () => used)} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => video} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && used !== 'direct' }} />{/await}{/if}
           <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
           <input
             type="range"
