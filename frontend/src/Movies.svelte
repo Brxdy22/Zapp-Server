@@ -9,8 +9,9 @@
     k.keep = { key: null, items: [], count: 0, more: false, page: 0, idx: true };
     k.genres = null;
     k.cats = null;
+    k.n4k = 0; // 4K titles in the index (genres answer): the 4K chip shows only when > 0
   }
-  const DEF = { sort: '', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all', coll: false };
+  const DEF = { sort: '', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all', coll: false, q4k: false };
 </script>
 
 <script>
@@ -20,7 +21,7 @@
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
-  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ } from './vodfilter.js';
+  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ, parse4k, q4kQ } from './vodfilter.js';
   import { rz, TV } from './tv.js';
   import { savedSort, saveSort } from './sortpref.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
@@ -52,7 +53,7 @@
     if (i < 0) {
       try {
         const s = JSON.parse(sessionStorage.getItem(SS) || 'null');
-        if (s) return { ...DEF, ...s, sort: okSort(s.sort, dsort), r: okRating(s.r), ws: okWatch(s.ws), coll: movies && s.coll === true };
+        if (s) return { ...DEF, ...s, sort: okSort(s.sort, dsort), r: okRating(s.r), ws: okWatch(s.ws), coll: movies && s.coll === true, q4k: s.q4k === true };
       } catch {}
       return { ...DEF, sort: dsort };
     }
@@ -66,6 +67,7 @@
       g: (p.get('g') || '').split(',').filter(Boolean),
       gm: p.get('gm') === 'any' ? 'any' : 'all',
       coll: parseColl(p, movies),
+      q4k: parse4k(p),
     };
   }
 
@@ -87,6 +89,7 @@
   let idx = $state(true); // false: index still building, Dispatcharr fallback (search only)
   let genres = $state.raw(K.genres || []);
   let cats = $state.raw(K.cats || []);
+  let n4k = $state(K.n4k);
   let catRow = $state();
   let instant = false; // a category tap reloads at once (no typing debounce)
   let fill = $state(null);
@@ -110,6 +113,7 @@
     if (f.g.length) p.set('genre', f.g.join(','));
     if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
     collQ(p, f.coll);
+    q4kQ(p, f.q4k);
     return p.toString();
   }
   function hashQ() {
@@ -122,11 +126,12 @@
     if (f.g.length) p.set('g', f.g.join(','));
     if (f.gm === 'any') p.set('gm', 'any');
     collQ(p, f.coll);
+    q4kQ(p, f.q4k);
     return p.toString();
   }
   const key = $derived(api());
   const active = $derived(
-    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length + (f.coll ? 1 : 0),
+    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length + (f.coll ? 1 : 0) + (f.q4k ? 1 : 0),
   );
   const refined = $derived(refineCount(f));
 
@@ -239,7 +244,11 @@
     let tid = 0;
     fetch('/api/vod/genres' + K.q) // ETag: usually a 304
       .then((r) => r.json())
-      .then((d) => alive && (genres = K.genres = d.genres || []))
+      .then((d) => {
+        if (!alive) return;
+        genres = K.genres = d.genres || [];
+        n4k = K.n4k = d.q4k || 0;
+      })
       .catch(() => {});
     fetch('/api/vod/categories' + K.q)
       .then((r) => r.json())
@@ -426,6 +435,12 @@
           </div>
         </div>
       </details>
+      {#if n4k || f.q4k}
+        <button class="incoll q4k" class:on={f.q4k} aria-pressed={f.q4k} aria-label={t('vodfilter.only4kAria')} disabled={!idx} onclick={() => {
+          instant = true;
+          f.q4k = !f.q4k;
+        }}>{t('vodfilter.only4k')}</button>
+      {/if}
       {#if movies}
         <button class="incoll" class:on={f.coll} aria-pressed={f.coll} disabled={!idx} onclick={() => {
           instant = true;

@@ -33,6 +33,7 @@ from . import db as dbm
 from .body import Lru
 from .playback import _img
 from .search import fold
+from .trend import Trend
 
 log = logging.getLogger("zapp.themes")
 
@@ -245,6 +246,7 @@ class Themes:
         self.fill_state = {"running": False, "fetched": 0}
         self._stat = (0.0, None)
         self.loop = None
+        self.trend = Trend(db, tmdb, self.cats)  # Trending sort ranks: daily TMDB fetch, ticked by _loop
         for c in self.cats.values():
             c.themes = self
             c.on_bump.append(self.poke)
@@ -256,6 +258,7 @@ class Themes:
         for t in (self.loop, self.sync_task, self.fill_task):
             if t:
                 t.cancel()
+        await self.trend.close()
 
     def ready(self, kind) -> bool:
         return self.indexed.get(kind, False)
@@ -269,6 +272,7 @@ class Themes:
                     if (self.tmdb is not None and self.tmdb.on and (self.fill_task is None or self.fill_task.done())
                             and time.time() - self.fill_fail > 600):
                         self.fill_task = asyncio.create_task(self._fill())
+                self.trend.tick()  # once a day (first run right after start when none stored)
             except Exception as e:
                 log.warning("themes loop: %s", type(e).__name__)
             await asyncio.sleep(900)

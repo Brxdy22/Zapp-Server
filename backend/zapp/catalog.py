@@ -110,7 +110,7 @@ BODIES_MAX = 400  # grid list bodies kept (LRU)
 
 
 def _sorts(yc):
-    return {
+    d = {
         "name": "sname, id",
         "name_desc": "sname DESC, id DESC",
         "added_asc": "added IS NULL, added, id",
@@ -126,6 +126,9 @@ def _sorts(yc):
                     f"WHEN {yc} BETWEEN CAST(strftime('%Y','now') AS INTEGER) - 6 "
                     "AND CAST(strftime('%Y','now') AS INTEGER) THEN 1 ELSE 2 END), pop DESC, id"),
     }
+    # TMDB weekly trending rank (trend.py) first, then Most popular; list() reads it in two indexed parts
+    d["trending"] = "trend IS NULL, trend, " + d["popular"]
+    return d
 
 
 SORTS = _sorts("year")
@@ -560,11 +563,13 @@ class Catalog:
     # build on the read pool (db.run), so a slow query never stalls the event loop.
     @staticmethod
     def _list_key(sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0):
+                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0):
         # ws: keyed by the marks too (profile + progress scoped); len + hash keeps the key short
         # coll: 0 = off, else 1 + the collections table generation (themes.coll_gen: a rebuild misses the memo)
         w = f"|{ws}|{len(marks)}:{hash(marks)}" if ws else ""
         c = f"|c{coll}" if coll else ""
+        if q4k:
+            c += "|4k"
         return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}{w}{c}"
 
     async def alist(self, **kw) -> Body:
@@ -589,16 +594,19 @@ class Catalog:
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
     def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-             tmdb=False, page=1, category="", ws="", marks="{}", coll=0) -> Body:
+             tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0) -> Body:
         """ws: watch status filter (unwatched | progress | watched) over marks, Playback.watch_marks JSON
         of this kind (movie: id -> 1 finished / 0 in progress; series: id -> finished episodes).
         coll: movies in a listed TMDB collection (the `collections` table, >= 2 library parts; tmdb_text
-        (kind, coll) index); truthy = on (alist passes 1 + coll_gen), movies only."""
+        (kind, coll) index); truthy = on (alist passes 1 + coll_gen), movies only.
+        q4k: 4K titles only (q = '4K', written at index build; (q, added) index).
+        sort=trending: TMDB trending rank (trend, 1 = top) then Most popular, as two indexed reads: the ranked
+        titles by the (trend) index, then the rest (trend IS NULL) in Most popular order."""
         k = self.k
         if coll and k.kind != "movie":
             coll = 0
         key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category,
-                             ws, marks, coll)
+                             ws, marks, coll, q4k)
         hit = self.bodies.get(key)
         if hit:
             return hit
@@ -638,6 +646,8 @@ class Catalog:
         if coll:  # member TMDB ids (themes.coll_tids, cached per collections rebuild) -> movies_tmdb probes
             where.append("tmdb_id IN (SELECT value FROM json_each(?))")
             args.append(th.coll_tids(rd) if th is not None else "[]")
+        if q4k:
+            where.append("q = '4K'")
         if ws in WATCH:
             ids = "SELECT CAST(key AS INTEGER) FROM json_each(?)"
             # series done = finished episodes reach its episode count (unknown count: never done)
@@ -658,6 +668,9 @@ class Catalog:
                      else len(rk[1]))
             rows = rd.execute(f"SELECT m.* FROM {sub} ORDER BY zr.key LIMIT ? OFFSET ?",
                               args + [ranked, PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
+        elif sort == "trending":
+            count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
+            rows = self._trending(rd, cols, where, args, (page - 1) * PAGE_SIZE)
         else:
             count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
             rows = rd.execute(
@@ -668,6 +681,23 @@ class Catalog:
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
         b.pids = tuple(i["poster"] for i in items if i["poster"])
         return self._keep(gen, key, b)
+
+    def _trending(self, rd, cols, where, args, off):
+        """One grid page in Trending order: ranked titles (trend index range, a few dozen rows) then the rest
+        (trend IS NULL) in Most popular order. Ties (one title from several providers): popular order."""
+        k = self.k
+        tw = " WHERE " + " AND ".join(where + ["trend IS NOT NULL"])
+        pop = k.sorts["popular"]
+        ix = f" INDEXED BY {k.table}_trend"  # the planner scans on small / unanalyzed tables otherwise
+        rows = rd.execute(f"SELECT {cols} FROM {k.table}{ix}{tw} ORDER BY trend, {pop} LIMIT ? OFFSET ?",
+                          args + [PAGE_SIZE, off]).fetchall()
+        need = PAGE_SIZE - len(rows)
+        if need <= 0:
+            return rows
+        nt = len(rows) + off if rows else rd.execute(f"SELECT COUNT(*) FROM {k.table}{ix}{tw}", args).fetchone()[0]
+        rw = " WHERE " + " AND ".join(where + ["+trend IS NULL"])  # +: not by the trend index (most rows)
+        return rows + rd.execute(f"SELECT {cols} FROM {k.table}{rw} ORDER BY {pop} LIMIT ? OFFSET ?",
+                                 args + [need, max(0, off - nt)]).fetchall()
 
     def _keep(self, gen, key, b):
         """Memo b unless a bump came while it was built (it may hold old data: served once, not kept)."""
@@ -685,7 +715,10 @@ class Catalog:
         c = Counter()
         for (g,) in self.rd().execute(f"SELECT genres FROM {self.k.table} WHERE genres != ''"):
             c.update(x for x in g.split("|") if x)
-        out = {"genres": [{"name": k, "count": v} for k, v in c.most_common() if v >= 3], "ready": self.ready}
+        # q4k: 4K titles in the index ((q, added) index): the grid's 4K chip shows only when > 0
+        n4k = self.rd().execute(f"SELECT COUNT(*) FROM {self.k.table} WHERE q = '4K'").fetchone()[0]
+        out = {"genres": [{"name": k, "count": v} for k, v in c.most_common() if v >= 3], "ready": self.ready,
+               "q4k": n4k}
         return self._keep(gen, "\0genres", Body(out))
 
     def categories(self) -> Body:

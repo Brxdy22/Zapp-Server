@@ -6,7 +6,8 @@ export const DEF_SORT = 'popular';
 // menu order; labels: vodfilter.sort.<key> (menu), vodfilter.pill.<key> (pill)
 // relevance: theme search rank, offered (and the default) only while a search query is set
 export const REL = 'relevance';
-export const SORTS = [REL, 'added', 'added_asc', 'name', 'name_desc', 'rating', 'rating_asc', 'popular', 'year', 'year_asc'];
+// trending: TMDB weekly trending rank (daily server fetch), then Most popular (all of it without TMDB)
+export const SORTS = [REL, 'added', 'added_asc', 'name', 'name_desc', 'rating', 'rating_asc', 'popular', 'trending', 'year', 'year_asc'];
 export const RATINGS = ['', '5', '6', '7', '8'];
 export const WATCH = ['', 'unwatched', 'progress', 'watched'];
 
@@ -59,6 +60,12 @@ export function refineApi(p, f) {
 export const parseColl = (p, movies = true) => movies && p.get('coll') === '1';
 export function collQ(p, on) {
   if (on) p.set('coll', '1');
+}
+
+// "4K" chip (Movies and Series): hash and API both q4k=1 (titles whose name carries 4K, server q column)
+export const parse4k = (p) => p.get('q4k') === '1';
+export function q4kQ(p, on) {
+  if (on) p.set('q4k', '1');
 }
 
 // Count of Refine filters on (the pill badge)

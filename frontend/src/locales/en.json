@@ -605,6 +605,7 @@
       "rating": "Top rated",
       "rating_asc": "Lowest rated first",
       "popular": "Most popular",
+      "trending": "Trending this week",
       "year": "Release year (newest)",
       "year_asc": "Release year (oldest)"
     },
@@ -617,6 +618,7 @@
       "rating": "Top rated",
       "rating_asc": "Lowest rated",
       "popular": "Popular",
+      "trending": "Trending",
       "year": "Year, newest",
       "year_asc": "Year, oldest"
     },
@@ -640,6 +642,8 @@
     "matchAll": "Match all",
     "matchAny": "Match any",
     "inColl": "In a collection",
+    "only4k": "4K",
+    "only4kAria": "4K titles only",
     "noGenres": "No genres yet.",
     "reset": "Reset",
     "categories": "Categories",
