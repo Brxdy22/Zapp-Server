@@ -89,7 +89,7 @@ const NOCARET = /^(button|submit|reset|checkbox|radio|color|file|image)$/;
  * Up/Down always leave (except textarea and range). Left/Right only at the caret ends.
  */
 export function fieldLeaves(key, tag, type, start, end, len) {
-  if (tag === 'SELECT') return true; // D-pad: OK opens the native picker, arrows move on
+  if (tag === 'SELECT') return true; // D-pad: OK opens the Zapp picker (selmenu.js), arrows move on
   const v = key === 'ArrowUp' || key === 'ArrowDown';
   if (tag === 'INPUT' && NOCARET.test(type)) return true;
   if (tag === 'INPUT' && type === 'range') return v;
@@ -224,4 +224,34 @@ export function dblBack(ms = 350, min = 80) {
 export function entryOf(groups, ok) {
   for (const g of groups) for (const el of g) if (ok(el)) return el;
   return null;
+}
+
+/**
+ * TV select picker (selmenu.js) rows from a <select>'s options in order: opts = [{ label, value, disabled,
+ * group }] (group: its <optgroup> label, or null; a disabled optgroup disables its options). A group header
+ * row { g } comes before the first option of each group. Option rows: { o: option index, label, value,
+ * disabled, on: the selected one }. at = row index of the selected option (else the first enabled, else -1).
+ */
+export function selRows(opts, selected) {
+  const rows = [];
+  let g = null,
+    at = -1;
+  opts.forEach((o, k) => {
+    if ((o.group ?? null) !== g && (g = o.group ?? null) != null) rows.push({ g });
+    const on = k === selected;
+    if (on && !o.disabled) at = rows.length;
+    rows.push({ o: k, label: o.label, value: o.value, disabled: !!o.disabled, on });
+  });
+  if (at < 0) at = rows.findIndex((r) => r.o != null && !r.disabled);
+  return { rows, at };
+}
+
+/** Next enabled option row from row i, dir +1 / -1, wrapping; headers and disabled options skipped. -1: none. */
+export function selStep(rows, i, dir) {
+  const n = rows.length;
+  for (let k = 1; k <= n; k++) {
+    const j = (((i + dir * k) % n) + n) % n;
+    if (rows[j].o != null && !rows[j].disabled) return j;
+  }
+  return -1;
 }

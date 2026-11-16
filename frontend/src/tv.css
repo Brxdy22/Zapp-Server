@@ -342,3 +342,40 @@ html.tv .player:not(.tvfs) .tiles.mvtv .err p {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
+/* select picker (selmenu.js): long lists scroll inside, current value marked, group headers */
+.tvsm > div {
+  max-width: min(560px, 90vw);
+  max-height: 86vh;
+}
+.tvsm-l {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 3px;
+}
+.tvsm-l button {
+  flex: none;
+  position: relative;
+  padding-right: 40px;
+}
+.tvsm-l button.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+.tvsm-l button.on::after {
+  content: '\2713';
+  position: absolute;
+  right: 14px;
+}
+.tvsm-l button:disabled {
+  opacity: 0.4;
+}
+.tvsm-g {
+  margin: 8px 14px 2px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--muted);
+}

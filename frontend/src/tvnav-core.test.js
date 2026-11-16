@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, selRows, selStep } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -104,9 +104,9 @@ test('index.html inline zoom matches autoZoom', () => {
 test('desktop bundle: TV code only behind dynamic import()', () => {
   const dir = new URL('.', import.meta.url);
   for (const f of readdirSync(dir)) {
-    if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js') || /^tv(nav|keys)/.test(f)) continue;
+    if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js') || /^(tv(nav|keys)|selmenu)\./.test(f)) continue; // TV chunks themselves
     const src = readFileSync(new URL(f, dir), 'utf8');
-    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvnav-core|tvkeys)\.js['"]/m, f);
+    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvnav-core|tvkeys|selmenu)\.js['"]/m, f);
     assert.doesNotMatch(src, /^\s*import\s+['"]\.\/tv\.css['"]/m, f);
   }
 });
@@ -219,4 +219,28 @@ test('entryOf: data-nav-first spot first, then the first content box with a usab
   const lazy = function* () { seen++; yield [b]; seen++; yield [c]; };
   assert.equal(entryOf(lazy(), ok).n, 'tile1');
   assert.equal(seen, 1); // later boxes are not queried
+});
+
+test('selRows / selStep: group headers, disabled options, selected mark, wrap', () => {
+  const opts = [
+    { label: 'Auto', value: '', group: null },
+    { label: 'A', value: 'a', group: 'G1' },
+    { label: 'B', value: 'b', group: 'G1', disabled: true },
+    { label: 'C', value: 'c', group: 'G2' },
+  ];
+  const { rows, at } = selRows(opts, 3);
+  assert.deepEqual(rows.map((r) => r.g ?? r.label), ['Auto', 'G1', 'A', 'B', 'G2', 'C']);
+  assert.equal(at, 5);
+  assert.equal(rows[5].on, true);
+  assert.equal(rows[0].on, false);
+  assert.equal(selStep(rows, 5, 1), 0); // wrap down past the end
+  assert.equal(selStep(rows, 0, -1), 5); // wrap up
+  assert.equal(selStep(rows, 2, 1), 5); // skips disabled B and the G2 header
+  assert.equal(selStep(rows, 5, -1), 2);
+  assert.equal(selRows(opts, 2).at, 0); // selected is disabled: first enabled
+  assert.equal(selRows(opts, -1).at, 0); // nothing selected
+  const none = selRows([{ label: 'x', value: 'x', disabled: true }], 0);
+  assert.equal(none.at, -1);
+  assert.equal(selStep(none.rows, 0, 1), -1);
+  assert.equal(selStep([], 0, 1), -1);
 });

@@ -334,12 +334,35 @@ add.call(window, 'keydown', () => typed++, true);
 // Capture phase, before every page handler. Text fields keep their own Enter (keyboard).
 const ok = okKeys({ onHold: (el) => el.isConnected && el.dispatchEvent(new CustomEvent('tvhold', { bubbles: true })) });
 const okStop = (e) => (e.preventDefault(), e.stopImmediatePropagation());
+// <select>: the Zapp picker (selmenu.js, own lazy chunk) instead of the system one; opens on the OK keyup
+// (a held OK's extra keydowns never pick in it), or on a pointer press. One delegated listener, no per-select.
+let selOk = null,
+  sm = null;
+function selOpen(el) {
+  (sm ||= import('./selmenu.js')).then((m) => m.open(el)).catch(() => (sm = null));
+}
+add.call(
+  window,
+  'mousedown',
+  (e) => {
+    const el = e.target?.closest?.('select');
+    if (!el || el.disabled || e.button) return;
+    e.preventDefault();
+    el.focus({ preventScroll: true });
+    selOpen(el);
+  },
+  true,
+);
 add.call(
   window,
   'keydown',
   (e) => {
     if (e.key !== 'Enter' || e.isComposing) return;
     const t = document.activeElement;
+    if (t?.tagName === 'SELECT' && !t.disabled) {
+      selOk = t;
+      return okStop(e);
+    }
     if (isText(t)) return;
     if (ok.down(holdKind(t) ? t : null, e.timeStamp || performance.now()) !== 'pass') okStop(e);
   },
@@ -350,6 +373,13 @@ add.call(
   'keyup',
   (e) => {
     if (e.key !== 'Enter') return;
+    if (selOk) {
+      const el = selOk;
+      selOk = null;
+      okStop(e);
+      if (el.isConnected && document.activeElement === el) selOpen(el);
+      return;
+    }
     const { act, el } = ok.up();
     if (act === 'pass') return;
     okStop(e);
@@ -357,7 +387,7 @@ add.call(
   },
   true,
 );
-addEventListener('blur', () => ok.reset());
+addEventListener('blur', () => (ok.reset(), (selOk = null)));
 
 addEventListener('focusin', (e) => {
   const t = e.target;
@@ -477,7 +507,7 @@ function tip(t) {
 // around it go back to the top / start and it gets a 'tvtop' event (Guide: first channel, time back to now).
 // No entry (yet: page chunk still loading after a history step): first focusable on screen, else the rail.
 const dbl = dblBack();
-const BUSY = `${MODAL}, [role="menu"], .tvbm, .mvpick`;
+const BUSY = `${MODAL}, [role="menu"], .tvbm, .mvpick`; // .tvbm: hold-Back menu and select picker
 const plain = () => !document.querySelector(BUSY) && !isText(document.activeElement);
 const usable = (el) =>
   (el.tabIndex >= 0 || el.hasAttribute('data-nav')) && !el.disabled && !isText(el) && !el.closest('[data-nav-skip]') && shown(el) && el.getClientRects().length > 0;
