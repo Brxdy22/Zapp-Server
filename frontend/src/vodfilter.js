@@ -1,7 +1,8 @@
 // Movies/Series sort + Refine menu: pure helpers (no Svelte, unit-tested in vodfilter.test.js).
 // Sort keys are the backend's (catalog._sorts); `year`/`year_asc` stay valid for old links.
 
-export const DEF_SORT = 'added';
+// default when no sort was saved for the tab (sortpref.js keeps the last pick per tab and profile)
+export const DEF_SORT = 'popular';
 // menu order; labels: vodfilter.sort.<key> (menu), vodfilter.pill.<key> (pill)
 // relevance: theme search rank, offered (and the default) only while a search query is set
 export const REL = 'relevance';
@@ -9,7 +10,7 @@ export const SORTS = [REL, 'added', 'added_asc', 'name', 'name_desc', 'rating', 
 export const RATINGS = ['', '5', '6', '7', '8'];
 export const WATCH = ['', 'unwatched', 'progress', 'watched'];
 
-export const okSort = (s) => (SORTS.includes(s) ? s : DEF_SORT);
+export const okSort = (s, def = DEF_SORT) => (SORTS.includes(s) ? s : def);
 export const okWatch = (s) => (WATCH.includes(s) ? s : '');
 // min rating: 0 < r <= 10, as written ('7.5' from old links kept)
 export function okRating(v) {
@@ -22,25 +23,27 @@ export const menuSorts = (hasQ) => (hasQ ? SORTS : SORTS.filter((s) => s !== REL
 
 // Sort after the query changed from had to has (non-empty): a new search starts at Best match unless
 // another sort was picked; clearing the search leaves Best match for the default.
-export function sortForQuery(sort, had, has) {
-  if (has && !had && sort === DEF_SORT) return REL;
-  if (!has && sort === REL) return DEF_SORT;
+// def: the tab's default (its saved sort).
+export function sortForQuery(sort, had, has, def = DEF_SORT) {
+  if (has && !had && sort === def) return REL;
+  if (!has && sort === REL) return def;
   return sort;
 }
 
 // Filter state from a hash query (URLSearchParams). minr = new name, r = old links.
 // A link with q= and no sort= ("See all" from the search box) opens at Best match.
-export function parseRefine(p) {
+// def: the sort a link without sort= opens at (the tab's saved sort).
+export function parseRefine(p, def = DEF_SORT) {
   return {
-    sort: okSort(p.get('sort') || ((p.get('q') || '').trim() ? REL : DEF_SORT)),
+    sort: okSort(p.get('sort') || ((p.get('q') || '').trim() ? REL : def), def),
     r: okRating(p.get('minr') || p.get('r') || ''),
     ws: okWatch(p.get('ws') || ''),
   };
 }
 
-// Hash query side (defaults left out)
-export function refineHash(p, f) {
-  if (f.sort !== DEF_SORT) p.set('sort', f.sort);
+// Hash query side (defaults left out; def = the tab's saved sort)
+export function refineHash(p, f, def = DEF_SORT) {
+  if (f.sort !== def) p.set('sort', f.sort);
   if (f.r) p.set('minr', f.r);
   if (f.ws) p.set('ws', f.ws);
 }

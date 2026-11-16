@@ -9,7 +9,7 @@ import {
 const q = (s) => new URLSearchParams(s);
 
 test('parse: defaults, new names, old links', () => {
-  assert.deepEqual(parseRefine(q('')), { sort: 'added', r: '', ws: '' });
+  assert.deepEqual(parseRefine(q('')), { sort: 'popular', r: '', ws: '' }); // default: Most popular
   assert.deepEqual(parseRefine(q('sort=name_desc&minr=7&ws=progress')), { sort: 'name_desc', r: '7', ws: 'progress' });
   assert.equal(parseRefine(q('sort=popular&g=Drama')).sort, 'popular'); // Dashboard link
   assert.equal(parseRefine(q('sort=year')).sort, 'year'); // old default still valid
@@ -127,4 +127,21 @@ test('seriesMark: done, share or none', async () => {
   assert.equal(seriesMark(0, 10), 0.04);
   assert.equal(seriesMark(3, 0), 0.04); // unknown count: never done
   assert.equal(seriesMark(9.99, 10), 0.99);
+});
+
+test('saved tab sort is the default of links, hash and search clear', () => {
+  const q = (s) => new URLSearchParams(s);
+  assert.equal(parseRefine(q(''), 'name').sort, 'name'); // genre / service link without sort=
+  assert.equal(parseRefine(q('sort=popular'), 'name').sort, 'popular'); // Top row link keeps its sort
+  assert.equal(parseRefine(q('q=x'), 'name').sort, REL);
+  assert.equal(parseRefine(q('sort=bogus'), 'rating').sort, 'rating');
+  const h = new URLSearchParams();
+  refineHash(h, { sort: 'name', r: '', ws: '' }, 'name');
+  assert.equal(h.toString(), '');
+  const h2 = new URLSearchParams();
+  refineHash(h2, { sort: 'popular', r: '', ws: '' }, 'name');
+  assert.equal(h2.toString(), 'sort=popular');
+  assert.equal(sortForQuery('name', false, true, 'name'), REL);
+  assert.equal(sortForQuery(REL, true, false, 'name'), 'name');
+  assert.equal(okSort('x', 'added'), 'added');
 });

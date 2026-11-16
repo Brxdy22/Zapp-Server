@@ -10,7 +10,7 @@
     k.genres = null;
     k.cats = null;
   }
-  const DEF = { sort: 'added', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all' };
+  const DEF = { sort: '', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all' };
 </script>
 
 <script>
@@ -20,8 +20,9 @@
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
-  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, seriesMarks, seriesMark } from './vodfilter.js';
+  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark } from './vodfilter.js';
   import { rz, TV } from './tv.js';
+  import { savedSort, saveSort } from './sortpref.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
   // #/series?..) so Back keeps them, and in sessionStorage so the tab link
@@ -39,9 +40,11 @@
   const SS = K.ss;
   const noun = $derived(t(`vodfilter.noun.${K.noun}`));
 
+  // the tab's saved Sort by (per profile, localStorage): what a list without sort= opens at
+  let dsort = savedSort(K.page);
   function fromHash() {
     const o = readHash();
-    if (!o.q.trim()) o.sort = sortForQuery(o.sort, false, false); // Best match needs a query
+    if (!o.q.trim()) o.sort = sortForQuery(o.sort, false, false, dsort); // Best match needs a query
     return o;
   }
   function readHash() {
@@ -49,13 +52,13 @@
     if (i < 0) {
       try {
         const s = JSON.parse(sessionStorage.getItem(SS) || 'null');
-        if (s) return { ...DEF, ...s, sort: okSort(s.sort), r: okRating(s.r), ws: okWatch(s.ws) };
+        if (s) return { ...DEF, ...s, sort: okSort(s.sort, dsort), r: okRating(s.r), ws: okWatch(s.ws) };
       } catch {}
-      return { ...DEF };
+      return { ...DEF, sort: dsort };
     }
     const p = new URLSearchParams(location.hash.slice(i + 1));
     return {
-      ...parseRefine(p), // sort, r (minr, or r on old links), ws
+      ...parseRefine(p, dsort), // sort, r (minr, or r on old links), ws
       q: p.get('q') || '',
       c: p.get('c') || '',
       yf: p.get('yf') || '',
@@ -71,7 +74,7 @@
   $effect(() => {
     const has = !!f.q.trim();
     untrack(() => {
-      if (has !== hadQ) f.sort = sortForQuery(f.sort, hadQ, has);
+      if (has !== hadQ) f.sort = sortForQuery(f.sort, hadQ, has, dsort);
       hadQ = has;
     });
   });
@@ -109,7 +112,7 @@
   }
   function hashQ() {
     const p = new URLSearchParams();
-    refineHash(p, f);
+    refineHash(p, f, dsort);
     if (f.q.trim()) p.set('q', f.q.trim());
     if (f.c) p.set('c', f.c);
     if (yr(f.yf)) p.set('yf', yr(f.yf));
@@ -143,6 +146,10 @@
   }
   function setRefine(field, v) {
     if (f[field] === v) return;
+    if (field === 'sort') {
+      saveSort(K.page, v); // kept for this tab and profile (not Best match)
+      if (v !== REL) dsort = v;
+    }
     instant = true; // a menu pick reloads at once
     f[field] = v;
   }
