@@ -657,13 +657,6 @@
   .docked video {
     max-height: var(--dock-h, 55vh);
   }
-  /* Docked live: the browser's own bar shows "0:00" and a seek line that mean nothing on a live stream.
-     Keep play, volume and full screen; drop the time and timeline (Chromium; others ignore it) */
-  video::-webkit-media-controls-timeline,
-  video::-webkit-media-controls-current-time-display,
-  video::-webkit-media-controls-time-remaining-display {
-    display: none;
-  }
   .head {
     display: flex;
     align-items: center;
