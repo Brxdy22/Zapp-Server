@@ -214,3 +214,14 @@ export function dblBack(ms = 350, min = 80) {
     },
   };
 }
+
+/**
+ * First entry of a page (double-tap Back target): groups are candidate lists in priority order (tvnav.js:
+ * [data-nav-first] spots, then the focusables of each [data-nav-list] content box in DOM order); ok(el) =
+ * usable (on screen, enabled, not a text field, not in [data-nav-skip] like a shelf's View all link).
+ * Returns the first usable one of the first group that has one, else null (caller: first focusable).
+ */
+export function entryOf(groups, ok) {
+  for (const g of groups) for (const el of g) if (ok(el)) return el;
+  return null;
+}

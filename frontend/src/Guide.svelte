@@ -396,6 +396,16 @@
     });
   });
 
+  // TV double-tap Back (tvnav.js 'tvtop'): first channel row, top of the list, time back to now
+  function toTop() {
+    if (!rows.length) return;
+    sel = { r: 0, p: -1 };
+    pin = rows[0].ch.id;
+    follow = true;
+    if (gridEl) gridEl.scrollTop = 0;
+    if (gridEl && win) applyFollow();
+  }
+
   function jumpNow() {
     follow = true;
     if (gridEl && win) applyFollow();
@@ -716,6 +726,7 @@
     data-hold={TV ? 'ok' : undefined}
     ontvok={() => okRow(rows[sel.r])}
     ontvhold={holdSel}
+    ontvtop={toTop}
     oncontextmenu={ctxCell}
     tabindex="0"
     data-nav-first

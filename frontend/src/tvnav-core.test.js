@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -202,4 +202,21 @@ test('dblBack: second plain Back within 350 ms jumps; repeats, slow taps and bus
   assert.equal(e.tap(300, true), true);
   assert.equal(e.tap(5000, false), false);
   assert.equal(e.tap(5100, true), false); // first was busy
+});
+
+test('entryOf: data-nav-first spot first, then the first content box with a usable item, else null', () => {
+  const ok = (el) => el.ok;
+  const a = { n: 'play', ok: false },
+    b = { n: 'tile1', ok: true },
+    c = { n: 'tile2', ok: true },
+    v = { n: 'viewall', ok: false };
+  assert.equal(entryOf([[{ n: 'grid', ok: true }], [b]], ok).n, 'grid'); // Guide grid / Title Play
+  assert.equal(entryOf([[a], [v, b, c]], ok).n, 'tile1'); // disabled Play, View all skipped
+  assert.equal(entryOf([[], [], [c]], ok).n, 'tile2'); // empty first box: next box
+  assert.equal(entryOf([[], [a, v]], ok), null); // nothing usable: caller falls back
+  assert.equal(entryOf([], ok), null);
+  let seen = 0;
+  const lazy = function* () { seen++; yield [b]; seen++; yield [c]; };
+  assert.equal(entryOf(lazy(), ok).n, 'tile1');
+  assert.equal(seen, 1); // later boxes are not queried
 });

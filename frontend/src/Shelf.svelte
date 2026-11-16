@@ -340,13 +340,14 @@
     {#if hasHead}
       <div class="hd">
         <h3 aria-hidden={head ? undefined : 'true'}>{head || ' '}</h3>
-        {#if all && tiles.length}<a class="all" href={all}>{t('shelf.viewAll')}</a>{/if}
+        {#if all && tiles.length}<a class="all" data-nav-skip href={all}>{t('shelf.viewAll')}</a>{/if}
       </div>
     {/if}
     <!-- svelte-ignore a11y_no_static_element_interactions (arrow state refresh on hover) -->
     <div class="wrap" onpointerenter={edges}>
       <div
         class="scroller"
+        data-nav-list
         bind:this={scroller}
         style:padding-top={virtual && win.pt ? `${win.pt + 2}px` : null}
         style:padding-bottom={virtual && win.pb ? `${win.pb + 2}px` : null}

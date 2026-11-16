@@ -162,7 +162,7 @@
       {:else if view === 'liked'}
         <Shelf id="liked" grid empty={t('mine.noLiked')} />
       {:else if favs.length}
-        <div class="scroller wrapall">
+        <div class="scroller wrapall" data-nav-list>
           {@render chans(favs)}
         </div>
       {:else if favDone}
@@ -180,8 +180,8 @@
 
     {#if favs.length}
       <section class="chs">
-        <div class="hd"><h3>{ROWS.channels}</h3><a class="all" href="#/myzapp/channels">{t('shelf.viewAll')}</a></div>
-        <div class="scroller">
+        <div class="hd"><h3>{ROWS.channels}</h3><a class="all" data-nav-skip href="#/myzapp/channels">{t('shelf.viewAll')}</a></div>
+        <div class="scroller" data-nav-list>
           {@render chans(favs)}
         </div>
       </section>

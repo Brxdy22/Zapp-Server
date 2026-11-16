@@ -28,7 +28,8 @@
   </div>
 {/if}
 
-<div class="grid" class:locked={L.locked}>
+<!-- data-nav-list / data-nav-skip: TV double-tap Back goes to the first box item, never a box header (tvnav.js) -->
+<div class="grid" data-nav-list class:locked={L.locked}>
   {#each L.order as id (id)}
     {@const B = L.boxes[id]}
     {@const sz = L.sizes[id]}
@@ -56,7 +57,7 @@
       style:height={sz?.h ? `${sz.h}px` : null}
     >
       <div class="pbody">
-        <h2>
+        <h2 data-nav-skip>
           {#if to}
             <a class="ttl tlink" href={to}>{B.title}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg></a>
           {:else}

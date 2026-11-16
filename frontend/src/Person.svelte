@@ -72,7 +72,7 @@
   </header>
 
   {#snippet grid(list, kind)}
-    <div class="grid">
+    <div class="grid" data-nav-list>
       {#each list as m (m.id)}
         <a class="card" href={`#/vod/${kind}/${m.id}`} title={m.name} onclick={() => seed.set(`${kind}:${m.id}`, m)}>
           <div class="poster">

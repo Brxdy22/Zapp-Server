@@ -216,7 +216,7 @@
         {#if d?.plot}<p class="plot">{d.plot}</p>{:else if !d && !error}<p class="plot muted">{t('vodfilter.loading')}</p>{/if}
         {#if error}<p class="plot muted">{error}</p>{/if}
         <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into the episodes) -->
-        <div class="actions" onkeydown={TV && series ? actDown : undefined}>
+        <div class="actions" data-nav-list onkeydown={TV && series ? actDown : undefined}>
           <button class="play" data-nav-first onclick={() => playMain()} disabled={series && !eps.length}>
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
             {playText}

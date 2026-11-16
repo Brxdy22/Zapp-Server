@@ -438,7 +438,7 @@
   {#if !f.q.trim() && !active && !f.c}<ContCards kind={movies ? 'movie' : 'episode'} />{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: up into Continue watching, down waits for the next page) -->
-  <div class="grid" use:lift onkeydown={TV ? gridKey : undefined}>
+  <div class="grid" data-nav-list use:lift onkeydown={TV ? gridKey : undefined}>
     {#each items as m (m.id)}
       {@const pm = movies ? PL.d.m[m.id] : sm[m.id] != null ? [seriesMark(sm[m.id], m.episodes)] : null}
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>

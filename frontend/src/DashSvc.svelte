@@ -22,7 +22,7 @@
 {/key}
 
 {#snippet boxHead(id)}
-  {#if id === 'new' || id === 'pop'}<a class="va" href={all(id)}>{t('catalog.svc.viewAll')}</a>{/if}
+  {#if id === 'new' || id === 'pop'}<a class="va" data-nav-skip href={all(id)}>{t('catalog.svc.viewAll')}</a>{/if}
 {/snippet}
 
 {#snippet box(id)}

@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf } from './tvnav-core.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 import { lazy } from './i18n.svelte.js';
@@ -469,22 +469,44 @@ function tip(t) {
 // ---------- Back key (APK: evaluateJavascript("window.zappTV&&window.zappTV.back()")) ----------
 // true: the web used it (closed a menu / dialog / mini player, or moved to the rail). false: the APK goes
 // back in history or exits. Fullscreen video: false, the APK leaves its fullscreen view first.
-// Double-tap Back (dblBack): the second press jumps to the top of the page showing, on a plain page only
-// (full-screen players and multiview are [data-nav-trap], dialogs aria-modal; menus, hold-Back menu, multiview
-// pick banner, keyboard).
+// Double-tap Back (dblBack): the second press goes to the first entry of the page showing, on a plain page
+// only (full-screen players and multiview are [data-nav-trap], dialogs aria-modal; menus, hold-Back menu,
+// multiview pick banner, keyboard). First entry (entryOf): the page's [data-nav-first] spot (Guide grid, Title
+// Play), else the first item of its first [data-nav-list] content box (VOD grid, Dashboard boxes, My Zapp
+// shelves, Settings), never a toolbar / chip / search row above it nor a [data-nav-skip] link; scroll boxes
+// around it go back to the top / start and it gets a 'tvtop' event (Guide: first channel, time back to now).
+// No entry (yet: page chunk still loading after a history step): first focusable on screen, else the rail.
 const dbl = dblBack();
 const BUSY = `${MODAL}, [role="menu"], .tvbm, .mvpick`;
 const plain = () => !document.querySelector(BUSY) && !isText(document.activeElement);
+const usable = (el) =>
+  (el.tabIndex >= 0 || el.hasAttribute('data-nav')) && !el.disabled && !isText(el) && !el.closest('[data-nav-skip]') && shown(el) && el.getClientRects().length > 0;
+function* entries(main) {
+  yield main.querySelectorAll('[data-nav-first]');
+  for (const box of main.querySelectorAll('[data-nav-list]')) yield box.querySelectorAll(SEL);
+}
+const unscroll = (from, stop) => {
+  for (let n = from; n && n !== stop; n = n.parentElement) {
+    if (n.scrollTop > 0) n.scrollTop = 0;
+    if (n.scrollLeft > 0) n.scrollLeft = 0;
+  }
+};
 function toTop() {
   const main = mainEl();
   if (!main) return;
   const a = document.activeElement;
   const seed = main.contains(a) ? a : lastMain?.isConnected ? lastMain : null;
-  for (let n = seed?.parentElement; n && n !== main.parentElement; n = n.parentElement) if (n.scrollTop > 0) n.scrollTop = 0;
+  unscroll(seed?.parentElement, main);
   if (main.scrollTop > 0) main.scrollTop = 0;
   if (document.scrollingElement?.scrollTop > 0) document.scrollingElement.scrollTop = 0;
-  const el = first(main) || railEl()?.querySelector('a.on');
-  if (el) go(el);
+  const el = entryOf(entries(main), usable);
+  if (el) {
+    unscroll(el.parentElement, main);
+    el.dispatchEvent(new CustomEvent('tvtop'));
+    return go(el);
+  }
+  const f = first(main) || railEl()?.querySelector('a.on');
+  if (f) go(f);
 }
 
 function back() {

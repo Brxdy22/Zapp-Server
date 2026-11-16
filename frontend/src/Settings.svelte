@@ -207,7 +207,7 @@
 {/snippet}
 
 <!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js) -->
-<div class="set" data-nav-lines>
+<div class="set" data-nav-lines data-nav-list>
   <h1>{t('settings.title')}</h1>
   {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
 
