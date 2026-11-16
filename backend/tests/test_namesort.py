@@ -120,6 +120,12 @@ class Rebuild(unittest.IsolatedAsyncioTestCase):
                                      ("NF - The Swarm", "swarm"))
                     self.assertEqual(ids(cat.list(sort="name")), ORDER)
                     self.assertEqual(ids(cat.list(sort="name_desc")), ORDER[::-1])
+                    # v6: the index build writes the quality column (same badge as the cards)
+                    self.assertEqual(conn.execute(f"SELECT id FROM {t} WHERE q = '4K' ORDER BY id").fetchall(),
+                                     [(2,), (6,)])
+                    conn.execute(f"UPDATE {t} SET q = NULL")
+                    await cat._build()  # rebuild rewrites it
+                    self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {t} WHERE q = '4K'").fetchone()[0], 2)
             finally:
                 conn.close()
 

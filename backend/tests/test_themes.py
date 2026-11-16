@@ -5,6 +5,7 @@ import asyncio
 import json
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -251,7 +252,7 @@ class FakeApi:
                                   "alternative_titles": {"results": [{"title": "Elf Town"}, {"title": "Elf City"}]}})
         return FakeResp(200, {"title": f"T{tid}", "original_title": f"T{tid}", "overview": "Plot.", "tagline": "Tag.",
                               "keywords": {"keywords": [{"name": "snow"}, {"name": "x|y"}]},
-                              "belongs_to_collection": {"name": "Saga"},
+                              "belongs_to_collection": {"id": 777, "name": "Saga"},
                               "credits": {"cast": [{"id": i, "name": f"A{i}"} for i in range(1, 13)],
                                           "crew": [{"id": 50, "name": "D One", "job": "Director"},
                                                    {"id": 51, "name": "W One", "job": "Writer"}]},
@@ -302,11 +303,62 @@ class FillTest(Base):
         rows = dict(self.conn.execute("SELECT tmdb_id, ok FROM tmdb_text").fetchall())
         self.assertEqual(rows[104], 0)
         self.assertEqual(rows[201], 1)
+        ids = dict(self.conn.execute("SELECT tmdb_id, coll_id FROM tmdb_text").fetchall())
+        self.assertEqual(ids[101], 777)  # collection id captured going forward
+        self.assertIsNone(ids[201])  # tv: none
+        self.assertIsNone(ids[104])  # 404
         t._stat = (0.0, None)
         self.assertEqual(t.progress("movie")["pct"], 100.0)
         await t._fill()  # resumable: nothing left, no request
         self.assertEqual(len(tm.api.calls), 7)
         await t.close()
+
+
+
+SUF = "%06x" % (zlib.crc32(b"Vacation: Collection") & 0xFFFFFF)
+
+
+class CollectionsTest(Base):
+    def test_coll_id(self):
+        self.assertEqual(Themes.coll_id("movie", {"belongs_to_collection": {"id": 5, "name": "X"}}), 5)
+        self.assertIsNone(Themes.coll_id("movie", {"belongs_to_collection": None}))
+        self.assertIsNone(Themes.coll_id("movie", {}))
+        self.assertIsNone(Themes.coll_id("tv", {"belongs_to_collection": {"id": 5}}))
+
+    async def test_built_in_sync(self):
+        c = self.conn
+        # Vacation Collection: 101 + 106 + a second provider copy of 101 (id 8); Shark: only one part (not listed);
+        # a different name with the same slug; a failed (ok = 0) row is ignored
+        c.execute("UPDATE tmdb_text SET coll = 'Vacation Collection', coll_id = 42 WHERE tmdb_id = 106")
+        c.execute("UPDATE tmdb_text SET coll = 'Shark Collection' WHERE tmdb_id = 104")
+        c.execute("UPDATE tmdb_text SET coll = 'Vacation: Collection' WHERE tmdb_id IN (102, 103)")
+        c.execute("INSERT INTO movies (id, name, sname, fname, year, tmdb_id, pop) VALUES "
+                  "(8, 'Christmas Vacation', 'christmas vacation', 'christmas vacation', 1989, 101, 80)")
+        c.execute("INSERT INTO movies (id, name, sname, fname, year, tmdb_id, pop) VALUES (9, 'Z', 'z', 'z', 2020, 109, 99)")
+        c.execute("INSERT INTO tmdb_text (kind, tmdb_id, ok, fetched, coll) VALUES ('movie', 109, 0, 1, 'Vacation Collection')")
+        c.commit()
+        self.t.sync()
+        rows = c.execute("SELECT key, name, n, y0, y1, art, pop, coll_id FROM collections ORDER BY key").fetchall()
+        self.assertEqual(rows, [("vacation-collection", "Vacation Collection", 2, 1989, 2000, 101, 80.0, 42),
+                                (f"vacation-collection-{SUF}", "Vacation: Collection", 2, 2010, 2015, 103, 50.0, None)])
+        self.assertEqual(self.t._collections(dbm_reader(c), c, False), 0)  # unchanged: nothing written
+        c.execute("UPDATE tmdb_text SET coll = '' WHERE tmdb_id = 106")
+        c.commit()
+        self.t.sync()
+        # no clash left: the other name owns the plain slug now (dev44 lookups also accept the name)
+        self.assertEqual([r[:2] for r in c.execute("SELECT key, name FROM collections")],
+                         [("vacation-collection", "Vacation: Collection")])
+
+    async def test_index_build_writes_q(self):
+        from zapp import catalog as cm
+        self.assertEqual(cm._qual("4K-NF - Dune", 2021), "4K")
+        self.assertEqual(cm._qual("Alien 4K", 1979), "4K")
+        self.assertIsNone(cm._qual("Arrival", 2016))
+        self.assertIsNone(cm._qual(None))
+
+
+def dbm_reader(c):
+    return db.reader(c)
 
 
 if __name__ == "__main__":

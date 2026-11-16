@@ -37,6 +37,22 @@ file has not had yet, in order.
   rebuild writes raw keys back. Going forward again after such a rollback, the keys come back clean at the next
   rebuild (daily) since v5 does not run twice.
 
+- **Version 6 (`_m6_discovery`, 0.6-dev43 VOD discovery groundwork)** is additive only, one transaction:
+  - `movies.q` / `series.q` (TEXT): the quality badge of the name (`titles.clean`, `"4K"` or NULL), filled for the
+    rows that have one and written by every index build from then on. Index `<table>_q_added (q, added)`.
+  - `movies.trend` / `series.trend` (INTEGER): TMDB trending rank (1 = top, NULL = not trending), for the Trending
+    sort. Empty until the trending fetch ships (dev46). Index `<table>_trend (trend)`.
+  - `tmdb_text.coll_id` (INTEGER): TMDB collection id, NULL for old rows, captured by the theme text fill going
+    forward (no backfill). Index `tmdb_text_coll (kind, coll)`: collections are keyed by name.
+  - Tables `collections` (key, name, n, y0, y1, art, pop, coll_id: TMDB collections with 2+ library titles, rebuilt
+    by the theme sync when it differs), `vod_quality` (probe badges, later) and `history_hidden` (History remove
+    tombstones, later). The table shapes are frozen in `db.py` (`V6_TABLES`, `V6_INDEXES`).
+
+  Reversible: an older Zapp (dev41 / dev42) on a v6 DB leaves the version alone and ignores the new columns and
+  tables; its writes name their columns, so the new ones keep their default (NULL). After such a rollback and an
+  upgrade again, `q` may be stale for renamed titles until the next index rebuild (daily) rewrites it; `coll_id`
+  is NULL for rows the old fill wrote.
+
 ## Add a migration
 
 1. Write a function at the end of the migrations block in `db.py`:

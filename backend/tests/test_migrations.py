@@ -242,6 +242,103 @@ class Migrations(unittest.TestCase):
             self.assertEqual(db.migrate(c), db.VERSION + 5)
         self.assertEqual(uv(c), db.VERSION + 5)
 
+    # ---------- v6 discovery ----------
+    def _v5(self):
+        """A dev41/dev42 DB (user_version 5): movies/series/tmdb_text in their v5 shape, with data."""
+        self._dev12(1)
+        c0 = self.open()
+        self.conns.remove(c0)
+        c0.execute("DROP TABLE movies")
+        c0.execute("DROP TABLE series")
+        c0.executescript(V5_VOD)
+        c0.execute("PRAGMA user_version = 5")
+        c0.commit()
+        c0.close()
+
+    def test_v6_from_v5(self):
+        self._v5()
+        c = self.open()
+        self.assertEqual(uv(c), db.VERSION)
+        self.assertGreaterEqual(db.VERSION, 6)
+        for t in ("movies", "series"):
+            self.assertTrue({"q", "trend"} <= cols(c, t), t)
+        self.assertIn("coll_id", cols(c, "tmdb_text"))
+        self.assertTrue({"collections", "vod_quality", "history_hidden"} <= tables(c))
+        self.assertEqual(c.execute("SELECT id, q, trend FROM movies ORDER BY id").fetchall(),
+                         [(1, None, None), (2, "4K", None), (3, "4K", None)])
+        self.assertEqual(c.execute("SELECT q FROM series").fetchall(), [(None,)])
+        # untouched data
+        self.assertEqual(c.execute("SELECT name, sname FROM movies WHERE id = 2").fetchone(), ("4K-NF - Dune", "dune"))
+        self.assertEqual(c.execute("SELECT coll, coll_id FROM tmdb_text WHERE tmdb_id = 10").fetchone(), ("Saga", None))
+        idx = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        self.assertTrue({"movies_q_added", "movies_trend", "series_q_added", "series_trend", "tmdb_text_coll"} <= idx)
+        plan = " ".join(r[3] for r in c.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM movies WHERE q = '4K' ORDER BY added DESC LIMIT 20"))
+        self.assertIn("movies_q_added", plan)
+        plan = " ".join(r[3] for r in c.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM movies WHERE trend IS NOT NULL ORDER BY trend LIMIT 20"))
+        self.assertIn("movies_trend", plan)
+        plan = " ".join(r[3] for r in c.execute(
+            "EXPLAIN QUERY PLAN SELECT tmdb_id FROM tmdb_text WHERE kind = 'movie' AND coll = 'Saga'"))
+        self.assertIn("tmdb_text_coll", plan)
+
+    def test_v6_idempotent(self):
+        # run twice (e.g. a crash after the steps but before the version bump): same result, no error
+        self._v5()
+        c = self.open()
+        before = c.execute("SELECT id, q FROM movies ORDER BY id").fetchall()
+        db._m6_discovery(c)
+        c.commit()
+        self.assertEqual(c.execute("SELECT id, q FROM movies ORDER BY id").fetchall(), before)
+        c.execute("PRAGMA user_version = 5")
+        c.commit()
+        self.assertEqual(db.migrate(c), db.VERSION)
+
+    def test_v6_fresh_same_shape(self):
+        self._v5()
+        m = self.open()
+        f = db.connect(Path(self.tmp.name) / "fresh")
+        self.conns.append(f)
+        from zapp import themes
+        f.executescript(themes.SCHEMA)  # tmdb_text comes from themes.py at startup on a fresh DB
+        for t in ("movies", "series", "collections", "vod_quality", "history_hidden"):
+            self.assertEqual(cols(m, t), cols(f, t), t)
+        self.assertEqual(cols(m, "tmdb_text"), cols(f, "tmdb_text"))
+
+    def test_v6_rollback_dev42_code(self):
+        # dev41/42 (5 migrations) on a v6 DB: left alone, and their writes (explicit column lists) still work
+        self._v5()
+        c = self.open()
+        with self.assertLogs("zapp.db", "WARNING"):
+            self.assertEqual(db.migrate(c, db.MIGRATIONS[:5]), db.VERSION)
+        c.executescript(catalog.SCHEMA)  # the dev42 Catalog init (CREATE IF NOT EXISTS)
+        c.execute("INSERT INTO movies (id, uuid, name, sname, year, drating, tmdb_id, poster, added, dur, dgenres, "
+                  "seen, fname) VALUES (2,'u','4K-NF - Dune','dune',2021,1,10,1,1,1,'',9,'dune') ON CONFLICT(id) "
+                  "DO UPDATE SET name=excluded.name, seen=excluded.seen")
+        c.execute("INSERT OR REPLACE INTO tmdb_text (kind, tmdb_id, ok, fetched, alt, keywords, people, coll, plot) "
+                  "VALUES ('movie', 10, 1, 1, '', '', '[]', 'Saga', '')")
+        c.commit()
+        self.assertEqual(c.execute("SELECT q, seen FROM movies WHERE id = 2").fetchone(), ("4K", 9.0))
+        self.assertEqual(uv(c), db.VERSION)
+
+
+# dev41/dev42 (v5) shape of movies, series, tmdb_text
+V5_VOD = """
+CREATE TABLE movies (id INTEGER PRIMARY KEY, uuid TEXT, name TEXT, sname TEXT, year INTEGER,
+  drating REAL, rating REAL, tmdb_id INTEGER, poster INTEGER, added REAL,
+  dur INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL, fname TEXT);
+CREATE INDEX movies_added ON movies (added);
+CREATE TABLE series (id INTEGER PRIMARY KEY, uuid TEXT, name TEXT, sname TEXT, year INTEGER, ryear INTEGER,
+  drating REAL, rating REAL, tmdb_id INTEGER, poster INTEGER, added REAL,
+  eps INTEGER, dgenres TEXT, genres TEXT, pop REAL, few INTEGER DEFAULT 0, seen REAL, fname TEXT);
+CREATE TABLE tmdb_text (kind TEXT NOT NULL, tmdb_id INTEGER NOT NULL, ok INTEGER, fetched REAL,
+  alt TEXT, keywords TEXT, people TEXT, coll TEXT, plot TEXT, PRIMARY KEY (kind, tmdb_id)) WITHOUT ROWID;
+INSERT INTO movies (id, name, sname, year, tmdb_id, added) VALUES (1, 'Arrival', 'arrival', 2016, 11, 1),
+  (2, '4K-NF - Dune', 'dune', 2021, 10, 2), (3, 'Alien 4K', 'alien', 1979, 12, 3);
+INSERT INTO series (id, name, sname, year) VALUES (1, 'Dark', 'dark', 2017);
+INSERT INTO tmdb_text VALUES ('movie', 10, 1, 1, '', '', '[]', 'Saga', '');
+"""
+
 
 if __name__ == "__main__":
     unittest.main()

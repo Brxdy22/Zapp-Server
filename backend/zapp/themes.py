@@ -42,8 +42,11 @@ FTS = "fts5({cols}, content='', contentless_delete=1, tokenize='unicode61 remove
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS tmdb_text (
   kind TEXT NOT NULL, tmdb_id INTEGER NOT NULL, ok INTEGER, fetched REAL,
-  alt TEXT, keywords TEXT, people TEXT, coll TEXT, plot TEXT,
+  alt TEXT, keywords TEXT, people TEXT, coll TEXT, plot TEXT, coll_id INTEGER,
   PRIMARY KEY (kind, tmdb_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS tmdb_text_coll ON tmdb_text (kind, coll);
+CREATE TABLE IF NOT EXISTS collections (key TEXT PRIMARY KEY, name TEXT, n INTEGER, y0 INTEGER, y1 INTEGER,
+  art INTEGER, pop REAL, coll_id INTEGER);
 CREATE VIRTUAL TABLE IF NOT EXISTS movies_fts USING {FTS.format(cols=', '.join(COLS))};
 CREATE VIRTUAL TABLE IF NOT EXISTS series_fts USING {FTS.format(cols=', '.join(COLS))};
 CREATE VIRTUAL TABLE IF NOT EXISTS movies_fts_v USING fts5vocab(movies_fts, 'col');
@@ -58,6 +61,7 @@ SIG_K = {"movie": 0, "series": 1}
 FTS_T = {"movie": "movies_fts", "series": "series_fts"}
 TK = {"movie": "movie", "series": "tv"}  # tmdb_text.kind (TMDB namespace)
 
+COLL_MIN = 2  # library titles (distinct TMDB ids) a TMDB collection needs to be listed in `collections`
 TEXT_RATE = 8  # TMDB requests/s for the text fill (genre fill: 15)
 TEXT_RATE_BUSY = 2  # while something plays
 TEXT_BATCH = 40
@@ -221,6 +225,7 @@ class Themes:
         self.tmdb = tmdb
         self.cats = catalogs or {}  # {"movie": Catalog, "series": Catalog}
         db.executescript(SCHEMA)
+        dbm._add_col(db, "tmdb_text", "coll_id", "INTEGER")  # no-op once migrated (v6)
         db.commit()
         rd = dbm.reader(db)
         has = {k for k, in rd.execute("SELECT DISTINCT k FROM search_sig").fetchall()}
@@ -232,6 +237,7 @@ class Themes:
         self.sync_task = None
         self.dirty = False
         self.synced_at = 0.0
+        self.coll_done = False  # collections table rebuilt since start
         self.fill_task = None
         self.fill_fail = 0.0
         self.fill_state = {"running": False, "fetched": 0}
@@ -381,6 +387,9 @@ class Themes:
                 self.indexed[kind] = True
             old = dict(rd.execute("SELECT id, sig FROM search_sig WHERE k = 2").fetchall())
             total += self._apply(w, 2, "people_fts", ("name", "n", "photo", "dept"), self._people(rd, old), old, own)
+            if (total or not self.coll_done) and self.cats.get("movie") is not None and self.cats["movie"].ready:
+                self._collections(rd, w, own)  # ~65 ms on 27k movies: only when the index changed (or first sync)
+                self.coll_done = True
         finally:
             if own:
                 w.close()
@@ -393,6 +402,59 @@ class Themes:
                 c._bump(True)  # grid search bodies hold the old index
             log.info("theme index: %d rows updated in %.1f s", total, time.time() - t0)
         return total
+
+    @staticmethod
+    def coll_rows(rd) -> list:
+        """`collections` rows from the movie index + tmdb_text.coll: TMDB collections with >= COLL_MIN library titles.
+        key = url-safe slug of the raw name (" Collection" kept; a slug clash adds a crc of the name), art = TMDB id of the most popular part (its
+        backdrop is the tile art), pop = that part's popularity, y0 / y1 = year span."""
+        groups = {}
+        for coll, tid, year, pop, cid in rd.execute(
+                "SELECT x.coll, m.tmdb_id, m.year, m.pop, x.coll_id FROM movies m JOIN tmdb_text x "
+                "ON x.kind = 'movie' AND x.tmdb_id = m.tmdb_id AND x.ok = 1 WHERE x.coll IS NOT NULL AND x.coll <> ''"):
+            g = groups.setdefault(coll, {})
+            p = g.get(tid)
+            if p is None:
+                g[tid] = [year, pop or 0.0, cid]
+            else:  # same title from several providers
+                p[0] = p[0] or year
+                p[1] = max(p[1], pop or 0.0)
+                p[2] = p[2] or cid
+        out, keys = [], set()
+        for name in sorted(groups):
+            parts = groups[name]
+            if len(parts) < COLL_MIN:
+                continue
+            base = re.sub(r"[^a-z0-9]+", "-", fold(name)).strip("-") or "c"
+            key = base
+            if key in keys:  # two names, one slug (rare: they differ in punctuation / case only): the later one by
+                key = f"{base}-{zlib.crc32(name.encode()) & 0xFFFFFF:06x}"  # name gets a suffix fixed per name
+            keys.add(key)
+            ys = [v[0] for v in parts.values() if isinstance(v[0], int)]
+            art, (_, pop, _) = max(parts.items(), key=lambda kv: (kv[1][1], -kv[0]))
+            cid = next((v[2] for v in parts.values() if v[2]), None)
+            out.append((key, name, len(parts), min(ys) if ys else None, max(ys) if ys else None, art,
+                        round(pop, 3), cid))
+        return out
+
+    def _collections(self, rd, w, own) -> int:
+        """Rebuild `collections` when it differs (one transaction, ~1k rows). Thread (sync). Returns rows."""
+        new = self.coll_rows(rd)
+        if set(new) == set(rd.execute("SELECT key, name, n, y0, y1, art, pop, coll_id FROM collections").fetchall()):
+            return 0
+        if own:
+            w.execute("BEGIN IMMEDIATE")
+        try:
+            w.execute("DELETE FROM collections")
+            w.executemany("INSERT INTO collections (key, name, n, y0, y1, art, pop, coll_id) VALUES (?,?,?,?,?,?,?,?)",
+                          new)
+            w.execute("COMMIT") if own else w.commit()
+        except BaseException:
+            if own:
+                w.execute("ROLLBACK")
+            raise
+        log.info("collections: %d", len(new))
+        return len(new)
 
     # ---------- queries ----------
     def _vocab(self, rd, kind):
@@ -626,6 +688,15 @@ class Themes:
         return ("|".join(alt), "|".join(k.replace("|", " ") for k in kw), json.dumps(ppl, ensure_ascii=False),
                 coll, plot)
 
+    @staticmethod
+    def coll_id(kind, d):
+        """TMDB collection id of a movie answer (belongs_to_collection.id), None for tv / none."""
+        if kind == "tv":
+            return None
+        c = d.get("belongs_to_collection")
+        i = c.get("id") if isinstance(c, dict) else None
+        return i if isinstance(i, int) else None
+
     async def _one(self, kind, tid):
         cat = self.cats[kind]
         tk = cat.k.tmdb
@@ -641,12 +712,13 @@ class Themes:
             if r.status_code == 200:
                 self.fill_state["fetched"] += 1
                 try:
-                    return (tk, tid, 1, time.time()) + self.trim(tk, r.json())
+                    d = r.json()
+                    return (tk, tid, 1, time.time()) + self.trim(tk, d) + (self.coll_id(tk, d),)
                 except Exception as e:
                     log.debug("text fill %s: %s", tid, type(e).__name__)
-                    return (tk, tid, -1, time.time(), "", "", "[]", "", "")
+                    return (tk, tid, -1, time.time(), "", "", "[]", "", "", None)
             if r.status_code == 404:
-                return (tk, tid, 0, time.time(), "", "", "[]", "", "")
+                return (tk, tid, 0, time.time(), "", "", "[]", "", "", None)
             if r.status_code == 429:
                 try:
                     wait = float(r.headers.get("retry-after") or 0)
@@ -655,12 +727,12 @@ class Themes:
                 wait = max(wait, 2) * (2 ** attempt)
                 self.tmdb.backoff(wait)
                 continue
-            return (tk, tid, -1, time.time(), "", "", "[]", "", "")
-        return (tk, tid, -1, time.time(), "", "", "[]", "", "")
+            return (tk, tid, -1, time.time(), "", "", "[]", "", "", None)
+        return (tk, tid, -1, time.time(), "", "", "[]", "", "", None)
 
     def _store(self, rows):
         self.db.executemany("INSERT OR REPLACE INTO tmdb_text (kind, tmdb_id, ok, fetched, alt, keywords, people, "
-                            "coll, plot) VALUES (?,?,?,?,?,?,?,?,?)", rows)
+                            "coll, plot, coll_id) VALUES (?,?,?,?,?,?,?,?,?,?)", rows)
         self.db.commit()
 
     async def _fill(self):

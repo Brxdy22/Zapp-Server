@@ -193,6 +193,52 @@ def _m5_clean_sname(conn):
             conn.executemany(f"UPDATE {table} SET sname=? WHERE id=?", todo)
 
 
+# v6 new tables, frozen here (the module schemas may change later; a shipped migration must not).
+# collections: also in themes.SCHEMA (rebuilt by the theme sync). vod_quality: probe badges (dev47).
+# history_hidden: History "Remove" tombstones (dev48).
+V6_TABLES = (
+    "CREATE TABLE IF NOT EXISTS collections (key TEXT PRIMARY KEY, name TEXT, n INTEGER, y0 INTEGER, y1 INTEGER, "
+    "art INTEGER, pop REAL, coll_id INTEGER)",
+    "CREATE TABLE IF NOT EXISTS vod_quality (kind TEXT NOT NULL, id INTEGER NOT NULL, flags TEXT, probed REAL, "
+    "PRIMARY KEY (kind, id)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS history_hidden (profile_id INTEGER NOT NULL, kind TEXT NOT NULL, item INTEGER NOT NULL, "
+    "at REAL, PRIMARY KEY (profile_id, kind, item)) WITHOUT ROWID",
+)
+V6_INDEXES = {
+    "movies": ("CREATE INDEX IF NOT EXISTS movies_q_added ON movies (q, added)",
+               "CREATE INDEX IF NOT EXISTS movies_trend ON movies (trend)"),
+    "series": ("CREATE INDEX IF NOT EXISTS series_q_added ON series (q, added)",
+               "CREATE INDEX IF NOT EXISTS series_trend ON series (trend)"),
+}
+
+
+def _m6_discovery(conn):
+    """0.6-dev43 VOD discovery, additive only: movies/series.q (name quality badge, filled for the rows that have
+    one) + trend (TMDB trending rank, NULL until the dev46 fetch), indexes (q, added) and (trend);
+    tmdb_text.coll_id (NULL for old rows, captured by the text fill going forward) + index (kind, coll); tables
+    collections, vod_quality, history_hidden. An older Zapp ignores all of it."""
+    from .titles import clean  # lazy: keep db import-light
+
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    for table in ("movies", "series"):
+        if table not in have:
+            continue
+        _add_col(conn, table, "q", "TEXT")
+        _add_col(conn, table, "trend", "INTEGER")
+        for st in V6_INDEXES[table]:
+            conn.execute(st)
+        rows = conn.execute(f"SELECT id, name, year, q FROM {table}").fetchall()
+        todo = [(new, i) for i, n, y, old in rows
+                if (new := clean(n or "", y if isinstance(y, int) else None)[1]) != old]
+        if todo:
+            conn.executemany(f"UPDATE {table} SET q=? WHERE id=?", todo)
+    if "tmdb_text" in have:  # made by themes.py at startup: absent on a fresh DB (its SCHEMA has the v6 shape)
+        _add_col(conn, "tmdb_text", "coll_id", "INTEGER")
+        conn.execute("CREATE INDEX IF NOT EXISTS tmdb_text_coll ON tmdb_text (kind, coll)")
+    for st in V6_TABLES:
+        conn.execute(st)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -201,6 +247,7 @@ MIGRATIONS = [
     _m3_login,
     _m4_hidden,
     _m5_clean_sname,
+    _m6_discovery,
 ]
 VERSION = len(MIGRATIONS)
 
