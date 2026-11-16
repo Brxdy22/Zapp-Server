@@ -10,7 +10,7 @@
     k.genres = null;
     k.cats = null;
   }
-  const DEF = { sort: '', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all' };
+  const DEF = { sort: '', q: '', c: '', yf: '', yt: '', r: '', ws: '', g: [], gm: 'all', coll: false };
 </script>
 
 <script>
@@ -20,7 +20,7 @@
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
   import { t, tp } from './i18n.svelte.js';
-  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark } from './vodfilter.js';
+  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ } from './vodfilter.js';
   import { rz, TV } from './tv.js';
   import { savedSort, saveSort } from './sortpref.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
@@ -52,7 +52,7 @@
     if (i < 0) {
       try {
         const s = JSON.parse(sessionStorage.getItem(SS) || 'null');
-        if (s) return { ...DEF, ...s, sort: okSort(s.sort, dsort), r: okRating(s.r), ws: okWatch(s.ws) };
+        if (s) return { ...DEF, ...s, sort: okSort(s.sort, dsort), r: okRating(s.r), ws: okWatch(s.ws), coll: movies && s.coll === true };
       } catch {}
       return { ...DEF, sort: dsort };
     }
@@ -65,6 +65,7 @@
       yt: p.get('yt') || '',
       g: (p.get('g') || '').split(',').filter(Boolean),
       gm: p.get('gm') === 'any' ? 'any' : 'all',
+      coll: parseColl(p, movies),
     };
   }
 
@@ -108,6 +109,7 @@
     if (yr(f.yt)) p.set('year_to', yr(f.yt));
     if (f.g.length) p.set('genre', f.g.join(','));
     if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
+    collQ(p, f.coll);
     return p.toString();
   }
   function hashQ() {
@@ -119,11 +121,12 @@
     if (yr(f.yt)) p.set('yt', yr(f.yt));
     if (f.g.length) p.set('g', f.g.join(','));
     if (f.gm === 'any') p.set('gm', 'any');
+    collQ(p, f.coll);
     return p.toString();
   }
   const key = $derived(api());
   const active = $derived(
-    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length,
+    (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length + (f.coll ? 1 : 0),
   );
   const refined = $derived(refineCount(f));
 
@@ -423,6 +426,12 @@
           </div>
         </div>
       </details>
+      {#if movies}
+        <button class="incoll" class:on={f.coll} aria-pressed={f.coll} disabled={!idx} onclick={() => {
+          instant = true;
+          f.coll = !f.coll;
+        }}>{t('vodfilter.inColl')}</button>
+      {/if}
       {#if active}<button class="link" onclick={reset}>{t('vodfilter.reset')}</button>{/if}
     </div>
     {#if cats.length && idx}
@@ -503,6 +512,7 @@
   input,
   select,
   summary,
+  .incoll,
   .ftoggle {
     padding: 7px 10px;
     border-radius: 10px;
@@ -513,7 +523,8 @@
     font-size: 0.85rem;
   }
   input:disabled,
-  select:disabled {
+  select:disabled,
+  .incoll:disabled {
     opacity: 0.5;
   }
   .years {
@@ -611,12 +622,17 @@
     }
   }
   .ftoggle.on,
+  .incoll.on,
   summary.on {
     border-color: var(--accent);
     color: var(--accent);
   }
   .genres {
     position: relative;
+  }
+  .incoll {
+    cursor: pointer;
+    white-space: nowrap;
   }
   summary {
     list-style: none;

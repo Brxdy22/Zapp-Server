@@ -2,7 +2,7 @@
 
 ids: new (release year), added (newest in the index), popular (Popular sort),
 g:<Genre> (one genre, most popular first), genres (genre tiles, see TILE_GENRES), svc:<Service>:new|pop (see below), because (recommendations for a
-recent watch; &seed=0..2 picks the 1st..3rd seed). Rows mix movies and series
+recent watch; &seed=0..2 picks the 1st..3rd seed), collections (colls.py shelf). Rows mix movies and series
 (alternating). Each shelf is built once (indexed SQL on the local indexes,
 up to PER_KIND titles per kind), kept as a list, and served as cached Bodies
 per page; everything is dropped when either index bumps its generation
@@ -465,6 +465,12 @@ class Shelves:
             self.loop, self.loop_thread = asyncio.get_running_loop(), threading.get_ident()
         if sid.startswith("similar:"):
             return await self._similar(sid, page, pid)
+        if sid == "collections":  # colls.py: TMDB collections in the library, lately watched ones first (per profile)
+            co = getattr(self.s, "colls", None)
+            if co is None:
+                return None
+            _, seen = await self._seeds(pid)
+            return await co.shelf(page, pid, seen)
         if sid.startswith("svc:"):
             await self.aservices()
         if not (sid in ("new", "added", "popular", "because", "later", "liked", "genres") or (sid.startswith("g:") and len(sid) > 2)

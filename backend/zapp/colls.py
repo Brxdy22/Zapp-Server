@@ -7,11 +7,19 @@ once per rebuild (themes.coll_gen). A collection is found by its key, else by it
 a name a new key on a later rebuild: links that carry both still open). Parts = every library movie of the
 collection (first row per TMDB id: provider copies left out), by year; cards shared by all profiles (LRU,
 stamp: coll_gen + movie index gen). Per profile: parts it finished carry w=1 (any provider copy finished; same
-rule as the card check mark), page Body cached per (key, profile) until the marks change."""
+rule as the card check mark), page Body cached per (key, profile) until the marks change.
+
+Collections shelf (dev45, GET /api/vod/shelf?id=collections, Dashboard Catalog row `collections`): one tile per
+collection (display name over the art of its most popular part: cached backdrop, else poster), collections with
+a part this profile watched lately (Shelves seeds' seen set: watched or in progress) first, then by pop; SHELF_CAP
+tiles, SHELF_PAGE per page. The pop-ordered rows (+ tiles of the first SHELF_CAP) are built once per stamp
+(coll_gen + movie index gen) on the read pool; per profile only the lately set (one PK-joined query, re-read when
+the seen set changes) and the page Bodies. No TMDB call."""
 import asyncio
 import json
 import logging
 import re
+from urllib.parse import quote
 
 from . import db as dbm
 from .body import Body, Lru
@@ -23,6 +31,9 @@ KEEP = 200  # collections' part lists kept
 BODIES = 400  # page bodies kept (collection x profile)
 PART_MAX = 100  # parts listed per collection (TMDB's biggest ones have ~60)
 CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
+SHELF_PAGE = 20  # tiles per shelf page
+SHELF_CAP = 40  # tiles per shelf row (TV RAM: art per tile)
+SHELF_BODIES = 64  # shelf page bodies kept (profile x page)
 _SUFFIX = re.compile(r"\s*\bcollection\s*$", re.I)
 
 
@@ -40,6 +51,9 @@ class Colls:
         self.bodies = Lru(BODIES)  # (key, pid) -> ((stamp, watched), Body)
         self.building = {}  # (key, stamp) -> future: one cold build however many askers
         self.done = {}  # pid -> (marks json the set came from, frozenset of finished movie ids)
+        self.shelf_base = None  # (stamp, rows (key, name, n, art) by pop, {key: tile}, raw names listed)
+        self.lately = {}  # pid -> (stamp, seen set, frozenset of collection raw names with a part seen)
+        self.shelf_bodies = Lru(SHELF_BODIES)  # (pid, page) -> ((stamp, lately names), Body)
 
     def _gen(self):
         return getattr(getattr(self.s, "themes", None), "coll_gen", 0)
@@ -151,4 +165,89 @@ class Colls:
         b = Body({"key": ck, "name": c[1], "title": title_of(c[1]), "n": len(parts), "y0": c[3], "y1": c[4],
                   "art": art, "parts": parts})
         self.bodies.put(bk, ((stamp, w), b))
+        return b
+
+    # ---------- Collections shelf (Dashboard Catalog row) ----------
+    def _tiles(self, rows):
+        """{key: tile} for collections rows (key, name, n, art): display name over the art of the most popular part
+        (first library row of that TMDB id; cards() art: cached backdrop, else the poster). Read pool."""
+        cat = self.s.catalog
+        arts = list(dict.fromkeys(r[3] for r in rows if r[3]))
+        by = {}
+        for i in range(0, len(arts), 500):
+            part = arts[i:i + 500]
+            got = dbm.reader(cat.db).execute(
+                f"SELECT {cat._ccols()} FROM {cat.k.table} WHERE tmdb_id IN ({','.join('?' * len(part))}) "
+                "ORDER BY id", part).fetchall()
+            first = {}
+            for r in got:
+                first.setdefault(r[5], r)
+            keep = list(first.values())
+            by.update((r[5], c) for r, c in zip(keep, cat.cards(keep)))
+        out = {}
+        for key, name, n, art in rows:
+            c = by.get(art) or {}
+            out[key] = {"kind": "collection", "id": key, "key": f"coll:{key}", "name": title_of(name), "coll": name,
+                        "n": n, "href": f"#/collection/{quote(key, safe='')}?n={quote(name, safe='')}",
+                        "poster": c.get("poster"), "backdrop": c.get("backdrop")}
+        return out
+
+    def _shelf_build(self):
+        """(rows by pop, tiles of the first SHELF_CAP). ~1k rows (no index needed), one tmdb_id IN query."""
+        try:
+            rows = dbm.reader(self.s.catalog.db).execute(
+                "SELECT key, name, n, art FROM collections ORDER BY pop DESC, key").fetchall()
+        except Exception:  # pre-v6 file
+            rows = []
+        return rows, self._tiles(rows[:SHELF_CAP])
+
+    def _lately(self, ids):
+        """Raw names of the collections the movie ids belong to (movies rowid + tmdb_text PK per id). Read pool."""
+        if not ids:
+            return frozenset()
+        rd = dbm.reader(self.s.catalog.db)
+        got = rd.execute(  # CROSS JOIN: movies (rowid) outer, else the planner walks tmdb_text_coll (~140 ms vs 0.4)
+            "SELECT DISTINCT x.coll FROM movies m CROSS JOIN tmdb_text x ON x.kind = 'movie' AND x.tmdb_id = m.tmdb_id "
+            "AND x.ok = 1 WHERE m.id IN (SELECT value FROM json_each(?)) AND x.coll IS NOT NULL AND x.coll <> ''",
+            (json.dumps(sorted(ids)),)).fetchall()
+        return frozenset(r[0] for r in got)
+
+    async def shelf(self, page=0, pid=DEFAULT, seen=frozenset()):
+        """Body {items: tiles, page, more, seed: None} of the Collections shelf for profile pid. seen: the profile's
+        watched / in-progress (kind, id) set (Shelves._seeds). Cached: answers on the loop once built."""
+        if self.idx[0] != self._gen():
+            await dbm.run(self._index)
+        stamp = (self.idx[0], self.s.catalog.gen)
+        base = self.shelf_base
+        if base is None or base[0] != stamp:
+            fk = ("shelf", stamp)
+            f = self.building.get(fk)
+            if f is None:
+                f = self.building[fk] = asyncio.ensure_future(dbm.run(self._shelf_build))
+                f.add_done_callback(lambda _f, fk=fk: self.building.pop(fk, None))
+            rows, tiles = await asyncio.shield(f)
+            base = self.shelf_base
+            if base is None or base[0] != stamp:
+                base = self.shelf_base = (stamp, rows, dict(tiles), frozenset(r[1] for r in rows))
+        _, rows, tiles, listed = base
+        ids = frozenset(i for k, i in seen if k == "movie")
+        hit = self.lately.get(pid)
+        if hit and hit[0] == stamp and hit[1] == ids:
+            names = hit[2]
+        else:
+            names = (await dbm.run(self._lately, ids)) & listed  # only listed ones change the order
+            self.lately[pid] = (stamp, ids, names)
+        bk = (pid, page)
+        h = self.shelf_bodies.get(bk)
+        if h and h[0] == (stamp, names):
+            return h[1]
+        order = [r for r in rows if r[1] in names] + [r for r in rows if r[1] not in names] if names else rows
+        order = order[:SHELF_CAP]
+        part = order[page * SHELF_PAGE:(page + 1) * SHELF_PAGE]
+        miss = [r for r in part if r[0] not in tiles]
+        if miss:  # a lately collection beyond the pop top: its tile once per stamp
+            tiles.update(await dbm.run(self._tiles, miss))
+        b = Body({"items": [tiles[r[0]] for r in part], "page": page,
+                  "more": (page + 1) * SHELF_PAGE < len(order), "seed": None})
+        self.shelf_bodies.put(bk, ((stamp, names), b))
         return b

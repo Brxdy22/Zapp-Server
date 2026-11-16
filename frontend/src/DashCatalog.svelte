@@ -455,6 +455,8 @@
       <Shelf id="because" seed={s} {top} portrait hideEmpty oncount={(n) => (becN[s] = n)} />
     {/each}
     {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">{t('dash.cat.becauseNone')}</p>{/if}
+  {:else if id === 'collections'}
+    <Shelf id="collections" idle />
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
     <Shelf {id} {top} portrait />
   {:else if id === 'continue'}

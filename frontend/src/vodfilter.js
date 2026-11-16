@@ -55,6 +55,12 @@ export function refineApi(p, f) {
   if (f.ws) p.set('ws', f.ws);
 }
 
+// "In a collection" chip (Movies tab only): hash and API both coll=1; series never filter on it
+export const parseColl = (p, movies = true) => movies && p.get('coll') === '1';
+export function collQ(p, on) {
+  if (on) p.set('coll', '1');
+}
+
 // Count of Refine filters on (the pill badge)
 export const refineCount = (f) => (f.r ? 1 : 0) + (f.ws ? 1 : 0);
 

@@ -560,13 +560,23 @@ class Catalog:
     # build on the read pool (db.run), so a slow query never stalls the event loop.
     @staticmethod
     def _list_key(sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-                  tmdb=False, page=1, category="", ws="", marks="{}"):
+                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0):
         # ws: keyed by the marks too (profile + progress scoped); len + hash keeps the key short
+        # coll: 0 = off, else 1 + the collections table generation (themes.coll_gen: a rebuild misses the memo)
         w = f"|{ws}|{len(marks)}:{hash(marks)}" if ws else ""
-        return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}{w}"
+        c = f"|c{coll}" if coll else ""
+        return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}{w}{c}"
 
     async def alist(self, **kw) -> Body:
+        if kw.get("coll"):
+            kw["coll"] = self._coll_stamp()
         return await self._memo(self._list_key(**kw), self.list, **kw)
+
+    def _coll_stamp(self):
+        """coll= filter value: 1 + the collections table generation (movies only; series: 0, no filter)."""
+        if self.k.kind != "movie":
+            return 0
+        return 1 + getattr(self.themes, "coll_gen", 0)
 
     async def agenres(self) -> Body:
         return await self._memo("\0genres", self.genres)
@@ -579,12 +589,16 @@ class Catalog:
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
     def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-             tmdb=False, page=1, category="", ws="", marks="{}") -> Body:
+             tmdb=False, page=1, category="", ws="", marks="{}", coll=0) -> Body:
         """ws: watch status filter (unwatched | progress | watched) over marks, Playback.watch_marks JSON
-        of this kind (movie: id -> 1 finished / 0 in progress; series: id -> finished episodes)."""
+        of this kind (movie: id -> 1 finished / 0 in progress; series: id -> finished episodes).
+        coll: movies in a listed TMDB collection (the `collections` table, >= 2 library parts; tmdb_text
+        (kind, coll) index); truthy = on (alist passes 1 + coll_gen), movies only."""
         k = self.k
+        if coll and k.kind != "movie":
+            coll = 0
         key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category,
-                             ws, marks)
+                             ws, marks, coll)
         hit = self.bodies.get(key)
         if hit:
             return hit
@@ -621,6 +635,9 @@ class Catalog:
             args += [f"|{x}|" for x in genres]
         if tmdb:
             where.append("tmdb_id IS NOT NULL")
+        if coll:  # member TMDB ids (themes.coll_tids, cached per collections rebuild) -> movies_tmdb probes
+            where.append("tmdb_id IN (SELECT value FROM json_each(?))")
+            args.append(th.coll_tids(rd) if th is not None else "[]")
         if ws in WATCH:
             ids = "SELECT CAST(key AS INTEGER) FROM json_each(?)"
             # series done = finished episodes reach its episode count (unknown count: never done)

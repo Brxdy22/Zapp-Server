@@ -278,7 +278,7 @@ async def _vod_list(request, kind):
                   year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
                   min_rating=rating if 0 < rating <= 10 else None, genres=genres,
                   all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
-                  category=(q.get("category") or "").strip()[:200])
+                  category=(q.get("category") or "").strip()[:200], coll=1 if q.get("coll") == "1" else 0)
         ws = q.get("ws", "")
         pb = getattr(request.app.state, "playback", None)
         if ws in WATCH and pb:  # profile-scoped played marks (memo until a progress change)
@@ -326,7 +326,7 @@ async def vod_categories(request):
 
 async def vod_shelf(request):
     """Catalog tab shelf page: ?id=new|added|popular|genres|g:<Genre>|svc:<Service>:new|pop|hero|allnew|allpop|because|
-    later|liked|similar:<movie|series>:<id> (title page More like this), &page= (from 0; allnew/allpop = View all
+    later|liked|collections|similar:<movie|series>:<id> (title page More like this), &page= (from 0; allnew/allpop = View all
     pages, PAGE_ALL per page, + total), &seed= (because, 0-2). svc names: only the ones GET /api/vod/services lists."""
     q = request.query_params
     sid = (q.get("id") or "").strip()[:60]

@@ -45,6 +45,7 @@ export const CAT_BOXES = {
   heatmap: tx('catalog.box.heatmap', 'catalog.box.heatmapDesc', { sub: D30 }),
   split: tx('catalog.box.split', 'catalog.box.splitDesc', { sub: D30 }),
   because: tx('catalog.box.because', 'catalog.box.becauseDesc', { plain: true, nohead: true }),
+  collections: tx('catalog.box.collections', 'catalog.box.collectionsDesc', { plain: true }),
   new: tx('catalog.box.new', 'catalog.box.newDesc', { plain: true }),
   added: tx('catalog.box.added', 'catalog.box.addedDesc', { plain: true }),
   library: tx('catalog.box.library', 'catalog.box.libraryDesc', { small: true }),
@@ -62,7 +63,7 @@ const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', '
 // Live cards, genre tiles, genre rows, then the stats boxes. The mixed Top 10 (popular) and other genres
 // via Add box. A saved custom layout keeps its own order (new boxes wait in Add box).
 export const CAT_DEFAULTS = ['hero', 'continue', 'nowplaying', 'top-movies', 'top-series', 'new', 'because',
-  'recent-channels', 'genres', 'added', ...GENRES_ON, ...OLD.slice(2, 3), ...OLD.slice(5)];
+  'collections', 'recent-channels', 'genres', 'added', ...GENRES_ON, ...OLD.slice(2, 3), ...OLD.slice(5)];
 
 // Streaming service sub tab boxes (one saved layout per service, same engine as the All tab).
 export const SVC_BOXES = {

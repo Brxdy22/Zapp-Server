@@ -37,6 +37,7 @@
   import { LT } from './later.svelte.js';
   import { LK } from './liked.svelte.js';
   import { t } from './i18n.svelte.js';
+  import { whenIdle } from './similar.js';
 
   let {
     id = '',
@@ -56,6 +57,7 @@
     oncount = null,
     onpick = null, // tile click with its card (title page: seed the next page), when the card has no onclick
     wait = false, // static row whose items are still loading (title page collection row): skeleton, no fetch
+    idle = false, // first fetch in idle time once in range (Collections row: after the rows above, TV paint first)
   } = $props();
 
   const MAX = grid ? 500 : 60;
@@ -246,18 +248,21 @@
   $effect(() => {
     if (items || wait || !root) return;
     dead = false;
+    let stop = null;
     const io = new IntersectionObserver(
       (es) => {
         if (!es.some((e) => e.isIntersecting)) return;
         io.disconnect();
         if (status === 'idle') status = 'load';
-        next();
+        if (idle) stop = whenIdle(() => !dead && next());
+        else next();
       },
       { rootMargin: '800px' },
     );
     io.observe(root);
     return () => {
       io.disconnect();
+      stop?.();
       dead = true;
     };
   });

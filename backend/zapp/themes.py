@@ -239,6 +239,7 @@ class Themes:
         self.synced_at = 0.0
         self.coll_done = False  # collections table rebuilt since start
         self.coll_gen = 0  # bumped when the collections table changes (colls.py drops its index + rows)
+        self._coll_tids = None  # (coll_gen, JSON list of member TMDB ids): Movies grid "In a collection" filter
         self.fill_task = None
         self.fill_fail = 0.0
         self.fill_state = {"running": False, "fetched": 0}
@@ -437,6 +438,23 @@ class Themes:
             out.append((key, name, len(parts), min(ys) if ys else None, max(ys) if ys else None, art,
                         round(pop, 3), cid))
         return out
+
+    def coll_tids(self, rd) -> str:
+        """JSON list of the TMDB ids of movies in a listed collection (Movies grid "In a collection", json_each
+        param: ~3 ms per list query vs ~30 ms for the subquery). One (kind, coll) index probe per collection
+        (~30 ms on 1k collections), once per collections rebuild (coll_gen). Read pool."""
+        hit = self._coll_tids
+        g = self.coll_gen
+        if hit and hit[0] == g:
+            return hit[1]
+        try:
+            rows = rd.execute("SELECT tmdb_id FROM tmdb_text INDEXED BY tmdb_text_coll WHERE kind = 'movie' "
+                              "AND coll IN (SELECT name FROM collections) AND ok = 1").fetchall()
+        except sqlite3.OperationalError:  # pre-v6 file: no collections table / index
+            rows = []
+        v = json.dumps(sorted({r[0] for r in rows if r[0]}))
+        self._coll_tids = (g, v)
+        return v
 
     def _collections(self, rd, w, own) -> int:
         """Rebuild `collections` when it differs (one transaction, ~1k rows). Thread (sync). Returns rows."""
