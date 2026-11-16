@@ -45,6 +45,7 @@ import logging
 import threading
 import time
 
+from .titles import disp
 from . import db as dbm
 from .body import Body, Lru
 from .playback import RES_MIN
@@ -67,7 +68,7 @@ WARM_DELAY = 2.0  # s after a catalog bump before the slow rows are rebuilt in t
 LATER_MAX = 500  # titles kept in Watch later / Liked
 PER_PROFILE = ("because", "later", "liked")  # rows of one profile; all other rows are shared
 KINDS = ("movie", "series")
-CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")
+CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")  # + q (4K badge) when set
 
 # streaming service rows: these first (in this order), the rest alphabetical
 SVC_FIRST = ("Netflix", "Prime Video", "Disney+", "Hulu", "HBO Max", "Apple TV+", "Paramount+", "Peacock")
@@ -94,6 +95,14 @@ TILE_POOL = 8  # popular titles per kind looked at per genre for an unused poste
 TILE_KEYS = ("name", "kind", "poster", "backdrop", "title")
 SIM_KEEP = 300  # similar rows kept (titles)
 SIM_BODIES = 600  # similar row pages kept (title x page x profile)
+
+
+def _pick(c, keys):
+    """Card fields to send: keys, plus q (titles.py quality badge) only when the card has one."""
+    out = {k: c.get(k) for k in keys}
+    if c.get("q"):
+        out["q"] = c["q"]
+    return out
 
 
 def is_service(name):
@@ -406,7 +415,7 @@ class Shelves:
         if seed_i >= len(seeds):
             return [], None
         kind, i, name, tid, genres = seeds[seed_i]
-        seed = {"kind": kind, "id": i, "name": name}
+        seed = disp({"kind": kind, "id": i, "name": name})
         other = "movie" if kind == "series" else "series"
         skip = {x for k, x in seen if k == kind} | {i}
         skip_o = {x for k, x in seen if k == other}
@@ -508,7 +517,7 @@ class Shelves:
             self.bodies.put(bk, (stamp, b))
             return b
         keys = SLIDE_KEYS if sid.endswith(":hero") and sid.startswith("svc:") else CARD_KEYS
-        part = [{k: c.get(k) for k in keys}
+        part = [_pick(c, keys)
                 for c in items[page * PAGE_N:(page + 1) * PAGE_N]]
         b = Body({"items": part, "page": page, "more": (page + 1) * PAGE_N < len(items), "seed": got[2]})
         self.bodies.put(bk, (stamp, b))
@@ -539,7 +548,7 @@ class Shelves:
                 if recs is None:
                     self._want([(kind, tid)])
         rows = similar.rank(rd, kind, mid, cat._ccols(), bool(th and th.ready(kind)), recs or None)
-        return [{k: c.get(k) for k in CARD_KEYS} for c in cat.cards(rows)]
+        return [_pick(c, CARD_KEYS) for c in cat.cards(rows)]
 
     async def _similar(self, sid, page, pid):
         p = self.sim_id(sid)
@@ -607,5 +616,5 @@ class Shelves:
         for cat in dict.fromkeys(c for c, _r in part):
             at = [i for i, (c, _r) in enumerate(part) if c is cat]
             for i, card in zip(at, cat.cards([part[i][1] for i in at])):
-                out[i] = {k: card.get(k) for k in CARD_KEYS}
+                out[i] = _pick(card, CARD_KEYS)
         return out

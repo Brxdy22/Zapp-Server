@@ -33,6 +33,7 @@ import re
 import sqlite3
 import time
 
+from .titles import disp
 from . import db as dbm
 from .profiles import DEFAULT, layout_prefix
 
@@ -188,13 +189,13 @@ def slide(kind, row, art, cut, cur=None):
     rating, poster, tmdb_id, genres, added, ryear), art = tmdb_text() of its cache row (or empty)."""
     i, name, year, rating, poster, _tid, genres, added, ryear = row
     bd, tp, ov, tg = art
-    return {"kind": kind, "id": i, "name": name, "year": year,
+    return disp({"kind": kind, "id": i, "name": name, "year": year,
             "rating": round(rating, 1) if rating else None,
             "genres": (tg or [x for x in (genres or "").split("|") if x])[:3],
             "overview": ov,
             "poster": f"/api/vod/poster/{poster}" if poster else _img("poster", tp),
             "backdrop": _img("backdrop", bd),
-            "tag": card_tag(kind, year, ryear, added, cut, cur)}
+            "tag": card_tag(kind, year, ryear, added, cut, cur)})
 
 
 def _ep_label(name):
@@ -390,7 +391,7 @@ class Playback:
             if kind == "series":
                 c["sub"] = _ep_label(g["name"])
                 c["name"] = _sname(g["name"])
-            return c
+            return disp(c)
 
         rows = [card(k, g) for k, g in rec.items()]
         top = sorted(tops.items(), key=lambda x: -x[1]["secs"])
@@ -697,6 +698,7 @@ class Playback:
                 for f in ("name", "year", "poster", "backdrop", "overview", "genres"):
                     if a.get(f) and not c.get(f):
                         c[f] = a[f]
+                disp(c)  # display title (titles.py); ids stay the keys
             self.st.conn.commit()
         return out
 

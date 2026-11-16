@@ -209,7 +209,7 @@
     <div class="inner">
       <div class="poster">{#if poster}<img src={poster} alt="" decoding="async" />{/if}</div>
       <div class="info">
-        <h1>{name}</h1>
+        <h1 title={d?.raw || undefined}>{name}{#if d?.q ?? s?.q}<span class="qb">{d?.q ?? s?.q}</span>{/if}</h1>
         <div class="facts">
           {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
@@ -391,6 +391,18 @@
     margin: 0 0 8px;
     font-size: clamp(1.6rem, 3.4vw, 2.8rem);
     line-height: 1.1;
+  }
+  .qb {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 0 6px;
+    vertical-align: middle;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: 0.45em;
+    font-weight: 800;
+    line-height: 1.5;
+    opacity: 0.85;
   }
   .facts {
     display: flex;

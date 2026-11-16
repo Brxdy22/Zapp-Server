@@ -17,6 +17,7 @@ import time
 import httpx
 
 from .body import Body
+from .titles import disp
 from .logos import Logos
 
 log = logging.getLogger("zapp.tmdb")
@@ -268,6 +269,7 @@ class Tmdb:
             "backdrop": t.get("backdrop"), "cast": t.get("cast") or [], "directors": t.get("directors") or [],
             "tmdb": bool(t), "categories": self.catalog.cats_of(mid) if self.catalog else [],
         }
+        disp(out, raw=True)  # display title + badge; raw for the title page's small source line
         # an error/no-key answer is kept briefly so a working TMDB fills it soon
         return self._body(key, out, 3600 if t or not self.on else 60)
 
@@ -295,8 +297,8 @@ class Tmdb:
                     row = rows.get(c["id"])
                     if row and row[0] not in seen:
                         seen.add(row[0])
-                        items.append({"id": row[0], "name": row[1], "year": row[2] or c["year"], "poster": row[3],
-                                      "rating": row[4], "role": c["role"]})
+                        items.append(disp({"id": row[0], "name": row[1], "year": row[2] or c["year"],
+                                           "poster": row[3], "rating": row[4], "role": c["role"]}))
             return items
 
         out = {"id": tid, **{k: p[k] for k in ("name", "bio", "photo", "birthday", "deathday", "place", "dept")},

@@ -19,6 +19,7 @@ import re
 import time
 
 from .body import Body
+from .titles import disp
 from .tmdb import CAST_MAX, TV_TTL, _num, _tid, _year
 
 log = logging.getLogger("zapp.shows")
@@ -345,6 +346,7 @@ class Shows:
             "categories": self.catalog.cats_of(sid) if self.catalog else [],
             "seasons": seasons, "episodes": len(info["eps"]),
         }
+        disp(out, raw=True)  # display title + badge; raw for the title page's small source line
         return self._body(key, out, 900 if t or not self.tmdb.on else 60)
 
     async def season(self, sid: int, n: int):

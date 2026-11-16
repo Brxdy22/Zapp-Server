@@ -26,6 +26,7 @@ from datetime import datetime
 from . import db as dbm
 from .body import Body, Lru
 from .search import fold
+from .titles import disp
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
 log = logging.getLogger("zapp.catalog")
@@ -618,8 +619,8 @@ class Catalog:
             rows = rd.execute(
                 f"SELECT {cols} FROM {k.table}{w} ORDER BY {order} LIMIT ? OFFSET ?",
                 args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
-        items = [{"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
-                  "poster": r[6], k.out: r[7]} for r in rows]
+        items = [disp({"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
+                       "poster": r[6], k.out: r[7]}) for r in rows]
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
         b.pids = tuple(i["poster"] for i in items if i["poster"])
         return self._keep(gen, key, b)
@@ -699,12 +700,12 @@ class Catalog:
         out = []
         for r in rows:
             po, bd = art.get(f"tmdb:{tk}:{r[5]}", (None, None))
-            out.append({"kind": self.k.kind, "id": r[0], "name": r[1], "year": r[2],
-                        "rating": round(r[3], 1) if r[3] else None,
-                        "poster": f"/api/vod/poster/{r[4]}" if r[4] else _img("poster", po),
-                        "backdrop": _img("card", bd),
-                        "genres": [g for g in (r[6] or "").split("|") if g][:3],
-                        "tag": card_tag(self.k.kind, r[2], r[8], r[7], cut, cur)})
+            out.append(disp({"kind": self.k.kind, "id": r[0], "name": r[1], "year": r[2],
+                             "rating": round(r[3], 1) if r[3] else None,
+                             "poster": f"/api/vod/poster/{r[4]}" if r[4] else _img("poster", po),
+                             "backdrop": _img("card", bd),
+                             "genres": [g for g in (r[6] or "").split("|") if g][:3],
+                             "tag": card_tag(self.k.kind, r[2], r[8], r[7], cut, cur)}))
         return out
 
     def card(self, cid: int):

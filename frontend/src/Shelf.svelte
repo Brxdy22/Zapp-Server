@@ -315,6 +315,7 @@
   {@const r = rankOf(c, k)}
   {#if r && r <= 10 && !rank}<span class="top" aria-label={t('shelf.top10', { n: r })}>TOP<b>10</b></span>{/if}
   {#if c.tag}<span class="tag">{c.tag}</span>{/if}
+  {#if c.q}<span class="qb">{c.q}</span>{/if}
   {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
 {/snippet}
 
@@ -640,6 +641,22 @@
   }
   .art:has(.tag) .nm {
     bottom: 26px;
+  }
+  /* quality badge from the server's display title (titles.py: "4K-NF - X" -> "X" + 4K) */
+  .qb {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 1;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 15px;
+    letter-spacing: 0.03em;
+    pointer-events: none;
   }
   .tag {
     position: absolute;

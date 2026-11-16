@@ -451,6 +451,7 @@
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster lift-art">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
+          {#if m.q}<span class="qb">{m.q}</span>{/if}
           {#if pm}{#if pm[0] >= 1}<span class="pl" title={t('vodfilter.watch.watched')}>✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
         </div>
         <div class="name">{m.name}</div>
@@ -720,6 +721,22 @@
     content-visibility: auto;
     contain-intrinsic-size: 132px 240px;
     overflow-clip-margin: 14px; /* paint containment would cut the lifted poster at the card edge */
+  }
+  /* quality badge from the server's display title (titles.py: "4K-NF - X" -> "X" + 4K) */
+  .qb {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 1;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.72);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 15px;
+    letter-spacing: 0.03em;
+    pointer-events: none;
   }
   .poster {
     position: relative;
