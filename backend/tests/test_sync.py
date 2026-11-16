@@ -305,3 +305,64 @@ class Flow(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WipeGuard(Base):
+    def run_(self, coro):
+        return asyncio.run(coro)
+
+    def test_lost_mirror_keeps_and_restores(self):
+        dc = FakeDC({PATH: value([1, 2, 3, 4])})
+        s = self.mk(dc)
+        self.run_(s.run())
+        dc.store = {}  # value gone (404 on both keys)
+        self.run_(s.run())
+        self.assertEqual(s.local(), [1, 2, 3, 4])
+        self.assertEqual(dc.puts[-1][1]["categories"]["favorites"]["data"]["ids"], [1, 2, 3, 4])
+
+    def test_malformed_favourites_kept(self):
+        dc = FakeDC({PATH: value([1, 2, 3])})
+        s = self.mk(dc)
+        self.run_(s.run())
+        v = value([1])
+        v["categories"]["favorites"]["data"] = "junk"
+        dc.store[PATH] = v
+        self.run_(s.run())
+        self.assertEqual(s.local(), [1, 2, 3])
+
+    def test_explicit_empty_held_many(self):
+        dc = FakeDC({PATH: value([1, 2, 3])})
+        s = self.mk(dc)
+        self.run_(s.run())
+        dc.store[PATH] = value([])
+        self.run_(s.run())
+        self.assertEqual(s.local(), [1, 2, 3])
+        self.assertEqual(dc.puts, [])  # nothing written over it either
+
+    def test_explicit_empty_few_applies(self):
+        dc = FakeDC({PATH: value([5])})
+        s = self.mk(dc)
+        self.run_(s.run())
+        dc.store[PATH] = value([])  # last favourite removed on the TV
+        self.run_(s.run())
+        self.assertEqual(s.local(), [])
+
+    def test_pure(self):
+        self.assertEqual(sync.remote_view(None, [1]), ([], None, False))
+        self.assertEqual(sync.remote_view(value([]), [1, 2, 3]), ([], [1, 2, 3], True))
+        self.assertEqual(sync.remote_view(value([2]), [1, 2, 3]), ([2], [1, 2, 3], False))
+        self.assertEqual(sync.remote_view(None, []), ([], [], False))
+
+    def test_lost_mirror_keeps_progress(self):
+        got = []
+        dc = FakeDC({PATH: value([1])})
+        s = self.mk(dc)
+
+        async def on(rows):
+            got.append(len(rows))
+
+        s.on_progress = on
+        self.run_(s.run())
+        dc.store = {}
+        self.run_(s.run())
+        self.assertEqual(len(got), 1)  # the second (lost) pull handed nothing on

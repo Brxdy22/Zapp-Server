@@ -111,6 +111,26 @@ def favs_of(value: dict) -> list[int]:
     return _ids(sub["data"].get("ids"))
 
 
+WIPE_MIN = 3  # agreed favourites at or above which an explicitly empty remote list is not taken as "remove all"
+
+
+def remote_view(value, base):
+    """How to read the remote favourites against the last agreed list (base).
+    (ids, base for the merge, guard). A missing value, or one without a readable favourites list, is "lost"
+    (Lume pitfall: a lost mirror read as deletions wiped favourites): merged as a first sync (union, nothing
+    removed), so the local list is kept and written back. An explicitly empty list while WIPE_MIN+ favourites
+    were agreed is held (guard True): nothing applied or written; a real clear-all on one side shows up as soon
+    as it is not empty or Zapp's own list changes."""
+    sub = ((value or {}).get("categories") or {}).get("favorites") if isinstance(value, dict) else None
+    readable = isinstance(sub, dict) and isinstance(sub.get("data"), dict) and isinstance(sub["data"].get("ids"), list)
+    ids = favs_of(value) if readable else []
+    if base and not readable:
+        return ids, None, False
+    if not ids and len(base or ()) >= WIPE_MIN:
+        return ids, base, True
+    return ids, base, False
+
+
 def _int(x):
     return isinstance(x, int) and not isinstance(x, bool)
 
@@ -322,10 +342,15 @@ class FavSync:
             self.state, self.error = "skipped", why
             return
         await self._progress(value)
-        remote = favs_of(value) if value is not None else []
+        remote, base, hold = remote_view(value, self.base())
+        if hold and not self.dirty:
+            log.warning("[DSYNC] %s: remote favourites empty, %d agreed: kept, nothing applied", self.key, len(base))
+            self.last_pull = time.time()
+            self.state, self.error = "ok", ""
+            return
         was_dirty = self.dirty
         self.dirty = False  # local edits from here on are caught by the next push
-        result = merge(self.base(), self.local(), remote)
+        result = merge(base, self.local(), remote)
         self._set_local(result)
         self.last_pull = time.time()
         if result == remote:
@@ -360,6 +385,10 @@ class FavSync:
             log.warning("[DSYNC] malformed %s progress, ignored", self.key)
             return
         stamp, rows = p
+        if not stamp and not rows and self._meta("aerio.progSig"):
+            # no value / no progress category after a good pull: a lost mirror, not "nothing watched": keep the rows
+            log.warning("[DSYNC] %s progress missing, kept the last rows", self.key)
+            return
         sig = stamp + ":" + hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:16]
         if sig == self._meta("aerio.progSig"):
             return

@@ -25,14 +25,32 @@ def _iso(t: dt.datetime) -> str:
 log = logging.getLogger(__name__)
 
 
+def utc(s):
+    """A programme time as "YYYY-MM-DDTHH:MM:SSZ" (UTC) or None. Dispatcharr sends ISO 8601; any offset is
+    applied, a time without one is UTC (XMLTV pitfall: read as local it shifts or drops programmes), "Z" and
+    fractions are fine. One format keeps the window's string compares and the browser's Date parse right."""
+    if not isinstance(s, str) or not s:
+        return None
+    try:
+        t = dt.datetime.fromisoformat(s.strip().replace("Z", "+00:00").replace(" ", "T", 1))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    return _iso(t.astimezone(dt.timezone.utc))
+
+
 def _parse(d, chans):
     by_tvg = {}
     for p in d.get("data", []):
+        st, en = utc(p.get("start_time")), utc(p.get("end_time"))
+        if not st or not en or en <= st:
+            continue
         desc = p.get("description") or ""
         if len(desc) > DESC:
             desc = desc[: DESC - 1].rstrip() + "…"
         by_tvg.setdefault(p.get("tvg_id"), []).append(
-            {"title": p.get("title") or "", "start": p["start_time"], "end": p["end_time"], "description": desc}
+            {"title": p.get("title") or "", "start": st, "end": en, "description": desc}
         )
     out = {}
     for c in chans:

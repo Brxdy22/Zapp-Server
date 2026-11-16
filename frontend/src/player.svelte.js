@@ -11,6 +11,7 @@ import { liveQuery } from './livetracks.js';
 import { TV, zoom } from './tv.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
+import { wakeAct, WAKE_MS } from './wake.js';
 
 let Hls = null;
 let hlsP = null;
@@ -650,4 +651,39 @@ export function setDockH(h, persist = true) {
     P.dockH = Math.round(Math.min(max, Math.max(min, h)));
   }
   if (persist) save('zapp.dockH', P.dockH);
+}
+
+// Back from TV sleep / a long hidden spell (wake.js): a tile the system paused meanwhile starts fresh (the server
+// has dropped the idle channel); one that claims to play but does not move in 3 s is restarted too. A pause the
+// user made before leaving stays. One document listener, nothing while visible.
+let hiddenAt = 0,
+  woke = 0;
+function wake(at) {
+  if (!at || P.off || Date.now() - woke < 5000) return; // APK zappwake + visibilitychange: once
+  const away = Date.now() - at;
+  if (away >= WAKE_MS) woke = Date.now();
+  T.forEach((tile, i) => {
+    const r = R[i],
+      v = r.video,
+      ch = tile.ch;
+    if (!ch || !v) return;
+    const act = wakeAct(away, v.paused, r.wasPaused ? r.pausedAt : 0, at);
+    if (act === 'restart') return playIn(i, ch, true);
+    if (act !== 'check') return;
+    const t0 = v.currentTime,
+      tok = r.token;
+    setTimeout(() => {
+      if (r.token === tok && tile.ch === ch && !v.paused && v.currentTime === t0) playIn(i, ch, true);
+    }, 3000);
+  });
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return void (hiddenAt = Date.now());
+    const at = hiddenAt;
+    hiddenAt = 0;
+    wake(at);
+  });
+  // APK 0.3.3+: onResume after 30 s+ away (detail: ms away), for WebViews that keep the page "visible"
+  addEventListener('zappwake', (e) => +e.detail > 0 && wake(Date.now() - e.detail));
 }
