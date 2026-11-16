@@ -587,8 +587,10 @@
 {/snippet}
 
 <style>
+  /* No width cap: at 1920 the old 1500 px cap left a ~300 px dead strip right of the hero and rows
+     (the hero itself stays at most 620 px tall) */
   .cat {
-    max-width: 1500px;
+    max-width: none;
   }
   .skel {
     height: 300px;

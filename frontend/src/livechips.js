@@ -1,0 +1,43 @@
+// Live group chips (UI idea #10): one chip per group name, near-duplicates merged ("Netflix Kids" and
+// "NETFLIX KIDS", "US | Sports" and "US Sports"). Computed once per group list (Guide.svelte $derived),
+// never per render or per row.
+
+/** Merge key: case, accents, punctuation and spacing ignored. */
+export const groupKey = (name) =>
+  String(name || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+const shouty = (s) => !/\p{Ll}/u.test(s); // no lowercase letter at all ("NETFLIX KIDS")
+
+/**
+ * groups: [{ id, name }] in server order. Returns
+ *   chips: [{ id, name, ids }] in first-seen order; id = the first group's id (so a saved / restored group
+ *          id still selects its chip), name = a variant that is not all caps when one exists, else the first.
+ *   of:    Map group id -> chip id (only for groups merged into another chip's id).
+ */
+export function mergeGroups(groups) {
+  const byKey = new Map();
+  const chips = [];
+  const of = new Map();
+  for (const g of groups || []) {
+    const k = groupKey(g.name) || `#${g.id}`; // an empty / symbol-only name never merges
+    let c = byKey.get(k);
+    if (!c) {
+      c = { id: g.id, name: g.name, ids: [g.id] };
+      byKey.set(k, c);
+      chips.push(c);
+      continue;
+    }
+    c.ids.push(g.id);
+    of.set(g.id, c.id);
+    if (shouty(c.name) && !shouty(g.name)) c.name = g.name;
+  }
+  return { chips, of };
+}
+
+/** Chip id a channel belongs to (its group's chip). */
+export const chipOf = (of, gid) => (gid == null ? null : (of.get(gid) ?? gid));

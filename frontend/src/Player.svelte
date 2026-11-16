@@ -430,7 +430,10 @@
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={videos[i]} controls={docked && act && !!t.ch && !TV} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
         {#if docked && !t.ch}
-          <div class="empty">{tt('player.pick')}</div>
+          <!-- Empty tile: what to do next (web: this tile becomes the target, then a guide channel) -->
+          <div class="empty" class:target={multi && act}>
+            <span><b>{tt('player.pick')}</b><small>{tt(TV ? 'player.pickHintTv' : multi && act ? 'player.pickHintNow' : 'player.pickHint')}</small></span>
+          </div>
         {/if}
         {#if multi && t.ch}
           <div class="thead" onpointerdown={(e) => act && popDrag(e)}>
@@ -582,11 +585,30 @@
   }
   .empty {
     position: absolute;
-    inset: 0;
+    inset: 6px;
     display: grid;
     place-items: center;
+    padding: 6px;
+    text-align: center;
     color: #aaa;
     font-size: 0.9rem;
+    overflow: hidden;
+    border: 1px dashed rgba(255, 255, 255, 0.22);
+    pointer-events: none;
+  }
+  .empty.target {
+    color: #ddd;
+    border-color: var(--accent);
+  }
+  .empty b {
+    display: block;
+    font-weight: 600;
+  }
+  .empty small {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.78rem;
+    opacity: 0.85;
   }
   .thead {
     position: absolute;

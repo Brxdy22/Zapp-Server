@@ -691,6 +691,11 @@
     "failed": "Search failed."
   },
   "guide": {
+    "hintTv": "OK to watch · Hold OK for options",
+    "hintPick": "OK adds it to multiview",
+    "hintWeb": "Double-click to watch · Right-click for options",
+    "leftShort": "{t} left",
+    "inShort": "in {t}",
     "numNone": "No channel",
     "hideCh": "Hide channel",
     "hideGroup": "Hide group {name}",
@@ -981,6 +986,9 @@
     "tileSelect": "Tile {n}, press Enter to select: {name}",
     "empty": "empty",
     "pick": "Pick a channel",
+    "pickHint": "Click this tile, then a channel in the guide",
+    "pickHintNow": "Now click a channel in the guide",
+    "pickHintTv": "Hold OK on a channel, then Add to multiview",
     "soundFrom": "Play sound from tile {n}",
     "closeTile": "Close tile",
     "popOut": "Drag to pop out",

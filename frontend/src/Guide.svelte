@@ -27,6 +27,8 @@
   import ColSplitter from './ColSplitter.svelte';
   import { t as tt, lazy } from './i18n.svelte.js';
   import { TV, zoom, unzoom } from './tv.js';
+  import { mergeGroups, chipOf } from './livechips.js';
+  import { progState, shortDur, firstLine } from './guideinfo.js';
   const guideDef = () => (innerHeight / zoom()) * 0.32;
   // TV: dock size fixed (no resize bar), the guide keeps the rest of the screen
   const dockH = $derived(TV ? guideDef() : (P.dockH ?? guideDef()));
@@ -197,10 +199,16 @@
     }
   }
 
+  // Group chips: near-duplicate names merged into one chip (livechips.js), once per group list
+  const chipSet = $derived(mergeGroups(D.groups));
+  // The selected chip (a restored id of a group merged into another chip selects that chip)
+  const gsel = $derived(group == null || group === FAV ? group : chipOf(chipSet.of, group));
+  const inChip = (c, g) => (g == null || g === FAV ? inGroup(c, g) : chipOf(chipSet.of, c.group_id) === g);
+
   const noData = $derived(tt('guide.noData'));
   const rows = $derived(
     D.channels
-      .filter((c) => inGroup(c, group) && match(c, q))
+      .filter((c) => inChip(c, gsel) && match(c, q))
       .map((ch) => {
         const progs = parsed[ch.id];
         return {
@@ -224,7 +232,10 @@
   let pin = $state(mem ? mem.pin : null);
 
   // Wide mode: full-width player, details in a bar under it (persisted)
-  const wide = $derived(!TV && S.guideWide); // TV: player top right, guide below (never full width)
+  // Web 4-up: the 2x2 box is capped at half the window height and keeps the details beside it (a full-width
+  // 2x2 in Wide mode was taller than the window and pushed the guide off screen). CSS min(), no resize handler.
+  const four = $derived(!TV && P.layout === 4);
+  const wide = $derived(!TV && S.guideWide && !four); // TV: player top right, guide below (never full width)
   let previewEl = $state();
   const setWide = (v) => setSetting('guideWide', v);
   // Double-click a channel cell: player to max height (same path as dragging
@@ -265,6 +276,20 @@
     const row = rows[sel.r];
     return row && row.progs[sel.p] ? { ch: row.ch, prog: row.progs[sel.p] } : null;
   });
+
+  // Info strip (UI idea #4): the focused programme above the grid while no preview box shows it (player off).
+  // TV: 100 ms debounce, so a held D-pad does not re-render the strip per row; it reads the EPG already loaded.
+  let info = $state.raw(null);
+  $effect(() => {
+    const d = detail;
+    if (!P.off) return;
+    if (!TV) return void (info = d);
+    const t = setTimeout(() => (info = d), 100);
+    return () => clearTimeout(t);
+  });
+  const ist = $derived(info ? progState(info.prog, now) : null);
+  const dst = $derived(TV && detail && !P.off ? progState(detail.prog, now) : null); // TV preview box: same bar
+  const hint = $derived(TV ? tt(MV.pick ? 'guide.hintPick' : 'guide.hintTv') : tt('guide.hintWeb'));
 
   let pinSkipped = false;
   // A channel started some other way (Live, hash link): show what it airs now
@@ -388,7 +413,7 @@
   }
   // TV group dropdown (GroupPick.svelte): same order as the chips
   const groupItems = $derived(
-    TV ? [{ id: FAV, name: tt('guide.favs') }, ...D.groups.map((g) => ({ id: g.id, name: g.name })), { id: null, name: tt('guide.all') }] : [],
+    TV ? [{ id: null, name: tt('guide.all') }, { id: FAV, name: tt('guide.favs') }, ...chipSet.chips.map((g) => ({ id: g.id, name: g.name }))] : [],
   );
   const playingRow = () => rows.findIndex((x) => x.ch.id === P.ch?.id);
 
@@ -440,7 +465,7 @@
     clearTimeout(tipT);
     if (tip) tip = null;
   }
-  const tipGroup = $derived(tip ? D.groups.find((g) => g.id === tip.ch.group_id)?.name : null);
+  const tipGroup = $derived(tip ? chipSet.chips.find((g) => g.id === chipOf(chipSet.of, tip.ch.group_id))?.name : null);
   $effect(() => {
     if (!tip || !tipEl) return;
     const z = zoom(); // TV scale: style px = screen px / zoom
@@ -576,14 +601,15 @@
       items.push({ label: tt(hasRem(ch.id, prog.s) ? 'guide.remindOff' : 'guide.remind'), run: () => toggleReminder(ch, prog) });
     // Hide (Settings > Hidden brings it back): this profile only, the row leaves the list at once
     items.push({ label: tt('guide.hideCh'), run: () => hideIt('channel', ch.id) });
-    const gname = ch.group_id != null && D.groups.find((g) => g.id === ch.group_id)?.name;
-    if (gname) items.push({ label: tt('guide.hideGroup', { name: gname }), run: () => hideIt('group', ch.group_id) });
+    const chip = ch.group_id != null && chipSet.chips.find((g) => g.id === chipOf(chipSet.of, ch.group_id));
+    if (chip) items.push({ label: tt('guide.hideGroup', { name: chip.name }), run: () => hideIt('group', chip.ids) });
     openActs(anchor || gridEl, items, TV ? gridEl : null);
   }
   let hideMsg = $state('');
   let hideT = 0;
   async function hideIt(kind, id) {
-    const r = await hideMark(kind, id);
+    let r = 'ok';
+    for (const x of Array.isArray(id) ? id : [id]) if ((r = await hideMark(kind, x)) !== 'ok') break; // a merged chip: every group in it
     hideMsg = r === 'ok' ? tt('guide.hidden') : r === 'all' ? tt('guide.hideAll') : tt('guide.hideErr');
     clearTimeout(hideT);
     hideT = setTimeout(() => (hideMsg = ''), 5000);
@@ -644,7 +670,7 @@
 </script>
 
 <div class="guide" class:off={P.off}>
-  <div class="preview" class:wide bind:this={previewEl} style="--dock-h:{dockH}px;--dock-w:{dockW}px">
+  <div class="preview" class:wide bind:this={previewEl} style={four ? `--dock-h:min(${dockH}px, 50vh);--dock-w:calc(var(--dock-h) * 16 / 9)` : `--dock-h:${dockH}px;--dock-w:${dockW}px`}>
     <div class="dock" use:dockTarget></div>
     {#if P.floating && P.ch}
       <div class="ph">
@@ -659,6 +685,10 @@
           <!-- one string: whitespace before {/if} is trimmed ("4:30 AM ·7 NBC") -->
           {[detail.prog.none ? '' : `${range(detail.prog.s, detail.prog.e)} ·`, detail.ch.number, detail.ch.name].filter((x) => x != null && x !== '').join(' ')}
         </p>
+        {#if dst?.at === 'now'}
+          <p class="meta prow"><span class="ibar"><i style="transform:scaleX({dst.f})"></i></span>{tt('guide.leftShort', { t: shortDur(dst.leftMin) })}</p>
+        {/if}
+        {#if TV}<p class="meta small">{hint}</p>{/if}
         {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
         {#if !TV}<!-- TV: OK on the guide plays; one focus stop less between guide and player -->
           <button class="play" onclick={() => playRow({ ch: detail.ch })}>
@@ -683,7 +713,7 @@
         {/each}
       </div>
     {/if}
-    {#if !TV}
+    {#if !TV && !four}<!-- 4-up is never wide (see `four`) -->
       <button class="mode" onclick={() => setWide(!wide)} aria-pressed={wide} title={tt('guide.widthTitle')}>{wide ? tt('guide.normal') : tt('guide.wide')}</button>
     {/if}
   </div>
@@ -707,14 +737,14 @@
     onkeydown={searchKey}
   />
   {#if TV}
-    {#await import('./GroupPick.svelte') then M}<M.default items={groupItems} value={group} label={tt('guide.groupAria')} onpick={(id) => (group = id)} />{/await}
+    {#await import('./GroupPick.svelte') then M}<M.default items={groupItems} value={gsel} label={tt('guide.groupAria')} onpick={(id) => (group = id)} />{/await}
   {:else}
   <div class="chips">
-    <button class="chip" class:on={group === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
-    {#each D.groups as g (g.id)}
-      <button class="chip" class:on={group === g.id} onclick={() => (group = g.id)}>{g.name}</button>
+    <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
+    <button class="chip" class:on={gsel === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
+    {#each chipSet.chips as g (g.id)}
+      <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
-    <button class="chip" class:on={group === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
   </div>
   {/if}
   <button
@@ -730,9 +760,29 @@
   {#if TV && MV.pick}
     {#await lazy(import('./MvPick.svelte'), 'mv') then M}<M.default />{/await}
   {/if}
+  {#if P.off && win}
+    <!-- Info strip: fixed height (no layout shift as focus moves), text only, bar by transform -->
+    <div class="istrip">
+      {#if info}
+        <div class="il1">
+          <b class="it">{info.prog.title}</b>
+          <span class="im">{[info.prog.none ? '' : range(info.prog.s, info.prog.e), info.ch.number, info.ch.name].filter((x) => x != null && x !== '').join(' · ')}</span>
+          {#if ist?.at === 'now'}
+            <span class="ibar"><i style="transform:scaleX({ist.f})"></i></span><span class="im">{tt('guide.leftShort', { t: shortDur(ist.leftMin) })}</span>
+          {:else if ist?.at === 'next'}
+            <span class="im">{tt('guide.inShort', { t: shortDur(ist.inMin) })}</span>
+          {/if}
+          <span class="ihint">{hint}</span>
+        </div>
+        <p class="idesc">{firstLine(info.prog.description)}</p>
+      {:else}
+        <div class="il1"><span class="im">{tt('guide.select')}</span><span class="ihint">{hint}</span></div>
+      {/if}
+    </div>
+  {/if}
   {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
   {#if D.loaded && !rows.length}
-    <p class="meta empty">{q ? tt('guide.empty.search', { q: query.trim() }) : group === FAV ? tt('guide.empty.favs') : tt('guide.empty.group')}</p>
+    <p class="meta empty">{q ? tt('guide.empty.search', { q: query.trim() }) : gsel === FAV ? tt('guide.empty.favs') : tt('guide.empty.group')}</p>
   {/if}
 
   <div class="gridwrap">
@@ -956,6 +1006,74 @@
   .desc {
     margin: 8px 0;
     line-height: 1.45;
+  }
+  .small {
+    font-size: 0.8rem;
+  }
+  .prow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  /* Info strip above the grid (player off): two fixed lines, nothing in it changes its height */
+  .istrip {
+    flex: none;
+    box-sizing: border-box;
+    height: 3.4em;
+    padding: 6px 12px;
+    overflow: hidden;
+    background: var(--surface);
+    border-radius: var(--radius);
+    contain: layout paint;
+  }
+  .il1 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    white-space: nowrap;
+    line-height: 1.4;
+  }
+  .it {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .im,
+  .ihint {
+    flex: none;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+  .ihint {
+    margin-left: auto;
+    padding-left: 12px;
+    font-size: 0.8rem;
+  }
+  .ibar {
+    flex: none;
+    display: block;
+    width: 72px;
+    height: 4px;
+    overflow: hidden;
+    background: var(--border);
+    border-radius: 2px;
+  }
+  .ibar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: 0 0;
+  }
+  .idesc {
+    margin: 2px 0 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--muted);
   }
   .play {
     margin-top: 4px;

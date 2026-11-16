@@ -633,6 +633,32 @@
       transition: none;
     }
   }
+  /* TV device (1280 x 720 layout px): the 16:7 box was ~70% of the screen and hid the first row. Cap it near
+     45% so Continue watching peeks; text a size down so it fits the shorter box. Fixed px: the TV layout is
+     always 1280 wide (--tvzoom), and vh units behave differently on the old zoom model (Fire TV WV 118). */
+  :global(html.tv) .slides {
+    min-height: 0;
+    max-height: 330px;
+  }
+  :global(html.tv) h2 {
+    font-size: 40px;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+    overflow-wrap: normal;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    display: block;
+  }
+  :global(html.tv) .ov {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  :global(html.tv) .txt {
+    padding-bottom: 44px;
+  }
+  :global(html.tv) .chips {
+    bottom: 40px;
+  }
   @media (max-width: 560px) {
     .wall {
       grid-template-columns: repeat(6, 1fr);
