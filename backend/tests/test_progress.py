@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from zapp import db, sync
-from zapp.playback import Playback, merged, next_up
+from zapp.playback import Playback, merged, next_up, play_key, by_activity, RES_N, EPS_WAIT
 from zapp.sync import FavSync, progress_of
 
 from test_sync import FakeDC, PATH, value
@@ -283,3 +283,74 @@ class NextUpRows(unittest.TestCase):
         self.pb.mark([("episode", 201, 9)], True)
         self.assertEqual([c["kind"] for c in self.pb._res()], ["movie"])
         self.assertIn(9, self.pb.need)
+
+
+class TieBreak(unittest.TestCase):
+    def test_play_key(self):
+        eps = {201: {"s": 3, "n": 18}, 900: {"s": 0, "n": 1}}
+        row = lambda kind, item, name=None, s=None, n=None, upd=1.0: (kind, item, 9, name, 0, 1, upd, 1, s, n)
+        self.assertEqual(play_key(row("episode", 201), eps), (3, 18))  # episode list
+        self.assertEqual(play_key(row("episode", 5, s=2, n=4), {}), (2, 4))  # AerioTV row
+        self.assertEqual(play_key(row("episode", 6, "Show - S1E7 · Title"), None), (1, 7))  # name label
+        self.assertEqual(play_key(row("episode", 900), eps), (-1, 1))  # special: lowest
+        self.assertEqual(play_key(row("episode", 7), {}), (-1, 0))
+        self.assertEqual(play_key(row("movie", 1), eps), (0, 0))
+
+    def test_batch_mark_sorts_by_play_order(self):
+        eps = {i: {"s": 1, "n": i} for i in range(1, 8)}
+        rows = [("episode", i, 9, None, 1, 1, 100.0, 1, None, None) for i in (3, 7, 1, 5)] + [("movie", 50, None, "M", 5, 9, 101.0, 0, None, None)]
+        self.assertEqual([r[1] for r in by_activity(rows, eps)], [50, 7, 5, 3, 1])
+
+    def test_constants(self):
+        self.assertLessEqual(EPS_WAIT, 0.5)
+        self.assertGreaterEqual(RES_N, 12)
+
+
+class PerKindCap(unittest.TestCase):
+    setUp, tearDown = Store.setUp, Store.tearDown
+
+    def test_movies_never_squeeze_series(self):
+        for i in range(RES_N + 5):
+            self.pb.report("episode", 3000 + i, 700 + i, 300.0, 2500.0)
+        time.sleep(0.01)
+        for i in range(RES_N + 5):
+            self.pb.report("movie", 5000 + i, None, 300.0, 6000.0)
+        rows = self.pb._res()
+        self.assertEqual(sum(c["kind"] == "movie" for c in rows), RES_N)
+        self.assertEqual(sum(c["kind"] == "episode" for c in rows), RES_N)
+        self.assertEqual(rows[0]["kind"], "movie")  # still newest first
+
+    def test_batch_mark_next_up_from_highest(self):
+        eps = [{"id": 300 + n, "s": 1, "n": n, "name": f"E{n}", "dur": 2400} for n in range(1, 9)]
+        self.st.s.shows.infos[77] = (0, {"name": "Show", "eps": eps})
+        for e in eps:
+            self.st.s.shows.eps[e["id"]] = {**e, "sid": 77}
+        self.pb.mark([("episode", 300 + n, 77) for n in (4, 1, 6, 2, 5, 3)], True)  # one batch: same time
+        nx = [c for c in self.pb._res() if c["kind"] == "episode"]
+        self.assertEqual((nx[0]["id"], nx[0]["sub"]), (307, "S1E7 · E7"))
+
+
+class EpsRetry(unittest.TestCase):
+    setUp, tearDown = Store.setUp, Store.tearDown
+
+    def test_missing_series_not_retried_within_10_min(self):
+        calls = []
+
+        class Shows:
+            infos, eps = {}, {}
+
+            async def _info(self, sid):
+                calls.append(sid)
+                raise RuntimeError("not in Dispatcharr")
+
+        self.st.s.shows = Shows()
+
+        async def go():
+            self.pb.need.add(75372)
+            self.assertTrue(self.pb._eps_kick())
+            await self.pb.eps_task
+            self.pb.need.add(75372)  # asked again by the next rebuild
+            self.assertFalse(self.pb._eps_kick())  # tried < NEXT_RETRY ago: no new load, no wait
+
+        asyncio.run(go())
+        self.assertEqual(calls, [75372])

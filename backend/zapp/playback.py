@@ -48,9 +48,10 @@ RECENT_CHANNELS = 15
 TOP = 10
 SEG = 6  # vod.SEG: HLS segment length (s)
 POP_N = 10  # popular titles per kind
-RES_N = 12  # in-progress titles
+RES_N = 12  # Continue watching cards per kind (movies, episodes): heavy movie use never squeezes series out
 RES_MIN, RES_MAX = 0.03, 0.92  # in progress between these shares of the duration
 RES_KEEP = 365 * 86400
+EPS_WAIT = 0.3  # s a Continue watching answer waits for next-up episode lists (the rest load in the background)
 NEXT_RETRY = 600  # s before a series whose episode list could not be loaded is tried again (next up)
 HIDE_MAX = 500  # hidden Continue watching titles kept per profile
 WARM_EVERY = 600  # s between background TMDB fetches for popular titles without art
@@ -94,6 +95,29 @@ def next_up(order, finished, last):
     except ValueError:
         return None
     return next((e for e in order[i + 1:] if e not in finished), None)
+
+
+_SE = re.compile(r"S(\d+)E(\d+)")
+
+
+def play_key(r, eps):
+    """(season, episode) of a merged() episode row for the play-order tie break: the episode list (eps: id ->
+    {"s", "n"}), else the AerioTV row's season / ep, else "S1E7" in the name label; specials (season 0) and
+    unknown rank lowest. Movies: (0, 0)."""
+    if r[0] != "episode":
+        return (0, 0)
+    e = eps.get(r[1]) if eps else None
+    s, n = (e["s"], e["n"]) if e else (r[8], r[9])
+    if s is None and n is None:
+        m = _SE.search(r[3] or "")
+        s, n = (int(m[1]), int(m[2])) if m else (None, None)
+    return (s if s else -1, n or 0)
+
+
+def by_activity(rows, eps):
+    """merged() rows newest first; rows with the same time (a batch "mark watched") by play order, the highest
+    episode first, so the latest finished one (next up) is right."""
+    return sorted(rows, key=lambda r: (-r[6], tuple(-x for x in play_key(r, eps))))
 
 
 def in_progress(r):
@@ -533,14 +557,18 @@ class Playback:
         t = st.tasks.get(kr)
         if t and not t.done():
             await asyncio.wait([t], timeout=1.5)
-        if self._eps_kick():  # next up needs episode lists: wait a little for them, then rebuild once
-            await asyncio.wait([self.eps_task], timeout=2.5)
+        if self._eps_kick():  # next up needs episode lists: wait a moment for them (never long), then rebuild once
+            await asyncio.wait([self.eps_task], timeout=EPS_WAIT)
             if self.eps_task.done():
                 st._kick(kr, lambda: self._res(pid))
                 t = st.tasks.get(kr)
                 if t and not t.done():
                     await asyncio.wait([t], timeout=1.5)
         return (st.pieces.get(kr) or (0, None))[1] or []
+
+    def eps_loading(self):
+        """Next-up episode lists are loading in the background (the Continue watching answer may grow)."""
+        return bool(self.eps_task and not self.eps_task.done())
 
     def _eps_kick(self):
         """Load the episode lists next up asked for (background, one series at a time, each sid at most once
@@ -584,9 +612,9 @@ class Playback:
         with self.st.dblock:
             q = self._q
             q("DELETE FROM resume WHERE updated < ?", now - RES_KEEP)
-            rows = self._merged(pid)
-            hid = self._hidden(pid)
             shows = getattr(self.s, "shows", None)
+            rows = by_activity(self._merged(pid), shows.eps if shows else None)
+            hid = self._hidden(pid)
             fin, eprow = {}, {}  # series id -> finished episode ids; episode id -> its row
             for r in rows:
                 if r[0] == "episode" and r[2]:
@@ -594,6 +622,7 @@ class Playback:
                     if r[7]:
                         fin.setdefault(r[2], set()).add(r[1])
             out, seen = [], set()
+            per = {"movie": 0, "episode": 0}  # cards per kind, RES_N each
             for r in rows:
                 kind, item, sid, name, pos, dur, upd, done, season, ep = r
                 key = ("series", sid) if kind == "episode" else ("movie", item)
@@ -602,6 +631,9 @@ class Playback:
                 if key in seen:
                     continue
                 seen.add(key)  # latest row per title
+                ck = "movie" if kind == "movie" else "episode"
+                if per[ck] >= RES_N:
+                    continue
                 nxt = None
                 if not in_progress(r):
                     # a finished latest episode: the series' next one, when its episode list is known
@@ -627,7 +659,8 @@ class Playback:
                          "name": info[1].get("name") or (_sname(name) if name else None),
                          "sub": f"S{nxt['s']}E{nxt['n']}" + (f" · {nxt['name']}" if nxt.get("name") else "")}
                     out.append(c)
-                    if len(out) >= RES_N:
+                    per[ck] += 1
+                    if min(per.values()) >= RES_N:
                         break
                     continue
                 c = {"kind": kind, "id": item, "pos": round(pos), "dur": round(dur), "updated": upd}
@@ -644,7 +677,8 @@ class Playback:
                 elif name:
                     c["name"] = name
                 out.append(c)
-                if len(out) >= RES_N:
+                per[ck] += 1
+                if min(per.values()) >= RES_N:
                     break
             for c in out:
                 k = ("series", c["sid"]) if c["kind"] == "episode" and c.get("sid") else (c["kind"], c["id"])

@@ -450,7 +450,10 @@ async def vod_continue(request):
     k = request.query_params.get("kind")
     if k in ("movie", "episode"):
         rows = [r for r in rows if r.get("kind") == k]
-    return JSONResponse(rows, headers={"Cache-Control": "no-store"})
+    h = {"Cache-Control": "no-store"}
+    if request.app.state.playback.eps_loading():  # next-up episode lists still loading: the page asks again
+        h["X-Zapp-Pending"] = "1"
+    return JSONResponse(rows, headers=h)
 
 
 MARK_MAX = 64 * 1024  # bytes: a whole long series in one mark

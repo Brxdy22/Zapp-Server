@@ -4,7 +4,7 @@
 
 <script>
   // Movies / Series page: Continue watching, minimal. One large card (the latest in-progress title of this
-  // kind) and at most two smaller ones, each with a "more" button (remove from the row, mark watched).
+  // kind) and up to MAX - 1 smaller ones (the rest: View all), each with a "more" button (remove from the row, mark watched).
   // Few focus stops on purpose (TV). OK opens the title page (Resume is there). Data: GET /api/vod/continue
   // (server-cached, local tables); again after a change (CW.n) or when the player closes (V.id).
   import { t } from './i18n.svelte.js';
@@ -14,19 +14,34 @@
   import { CW, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
 
   let { kind } = $props(); // 'movie' | 'episode'
-  const MAX = 3;
+  const MAX = TV ? 6 : 8; // the rest: View all (My Zapp > Continue watching)
+  const ALL = '#/myzapp/continue';
   // svelte-ignore state_referenced_locally
-  let items = $state.raw(last[kind] || []);
+  let items = $state.raw(last[kind]?.items || []);
+  // svelte-ignore state_referenced_locally
+  let more1 = $state(!!last[kind]?.more); // more than MAX: View all link
 
   $effect(() => {
     CW.n;
     V.id; // player closed: its last report moved the spot
     const ctl = new AbortController();
-    fetch(`/api/vod/continue?kind=${kind}`, { signal: ctl.signal })
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => (items = last[kind] = Array.isArray(d) ? d.slice(0, MAX) : []))
-      .catch(() => {});
-    return () => ctl.abort();
+    let again = 0;
+    const get = () =>
+      fetch(`/api/vod/continue?kind=${kind}`, { signal: ctl.signal })
+        .then((r) => {
+          // next-up episode lists still loading on the server: ask once more a little later
+          if (r.headers.get('X-Zapp-Pending') && !again) again = setTimeout(get, 2500);
+          return r.ok ? r.json() : [];
+        })
+        .then((d) => {
+          const a = Array.isArray(d) ? d : [];
+          items = a.slice(0, MAX);
+          more1 = a.length > MAX;
+          last[kind] = { items, more: more1 };
+        })
+        .catch(() => {});
+    get();
+    return () => (ctl.abort(), clearTimeout(again));
   });
   // arrows inside the row: card -> its more button -> next card (the button sits on the card, so the D-pad's
   // spatial pick would skip it); Up / Down and the row ends stay with the page nav
@@ -50,6 +65,7 @@
   const acts = (c) => [
     { label: t('watch.hide'), run: () => hideCont(...contKey(c)) },
     { label: t('watch.markWatched'), run: () => markWatched([{ kind: c.kind, id: c.id, sid: c.sid }], true) },
+    ...(more1 ? [{ label: t('watch.viewAll'), run: () => (location.hash = ALL) }] : []),
   ];
   function more(e, c) {
     openActs(e.currentTarget, acts(c));
@@ -72,7 +88,7 @@
 
 {#if items.length}
   <section class="cw" aria-label={t('watch.continue')}>
-    <h2>{t('watch.continue')}</h2>
+    <h2>{t('watch.continue')}{#if more1}<a class="all" data-nav-skip href={ALL}>{t('watch.viewAll')}</a>{/if}</h2>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (arrow keys between the cards) -->
     <div class="row" role="group" onkeydown={key}>
       {#each items as c, i (c.kind + c.id)}
@@ -104,6 +120,20 @@
     margin: 0 0 8px;
     font-size: 0.95rem;
     font-weight: 600;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .all {
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: var(--muted);
+    text-decoration: none;
+    border-radius: 6px;
+  }
+  .all:hover,
+  .all:focus-visible {
+    color: var(--accent);
   }
   .row {
     display: flex;
