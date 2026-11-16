@@ -2,8 +2,9 @@
 
 Provider names carry service / quality / language tags ("4K-NF - Crew (2024)", "EN - Pets (2025) (MULTI SUB)",
 "D+ - Some Film (2025) CHEECH MARIN") and some are dotted ("Doctor.Who.The.Giggle.2023"). clean() gives the
-name to show plus a quality badge ("4K") or None. The raw name stays everywhere else: the index (name, sname,
-fname: sort, search, TMDB), sync, favourites, resume and watch keys (kind + id), the Source picker.
+name to show plus a quality badge ("4K") or None. The raw name stays everywhere else: the index (name,
+fname: search, TMDB), sync, favourites, resume and watch keys (kind + id), the Source picker. The
+name-sort key (sname, catalog._sname) is built from clean(), so tags never decide the A-Z order.
 
 disp(card) rewrites one outgoing card dict in place: name -> display name, q = badge (raw = the original, on
 title details only). Cached per (name, year), so a grid page costs a dict lookup per card.

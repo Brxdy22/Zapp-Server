@@ -177,6 +177,22 @@ def _m4_hidden(conn):
     conn.execute("CREATE TABLE IF NOT EXISTS chan_keys (id INTEGER PRIMARY KEY, uuid TEXT, tvg_id TEXT)")
 
 
+def _m5_clean_sname(conn):
+    """0.6 name sort on the clean title: movies/series.sname recomputed with titles.clean (no "NF - " / "4K-NF - "
+    tags, no trailing 4K), so "NF - The Swarm" sorts under S. Data only, no new column: sname is already the sort
+    key behind every name / year / rating index. Only changed rows are written. An older Zapp reads it fine and its
+    next index rebuild writes its own keys back."""
+    from .catalog import _sname  # lazy: catalog imports db
+
+    for table in ("movies", "series"):
+        if table not in {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}:
+            continue
+        rows = conn.execute(f"SELECT id, name, year, sname FROM {table}").fetchall()
+        todo = [(new, i) for i, n, y, old in rows if (new := _sname(n, y)) != old]
+        if todo:
+            conn.executemany(f"UPDATE {table} SET sname=? WHERE id=?", todo)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -184,6 +200,7 @@ MIGRATIONS = [
     _m2_profiles,
     _m3_login,
     _m4_hidden,
+    _m5_clean_sname,
 ]
 VERSION = len(MIGRATIONS)
 

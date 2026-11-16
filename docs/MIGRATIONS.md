@@ -27,6 +27,16 @@ file has not had yet, in order.
   runs with **no lock at all** (it finds no PIN). To roll back with the PIN, restore a DB backup taken before
   the upgrade, or set the PIN again in the old version.
 
+- **Version 4 (`_m4_hidden`, 0.6 hidden channels)** adds the per-profile hidden channel / group tables and
+  `chan_keys`. Additive: an older Zapp ignores them.
+
+- **Version 5 (`_m5_clean_sname`, 0.6-dev41 name sort)** recomputes `movies.sname` / `series.sname` from the clean
+  display title (`titles.clean`), so tags such as `NF - ` or `4K-NF - ` no longer decide the A-Z order. Data only:
+  no new column or index (`sname` already backs every name / year / rating index); `name` and `fname` stay raw.
+  Reversible: an older Zapp on a v5 DB leaves the version alone, sorts by the clean keys until its next index
+  rebuild writes raw keys back. Going forward again after such a rollback, the keys come back clean at the next
+  rebuild (daily) since v5 does not run twice.
+
 ## Add a migration
 
 1. Write a function at the end of the migrations block in `db.py`:

@@ -26,7 +26,7 @@ from datetime import datetime
 from . import db as dbm
 from .body import Body, Lru
 from .search import fold
-from .titles import disp
+from .titles import clean, disp
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
 log = logging.getLogger("zapp.catalog")
@@ -117,8 +117,10 @@ ARTICLE = re.compile(r"^(the|a|an)\s+", re.I)
 LEAD = re.compile(r"^[\W_]+")
 
 
-def _sname(name: str) -> str:
-    s = LEAD.sub("", (name or "").strip())
+def _sname(name: str, year=None) -> str:
+    """Name-sort key: the clean display title (titles.clean: no "NF - " / "4K-" tags, no trailing 4K), then no
+    leading punctuation or article, lower case. Sort only: name / fname (matching, search, TMDB) stay raw."""
+    s = LEAD.sub("", clean(name or "", year if isinstance(year, int) else None)[0].strip())
     return ARTICLE.sub("", s).lower() or s.lower()
 
 
@@ -352,7 +354,7 @@ class Catalog:
                 rows, links = [], []
                 for m in (d or {}).get("results") or []:
                     year, extra, dg = k.row(m)
-                    rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name")), year,
+                    rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name"), year), year,
                                  _num(m.get("rating")), _tid(m.get("tmdb_id")), (m.get("logo") or {}).get("id"),
                                  _ts(m.get("created_at")), extra, dg, stamp, fold(m.get("name"))))
                     if cid:
