@@ -11,6 +11,7 @@ import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, ba
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale } from './tv.js';
 import { lazy } from './i18n.svelte.js';
+import { numKeydown, cancel as numCancel } from './tvnum.js';
 
 // Window size in rect px (old CSS zoom model: rects are style px, tv.js)
 const winW = () => innerWidth / rectScale();
@@ -279,6 +280,18 @@ window.addEventListener = function (type, fn, opt) {
   }
 };
 add.call(window, 'keydown', onKey);
+// Channel number entry (tvnum.js): digits, then OK / Back while a number shows; first of all key handlers
+add.call(
+  window,
+  'keydown',
+  (e) => {
+    if (numKeydown(e, isText(document.activeElement) || !!kb)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  },
+  true
+);
 
 // inputmode=none only while the focus lands (newer WebViews open the keyboard on a D-pad focus), then
 // dropped: the WebView handles OK (DPAD_CENTER) on a text field natively and opens the keyboard, and Fire TV
@@ -572,6 +585,7 @@ function undoStep(want) {
 }
 
 function back() {
+  if (numCancel()) return true; // typing a channel number: Back drops it
   if (document.fullscreenElement) return false;
   const now = performance.now() || 1;
   if (dbl.tap(now, plain())) {

@@ -7,9 +7,13 @@
   import { t as tt } from './i18n.svelte.js';
   import SeekBar from './SeekBar.svelte';
   import { startPick } from './mvtv.js';
+  import { RC } from './recent.svelte.js';
 
-  let { on, muted, full, onzap, onfull, el = $bindable() } = $props();
+  let { on, muted, full, onzap, onfull, onrecent, el = $bindable() } = $props();
   const err = $derived(!!T[P.active].error);
+  // full screen: the Live recents (RecentRow.svelte, last 8 other channels) under the buttons; a chip zaps the
+  // same tile (no extra stream, nothing preloaded)
+  const recents = $derived(full && RC.list.some((c) => c.id !== P.ch?.id));
 </script>
 
 <div class="tvbar" class:on class:full bind:this={el} data-nav-trap={on ? '' : undefined}>
@@ -50,9 +54,16 @@
       <svg viewBox="0 0 24 24"><path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} /></svg>
     </button>
   </div>
+  {#if recents && on}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="tvrecent" onclick={() => onrecent?.()}>{#await import('./RecentRow.svelte') then M}<M.default />{/await}</div>
+  {/if}
 </div>
 
 <style>
+  .tvrecent {
+    padding: 6px 0 0;
+  }
   .tvbar {
     position: absolute;
     left: 0;

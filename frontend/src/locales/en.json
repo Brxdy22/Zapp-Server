@@ -648,6 +648,7 @@
     "failed": "Search failed."
   },
   "guide": {
+    "numNone": "No channel",
     "loadErr": "Could not load guide.",
     "loadChannels": "Could not load channels.",
     "noData": "No guide data",

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fireTV, chMode } from './tv.js';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep, numKey, numPush, numFind } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -105,9 +105,9 @@ test('index.html inline zoom matches autoZoom', () => {
 test('desktop bundle: TV code only behind dynamic import()', () => {
   const dir = new URL('.', import.meta.url);
   for (const f of readdirSync(dir)) {
-    if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js') || /^(tv(nav|keys)|selmenu)\./.test(f)) continue; // TV chunks themselves
+    if (!/\.(svelte|js)$/.test(f) || f.endsWith('.test.js') || /^(tv(nav|keys|num)|selmenu)\./.test(f)) continue; // TV chunks themselves
     const src = readFileSync(new URL(f, dir), 'utf8');
-    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvnav-core|tvkeys|selmenu)\.js['"]/m, f);
+    assert.doesNotMatch(src, /^\s*import\s[^(]*['"]\.\/(tvnav|tvnav-core|tvkeys|tvnum|selmenu)\.js['"]/m, f);
     assert.doesNotMatch(src, /^\s*import\s+['"]\.\/tv\.css['"]/m, f);
   }
 });
@@ -269,4 +269,20 @@ test('dblPage: a double tap after a history step jumps on the page the user was 
   assert.equal(dblPage({ hash: '#/settings', at: 900 }, '#/myzapp', 1100), 'forward'); // APK stepped back already
   assert.equal(dblPage({ hash: '#/settings', at: 900 }, '#/settings', 1100), 'guard'); // step still on its way
   assert.equal(dblPage({ hash: '#/settings', at: 100 }, '#/myzapp', 1100), 'here'); // old step
+});
+
+test('channel number entry: digits, push, find', () => {
+  assert.equal(numKey('7'), '7');
+  assert.equal(numKey('a'), null);
+  assert.equal(numKey('Enter'), null);
+  assert.equal(numKey(undefined), null);
+  assert.equal(numPush('', '1'), '1');
+  assert.equal(numPush('12345', '6'), '23456');
+  const list = [{ id: 1, number: 7 }, { id: 2, number: '101' }, { id: 3, number: 101.5 }, { id: 4, number: null }, { id: 5, number: 2 }];
+  assert.equal(numFind(list, '07').id, 1);
+  assert.equal(numFind(list, '101').id, 2);
+  assert.equal(numFind(list, '3'), null);
+  assert.equal(numFind(list, ''), null);
+  assert.equal(numFind(null, '7'), null);
+  assert.equal(numFind([{ id: 9, number: '' }], '0'), null);
 });

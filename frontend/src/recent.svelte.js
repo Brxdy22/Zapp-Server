@@ -4,6 +4,7 @@ import { untrack } from 'svelte';
 import { P, play } from './player.svelte.js';
 import { D } from './data.svelte.js';
 import { sfx } from './profiles.svelte.js';
+import { TV } from './tv.js';
 import { pushRecent, readRecent, lastOf } from './c3-core.js';
 
 const KEY = `zapp.recent${sfx}`;
@@ -41,6 +42,8 @@ export const lastChannel = () => lastOf(RC.list, P.ch?.id);
 export function goChannel(c) {
   if (!c) return;
   const full = D.channels.find((x) => x.id === c.id);
-  if (/^#\/live(\/|$|\?)/.test(location.hash) || !full) location.hash = `#/live/${c.id}`;
+  const h = `#/live/${c.id}`;
+  if (TV && /^#\/live(\/|$|\?)/.test(location.hash)) location.replace(h); // TV: Back leaves Live, never steps channels
+  else if (/^#\/live(\/|$|\?)/.test(location.hash) || !full) location.hash = h;
   else play(full);
 }

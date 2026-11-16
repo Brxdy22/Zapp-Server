@@ -501,7 +501,7 @@
     {#await lazy(import('./MvTv.svelte'), 'mv') then M}<M.default host={tilesEl} {stages} full={P.full} onbar={showBar} onfull={toFull} refocus={() => P.full && focus(stages[P.active])} />{/await}
   {/if}
   {#if TV && P.ch && !P.off}
-    {#await lazy(import('./TvBar.svelte'), 'mv') then M}<M.default on={bar} {muted} full={P.full} onzap={zapBy} onfull={() => toFull(!P.full)} bind:el={barEl} />{/await}
+    {#await lazy(import('./TvBar.svelte'), 'mv') then M}<M.default on={bar} {muted} full={P.full} onzap={zapBy} onfull={() => toFull(!P.full)} onrecent={() => (focus(stage()), barFor(3000))} bind:el={barEl} />{/await}
   {/if}
   {#if !docked && !TV}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
