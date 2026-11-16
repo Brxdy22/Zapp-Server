@@ -191,6 +191,31 @@ export function attach(i, el) {
   const r = R[i];
   r.video = el;
   applyAudio(i);
+  // Jump recorder: last 50 seek/stall events, read with zappJumps() in the console (cheap: no DOM, no network)
+  let lastT = 0;
+  const note = (what) => {
+    const h = R[i].hls;
+    const b = el.buffered;
+    const log = (window.__zj ||= []);
+    log.push({
+      at: new Date().toLocaleTimeString(),
+      tile: i + 1,
+      ch: T[i].ch?.id,
+      what,
+      from: +lastT.toFixed(1),
+      to: +el.currentTime.toFixed(1),
+      ahead: b.length ? +(b.end(b.length - 1) - el.currentTime).toFixed(1) : 0,
+      latency: h?.latency != null ? +h.latency.toFixed(1) : null,
+      dvr: !!R[i].dvr,
+      tries: R[i].tries,
+    });
+    if (log.length > 50) log.shift();
+  };
+  window.zappJumps = () => console.table(window.__zj || []);
+  el.addEventListener('timeupdate', () => (lastT = el.currentTime));
+  el.addEventListener('seeking', () => Math.abs(el.currentTime - lastT) > 1 && note('seeking'));
+  el.addEventListener('waiting', () => note('waiting'));
+  el.addEventListener('emptied', () => note('emptied'));
   // captions/subtitles the player exposes: shown per the Settings pref (lazy module)
   el.textTracks?.addEventListener('addtrack', () => import('./livetext.js').then((m) => m.applyText(el)));
   el.addEventListener('volumechange', () => {
