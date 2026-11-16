@@ -12,6 +12,7 @@
   import * as SK from './scrollkeep.js';
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
+  import { collRoute } from './coll.js';
 
   const NAV = [
     { id: 'dashboard', key: 'dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
@@ -23,7 +24,7 @@
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/collection/<key>[?n=<name>], #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
   const parse = () => {
     const [page = 'dashboard', arg, b, c, d] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
@@ -47,6 +48,8 @@
       return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || (arg === 'movie' && c === 'play') };
     }
     if (page === 'vod') return { page: 'movies', arg: null };
+    // #/collection/<key>?n=<raw name>: one TMDB collection's parts (the name finds it when the key changed)
+    if (page === 'collection') return { page, arg: null, ...collRoute(location.hash) };
     // #/dashboard = Catalog tab (All), #/dashboard/svc/<name> = Catalog tab, one streaming service,
     // #/dashboard/svc/<name>/all/<new|pop> = View all page of that service's Latest / Popular row,
     // #/dashboard/server = Server tab
@@ -123,7 +126,9 @@
       });
   });
   const isOn = (id) =>
-    route.page === id || (route.page === 'vod' && (id === 'series' ? isSeries : id === 'movies' && !isSeries));
+    route.page === id ||
+    (route.page === 'vod' && (id === 'series' ? isSeries : id === 'movies' && !isSeries)) ||
+    (route.page === 'collection' && id === 'movies');
 
   // Title / channel links everywhere (grids, rows, search, similar, person, My Zapp): one delegated handler.
   // TV long press ('tvhold' from tvnav.js) or a right-click opens the action menu (titleacts.js, lazy).
@@ -171,8 +176,12 @@
         {#if route.kind === 'person'}
           {#await lazy(import('./Person.svelte'), 'person', 'title', 'vodfilter') then M}<M.default id={route.arg} />{/await}
         {:else if route.kind !== 'episode'}
-          {#await lazy(import('./Title.svelte'), 'title', 'similar', 'vodfilter', 'providers', 'watch') then M}<M.default id={route.arg} kind={route.kind} />{/await}
+          {#await lazy(import('./Title.svelte'), 'title', 'similar', 'coll', 'vodfilter', 'providers', 'watch') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
+      {/key}
+    {:else if route.page === 'collection'}
+      {#key route.key + '?' + route.name}
+        {#await lazy(import('./Collection.svelte'), 'coll', 'title', 'shelf', 'catalog') then M}<M.default key={route.key} name={route.name} />{/await}
       {/key}
     {:else if route.page === 'myzapp'}
       {#await lazy(import('./MyZapp.svelte'), 'mine', 'catalog', 'shelf', 'title') then M}<M.default row={route.row} />{/await}

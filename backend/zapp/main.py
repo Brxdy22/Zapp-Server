@@ -18,6 +18,7 @@ from . import auth, config, db, devices, edge, profiles, state
 from .profiles import DEFAULT, of as _pid
 from .body import Body
 from .catalog import SORTS, WATCH, Catalog
+from .colls import Colls
 from .channels import Channels
 from .dispatcharr import Dispatcharr
 from .guide import Guide
@@ -336,6 +337,19 @@ async def vod_shelf(request):
     b = await request.app.state.shelves.body(sid, page, seed, _pid(request))
     if b is None:
         return JSONResponse({"error": "unknown shelf"}, status_code=404)
+    return b.response(request)
+
+
+async def vod_collection(request):
+    """Collection page / title page row: ?key=<slug> (also &name=<raw TMDB name>, used when the key is unknown:
+    a slug clash can re-key a name). {key, name, title, n, y0, y1, art, parts: [card + tmdb + w?]}; 404 unknown."""
+    q = request.query_params
+    key, name = (q.get("key") or "").strip()[:120], (q.get("name") or "").strip()[:200]
+    if not key and not name:
+        return JSONResponse({"error": "key or name"}, status_code=400)
+    b = await request.app.state.colls.body(key, name, _pid(request))
+    if b is None:
+        return JSONResponse({"error": "unknown collection"}, status_code=404)
     return b.response(request)
 
 
@@ -758,6 +772,7 @@ async def lifespan(app):
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
     app.state.shelves = Shelves(app.state)
+    app.state.colls = app.state.tmdb.colls = Colls(app.state)
     app.state.search = Search(app.state)
     app.state.settings = Settings(app.state.db)
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
@@ -888,6 +903,7 @@ app = Starlette(
         Route("/api/vod/fill", vod_fill),
         Route("/api/vod/shelf", vod_shelf),
         Route("/api/vod/services", vod_services),
+        Route("/api/vod/collection", vod_collection),
         Route("/api/search", search),
         Route("/api/vod/watchlater", vod_later),
         Route("/api/vod/watchlater/ids", vod_later_ids),
@@ -993,7 +1009,7 @@ class _NoLiveAccess(logging.Filter):
         args = record.args
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
+                                     "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
         ))
 
 

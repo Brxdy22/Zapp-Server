@@ -13,6 +13,7 @@
   import { markWatched, hideCont, openActs, isWatched } from './watch.svelte.js';
   import { t, tp } from './i18n.svelte.js';
   import { simId, seedOf, whenIdle } from './similar.js';
+  import { collHref, collUrl, collTiles, getColl } from './coll.js';
   import { TV } from './tv.js';
 
   let { id, kind = 'movie' } = $props();
@@ -62,6 +63,25 @@
     return whenIdle(() => import('./Shelf.svelte').then((M) => M.getPage(sim, null, 0)).catch(() => {}));
   });
   const pick = (c) => seed.set(`${c.kind}:${c.id}`, seedOf(c));
+
+  // Collection (movies, details.coll from the local index): chip under the facts + "In this collection" row above
+  // More like this. The row's section (skeleton tiles) is there with the details, its parts land when the browser
+  // is idle (GET /api/vod/collection, cached Body), so nothing below shifts. Current part ringed, finished dimmed.
+  const dc = $derived(!series && d?.coll?.key ? d.coll : null);
+  let coll = $state.raw(null); // collection answer; false = gone (404 / failed): section hidden
+  $effect(() => {
+    if (!dc) return;
+    let alive = true;
+    const stop = whenIdle(() =>
+      getColl(collUrl(dc.key, dc.name))
+        .then((x) => alive && (coll = x && x.parts?.length > 1 ? x : false))
+        .catch(() => alive && (coll = false)),
+    );
+    return () => ((alive = false), stop());
+  });
+  const collRow = $derived(
+    coll ? collTiles(coll.parts, id, d?.tmdb_id ?? null, PL.ok ? PL.d.m : null).map((p) => (p.cur ? { ...p, tag: t('coll.here') } : p)) : null,
+  );
 
   // Watch later: saved set fetched once per session (tiny, alongside details), toggle is optimistic
   $effect(() => {
@@ -215,6 +235,11 @@
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
           {#if pm}<span class="dot">·</span><span class="seen">{pm[0] >= 1 ? t('title.watched') : t('title.pctWatched', { pct: Math.round(pm[0] * 100) })}</span>{/if}
         </div>
+        {#if dc}
+          <a class="collchip" href={collHref(dc)} aria-label={t('coll.chipAria', { name: dc.title || dc.name })}>
+            {t('coll.chip', { name: dc.title || dc.name })}<span class="cn">{tp('coll.parts', dc.n)}</span>
+          </a>
+        {/if}
         {#if d?.genres?.length || d?.categories?.length}
           <div class="genres">
             {#each d.categories || [] as c}<a class="cat" href={`#/${series ? 'series' : 'movies'}?c=${encodeURIComponent(c)}`}>{c}</a>{/each}
@@ -294,6 +319,14 @@
           </a>
         {/each}
       </div>
+    </section>
+  {/if}
+
+  {#if dc && coll !== false}
+    <section class="similar coll">
+      {#await import('./Shelf.svelte') then M}
+        <M.default items={collRow} wait={!collRow} title={t('coll.row')} portrait all={collHref(dc)} onpick={pick} />
+      {/await}
     </section>
   {/if}
 
@@ -445,6 +478,29 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--surface) 75%, transparent);
     border: 1px solid var(--border);
+  }
+  .collchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text);
+    text-decoration: none;
+    background: color-mix(in srgb, var(--surface) 75%, transparent);
+    border: 1px solid var(--border);
+  }
+  .collchip:hover,
+  .collchip:focus-visible {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .collchip .cn {
+    font-weight: 400;
+    color: var(--muted);
   }
   .tagline {
     margin: 14px 0 0;

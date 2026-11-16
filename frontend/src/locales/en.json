@@ -1098,6 +1098,21 @@
   "similar": {
     "title": "More like this"
   },
+  "coll": {
+    "chip": "Collection: {name}",
+    "chipAria": "Open the {name} collection",
+    "row": "In this collection",
+    "here": "This title",
+    "watched": "Watched",
+    "parts": {
+      "one": "{count} movie",
+      "other": "{count} movies"
+    },
+    "back": "Back",
+    "playNext": "Play {name}",
+    "notFound": "Collection not found.",
+    "error": "Could not load this collection."
+  },
   "person": {
     "notFound": "Person not found.",
     "error": "Could not load this person.",

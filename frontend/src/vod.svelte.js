@@ -34,7 +34,7 @@ export function play(kind, id, fromStart = false) {
   location.hash = playHash(kind, id);
 }
 export function back(fallback = '#/movies') {
-  if (/^#\/(movies|series|vod|myzapp|dashboard|live)\b/.test(nav.prev)) history.back();
+  if (/^#\/(movies|series|vod|myzapp|dashboard|live|collection)\b/.test(nav.prev)) history.back();
   else location.hash = fallback;
 }
 
@@ -44,6 +44,7 @@ export function back(fallback = '#/movies') {
 // One small cached answer, replaced whole ($state.raw): cards read a plain property.
 class Played {
   d = $state.raw({ m: {}, e: {} });
+  ok = $state(false); // true once an answer landed (collection tiles then trust these marks over the server's)
 }
 export const PL = new Played();
 let plAt = 0;
@@ -54,7 +55,7 @@ export function loadPlayed(force = false) {
   plAt = Date.now();
   fetch('/api/vod/played')
     .then((r) => (r.ok ? r.json() : null))
-    .then((d) => d && (PL.d = d))
+    .then((d) => d && ((PL.d = d), (PL.ok = true)))
     .catch(() => {})
     .finally(() => (plBusy = false));
 }

@@ -16,6 +16,7 @@ import time
 
 import httpx
 
+from . import db as dbm
 from .body import Body
 from .titles import disp
 from .logos import Logos
@@ -80,6 +81,7 @@ class Tmdb:
         self.bodies: dict[str, tuple[float, Body]] = {}
         self.catalog = None  # set by main (local movie index)
         self.series = None  # set by main (local series index)
+        self.colls = None  # set by main (colls.Colls: the title page's collection chip)
         self._next = 0.0  # bulk fill rate limiter (shared by both indexes): earliest next request
         self._pause = 0.0  # 429 backoff until
         if not self.on:
@@ -269,6 +271,13 @@ class Tmdb:
             "backdrop": t.get("backdrop"), "cast": t.get("cast") or [], "directors": t.get("directors") or [],
             "tmdb": bool(t), "categories": self.catalog.cats_of(mid) if self.catalog else [],
         }
+        if self.colls is not None and tid:  # collection chip + row: local index only (one PK read)
+            try:
+                c = await dbm.run(self.colls.of_tmdb, tid)
+            except Exception:
+                c = None
+            if c:
+                out["coll"] = c
         disp(out, raw=True)  # display title + badge; raw for the title page's small source line
         # an error/no-key answer is kept briefly so a working TMDB fills it soon
         return self._body(key, out, 3600 if t or not self.on else 60)

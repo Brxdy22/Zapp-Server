@@ -238,6 +238,7 @@ class Themes:
         self.dirty = False
         self.synced_at = 0.0
         self.coll_done = False  # collections table rebuilt since start
+        self.coll_gen = 0  # bumped when the collections table changes (colls.py drops its index + rows)
         self.fill_task = None
         self.fill_fail = 0.0
         self.fill_state = {"running": False, "fetched": 0}
@@ -453,6 +454,7 @@ class Themes:
             if own:
                 w.execute("ROLLBACK")
             raise
+        self.coll_gen += 1
         log.info("collections: %d", len(new))
         return len(new)
 

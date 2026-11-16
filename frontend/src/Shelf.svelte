@@ -27,7 +27,7 @@
   // One Netflix-style row. Server mode (id): fetched lazily when within ~800px of the viewport, next
   // page when the end is within ~2 tiles, capped at MAX tiles. Static mode (items): renders the given
   // tiles ({key, href, onclick?, play?, info?, name, kind, id, backdrop?, poster, meta?, prog?, tag?}), no
-  // fetch. Landscape 16:9 tiles (backdrop art, else the poster cropped, else the name); rank: big
+  // fetch (+ cur / dim: collection rows mark the open title and dim finished parts). Landscape 16:9 tiles (backdrop art, else the poster cropped, else the name); rank: big
   // outlined numbers beside poster tiles (Top 10). Tile width comes from the row width (container
   // query), fixed aspect and skeleton tiles, so nothing shifts when data lands. Hover / keyboard focus:
   // shared Apple TV style lift (lift.js / lift.css: CSS transform + shadow, rAF-throttled pointer tilt).
@@ -55,12 +55,17 @@
     empty = null, // default: t('shelf.empty')
     oncount = null,
     onpick = null, // tile click with its card (title page: seed the next page), when the card has no onclick
+    wait = false, // static row whose items are still loading (title page collection row): skeleton, no fetch
   } = $props();
 
   const MAX = grid ? 500 : 60;
   const SKEL = [0, 1, 2, 3, 4, 5, 6];
   let list = $state.raw([]);
   let status = $state(items ? 'ok' : 'idle'); // idle | load | ok | err
+  // static items that arrive after mount (wait): shown as soon as they are there
+  $effect(() => {
+    if (items && status !== 'ok') status = 'ok';
+  });
   let seedName = $state('');
   let root = $state(null);
   let scroller = $state(null);
@@ -239,7 +244,7 @@
 
   // first page: only once the row comes near the viewport
   $effect(() => {
-    if (items || !root) return;
+    if (items || wait || !root) return;
     dead = false;
     const io = new IntersectionObserver(
       (es) => {
@@ -321,7 +326,7 @@
 
 {#snippet tile(c, k)}
   {@const src = portrait ? c.poster || c.backdrop : c.backdrop || c.poster}
-  <a class="t lift" href={hrefOf(c)} onclick={c.onclick ?? (onpick ? () => onpick(c) : undefined)} data-i={k} aria-label={c.meta ? `${c.name || untitled}, ${c.meta}` : c.name || untitled}>
+  <a class="t lift" class:cur={c.cur} class:dim={c.dim} aria-current={c.cur ? 'page' : undefined} href={hrefOf(c)} onclick={c.onclick ?? (onpick ? () => onpick(c) : undefined)} data-i={k} aria-label={c.meta ? `${c.name || untitled}, ${c.meta}` : c.name || untitled}>
     <div class="art lift-art" class:noart={!src} class:poster={portrait ? !c.poster : !c.backdrop}>
       <span class="ph" aria-hidden="true">{c.name || untitled}</span>
       {#if src}
@@ -657,6 +662,22 @@
     line-height: 15px;
     letter-spacing: 0.03em;
     pointer-events: none;
+  }
+  /* collection tiles (coll.js): cur = the title page's own movie (accent ring), dim = finished by this profile */
+  .t.cur .art::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border: 2px solid var(--accent);
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  .t.dim .art img {
+    opacity: 0.45;
+  }
+  .t.dim:focus-visible .art img {
+    opacity: 0.8;
   }
   .tag {
     position: absolute;
