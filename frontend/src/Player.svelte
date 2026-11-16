@@ -2,7 +2,7 @@
   import { UI } from './settings.svelte.js';
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
-  import { TV, zoom } from './tv.js';
+  import { TV, zoom, dpadZaps } from './tv.js';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, exit, toggleSpotlight, zap, mvHook,
@@ -213,7 +213,7 @@
     return () => removeEventListener('keydown', on);
   });
 
-  // TV remote keys; true = used. CH+/- work whenever a live channel plays on the Live page.
+  // TV remote keys; true = used. CH+/- (and MediaTrackNext/Previous) zap whenever a live channel plays on the Live page.
   const CH = { ChannelUp: 1, ChannelDown: -1, MediaTrackNext: 1, MediaTrackPrevious: -1 };
   function tvKey(e, t) {
     const k = e.key;
@@ -239,7 +239,8 @@
       barFor(); // keys on the bar keep it up; tvnav.js moves, OK presses
       return false;
     }
-    if (P.full && (k === 'ArrowUp' || k === 'ArrowDown')) return zapBy(k === 'ArrowUp' ? 1 : -1) || true;
+    // full screen D-pad Up/Down: a zap only when this TV uses them as channel keys (tv.js dpadZaps), else the bar
+    if (P.full && (k === 'ArrowUp' || k === 'ArrowDown')) return dpadZaps() ? zapBy(k === 'ArrowUp' ? 1 : -1) || true : (showBar(), true);
     if (k === 'Enter' || (P.full && (k === 'ArrowLeft' || k === 'ArrowRight'))) return (showBar(), true);
     return false;
   }

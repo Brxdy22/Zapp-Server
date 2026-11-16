@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { fireTV, chMode } from './tv.js';
 import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, selRows, selStep } from './tvnav-core.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
@@ -243,4 +244,22 @@ test('selRows / selStep: group headers, disabled options, selected mark, wrap', 
   assert.equal(none.at, -1);
   assert.equal(selStep(none.rows, 0, 1), -1);
   assert.equal(selStep([], 0, 1), -1);
+});
+
+test('chMode: stored choice wins, else D-pad on Fire TV (no CH keys) and CH+/- only elsewhere', () => {
+  const fire = 'Mozilla/5.0 (Linux; Android 9; AFTMM Build/PS7633; wv) AppleWebKit/537.36 Chrome/118.0 Mobile Safari/537.36 ZappTV/0.3.1';
+  const sony = 'Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2 Build/STT1.211025.001; wv) AppleWebKit/537.36 Chrome/157.0 Safari/537.36 ZappTV/0.3.1';
+  const onn = 'Mozilla/5.0 (Linux; Android 12; onn. 4K Streaming Box Build/SGZ1; wv) Chrome/130.0 Safari/537.36 ZappTV/0.3.1';
+  assert.equal(fireTV(fire), true);
+  assert.equal(fireTV('Mozilla/5.0 (Linux; Android 11; AFTKA) Fire TV'), true);
+  assert.equal(fireTV(sony), false);
+  assert.equal(fireTV(onn), false);
+  assert.equal(fireTV('Mozilla/5.0 (Windows NT 10.0) Microsoft Edge Craft'), false);
+  assert.equal(fireTV(undefined), false);
+  assert.equal(chMode(null, fire), 'dpad');
+  assert.equal(chMode('', fire), 'dpad');
+  assert.equal(chMode(null, sony), 'ch');
+  assert.equal(chMode('ch', fire), 'ch'); // user choice wins
+  assert.equal(chMode('dpad', sony), 'dpad');
+  assert.equal(chMode('junk', onn), 'ch');
 });

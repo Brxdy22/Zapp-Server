@@ -21,3 +21,17 @@ export function unzoom(r, z = zoom()) {
   if (z === 1 || oldZoom(z)) return r;
   return { left: r.left / z, top: r.top / z, right: r.right / z, bottom: r.bottom / z, width: r.width / z, height: r.height / z, x: r.x / z, y: r.y / z };
 }
+
+// Live channel change keys on this TV (Settings > Layout, localStorage zapp.tvchkeys, per device): 'ch' = CH+/-
+// only (D-pad Up/Down in full screen show the control bar), 'dpad' = CH+/- and D-pad Up/Down. Default: Fire TV
+// ('AFT…' model or Amazon in the WebView UA; its remotes have no CH keys) 'dpad', every other TV 'ch'.
+export const CHKEYS = 'zapp.tvchkeys';
+export const fireTV = (ua) => /\bAFT[A-Z0-9]|\bAmazon\b|Fire ?TV/.test(ua || '');
+export const chMode = (stored, ua) => (stored === 'ch' || stored === 'dpad' ? stored : fireTV(ua) ? 'dpad' : 'ch');
+export function dpadZaps() {
+  let v = null;
+  try {
+    v = localStorage.getItem(CHKEYS);
+  } catch {}
+  return chMode(v, typeof navigator === 'undefined' ? '' : navigator.userAgent) === 'dpad';
+}

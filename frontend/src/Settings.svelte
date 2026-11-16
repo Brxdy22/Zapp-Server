@@ -12,7 +12,7 @@
   import { sfx } from './profiles.svelte.js';
   import { t, locale, locales, setLocale } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
-  import { TV } from './tv.js';
+  import { TV, CHKEYS, chMode, fireTV } from './tv.js';
   import { S as SY, syncClick, setSyncMode } from './data.svelte.js';
 
   // TV mode only (html.tv, tv.js): key probe + scale, both kept in this browser's localStorage (tvnav.js)
@@ -33,6 +33,15 @@
   function pickZoom(v) {
     tvZoom = v;
     window.zappTV?.zoom(v);
+  }
+  // Channel change keys (tv.js chMode): this TV only; the Fire TV default is D-pad too (no CH keys on its remote)
+  const fire = TV && fireTV(navigator.userAgent);
+  let chKeys = $state(TV ? chMode(lsGet(CHKEYS), navigator.userAgent) : 'ch');
+  function pickCh(v) {
+    chKeys = v;
+    try {
+      localStorage.setItem(CHKEYS, v);
+    } catch {}
   }
 
   const TILES = [1, 2, 4];
@@ -289,6 +298,14 @@
         <select aria-label={t('settings.layout.tvZoom')} value={tvZoom} onchange={(e) => pickZoom(e.currentTarget.value)}>
           {#each ZOOMS as z (z)}<option value={z}>{z ? `${z}x` : t('settings.layout.tvZoomAuto')}</option>{/each}
         </select>
+      </div>
+      <div class="row">
+        <div class="lbl"><b>{t('settings.layout.chKeys')}</b><small>{t('settings.layout.chKeysHint')}{fire ? ' ' + t('settings.layout.chKeysFire') : ''}</small></div>
+        <div class="seg" role="group" aria-label={t('settings.layout.chKeys')}>
+          {#each ['ch', 'dpad'] as v (v)}
+            <button class:on={chKeys === v} aria-pressed={chKeys === v} onclick={() => pickCh(v)}>{t(`settings.layout.chKeys_${v}`)}</button>
+          {/each}
+        </div>
       </div>
       <div class="row">
         <div class="lbl"><b>{t('settings.layout.tvKeys')}</b><small>{t('settings.layout.tvKeysHint')}</small></div>

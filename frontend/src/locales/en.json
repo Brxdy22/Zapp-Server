@@ -62,6 +62,11 @@
       "tvZoom": "TV scale",
       "tvZoomHint": "Size of the whole app on this TV.",
       "tvZoomAuto": "Auto",
+      "chKeys": "Channel change keys",
+      "chKeysHint": "Live TV in full screen. Fire TV remotes have no CH+/- keys: use D-pad Up/Down there. Without D-pad, Up/Down show the controls.",
+      "chKeysFire": "This is a Fire TV, so D-pad is on unless you change it.",
+      "chKeys_ch": "CH+/- only",
+      "chKeys_dpad": "CH+/- and D-pad Up/Down",
       "tvKeys": "Remote key probe",
       "tvKeysHint": "Shows what each remote key sends, plus screen size. For testing."
     },
