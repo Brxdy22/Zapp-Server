@@ -11,6 +11,29 @@ KEY = "channels.v2"
 log = logging.getLogger("zapp.channels")
 
 
+# Per-channel state keyed by Dispatcharr channel id (favourites, hidden): a channel deleted and made again gets
+# a new id. chan_keys keeps every id's uuid + tvg_id, so a refresh moves the stale ids to the new channel.
+KEYED = ("favourites", "hidden_channels")
+
+
+def remap_ids(stale: dict, chans: list) -> dict:
+    """stale: {old id: (uuid, tvg_id)} for ids no longer listed; chans: the new channel list.
+    Returns {old id: new id}: same uuid first, else the one channel with that tvg_id (an ambiguous tvg_id maps
+    nothing)."""
+    by_uuid = {c.get("uuid"): c["id"] for c in chans if c.get("uuid")}
+    by_tvg: dict = {}
+    for c in chans:
+        t = c.get("tvg_id")
+        if t:
+            by_tvg[t] = None if t in by_tvg else c["id"]
+    out = {}
+    for old, (uuid, tvg) in stale.items():
+        new = by_uuid.get(uuid) or (by_tvg.get(tvg) if tvg else None)
+        if new is not None and new != old:
+            out[old] = new
+    return out
+
+
 class Channels:
     def __init__(self, dc, conn):
         self.dc = dc
@@ -47,6 +70,27 @@ class Channels:
         )
         return {"channels": out, "groups": grp}
 
+    def _remap(self, chans):
+        """Move favourites (and hidden channels) of ids gone from Dispatcharr to their new id, then keep the keys."""
+        c = self.conn
+        ids = {ch["id"] for ch in chans}
+        tables = [t for t in KEYED if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()]
+        used = set()
+        for t in tables:
+            used |= {r[0] for r in c.execute(f"SELECT DISTINCT channel_id FROM {t}")}
+        gone = used - ids
+        if gone:
+            stale = {r[0]: (r[1], r[2]) for r in c.execute("SELECT id, uuid, tvg_id FROM chan_keys")
+                     if r[0] in gone}
+            for old, new in remap_ids(stale, chans).items():
+                for t in tables:  # OR IGNORE: already there under the new id -> the old row just goes
+                    c.execute(f"UPDATE OR IGNORE {t} SET channel_id = ? WHERE channel_id = ?", (new, old))
+                    c.execute(f"DELETE FROM {t} WHERE channel_id = ?", (old,))
+                log.info("channel %s is now %s: its favourites / hidden marks moved", old, new)
+        c.executemany("INSERT OR REPLACE INTO chan_keys (id, uuid, tvg_id) VALUES (?, ?, ?)",
+                      [(ch["id"], ch.get("uuid"), ch.get("tvg_id")) for ch in chans])
+        c.commit()
+
     def _set(self, data, fetched):
         self.data, self.fetched = data, fetched
         self.by_id = {c["id"]: c for c in data["channels"]}
@@ -54,6 +98,10 @@ class Channels:
     async def _refresh(self):
         try:
             data = await self._fetch()
+            try:
+                self._remap(data["channels"])
+            except Exception:
+                log.warning("channel id remap failed", exc_info=True)
             now = time.time()
             self.conn.execute(
                 "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",

@@ -512,10 +512,14 @@
       report(true);
       release(true);
     };
+    // hidden (tab switch, TV home / app exit: pagehide may never come): save the spot now (beacon), keep playing
+    const vis = () => document.hidden && !ended && report(true);
     addEventListener('pagehide', hide);
+    document.addEventListener('visibilitychange', vis);
     addEventListener('keydown', key);
     return () => {
       removeEventListener('pagehide', hide);
+      document.removeEventListener('visibilitychange', vis);
       removeEventListener('keydown', key);
       clearTimeout(idleT);
       clearTimeout(resumedT);

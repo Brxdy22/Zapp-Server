@@ -201,6 +201,8 @@ def _ep_label(name):
     return parts[1] if len(parts) > 1 else ""
 
 
+TINY_POS = 10  # s: reports below this keep an existing resume spot (zero / early report guard)
+
 class Playback:
     def __init__(self, stats):
         self.st = stats
@@ -415,10 +417,16 @@ class Playback:
 
     # ---------- resume positions (player reports) ----------
     def report(self, kind, item, sid, pos, dur, pid=DEFAULT):
-        """One position report of profile pid (worker thread). Name from the open source, else kept."""
+        """One position report of profile pid (worker thread). Name from the open source, else kept.
+        A tiny position (a start before its resume seek landed, a stray early report) never replaces a real one."""
         src = self.s.vod.sources.get(f"e{item}" if kind == "episode" else item)
         name = src.name if src is not None else None
         with self.st.dblock:
+            if pos < TINY_POS:
+                old = self.st.conn.execute("SELECT pos FROM resume WHERE profile_id = ? AND kind = ? AND item = ?",
+                                           (pid, kind, item)).fetchone()
+                if old and old[0] >= TINY_POS:
+                    return
             self.st.conn.execute(
                 "INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "

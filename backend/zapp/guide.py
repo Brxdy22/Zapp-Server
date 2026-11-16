@@ -40,6 +40,12 @@ def utc(s):
     return _iso(t.astimezone(dt.timezone.utc))
 
 
+def retry_in(fails: int) -> float:
+    """Seconds before the next EPG fetch after `fails` failed ones in a row: 60 s, doubling, at most 15 min
+    (a dead Dispatcharr EPG never turns into a request per guide load)."""
+    return min(60.0 * 2 ** max(0, fails - 1), 900.0)
+
+
 def _parse(d, chans):
     by_tvg = {}
     for p in d.get("data", []):
@@ -79,6 +85,8 @@ class Guide:
         self.fetched = 0.0
         self.task = None
         self.memo = {}  # (hours, lo) -> (data, Body)
+        self.fails = 0  # failed fetches in a row (retry_in)
+        self.next_try = 0.0  # no fetch before this (after a failure)
 
     async def _fetch(self):
         now = dt.datetime.now(dt.timezone.utc)
@@ -93,7 +101,13 @@ class Guide:
         return await asyncio.to_thread(lambda: _parse(r.json(), chans))
 
     async def _refresh(self):
-        data = await self._fetch()
+        try:
+            data = await self._fetch()
+        except Exception:
+            self.fails += 1
+            self.next_try = time.time() + retry_in(self.fails)
+            raise
+        self.fails, self.next_try = 0, 0.0
         now = time.time()
         raw = await asyncio.to_thread(json.dumps, data)
         self.conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)", (KEY, raw, now))
@@ -112,7 +126,7 @@ class Guide:
                     await self._refresh()
         except Exception as e:
             log.warning("guide refresh failed: %s", e)
-            self.fetched = time.time() - TTL + 60  # stale: retry in 60 s
+            self.fetched = time.time() - TTL + retry_in(self.fails)  # stale: retry later, backing off
 
     async def _get_data(self):
         if self.data is None or time.time() - self.fetched > HARD:
@@ -121,13 +135,15 @@ class Guide:
                     row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (KEY,)).fetchone()
                     if row:
                         self.data, self.fetched = await asyncio.to_thread(json.loads, row[0]), row[1]
+                if self.data is None and time.time() < self.next_try:
+                    raise RuntimeError("guide fetch backing off")  # no guide yet, Dispatcharr just failed
                 if self.data is None or time.time() - self.fetched > HARD:
                     try:
                         await self._refresh()
                     except Exception:
                         if self.data is None:
                             raise
-                        self.fetched = time.time() - TTL + 60
+                        self.fetched = time.time() - TTL + retry_in(self.fails)
         if time.time() - self.fetched > TTL and (self.task is None or self.task.done()):
             self.task = asyncio.create_task(self._background())
         return self.data
