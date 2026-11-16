@@ -315,3 +315,21 @@ test('RecentRow uses rowStep (no preventDefault on a row edge)', () => {
   const src = readFileSync(new URL('./RecentRow.svelte', import.meta.url), 'utf8');
   assert.match(src, /rowStep\(/);
 });
+
+test('chip / tab rows carry data-nav-row (D-pad enters on the last / selected / first chip, tvnav rowEntry)', () => {
+  const has = (f, re) => assert.match(readFileSync(new URL(f, import.meta.url), 'utf8'), re, f);
+  has('./Guide.svelte', /class="chips" data-nav-row/);
+  has('./Movies.svelte', /class="cats" data-nav-row/);
+  has('./Dashboard.svelte', /class="tabs" data-nav-row/);
+  has('./Dashboard.svelte', /class="subtabs" data-nav-row/);
+  has('./tvnav.js', /go\(on \|\| rowEntry\(els\[i\], t, dir\)\)/);
+});
+
+test('Settings: every section sits in one of the 4 index groups', () => {
+  const src = readFileSync(new URL('./Settings.svelte', import.meta.url), 'utf8');
+  const groups = [...src.matchAll(/data-grp="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(groups, ['play', 'look', 'people', 'system']);
+  const markup = src.slice(src.indexOf('<div class="gbody">'), src.indexOf('<style>'));
+  for (const c of ['ProfilesSettings', 'ProviderOrder', 'HiddenSettings', 'C3Settings', 'StateIO', 'AuthSettings', 'Devices', "settings.player.title", "settings.layout.title", "settings.dsync.title", "settings.data.title"])
+    assert.ok(markup.includes(c), c);
+});

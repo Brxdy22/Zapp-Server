@@ -183,6 +183,23 @@
       document.removeEventListener('visibilitychange', vis);
     };
   });
+  // ---------- section index ----------
+  const GROUPS = ['play', 'look', 'people', 'system'];
+  let setEl = $state(null);
+  // a jump: one scroll, no scroll listener. TV: focus the group's first control (D-pad goes on from there)
+  function jump(g) {
+    const el = setEl?.querySelector(`[data-grp="${g}"]`);
+    if (!el) return;
+    if (TV) {
+      const f = [...el.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href]')].find(
+        (x) => x.tabIndex >= 0 && x.getClientRects().length,
+      );
+      if (f && window.zappTV?.focus) return window.zappTV.focus(f);
+    }
+    el.scrollIntoView({ block: 'start', behavior: 'instant' });
+    el.querySelector('.gh')?.focus({ preventScroll: true });
+  }
+
   const fillLine = (f) =>
     !f
       ? t('common.loading')
@@ -220,178 +237,196 @@
   </div>
 {/snippet}
 
-<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js) -->
-<div class="set" data-nav-lines data-nav-list>
+<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js). Sections in 4 groups; an index jumps to a group
+     (left column on wide web screens, a row of buttons on top elsewhere / TV); wide web: 2 columns per group -->
+<div class="set" data-nav-lines data-nav-list bind:this={setEl}>
   <h1>{t('settings.title')}</h1>
-  {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
-
-  <section>
-    <h2>{t('settings.player.title')}</h2>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.player.maxTiles')}</b><small>{t('settings.player.maxTilesHint')}</small></div>
-      {@render seg(TILES, S.maxTiles, tiles, t('settings.player.maxTiles'))}
-    </div>
-    <div class="row">
-      <div class="lbl">
-        <b>{t('settings.player.latency')}</b><small
-          >{t(`settings.player.lat.${S.liveLatency}Hint`)} {t('settings.player.latencyNext')}</small
-        >
-      </div>
-      <div class="seg" role="group" aria-label={t('settings.player.latency')}>
-        {#each LAT as v (v)}
-          <button class:on={S.liveLatency === v} aria-pressed={S.liveLatency === v} onclick={() => setSetting('liveLatency', v)}
-            >{t(`settings.player.lat.${v}`)}</button
-          >
+  <nav class="sidx" aria-label={t('settings.groups.aria')}>
+    {#each GROUPS as g (g)}<button type="button" onclick={() => jump(g)}>{t(`settings.groups.${g}`)}</button>{/each}
+  </nav>
+  <div class="gbody">
+    <div class="grp" data-grp="play">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.play')}</h2>
+      <div class="cols">
+      <section>
+        <h2>{t('settings.player.title')}</h2>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.player.maxTiles')}</b><small>{t('settings.player.maxTilesHint')}</small></div>
+          {@render seg(TILES, S.maxTiles, tiles, t('settings.player.maxTiles'))}
+        </div>
+        <div class="row">
+          <div class="lbl">
+            <b>{t('settings.player.latency')}</b><small
+              >{t(`settings.player.lat.${S.liveLatency}Hint`)} {t('settings.player.latencyNext')}</small
+            >
+          </div>
+          <div class="seg" role="group" aria-label={t('settings.player.latency')}>
+            {#each LAT as v (v)}
+              <button class:on={S.liveLatency === v} aria-pressed={S.liveLatency === v} onclick={() => setSetting('liveLatency', v)}
+                >{t(`settings.player.lat.${v}`)}</button
+              >
+            {/each}
+          </div>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.player.skip')}</b><small>{t('settings.player.skipHint')}</small></div>
+          {@render seg(STEPS, S.skipStep, (v) => setSetting('skipStep', v), t('settings.player.skipAria'))}
+        </div>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
+          {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
+        </div>
+        {#each [['audioLang', 'audio', [['', 'audioAuto']]], ['subLang', 'subs', [['', 'subsOff'], ['on', 'subsAny']]]] as [k, n, fixed] (k)}
+          <div class="row">
+            <div class="lbl"><b>{t(`tracks.settings.${n}`)}</b><small>{t(`tracks.settings.${n}Hint`)}</small></div>
+            <select aria-label={t(`tracks.settings.${n}`)} value={S[k]} onchange={(e) => setSetting(k, e.currentTarget.value)}>
+              {#each fixed as [v, l] (v)}<option value={v}>{t(`tracks.settings.${l}`)}</option>{/each}
+              {#if S[k] && S[k] !== 'on' && !LANGS.includes(S[k])}<option value={S[k]}>{langName(S[k], locale())}</option>{/if}
+              {#each langOptions(locale()) as o (o.code)}<option value={o.code}>{o.name}</option>{/each}
+            </select>
+          </div>
         {/each}
+      </section>
+      {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
+      {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       </div>
     </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.player.skip')}</b><small>{t('settings.player.skipHint')}</small></div>
-      {@render seg(STEPS, S.skipStep, (v) => setSetting('skipStep', v), t('settings.player.skipAria'))}
-    </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
-      {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
-    </div>
-    {#each [['audioLang', 'audio', [['', 'audioAuto']]], ['subLang', 'subs', [['', 'subsOff'], ['on', 'subsAny']]]] as [k, n, fixed] (k)}
-      <div class="row">
-        <div class="lbl"><b>{t(`tracks.settings.${n}`)}</b><small>{t(`tracks.settings.${n}Hint`)}</small></div>
-        <select aria-label={t(`tracks.settings.${n}`)} value={S[k]} onchange={(e) => setSetting(k, e.currentTarget.value)}>
-          {#each fixed as [v, l] (v)}<option value={v}>{t(`tracks.settings.${l}`)}</option>{/each}
-          {#if S[k] && S[k] !== 'on' && !LANGS.includes(S[k])}<option value={S[k]}>{langName(S[k], locale())}</option>{/if}
-          {#each langOptions(locale()) as o (o.code)}<option value={o.code}>{o.name}</option>{/each}
-        </select>
-      </div>
-    {/each}
-  </section>
-
-  {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
-
-  {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
-
-  <section>
-    <h2>{t('settings.layout.title')}</h2>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.layout.theme')}</b><small>{t('settings.layout.themeHint')}</small></div>
-      <div class="seg" role="group" aria-label={t('settings.layout.theme')}>
-        {#each THEMES as v (v)}
-          <button class:on={S.theme === v} aria-pressed={S.theme === v} onclick={() => setSetting('theme', v)}
-            >{t(`settings.layout.theme_${v}`)}</button
-          >
-        {/each}
-      </div>
-    </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.language.title')}</b><small>{t('settings.language.hint')}</small></div>
-      <select aria-label={t('settings.language.title')} value={locale()} onchange={(e) => setLocale(e.currentTarget.value)}>
-        {#each locales as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
-      </select>
-    </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.layout.wide')}</b><small>{t('settings.layout.wideHint')}</small></div>
-      {@render toggle(S.guideWide, () => setSetting('guideWide', !S.guideWide), t('settings.layout.wide'))}
-    </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.layout.boxes')}</b><small>{t('settings.layout.boxesHint')}</small></div>
-      {@render act('boxes', t('settings.reset'), true, t('settings.layout.boxesConfirm'))}
-    </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.layout.float')}</b><small>{t('settings.layout.floatHint')}</small></div>
-      {@render act('float', t('settings.reset'), false, '')}
-    </div>
-    {#if TV}
-      <div class="row">
-        <div class="lbl"><b>{t('settings.layout.tvText')}</b><small>{t('settings.layout.tvTextHint')}</small></div>
-        <select aria-label={t('settings.layout.tvText')} value={tvTxt} onchange={(e) => pickText(e.currentTarget.value)}>
-          {#each Object.keys(TVTEXT) as v (v)}<option value={v}>{t(`settings.layout.tvText_${v}`)}</option>{/each}
-        </select>
-      </div>
-      <div class="row">
-        <div class="lbl"><b>{t('settings.layout.tvZoom')}</b><small>{t('settings.layout.tvZoomHint')}</small></div>
-        <select aria-label={t('settings.layout.tvZoom')} value={tvZoom} onchange={(e) => pickZoom(e.currentTarget.value)}>
-          {#each ZOOMS as z (z)}<option value={z}>{z ? `${z}x` : t('settings.layout.tvZoomAuto')}</option>{/each}
-        </select>
-      </div>
-      <div class="row">
-        <div class="lbl"><b>{t('settings.layout.chKeys')}</b><small>{t('settings.layout.chKeysHint')}{fire ? ' ' + t('settings.layout.chKeysFire') : ''}</small></div>
-        <div class="seg" role="group" aria-label={t('settings.layout.chKeys')}>
-          {#each ['ch', 'dpad'] as v (v)}
-            <button class:on={chKeys === v} aria-pressed={chKeys === v} onclick={() => pickCh(v)}>{t(`settings.layout.chKeys_${v}`)}</button>
-          {/each}
+    <div class="grp" data-grp="look">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.look')}</h2>
+      <div class="cols">
+      <section>
+        <h2>{t('settings.layout.title')}</h2>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.layout.theme')}</b><small>{t('settings.layout.themeHint')}</small></div>
+          <div class="seg" role="group" aria-label={t('settings.layout.theme')}>
+            {#each THEMES as v (v)}
+              <button class:on={S.theme === v} aria-pressed={S.theme === v} onclick={() => setSetting('theme', v)}
+                >{t(`settings.layout.theme_${v}`)}</button
+              >
+            {/each}
+          </div>
         </div>
-      </div>
-      <div class="row">
-        <div class="lbl"><b>{t('settings.layout.tvKeys')}</b><small>{t('settings.layout.tvKeysHint')}</small></div>
-        {@render toggle(tvKeys, flipKeys, t('settings.layout.tvKeys'))}
-      </div>
-    {/if}
-  </section>
-
-  {#if shows(who, 'dsync')}
-    <section>
-      <h2>{t('settings.dsync.title')}</h2>
-      <div class="row">
-        <div class="lbl"><b>{t('settings.dsync.mode')}</b><small>{t('settings.dsync.modeHint')}</small></div>
-        <div class="seg" role="group" aria-label={t('settings.dsync.mode')}>
-          {#each DSYNC as v (v)}
-            <button class:on={SY.dw.mode === v} aria-pressed={SY.dw.mode === v} onclick={() => pickSync(v)}>{t(`settings.dsync.m_${v}`)}</button>
-          {/each}
+        <div class="row">
+          <div class="lbl"><b>{t('settings.language.title')}</b><small>{t('settings.language.hint')}</small></div>
+          <select aria-label={t('settings.language.title')} value={locale()} onchange={(e) => setLocale(e.currentTarget.value)}>
+            {#each locales as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+          </select>
         </div>
-      </div>
-      <div class="row">
-        <div class="lbl">
-          <b>{t('settings.dsync.now')}</b><small
-            >{SY.dw.mode === 'off' ? t('settings.dsync.stateOff') : SY.dw.state === 'error' ? t('settings.dsync.stateErr', { error: SY.dw.error })
-              : SY.dw.ok ? t('settings.dsync.stateOk', { time: hm(SY.dw.ok) }) : t('settings.dsync.stateIdle')}{SY.dw.changed
-              ? ` · ${t('settings.dsync.lastChange', { time: hm(SY.dw.changed) })}` : ''}</small
-          >
+        <div class="row">
+          <div class="lbl"><b>{t('settings.layout.wide')}</b><small>{t('settings.layout.wideHint')}</small></div>
+          {@render toggle(S.guideWide, () => setSetting('guideWide', !S.guideWide), t('settings.layout.wide'))}
         </div>
-        <button class="btn" disabled={SY.busy} onclick={syncClick}>{t('settings.dsync.now')}</button>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.layout.boxes')}</b><small>{t('settings.layout.boxesHint')}</small></div>
+          {@render act('boxes', t('settings.reset'), true, t('settings.layout.boxesConfirm'))}
+        </div>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.layout.float')}</b><small>{t('settings.layout.floatHint')}</small></div>
+          {@render act('float', t('settings.reset'), false, '')}
+        </div>
+        {#if TV}
+          <div class="row">
+            <div class="lbl"><b>{t('settings.layout.tvText')}</b><small>{t('settings.layout.tvTextHint')}</small></div>
+            <select aria-label={t('settings.layout.tvText')} value={tvTxt} onchange={(e) => pickText(e.currentTarget.value)}>
+              {#each Object.keys(TVTEXT) as v (v)}<option value={v}>{t(`settings.layout.tvText_${v}`)}</option>{/each}
+            </select>
+          </div>
+          <div class="row">
+            <div class="lbl"><b>{t('settings.layout.tvZoom')}</b><small>{t('settings.layout.tvZoomHint')}</small></div>
+            <select aria-label={t('settings.layout.tvZoom')} value={tvZoom} onchange={(e) => pickZoom(e.currentTarget.value)}>
+              {#each ZOOMS as z (z)}<option value={z}>{z ? `${z}x` : t('settings.layout.tvZoomAuto')}</option>{/each}
+            </select>
+          </div>
+          <div class="row">
+            <div class="lbl"><b>{t('settings.layout.chKeys')}</b><small>{t('settings.layout.chKeysHint')}{fire ? ' ' + t('settings.layout.chKeysFire') : ''}</small></div>
+            <div class="seg" role="group" aria-label={t('settings.layout.chKeys')}>
+              {#each ['ch', 'dpad'] as v (v)}
+                <button class:on={chKeys === v} aria-pressed={chKeys === v} onclick={() => pickCh(v)}>{t(`settings.layout.chKeys_${v}`)}</button>
+              {/each}
+            </div>
+          </div>
+          <div class="row">
+            <div class="lbl"><b>{t('settings.layout.tvKeys')}</b><small>{t('settings.layout.tvKeysHint')}</small></div>
+            {@render toggle(tvKeys, flipKeys, t('settings.layout.tvKeys'))}
+          </div>
+        {/if}
+      </section>
+      <C3Settings />
       </div>
-      {#if dsMsg}<p class="msg bad">{dsMsg}</p>{/if}
-    </section>
-  {/if}
-
-  <C3Settings />
-
-  <section>
-    <h2>{t('settings.data.title')}</h2>
-    {#if shows(who, 'data')}
-    <div class="row">
-      <div class="lbl">
-        <b>{t('settings.data.reindex')}</b><small>{t('settings.data.reindexHint')}</small>
+    </div>
+    <div class="grp" data-grp="people">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.people')}</h2>
+      <div class="cols">
+      {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
+      <AuthSettings />
+      {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
       </div>
-      {@render act('reindex', t('settings.rebuild'), false, '')}
     </div>
-    <div class="row">
-      <div class="lbl">
-        <b>{t('settings.data.tmdb')}</b>
-        <small>{t('settings.data.tmdbLine', { movie: fillLine(fill.movie), series: fillLine(fill.series) })}</small>
+    <div class="grp" data-grp="system">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.system')}</h2>
+      <div class="cols">
+      {#if shows(who, 'dsync')}
+        <section>
+          <h2>{t('settings.dsync.title')}</h2>
+          <div class="row">
+            <div class="lbl"><b>{t('settings.dsync.mode')}</b><small>{t('settings.dsync.modeHint')}</small></div>
+            <div class="seg" role="group" aria-label={t('settings.dsync.mode')}>
+              {#each DSYNC as v (v)}
+                <button class:on={SY.dw.mode === v} aria-pressed={SY.dw.mode === v} onclick={() => pickSync(v)}>{t(`settings.dsync.m_${v}`)}</button>
+              {/each}
+            </div>
+          </div>
+          <div class="row">
+            <div class="lbl">
+              <b>{t('settings.dsync.now')}</b><small
+                >{SY.dw.mode === 'off' ? t('settings.dsync.stateOff') : SY.dw.state === 'error' ? t('settings.dsync.stateErr', { error: SY.dw.error })
+                  : SY.dw.ok ? t('settings.dsync.stateOk', { time: hm(SY.dw.ok) }) : t('settings.dsync.stateIdle')}{SY.dw.changed
+                  ? ` · ${t('settings.dsync.lastChange', { time: hm(SY.dw.changed) })}` : ''}</small
+              >
+            </div>
+            <button class="btn" disabled={SY.busy} onclick={syncClick}>{t('settings.dsync.now')}</button>
+          </div>
+          {#if dsMsg}<p class="msg bad">{dsMsg}</p>{/if}
+        </section>
+      {/if}
+      <section>
+        <h2>{t('settings.data.title')}</h2>
+        {#if shows(who, 'data')}
+        <div class="row">
+          <div class="lbl">
+            <b>{t('settings.data.reindex')}</b><small>{t('settings.data.reindexHint')}</small>
+          </div>
+          {@render act('reindex', t('settings.rebuild'), false, '')}
+        </div>
+        <div class="row">
+          <div class="lbl">
+            <b>{t('settings.data.tmdb')}</b>
+            <small>{t('settings.data.tmdbLine', { movie: fillLine(fill.movie), series: fillLine(fill.series) })}</small>
+          </div>
+          {@render act('tmdb-refill', t('settings.refill'), false, '')}
+        </div>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.data.posters')}</b><small>{t('settings.data.postersHint')}</small></div>
+          {@render act('clear-posters', t('settings.clear'), true, t('settings.data.postersConfirm'))}
+        </div>
+        {/if}
+        <!-- own active profile only: every signed-in user (server: auth._OPEN_ACTIONS) -->
+        <div class="row">
+          <div class="lbl">
+            <b>{t('settings.data.continue')}</b><small>{t('settings.data.continueHint')}</small>
+          </div>
+          {@render act('clear-continue', t('settings.clear'), true, t('settings.data.continueConfirm'))}
+        </div>
+        <div class="row">
+          <div class="lbl"><b>{t('settings.data.history')}</b><small>{t('settings.data.historyHint')}</small></div>
+          {@render act('clear-history', t('settings.clear'), true, t('settings.data.historyConfirm'))}
+        </div>
+      </section>
+      <!-- not on TV: no file picker, and the WebView does not save downloads -->
+      {#if shows(who, 'backup')}{#if !TV}<StateIO />{/if}{/if}
       </div>
-      {@render act('tmdb-refill', t('settings.refill'), false, '')}
     </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.data.posters')}</b><small>{t('settings.data.postersHint')}</small></div>
-      {@render act('clear-posters', t('settings.clear'), true, t('settings.data.postersConfirm'))}
-    </div>
-    {/if}
-    <!-- own active profile only: every signed-in user (server: auth._OPEN_ACTIONS) -->
-    <div class="row">
-      <div class="lbl">
-        <b>{t('settings.data.continue')}</b><small>{t('settings.data.continueHint')}</small>
-      </div>
-      {@render act('clear-continue', t('settings.clear'), true, t('settings.data.continueConfirm'))}
-    </div>
-    <div class="row">
-      <div class="lbl"><b>{t('settings.data.history')}</b><small>{t('settings.data.historyHint')}</small></div>
-      {@render act('clear-history', t('settings.clear'), true, t('settings.data.historyConfirm'))}
-    </div>
-  </section>
-
-  <!-- not on TV: no file picker, and the WebView does not save downloads -->
-  {#if shows(who, 'backup')}{#if !TV}<StateIO />{/if}{/if}
-  <AuthSettings />
-  {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
+  </div>
 </div>
 
 <style>
@@ -401,6 +436,69 @@
     padding: 4px 8px 32px;
     box-sizing: border-box;
     max-width: 860px;
+  }
+  /* section index: a row of buttons on top (narrow web, TV) */
+  .sidx {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 14px;
+  }
+  .sidx button {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .sidx button:hover {
+    background: var(--hover);
+  }
+  .gh {
+    margin: 22px 0 10px;
+    font-size: 1.05rem;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
+    outline: none;
+    scroll-margin-top: 8px;
+  }
+  .grp:first-child .gh {
+    margin-top: 0;
+  }
+  /* wide web screens: the index is a left column (sticky inside the page scroller), each group 2 columns.
+     TV stays one column (html.tv: D-pad lines) */
+  @media (min-width: 1280px) {
+    :global(html:not(.tv)) .set {
+      max-width: 1480px;
+      display: grid;
+      grid-template-columns: 160px minmax(0, 1fr);
+      column-gap: 24px;
+      align-items: start;
+    }
+    :global(html:not(.tv)) .set > h1 {
+      grid-column: 1 / -1;
+    }
+    :global(html:not(.tv)) .sidx {
+      position: sticky;
+      top: 0;
+      flex-direction: column;
+      flex-wrap: nowrap;
+    }
+    :global(html:not(.tv)) .sidx button {
+      text-align: left;
+      border-radius: 8px;
+    }
+    :global(html:not(.tv)) .cols {
+      column-count: 2;
+      column-gap: 18px;
+    }
+    :global(html:not(.tv)) .cols > :global(section) {
+      break-inside: avoid;
+    }
   }
   h1 {
     margin: 0 0 14px;

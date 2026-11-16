@@ -15,6 +15,13 @@
   },
   "settings": {
     "title": "Settings",
+    "groups": {
+      "aria": "Settings sections",
+      "play": "Playback",
+      "look": "Look and layout",
+      "people": "Profiles and access",
+      "system": "System and data"
+    },
     "reset": "Reset",
     "rebuild": "Rebuild",
     "refill": "Refill",
