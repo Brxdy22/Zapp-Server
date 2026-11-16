@@ -482,6 +482,8 @@
             <small>{t.error}</small>
             <button class="retry" onclick={() => retry(i)}>{tt('player.retry')}</button>
           </div>
+        {:else if t.wait}
+          <div class="wait" role="status">{tt('player.reconnecting')}</div>
         {:else if t.autoMuted && act}
           <button class="chip" onclick={() => unmuteAuto(i)} onpointerdown={(e) => e.stopPropagation()}>
             <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6" /></svg>
@@ -734,6 +736,18 @@
     height: 4px;
     border-radius: 2px;
     background: rgba(255, 255, 255, 0.8);
+  }
+  .wait {
+    position: absolute;
+    left: 50%;
+    top: 12px;
+    transform: translateX(-50%);
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.85em;
+    color: #eee;
+    background: rgba(0, 0, 0, 0.7);
+    pointer-events: none;
   }
   .err {
     position: absolute;

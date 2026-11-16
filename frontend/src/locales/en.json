@@ -912,6 +912,7 @@
     "clickNow": "Click to sync now"
   },
   "player": {
+    "reconnecting": "Reconnecting...",
     "mini": "Mini player (arrows move, shift+arrows resize)",
     "play": "Play",
     "pause": "Pause",

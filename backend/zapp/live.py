@@ -33,7 +33,19 @@ VIEWER_TTL = 30  # viewer with no playlist request this long is dropped
 WAIT = 15  # max playlist wait on cold start (under hls.js 20 s manifest timeout)
 GIVE_UP = 12  # stop waiting for real-time pace after this long
 BUSY_HOLD = 5  # repeat a "busy" answer this long without asking upstream again
-RECONNECTS = 3  # upstream reconnect tries inside one job
+# Upstream failover. Stall = silence (no bytes), never elapsed time. A dead read is closed and reopened on the
+# same URL (Dispatcharr shares one provider connection per channel: never an extra provider slot); a 503 "channel
+# is stopping" answer is retried too. Waits LADDER (s), floored by the answer's Retry-After (1-3 s).
+LADDER = (1, 2, 4, 8)
+RECONNECTS = len(LADDER)  # upstream reconnect tries inside one job (reset after 30 s of steady data)
+SILENCE_FIRST = 20  # s without a byte on a fresh connection before any data (cold start, a switched stream)
+SILENCE = 12  # s without a byte once data flowed
+# Admin (Dispatcharr next_stream, IsAdmin): after NEXT_AFTER s of silence the channel's next stream is asked for,
+# keeping our connection. Later than a typical external VPN/failover watcher window (30 s) so the two never act on
+# the same stall at once; once per outage. LIVE_NEXT_STREAM=0 turns it off.
+NEXT_AFTER = 35
+NEXT_STREAM = os.environ.get("LIVE_NEXT_STREAM", "1") != "0"
+POLL = 1  # s between silence checks
 PROBE_BYTES = 1 << 19  # bytes read to find the audio codec in the TS PMT
 PROBE_SECS = 3
 AUDIO_COPY = os.environ.get("LIVE_AUDIO_COPY", "0") == "1"
@@ -140,6 +152,28 @@ def ts_audio_tracks(buf: bytes) -> list[dict] | None:
     return None
 
 
+def retry_wait(tries: int, retry_after=None) -> float:
+    """Seconds before reconnect try `tries` (1-based): LADDER, at least Retry-After clamped to 1-3 s."""
+    w = LADDER[min(max(tries, 1), len(LADDER)) - 1]
+    try:
+        ra = float(retry_after)
+    except (TypeError, ValueError):
+        return w
+    return max(w, min(3.0, max(1.0, ra)))
+
+
+def silence_act(quiet: float, conn_quiet: float, fresh: bool, can_next: bool, switched: bool) -> str:
+    """What a silent upstream read needs. quiet: s since the last byte of this job (or since the stall began);
+    conn_quiet: s since this connection opened or last gave bytes; fresh: no byte yet since it opened (or since a
+    stream switch). 'next': ask Dispatcharr for the channel's next stream (admin, once per outage, after the
+    external watcher window); 'reconnect': close and reopen the same URL; 'wait'."""
+    if can_next and not switched and quiet >= NEXT_AFTER:
+        return "next"
+    if conn_quiet >= (SILENCE_FIRST if fresh else SILENCE):
+        return "reconnect"
+    return "wait"
+
+
 def _reason(status: int, body: bytes) -> dict:
     try:
         detail = str(json.loads(body).get("error", ""))[:200]
@@ -173,6 +207,11 @@ class Remux:
         # Tagged User-Agent: finds our client in Dispatcharr's status on stop
         self.ua = f"{dc.http.headers.get('user-agent', 'zapp')} zapp-job/{uuidlib.uuid4().hex[:12]}"
         self.connected = False  # upstream was opened at least once
+        self.last_byte = 0.0  # time of the last upstream byte
+        self.quiet_since = None  # start of the current upstream silence (outage clock across reconnects)
+        self.switched = False  # next_stream already asked in this outage
+        self.can_next = True  # until Dispatcharr says we are no admin
+        self.reconnecting = False  # between a lost upstream and its next byte (clients show "Reconnecting")
 
     async def start(self):
         self.dir.mkdir(parents=True)
@@ -208,11 +247,81 @@ class Remux:
         except Exception:
             body = b""
         await r.aclose()
-        return None, _reason(r.status_code, body)
+        why = _reason(r.status_code, body)
+        why["retry_after"] = r.headers.get("retry-after")
+        return None, why
 
     async def _write(self, chunk: bytes):
         self.proc.stdin.write(chunk)
         await self.proc.stdin.drain()
+
+    async def _read(self, it, had_data, stable) -> bool:
+        """Copy upstream bytes into ffmpeg until the connection ends or goes silent (silence_act). A reader task
+        feeds a queue so a silent wait never cancels the read itself (the connection stays usable while
+        Dispatcharr switches the stream). True when steady data flowed (stable()) on this connection."""
+        q: asyncio.Queue = asyncio.Queue(maxsize=64)
+
+        async def feed():
+            try:
+                async for chunk in it:
+                    await q.put(chunk)
+            finally:
+                try:
+                    q.put_nowait(None)
+                except asyncio.QueueFull:
+                    pass  # cancelled while full: nobody reads any more
+
+        reader = asyncio.create_task(feed())
+        steady = False
+        fresh = not had_data
+        opened = time.time()
+        try:
+            while True:
+                try:
+                    chunk = await asyncio.wait_for(q.get(), timeout=POLL)
+                except asyncio.TimeoutError:
+                    now = time.time()
+                    quiet = now - (self.quiet_since or now)
+                    act = silence_act(quiet, now - max(opened, self.last_byte), fresh and self.last_byte < opened,
+                                      NEXT_STREAM and self.can_next, self.switched)
+                    if act == "next":
+                        self.switched = True
+                        opened = time.time()  # the new stream gets a cold start's time
+                        fresh = True
+                        await self._next_stream(quiet)
+                    elif act == "reconnect":
+                        log.warning("%s: upstream silent %.0f s, reconnecting", self.name, now - max(opened, self.last_byte))
+                        self.quiet_since = self.quiet_since or max(opened, self.last_byte)
+                        await self._kick()  # our silent client never gets a write that would end it
+                        return steady
+                    elif self.quiet_since is None and now - max(opened, self.last_byte) >= 3 * POLL:
+                        self.quiet_since = max(opened, self.last_byte)  # outage clock (next stream)
+                    continue
+                if chunk is None:
+                    log.info("%s: upstream ended", self.name)
+                    return steady
+                await self._write(chunk)
+                self.last_byte = time.time()
+                self.quiet_since = None
+                self.switched = False
+                self.reconnecting = False
+                fresh = False
+                if not steady and stable():
+                    steady = True
+        finally:
+            reader.cancel()
+            await asyncio.gather(reader, return_exceptions=True)
+
+    async def _next_stream(self, quiet: float):
+        """Admin: Dispatcharr moves the channel to its next stream (same client connection). 403: not an admin,
+        never asked again for this job; 404: no other stream."""
+        try:
+            r = await self.dc.post(f"/proxy/ts/next_stream/{self.uuid}", timeout=10)
+            if r.status_code in (401, 403):
+                self.can_next = False
+            log.warning("%s: silent %.0f s, next stream: %s", self.name, quiet, r.status_code)
+        except Exception as e:
+            log.warning("%s: next stream failed: %s", self.name, type(e).__name__)
 
     async def _pump(self):
         tries = 0
@@ -220,6 +329,7 @@ class Remux:
         try:
             while True:
                 r = None
+                why = None
                 try:
                     r, why = await self._open()
                     if r is None:
@@ -235,7 +345,14 @@ class Remux:
                             buf = bytearray()
                             t0 = time.time()
                             tracks = None
-                            async for chunk in it:
+                            while True:  # a silent first ingest is a stall too (reconnect, never hang)
+                                try:
+                                    chunk = await asyncio.wait_for(it.__anext__(), SILENCE_FIRST)
+                                except StopAsyncIteration:
+                                    break
+                                except asyncio.TimeoutError:
+                                    log.warning("%s: no first byte in %d s", self.name, SILENCE_FIRST)
+                                    break
                                 buf += chunk
                                 tracks = ts_audio_tracks(bytes(buf))
                                 if tracks is not None or len(buf) >= PROBE_BYTES or time.time() - t0 > PROBE_SECS:
@@ -251,12 +368,9 @@ class Remux:
                             await self._write(bytes(buf))
                             got_data = True
                         t_ok = time.time()
-                        async for chunk in it:
-                            await self._write(chunk)
-                            got_data = True
-                            if tries and time.time() - t_ok > 30:
-                                tries = 0  # stable again
-                        log.info("%s: upstream ended", self.name)
+                        if await self._read(it, got_data, lambda: tries and time.time() - t_ok > 30):
+                            tries = 0  # data flowed: the ladder starts over next time
+                        got_data = True
                 except (asyncio.CancelledError, BrokenPipeError, ConnectionResetError):
                     raise
                 except Exception as e:
@@ -272,7 +386,8 @@ class Remux:
                     log.warning("%s: giving up after %d reconnects", self.name, tries)
                     return
                 tries += 1
-                await asyncio.sleep(tries)  # 1, 2, 3 s
+                self.reconnecting = True
+                await asyncio.sleep(retry_wait(tries, why.get("retry_after") if (r is None and why) else None))
                 log.info("%s: reconnecting upstream (%d/%d)", self.name, tries, RECONNECTS)
         except (asyncio.CancelledError, BrokenPipeError, ConnectionResetError):
             pass

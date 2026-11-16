@@ -85,7 +85,9 @@ class Tile {
   error = $state('');
   blocked = $state(false);
   autoMuted = $state(false);
+  wait = $state(false); // live stalled > STALL_MS while meant to play: "Reconnecting..." chip
 }
+const STALL_MS = 3000;
 export const T = Array.from({ length: N }, () => new Tile()); // fixed length, never replaced
 
 // Per-tile runtime (not reactive)
@@ -200,7 +202,28 @@ export function attach(i, el) {
     P.muted = el.muted;
     save('zapp.volume', { volume: el.volume, muted: el.muted });
   });
+  // Stall chip: the server rides out upstream gaps (silence reconnect, next stream); show it only on a real
+  // stall (the ~12 s live buffer ran dry), never while paused or for a short rebuffer.
+  const unstall = () => {
+    clearTimeout(r.stall);
+    r.stall = 0;
+    if (T[i].wait) T[i].wait = false;
+  };
+  el.addEventListener('waiting', () => {
+    if (r.stall || el.paused || !T[i].ch || !r.played) return; // a cold start is no reconnect
+    r.stall = setTimeout(() => {
+      r.stall = 0;
+      if (el.paused || !T[i].ch || T[i].error) return;
+      T[i].wait = true;
+    }, STALL_MS);
+  });
+  el.addEventListener('playing', () => {
+    r.played = true;
+    unstall();
+  });
+  el.addEventListener('emptied', unstall);
   el.addEventListener('pause', () => {
+    unstall();
     r.wasPaused = true;
     r.pausedAt = Date.now();
     r.hls?.stopLoad(); // no polling while paused: server frees the slot after its idle time
@@ -323,7 +346,11 @@ export function playIn(i, ch, rebuild = false) {
   T[i].ch = ch;
   T[i].blocked = false;
   T[i].error = '';
-  if (!rebuild) r.tries = 0;
+  if (!rebuild) {
+    r.tries = 0;
+    r.played = false;
+    T[i].wait = false;
+  }
   if (r.hls) r.hls.destroy();
   r.hls = null;
   r.ac?.abort();
@@ -485,7 +512,7 @@ export function exit() {
     stopHls(i);
     R[i].pend = null;
     R[i].dvr = false;
-    Object.assign(T[i], { ch: null, error: '', blocked: false, autoMuted: false });
+    Object.assign(T[i], { ch: null, error: '', blocked: false, autoMuted: false, wait: false });
   }
   P.active = 0;
   setSpot(-1);
