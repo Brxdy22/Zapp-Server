@@ -807,6 +807,8 @@
     "kChannels": "channels",
     "kMovies": "movies",
     "kSeries": "series",
+    "catchup": "Catch-up: {n} channels",
+    "catchupDays": "up to {n} days",
     "kToday": "today · {n} plays",
     "kWeek": "7 days · {n} plays",
     "kAll": "all time · {n} plays",

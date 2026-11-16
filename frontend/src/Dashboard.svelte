@@ -351,6 +351,9 @@
         <div><b>{n(s.catalog.movies?.count)}</b><span>{t('dash.kMovies')}</span></div>
         <div><b>{n(s.catalog.series?.count)}</b><span>{t('dash.kSeries')}</span></div>
       </div>
+      {#if s.catalog.catchup}
+        <p class="muted small">{t('dash.catchup', { n: n(s.catalog.catchup.channels) })}{#if s.catalog.catchup.days} · {t('dash.catchupDays', { n: s.catalog.catchup.days })}{/if}</p>
+      {/if}
     {/snippet}
 
     {#snippet bWatch()}

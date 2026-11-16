@@ -496,6 +496,7 @@ class Stats:
         ch = self.s.channels.data
         catalog = dict(dbp.get("catalog") or {})
         catalog["channels"] = len(ch["channels"]) if ch else None
+        catalog["catchup"] = getattr(self.s.channels, "catchup", None) if ch else None
         zp = self._live()
         dc = p.get("dc")
         # raw live/VOD lists go out merged in "streams" only, not twice

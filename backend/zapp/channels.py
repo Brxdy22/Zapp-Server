@@ -34,6 +34,29 @@ def remap_ids(stale: dict, chans: list) -> dict:
     return out
 
 
+def catchup(row: dict, c: dict):
+    """Catch-up flags from the same channel list (no extra call). Kept only when on, so the payload stays lean
+    while no provider sends archive (tv_archive=0 everywhere today)."""
+    if c.get("is_catchup"):
+        row["is_catchup"] = True
+        try:
+            days = int(c.get("catchup_days") or 0)
+        except (TypeError, ValueError):
+            days = 0
+        if days > 0:
+            row["catchup_days"] = days
+
+
+def catchup_count(chans) -> dict:
+    """Server tab: {"channels": N, "days": max catch-up days or 0}."""
+    n = days = 0
+    for c in chans:
+        if c.get("is_catchup"):
+            n += 1
+            days = max(days, c.get("catchup_days") or 0)
+    return {"channels": n, "days": days}
+
+
 class Channels:
     def __init__(self, dc, conn):
         self.dc = dc
@@ -43,6 +66,7 @@ class Channels:
         self.data = None  # parsed cache, valid until self.fetched + TTL
         self.fetched = 0.0
         self.task = None
+        self.catchup = None  # {"channels": N, "days": max}, counted once per refresh (Server tab)
         self.on_remap = None  # main: hidden marks read again after a channel id moved
 
     def _load(self):
@@ -54,7 +78,7 @@ class Channels:
         groups = await self.dc.get_json("/api/channels/groups/")
         out = []
         for c in chans:
-            out.append({
+            row = {
                 "id": c["id"],
                 "uuid": c["uuid"],
                 "number": c.get("effective_channel_number", c.get("channel_number")),
@@ -62,7 +86,9 @@ class Channels:
                 "group_id": c.get("effective_channel_group_id", c.get("channel_group_id")),
                 "logo_id": c.get("effective_logo_id", c.get("logo_id")),
                 "tvg_id": c.get("effective_tvg_id", c.get("tvg_id")),
-            })
+            }
+            catchup(row, c)
+            out.append(row)
         out.sort(key=lambda c: (c["number"] is None, c["number"] or 0, c["name"]))
         used = {c["group_id"] for c in out}
         grp = sorted(
@@ -97,6 +123,7 @@ class Channels:
     def _set(self, data, fetched):
         self.data, self.fetched = data, fetched
         self.by_id = {c["id"]: c for c in data["channels"]}
+        self.catchup = catchup_count(data["channels"])
 
     async def _refresh(self):
         try:
