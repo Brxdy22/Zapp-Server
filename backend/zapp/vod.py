@@ -42,6 +42,20 @@ IDLE = 60  # no client request this long: stop upstream + ffmpeg
 AHEAD = 10  # segments (60 s) ffmpeg may run ahead of the player before it is paused (tmpfs size)
 KEEP_BEHIND = 5  # segments kept behind the player (hls.js keeps its own back buffer)
 NEAR = 4  # a request up to this many segments past ffmpeg's output waits instead of restarting
+# A provider holds its slot for a moment after a close: a new session on the same account (or another account
+# on the same provider server) waits until GAP s after the last close, else it is refused (connection limit).
+GAP = 2.0
+BUSY = (429, 458, 503)  # upstream answers that mean "no free slot" (458: provider connection limit)
+
+
+class SourceBusy(Exception):
+    """The picked source has no free slot (an explicit pick: no silent fallback to another source)."""
+
+    def __init__(self, account):
+        super().__init__(f"source {account} busy")
+        self.account = account
+
+
 SEG_WAIT = 40  # max wait for one segment (cold start incl. upstream open)
 PROBE_TIMEOUT = 45
 PAGE_SIZE = 60
@@ -112,6 +126,9 @@ class Source:
             q["stream_id"] = rel["stream_id"]
         kind = "episode" if isinstance(key, str) else "movie"
         self.base = f"/proxy/vod/{kind}/{movie['uuid']}" + (f"?{urlencode(q)}" if q else "")
+        self.account = rel.get("account")  # the account Zapp asked for
+        self.actual = None  # the account Dispatcharr really streams from (its VOD stats), once known
+        self.status = None  # last upstream answer (BUSY: no free slot)
         self.path = None  # session URL after Dispatcharr's 301
         self.sid = None
         self.cur = None
@@ -152,8 +169,30 @@ class Source:
                 return None
             self.cur = r
             self.opens += 1
+            self.status = r.status_code
+            if r.status_code in (200, 206) and self.sid and self.actual is None and self.opens == 1:
+                asyncio.create_task(self._find_actual())
             log.debug("%s: open #%d %s -> %s in %.2f s", self.name, self.opens, rng, r.status_code, time.time() - t0)
             return r
+
+    async def _find_actual(self):
+        """Which account Dispatcharr really opened for our session (a plugin or its own fallback can move a pick):
+        its VOD stats (admin) list the session with its M3U profile's account. Best effort, read once."""
+        for wait in (1.5, 4):
+            await asyncio.sleep(wait)
+            if self.closed:
+                return
+            try:
+                st = await self.dc.get_json("/proxy/vod/stats/", timeout=5)
+            except Exception as e:
+                log.debug("%s: vod stats skipped: %s", self.name, type(e).__name__)
+                return
+            a = actual_of(st, self.sid)
+            if a is not None:
+                self.actual = a
+                if self.account is not None and a != self.account:
+                    log.warning("%s: asked for source %s, Dispatcharr plays %s", self.name, self.account, a)
+                return
 
     async def done(self, r):
         if self.cur is r:
@@ -173,6 +212,28 @@ class Source:
                 await self.dc.post("/proxy/vod/stop_client/", json={"client_id": self.sid}, timeout=3)
             except Exception as e:
                 log.debug("%s: stop_client skipped: %s", self.name, type(e).__name__)
+
+
+def actual_of(stats, sid):
+    """Account id of VOD session `sid` in Dispatcharr's /proxy/vod/stats/ answer, else None."""
+    if not sid or not isinstance(stats, dict):
+        return None
+    for c in stats.get("vod_connections") or ():
+        for x in (c.get("connections") or ()) if isinstance(c, dict) else ():
+            if isinstance(x, dict) and x.get("client_id") == sid:
+                a = (x.get("m3u_profile") or {}).get("account_id")
+                return a if type(a) is int else None
+    return None
+
+
+def gap_wait(closed: dict, account, now: float, same=None, gap: float = GAP) -> float:
+    """Seconds to wait before a new session on `account`: GAP after the last close on it (or on an account of the
+    same provider: same(a, b)). closed: {account: closed at}."""
+    w = 0.0
+    for b, t in closed.items():
+        if account is not None and (b == account or (same and same(account, b))):
+            w = max(w, gap - (now - t))
+    return max(0.0, w)
 
 
 class HlsJob:
@@ -347,6 +408,9 @@ class Vod:
         self.episodes = None  # set by main: async eid -> (episode dict, relation)
         self.choose = None  # set by sources.py: async (key, movie relations | None, relation) -> relation
         self.fallback = None  # set by sources.py: async key -> True if another source is left
+        self.picked = None  # set by sources.py: async key -> the account picked by hand (None: auto / order)
+        self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
+        self.closed_at: dict = {}  # account -> last session close (GAP)
         self.lists: dict[str, tuple[float, object]] = {}
         self.lock = asyncio.Lock()
         self.probing: dict = {}  # key -> [generation, future] of the probe running now
@@ -432,17 +496,25 @@ class Vod:
                 if other != mid:
                     await self._stop(other, "another movie started")
             m, rel = await self._meta(mid)
+            w = gap_wait(self.closed_at, rel.get("account"), time.time(), self.same)
+            if w > 0:
+                log.info("%s: waiting %.1f s for the provider to free the last slot", m.get("name") or mid, w)
+                await asyncio.sleep(w)
             src = self.sources[mid] = Source(self.dc, mid, m, rel)
             self.touch(mid)
             return src
 
-    async def _stop(self, mid, why: str):
+    async def _stop(self, mid, why: str, mark: bool = False):
         src = self.sources.pop(mid, None)
         job = self.jobs.pop(mid, None)
         if src or job:
             log.info("%s: stopping (%s)", src.name if src else mid, why)
         if src:
             await src.stop()  # upstream first
+            if mark and src.opens and src.account is not None:  # a source switch: the next open may be the same provider
+                self.closed_at[src.account] = time.time()
+                if len(self.closed_at) > 50:
+                    self.closed_at = {src.account: self.closed_at[src.account]}
         if job:
             await job.stop()
 
@@ -463,7 +535,7 @@ class Vod:
             except ProcessLookupError:
                 pass
         async with self.lock:
-            await self._stop(mid, "source change")
+            await self._stop(mid, "source change", mark=True)
             self.meta.pop(mid, None)
 
     async def _reap(self):
@@ -561,6 +633,9 @@ class Vod:
                 except Exception:
                     if self.gen.get(mid, 0) != run[0]:
                         raise  # stopped by a source change: not this source's fault, nothing to mark
+                    src = self.sources.get(mid)
+                    if src and src.status in BUSY and acct is not None and self.picked and await self.picked(mid) == acct:
+                        raise SourceBusy(acct)  # picked by hand: say so, never move on silently
                     if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
                         raise
                     run[0] = self.gen.get(mid, 0)  # our own fallback moved the generation

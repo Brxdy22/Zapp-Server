@@ -35,7 +35,7 @@ from .stats import Stats
 from .sync import FavSync
 from .dwatch import DWatch
 from .tmdb import IMG_CC, Tmdb
-from .vod import MAX_AUDIO, MODES, Vod
+from .vod import BUSY, MAX_AUDIO, MODES, SEG, SourceBusy, Vod
 
 _log = logging.getLogger("zapp")
 
@@ -399,6 +399,8 @@ async def vod_info(request):
         info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1")
         if isinstance(mid, str):  # episode: series + next/previous (fresh, not part of the probe cache)
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
+    except SourceBusy as e:
+        return _busy(e.account)
     except Exception:
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
@@ -408,6 +410,17 @@ async def vod_info(request):
     if res:
         info = {**info, "resume": res}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
+
+
+def _busy(account):
+    """503 for a picked source with no free slot: the player says "Source busy" with a retry (no fallback)."""
+    return JSONResponse({"error": "source busy", "reason": "busy", "account": account}, status_code=503,
+                        headers={"Cache-Control": "no-store"})
+
+
+def _upstream_busy(vod, mid):
+    src = vod.sources.get(mid)
+    return src.account if src is not None and src.status in BUSY else None
 
 
 async def vod_played(request):
@@ -580,6 +593,8 @@ async def vod_play(request):
         raise HTTPException(400)
     try:
         info = await vod.info(mid)
+    except SourceBusy as e:
+        return _busy(e.account)
     except Exception:
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
@@ -594,14 +609,27 @@ async def vod_play(request):
         return await _byte_proxy(request, mid, True)
     vod.touch(mid)
     try:
-        await vod.hls_start(mid, mode, info, 0, a)  # warm start: first segment is usually wanted next
+        await vod.hls_start(mid, mode, info, warm_seg(request.query_params.get("t")), a)
     except Exception:
+        b = _upstream_busy(vod, mid)
+        if b is not None:
+            return _busy(b)
         _log.warning("vod hls start %s %s failed", mid, mode, exc_info=True)
         return JSONResponse({"error": "stream start failed"}, status_code=502)
     dt = devices.dt_of(request)
     pl = vod.playlist(info, mode, a)
     return Response(devices.tag_playlist(pl, dt) if dt else pl, media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
+
+
+def warm_seg(t) -> int:
+    """Warm start segment for /play?t=<s> (the resume spot): one before it, so the player's first segment (it may
+    round down) falls inside the job and no second upstream open follows. No or bad t: 0."""
+    try:
+        s = float(t)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, int(s // SEG) - 1) if s == s and 0 < s < 864000 else 0
 
 
 async def vod_segment(request):
@@ -617,6 +645,9 @@ async def vod_segment(request):
     except Exception:
         f = None
     if f is None:
+        b = _upstream_busy(request.app.state.vod, _key(request))
+        if b is not None:
+            return _busy(b)  # hls.js: 503 = no free slot (player: Source busy / next source)
         raise HTTPException(404)
     try:
         data = await asyncio.to_thread(f.read_bytes)  # ffmpeg may delete it right after

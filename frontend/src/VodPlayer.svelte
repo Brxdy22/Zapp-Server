@@ -170,6 +170,7 @@
       if (!info) {
         const r = await fetch(`${base}/info`);
         const d = await r.json();
+        if (r.status === 503 && d.reason === 'busy') return my === token && busyErr(d.account);
         if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
         if (my !== token) return;
         info = d;
@@ -189,7 +190,8 @@
       status = tt('vod.starting');
       video.volume = P.volume;
       video.muted = P.muted;
-      const src = `${base}/play?mode=${use}${tr.q()}`;
+      // t: the resume spot, so the server's warm start opens upstream there (one open per start, not 0 then the spot)
+      const src = `${base}/play?mode=${use}${tr.q()}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
       if (use === 'direct') {
         video.src = src;
       } else {
@@ -223,6 +225,7 @@
             console.warn('vod hls', d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
             if (!d.fatal || h !== hls) return;
             if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
+            if (d.response?.code === 503) return onBusy(); // no free slot at the source
             error = tt(d.type === Hls.ErrorTypes.NETWORK_ERROR ? 'vod.err.network' : 'vod.err.generic');
             errDetail = `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`;
             if (d.type === Hls.ErrorTypes.NETWORK_ERROR) srcFail();
@@ -340,6 +343,43 @@
     reSource();
   }
   // The playing source failed upstream: the server skips it and picks the next one (if any)
+  // Source busy (server 503 reason busy: provider connection limit). A hand-picked source says so with Retry
+  // (no silent move to another one); Auto / Settings order moves on as before.
+  async function busyErr(acct) {
+    teardown();
+    const my = token;
+    status = '';
+    buffering = false;
+    const say = () => (error = tt('providers.busy', { name: (acct != null && nameOfAcct(acct)) || `#${acct ?? '?'}` }));
+    say();
+    errDetail = tt('providers.busyHint');
+    sm0 ??= await import('./sources.js');
+    await sm0.cached(base).catch(() => null);
+    if (my === token && error) say();
+  }
+  let sm0 = null; // sources.js once loaded (names for messages)
+  const nameOfAcct = (a) => sm0?.nameOf(base, a) || '';
+  async function onBusy() {
+    const sm = (sm0 = await import('./sources.js'));
+    const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
+    const acct = info?.acct ?? st?.current;
+    if (st?.pick != null) return busyErr(acct);
+    srcFail();
+  }
+  // Which source really plays (Dispatcharr's own fallback or a plugin can move a pick): asked once a start
+  // plays; a mismatch shows "Source busy, playing <name>".
+  let actualAsked = -1;
+  async function checkActual() {
+    if (actualAsked === token || !info) return;
+    const my = (actualAsked = token);
+    await new Promise((f) => setTimeout(f, 5000)); // the server reads Dispatcharr's VOD stats ~1.5-5 s in
+    if (my !== token) return;
+    const sm = (sm0 = await import('./sources.js'));
+    const st = await sm.cached(base, true).catch(() => null);
+    if (my !== token || st?.actual == null) return;
+    showNote(tt('providers.actual', { name: sm.nameOf(base, st.actual) || `#${st.actual}` }));
+  }
+
   async function srcFail() {
     if (switching || srcTries >= 3 || !info) return;
     const my = token;
@@ -657,6 +697,7 @@
         buffering = false;
         status = '';
         if (!startMs) startMs = Math.round(performance.now() - t0);
+        if (srcOn) checkActual();
       }}
       onwaiting={() => (buffering = true)}
       ontimeupdate={onTime}

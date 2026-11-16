@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 import time
+from urllib.parse import urlsplit
 
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
@@ -91,6 +92,9 @@ class Sources:
         self.eplists: dict = {}  # (series id, account) -> (fetched, {episode id: ext} or None)
         vod.choose = self.choose
         vod.fallback = self.fallback
+        vod.picked = self._pick
+        vod.same = self.same_provider
+        self.hosts: dict = {}  # account id -> provider server host (from accounts())
 
     # ---------- state ----------
     def order(self) -> list:
@@ -257,6 +261,11 @@ class Sources:
         else:
             self.pick[pk] = account
         self.failed.pop(key, None)  # a manual choice retries everything
+        if not self.hosts:  # same-provider slot hold (Vod GAP): one accounts read, never in the way
+            try:
+                await asyncio.wait_for(self.accounts(), 3)
+            except Exception:
+                pass
         if isinstance(pk, str) and pk != key:
             playing = getattr(self.vod, "sources", {})
             for k in [k for k in self.vod.meta if isinstance(k, str) and k != key]:
@@ -281,7 +290,18 @@ class Sources:
                     exts[s["account"]] = hit[1].get(eid) or ""
         return {"sources": [{"account": s["account"], "name": s["name"], "ext": s["ext"] or exts.get(s["account"], ""),
                              "quality": s["quality"], "failed": s["account"] in failed} for s in order],
-                "current": cur, "pick": await self._pick(key)}
+                "current": cur, "pick": await self._pick(key), "actual": self._actual(key, cur)}
+
+    def _actual(self, key, cur):
+        """The account Dispatcharr really streams this title from, when it is not the one Zapp asked for."""
+        s = getattr(self.vod, "sources", {}).get(key)
+        a = getattr(s, "actual", None)
+        return a if a is not None and a != cur else None
+
+    def same_provider(self, a, b) -> bool:
+        """Two accounts on one provider server (same host): its slot hold after a close counts for both."""
+        ha, hb = self.hosts.get(a), self.hosts.get(b)
+        return bool(ha) and ha == hb
 
     async def accounts(self) -> list:
         """Active M3U accounts for Settings > Providers: [{id, name}] (Dispatcharr priority order)."""
@@ -292,6 +312,8 @@ class Sources:
         out = []
         for a in accts if isinstance(accts, list) else ():
             # VOD comes from Xtream Codes accounts only (Dispatcharr imports no VOD from plain M3U)
+            if a.get("id") and a.get("server_url"):
+                self.hosts[a["id"]] = (urlsplit(str(a["server_url"])).hostname or "").lower()
             if a.get("id") and a.get("is_active", True) and a.get("account_type", "XC") == "XC":
                 out.append({"id": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80],
                             "priority": a.get("priority") or 0})
