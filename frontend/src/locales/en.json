@@ -462,7 +462,9 @@
     "starts": "Starts at {time} on {channel}",
     "startsNow": "Starting now on {channel}",
     "watch": "Watch",
+    "switch": "Switch now",
     "dismiss": "Dismiss",
+    "onNow": "You are watching it",
     "count": {
       "one": "{count} reminder",
       "other": "{count} reminders"
@@ -1151,7 +1153,33 @@
     "noLiked": "Nothing liked yet. Use the thumbs up on a title page.",
     "noFavs": "No favourite channels yet. Star channels in {live}.",
     "empty": "Your Zapp is empty for now.",
-    "emptyHint": "Start a movie or series to see it under Continue watching. Use {later} or the thumbs up on a title to save it here, and star channels in {live} to keep them close."
+    "emptyHint": "Start a movie or series to see it under Continue watching. Use {later} or the thumbs up on a title to save it here, and star channels in {live} to keep them close.",
+    "history": "History"
+  },
+  "hist": {
+    "title": "History",
+    "hint": "Movies and episodes this profile watched, newest first. Remove hides a title here only; playing it again brings it back.",
+    "empty": "Nothing watched yet. Movies and episodes you watch show up here.",
+    "today": "Today",
+    "yesterday": "Yesterday",
+    "watched": "Watched",
+    "pct": "{n}% watched",
+    "unwatch": "Unwatched",
+    "unwatchAria": "Mark {name} unwatched",
+    "watch": "Watched",
+    "watchAria": "Mark {name} watched",
+    "remove": "Remove",
+    "removeAria": "Remove {name} from history",
+    "removeLong": "Remove from history",
+    "playEp": "Play episode",
+    "clear": "Clear history",
+    "clearAsk": "Clear the whole history of this profile? Titles come back when played again.",
+    "clearYes": "Clear",
+    "newer": "Newer",
+    "older": "Older",
+    "page": "Page {n} of {m}",
+    "err": "Could not load the history.",
+    "retry": "Retry"
   },
   "vod": {
     "probing": "Probing source…",

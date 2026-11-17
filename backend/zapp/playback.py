@@ -218,6 +218,7 @@ class Playback:
         self.warm_at = 0.0
         self.played_body: dict = {}  # profile id -> GET /api/vod/played answer, all dropped on any progress change
         self.marks_memo: dict = {}  # profile id -> watch_marks() answer, dropped with played_body
+        self.hist_memo: dict = {}  # profile id -> history.History._keys() answer, dropped with played_body
         self.need: set = set()  # series ids next up wanted an episode list for (_res -> _load_eps)
         self.tried: dict = {}  # series id -> last episode list load try
         self.eps_task = None
@@ -444,6 +445,7 @@ class Playback:
         self.body = {}
         self.played_body = {}
         self.marks_memo = {}
+        self.hist_memo = {}
 
     def set_aerio(self, rows):
         """Replace the AerioTV progress rows (worker thread; sync.progress_of rows). They count for the default
@@ -464,7 +466,15 @@ class Playback:
                   f"{' AND ' + cond if cond else ''} ORDER BY updated DESC LIMIT 1000", pid, *a)
         aerio = q("SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress"
                   f"{' WHERE ' + cond if cond else ''}", *a) if pid == DEFAULT else []
-        return merged(local, aerio)
+        rows = merged(local, aerio)
+        tomb = self._tomb(pid) if rows else None
+        if tomb:  # History "Remove": gone until played again (a newer row)
+            rows = [r for r in rows if tomb.get((r[0], r[1]), -1) < r[6]]
+        return rows
+
+    def _tomb(self, pid=DEFAULT):
+        """{(kind, item): hidden at} History tombstones of profile pid (history.py; stats.dblock held)."""
+        return {(k, i): at for k, i, at in self._q("SELECT kind, item, at FROM history_hidden WHERE profile_id = ?", pid)}
 
     def played(self, pid=DEFAULT) -> bytes:
         """{"m": {id: [f, updated, pos]}, "e": {id: [f, updated, sid, pos]}}; f = 1 when finished,

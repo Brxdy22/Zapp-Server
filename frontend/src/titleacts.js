@@ -65,6 +65,21 @@ export async function openTitle(el, kind, id) {
   openActs(el, items);
 }
 
+/** History row (My Zapp > History, hold OK / right-click): Open details, Play / Resume, watched mark,
+ *  Remove from history. r: a /api/history row; on: { mark(watched), remove() } (the page updates itself). */
+export function openHistory(el, r, on) {
+  loadPlayed();
+  const ep = r.kind === 'episode';
+  const items = [];
+  if (r.kind === 'movie' || r.sid) items.push({ label: t('watch.details'), run: () => (location.hash = r.kind === 'movie' ? `#/vod/movie/${r.id}` : `#/vod/series/${r.sid}`) });
+  const at = resumeAt(r.kind, r.id);
+  items.push({ label: at ? t('title.resumeAt', { time: clock(at) }) : t(ep ? 'hist.playEp' : 'title.play'), run: () => play(r.kind, r.id) });
+  const w = r.f >= 1;
+  items.push({ label: t(w ? 'watch.markUnwatched' : 'watch.markWatched'), run: () => on.mark(!w) });
+  items.push({ label: t('hist.removeLong'), run: () => on.remove() });
+  openActs(el, items);
+}
+
 /** Channel link (#/live/<id>): Play, favourite */
 export function openChannel(el, id) {
   const on = isFav(id);

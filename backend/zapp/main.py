@@ -33,6 +33,7 @@ from .shows import Shows
 from .sources import ROUTES as SOURCE_ROUTES, Sources
 from .hidden import ROUTES as HIDDEN_ROUTES, Hidden
 from .playback import Playback
+from .history import History, REMOVE_MAX
 from .stats import Stats
 from .sync import FavSync
 from .dwatch import DWatch
@@ -534,6 +535,41 @@ async def vod_watched(request):
     return Response(status_code=204)
 
 
+async def history_page(request):
+    """Watch history of the active profile (My Zapp > History): ?page=N (0-based, 50 rows each)."""
+    try:
+        n = int(request.query_params.get("page") or 0)
+    except ValueError:
+        n = 0
+    d = await asyncio.to_thread(request.app.state.history.page, _pid(request), max(0, min(n, 100000)))
+    return JSONResponse(d, headers={"Cache-Control": "no-store"})
+
+
+async def history_remove(request):
+    """POST {"items": [{"kind": "movie"|"episode", "id"}]} (max 500): out of the history (Zapp only) until
+    played again. 204."""
+    d = await _small_json(request, 32 * 1024)
+    items = d.get("items") if isinstance(d, dict) else None
+    if not (isinstance(items, list) and 0 < len(items) <= REMOVE_MAX):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    out = []
+    for x in items:
+        if not (isinstance(x, dict) and x.get("kind") in ("movie", "episode") and _posint(x.get("id"))):
+            return JSONResponse({"error": "bad item"}, status_code=400)
+        out.append((x["kind"], x["id"]))
+    await asyncio.to_thread(request.app.state.history.remove, out, _pid(request))
+    return Response(status_code=204)
+
+
+async def history_clear(request):
+    """POST {"all": true}: hide the whole history of the active profile (Zapp only). {"n": hidden}."""
+    d = await _small_json(request, 64)
+    if not (isinstance(d, dict) and d.get("all") is True):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    n = await asyncio.to_thread(request.app.state.history.clear, _pid(request))
+    return JSONResponse({"n": n}, headers={"Cache-Control": "no-store"})
+
+
 # Title/person pages: a short browser cache keeps back/forward instant
 PAGE_CC = "private, max-age=300"
 
@@ -772,6 +808,7 @@ async def lifespan(app):
                              (300, 169), 75)
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
+    app.state.history = History(app.state.playback)
     app.state.shelves = Shelves(app.state)
     app.state.colls = app.state.tmdb.colls = Colls(app.state)
     app.state.search = Search(app.state)
@@ -939,6 +976,9 @@ app = Starlette(
         Route("/api/vod/continue", vod_continue),
         Route("/api/vod/continue/hide", vod_continue_hide, methods=["POST"]),
         Route("/api/vod/watched", vod_watched, methods=["POST"]),
+        Route("/api/history", history_page),
+        Route("/api/history/remove", history_remove, methods=["POST"]),
+        Route("/api/history/clear", history_clear, methods=["POST"]),
         Route("/{path:path}", spa),
     ],
     lifespan=lifespan,

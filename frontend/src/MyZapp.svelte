@@ -7,12 +7,13 @@
   import { V, play, playHash } from './vod.svelte.js';
   import { D, loadData } from './data.svelte.js';
   import Shelf from './Shelf.svelte';
-  import { t } from './i18n.svelte.js';
+  import { t, lazy } from './i18n.svelte.js';
   loadData();
 
-  // row: '' = My Zapp home, else the View all page of continue | later | liked | channels
+  // row: '' = My Zapp home, else the View all page of continue | later | liked | channels, or history
+  // (History.svelte, own lazy chunk: the watch history page)
   let { row = '' } = $props();
-  const ROWS = $derived({ continue: t('catalog.box.continue'), later: t('title.later'), liked: t('mine.liked'), channels: t('mine.favs') });
+  const ROWS = $derived({ continue: t('catalog.box.continue'), later: t('title.later'), liked: t('mine.liked'), channels: t('mine.favs'), history: t('mine.history') });
   const view = $derived(ROWS[row] ? row : '');
 
   let d = $state.raw(null);
@@ -161,6 +162,8 @@
         <Shelf id="later" grid empty={t('mine.noLater')} />
       {:else if view === 'liked'}
         <Shelf id="liked" grid empty={t('mine.noLiked')} />
+      {:else if view === 'history'}
+        {#await lazy(import('./History.svelte'), 'hist', 'watch') then M}<M.default />{/await}
       {:else if favs.length}
         <div class="scroller wrapall" data-nav-list>
           {@render chans(favs)}
@@ -170,7 +173,10 @@
       {/if}
     {/key}
   {:else}
-    <h1>{t('mine.title')}</h1>
+    <div class="vh">
+      <h1>{t('mine.title')}</h1>
+      <a class="go hist" href="#/myzapp/history">{t('mine.history')}</a>
+    </div>
 
     {#if cont.length}
       <section><Shelf items={cont} title={ROWS.continue} all="#/myzapp/continue" /></section>
@@ -375,6 +381,15 @@
   }
   .empty :global(a) {
     color: var(--accent);
+  }
+  .hist {
+    margin: 0 0 0 auto !important;
+    padding: 6px 16px !important;
+    font-size: 13px;
+  }
+  .hist:hover,
+  .hist:focus-visible {
+    box-shadow: 0 0 0 2px var(--accent);
   }
   .go {
     display: inline-block;

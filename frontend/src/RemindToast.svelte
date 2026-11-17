@@ -1,31 +1,92 @@
 <script>
-  // In-page reminder toasts (lazy chunk, mounted by remind-run.js on the first due reminder).
-  // Never takes focus; polite live region; each one goes away after a while or on Dismiss / Watch.
+  // In-app reminder banner (lazy chunk, mounted by remind-run.js on the first due reminder): programme title,
+  // channel + start, "Switch now" and Dismiss. Web: never takes focus (polite live region), goes after KEEP.
+  // TV (AerioTV style): the newest banner takes the D-pad focus on "Switch now" (OK switches: the channel
+  // plays full screen), Left / Right / Up / Down move between the banner buttons, Back dismisses; focus goes
+  // back where it was. It never steals focus from a text field (keyboard open), and goes after TV_KEEP.
+  // Its keys are handled in the capture phase while focus is inside, so a player behind it never seeks/zaps.
+  import { onDestroy } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { goChannel } from './recent.svelte.js';
+  import { P, play } from './player.svelte.js';
+  import { D } from './data.svelte.js';
+  import { TV } from './tv.js';
+  import { bannerKey } from './bannerkey.js';
 
   const KEEP = 120 * 1000;
+  const TV_KEEP = 60 * 1000;
   let list = $state([]);
+  let el = $state();
+  let back = null; // TV: where focus was before the banner took it
+  const timers = new Map();
+
+  const focusEl = (x) => x && (window.zappTV?.focus || ((y) => y.focus({ preventScroll: true })))(x);
+  const isText = (a) => !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  const onNow = (r) => !!P.ch && !P.off && P.ch.id === r.ch;
 
   export function add(r) {
     if (list.some((x) => x.k === r.k)) return;
     list = [...list, r].slice(-4);
-    setTimeout(() => drop(r.k), KEEP);
+    timers.set(r.k, setTimeout(() => drop(r.k), TV ? TV_KEEP : KEEP));
+    if (!TV) return;
+    const a = document.activeElement;
+    if (isText(a)) return;
+    if (!el?.contains(a)) back = a && a !== document.body ? a : null;
+    queueMicrotask(() => focusEl(el?.querySelector(`[data-k="${CSS.escape(r.k)}"] button`)));
   }
-  const drop = (k) => (list = list.filter((x) => x.k !== k));
+  function drop(k, restore = true) {
+    clearTimeout(timers.get(k));
+    timers.delete(k);
+    const had = !!el?.contains(document.activeElement);
+    list = list.filter((x) => x.k !== k);
+    if (!TV || !had) return;
+    queueMicrotask(() => {
+      const next = el?.querySelector('.toast button');
+      if (next) return focusEl(next);
+      if (restore && back?.isConnected) focusEl(back);
+      back = null;
+    });
+  }
   function watch(r) {
-    drop(r.k);
-    goChannel({ id: r.ch });
+    drop(r.k, false);
+    if (!TV) return goChannel({ id: r.ch });
+    // TV: Live with the channel, full screen (a VOD playing stops: one stream at a time)
+    back = null;
+    const h = `#/live/${r.ch}`;
+    if (/^#\/live(\/|$|\?)/.test(location.hash)) location.replace(h);
+    else location.hash = h;
+    const ch = D.channels.find((c) => c.id === r.ch);
+    if (!ch) return;
+    if (!onNow(r)) play(ch);
+    P.full = true;
   }
+
+  // TV keys while focus is in the banner (window capture: before the players and tvnav's arrows)
+  function key(e) {
+    if (!TV || !el?.contains(document.activeElement) || e.altKey || e.ctrlKey || e.metaKey) return;
+    const btns = [...el.querySelectorAll('button')];
+    const act = bannerKey(e.key, btns.indexOf(document.activeElement), btns.length);
+    if (!act) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (act.go != null) focusEl(btns[act.go]);
+    else if (act.ok) document.activeElement.click();
+    else if (act.close) drop(document.activeElement.closest('[data-k]')?.dataset.k);
+  }
+  if (TV) addEventListener('keydown', key, true);
+  onDestroy(() => {
+    if (TV) removeEventListener('keydown', key, true);
+    for (const tm of timers.values()) clearTimeout(tm);
+  });
 </script>
 
-<div class="toasts" role="status" aria-live="polite">
+<div class="toasts" class:tv={TV} bind:this={el} role="status" aria-live="polite" data-nav-trap={TV && list.length ? '' : undefined}>
   {#each list as r (r.k)}
-    <div class="toast">
+    <div class="toast" data-k={r.k}>
       {#if r.logo_id}<img src={`/api/logo/${r.logo_id}`} alt="" />{/if}
-      <div class="txt"><b>{r.title || r.name}</b><small>{r.text}</small></div>
-      <button class="go" onclick={() => watch(r)}>{t('reminders.watch')}</button>
-      <button class="x" onclick={() => drop(r.k)} aria-label={t('reminders.dismiss')} title={t('reminders.dismiss')}>×</button>
+      <div class="txt"><b>{r.title || r.name}</b><small>{onNow(r) ? t('reminders.onNow') : r.text}</small></div>
+      {#if !onNow(r)}<button class="go" onclick={() => watch(r)}>{t('reminders.switch')}</button>{/if}
+      <button class="x" onclick={() => drop(r.k)} aria-label={t('reminders.dismiss')} title={t('reminders.dismiss')}>{TV ? t('reminders.dismiss') : '×'}</button>
     </div>
   {/each}
 </div>
@@ -105,6 +166,37 @@
   }
   .x:hover {
     color: var(--text);
+  }
+  /* TV: bigger, top centre, the focused button lit (D-pad) */
+  .tv {
+    align-items: center;
+    top: calc(24px + env(safe-area-inset-top, 0px));
+    z-index: 90;
+  }
+  .tv .toast {
+    max-width: min(640px, 100%);
+    padding: 14px 14px 14px 16px;
+    gap: 14px;
+  }
+  .tv b {
+    font-size: 1.15rem;
+  }
+  .tv small {
+    font-size: 0.95rem;
+  }
+  .tv button {
+    font-size: 1rem;
+    padding: 8px 16px;
+    border: 2px solid transparent;
+  }
+  .tv .x {
+    font-size: 1rem;
+    border: 2px solid var(--border);
+  }
+  .tv button:focus {
+    outline: none;
+    border-color: var(--text);
+    box-shadow: 0 0 0 3px var(--accent);
   }
   @keyframes in {
     from {

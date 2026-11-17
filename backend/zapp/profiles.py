@@ -21,6 +21,7 @@ import asyncio
 import json
 import logging
 import re
+import sqlite3
 import time
 
 from starlette.responses import JSONResponse
@@ -175,6 +176,10 @@ def delete_rows(conn, pid) -> int:
         for t in TABLES:
             n += conn.execute(f"DELETE FROM {t} WHERE profile_id = ?", (pid,)).rowcount
         n += conn.execute("DELETE FROM meta WHERE key LIKE ? ESCAPE '\\'", (layout_prefix(pid) + "%",)).rowcount
+        try:  # History tombstones (history.py, DB v6)
+            n += conn.execute("DELETE FROM history_hidden WHERE profile_id = ?", (pid,)).rowcount
+        except sqlite3.OperationalError:
+            pass
         conn.execute("UPDATE devices SET profile_id = ? WHERE profile_id = ?", (DEFAULT, pid))
         conn.execute("DELETE FROM profiles WHERE id = ?", (pid,))
     except BaseException:
