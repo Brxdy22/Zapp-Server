@@ -79,6 +79,13 @@ export function pickSub(list, pref) {
 /** Pref value to save when the user picks a track (subtitle Off = ''). */
 export const prefOf = (track) => (track ? norm(track.lang) || 'on' : '');
 
+/** Subtitle choices for a picker: Off first (id -1), then each track; on = the current one. Off is always
+ *  there, so a title / source without subtitles still shows the choice (Toolbox, VOD). */
+export const subChoices = (subs, cur) => [
+  { id: -1, off: true, on: !(cur >= 0) },
+  ...(subs || []).map((s, k) => ({ id: k, track: s, on: k === cur })),
+];
+
 /** Label of a track: title, else language name, else "Track N". Extra bits (codec, channels) by caller. */
 export function label(track, ui = 'en') {
   const name = langName(track?.lang, ui);

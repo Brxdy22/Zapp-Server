@@ -49,6 +49,7 @@
   let hls = null;
   // svelte-ignore state_referenced_locally
   const tr = new VodTracks(base); // audio / subtitle choice (tracks menu)
+  const tctl = tr.ctl(() => pickMode(mode), () => used); // track menu + toolbox subtitles
   let t0 = 0;
   let token = 0;
   let ended = $state(false);
@@ -796,8 +797,9 @@
             </button>
           {/if}
           <span class="grow"></span>
-          {#if info && tr.has}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tr.ctl(() => pickMode(mode), () => used)} />{/await}{/if}
-          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => video} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && used !== 'direct' }} />{/await}{/if}
+          <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
+          {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => video} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && used !== 'direct', ctl: tctl }} />{/await}{/if}
           <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
           <input
             type="range"

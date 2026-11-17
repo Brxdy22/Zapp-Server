@@ -3,8 +3,11 @@
   // panel holds stream info (refreshed every 2 s only while open: no timer, no request when closed), picture
   // shape (kept per channel / for VOD, aspect.js), VOD speed and subtitle delay, sleep timer, Go live, and an
   // optional night mode (WebAudio compressor, off by default). Esc / Back closes back to the button.
+  // VOD: subtitles (Off + the title's text tracks, vod.ctl = VodTracks.ctl, same as the track menu) so
+  // the D-pad reaches them from here too; the delay row shows while one is on.
   import { tick } from 'svelte';
-  import { t } from './i18n.svelte.js';
+  import { t, locale } from './i18n.svelte.js';
+  import { label, subChoices } from './tracks.js';
   import { zoom, unzoom } from './tv.js';
   import { P, T, liveState, goLive } from './player.svelte.js';
   import { MODES, aspectOf, setAspect } from './aspect.js';
@@ -12,7 +15,7 @@
   import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
   import { nightOk, nightOn, setNight } from './night.js';
 
-  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs()}
+  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl}
   let { live = false, video, hls = () => null, akey, vod = null, look = 'bar' } = $props();
 
   let open = $state(false);
@@ -29,7 +32,8 @@
   let srv = null; // last live server stats
   let srvBusy = false;
   let srcName = '';
-  let sub = null; // subfeed.js once loaded (VOD subtitles)
+  let sub = $state.raw(null); // subfeed.js once loaded (VOD subtitles)
+  let subs = $state.raw([]); // VOD subtitle choices (subChoices)
 
   async function show() {
     open = true;
@@ -37,10 +41,14 @@
     aspect = aspectOf(akey());
     speed = v?.playbackRate || 1;
     night = nightOn(v);
+    if (vod?.ctl) {
+      const d = await vod.ctl.load();
+      subs = subChoices(d?.subs, d?.subCur);
+    }
     if (vod && vod.subs()) {
       sub = await import('./subfeed.js');
       delay = sub.subDelay(v);
-    }
+    } else sub = null;
     if (!vod) srv = null;
     else srcVod();
     place();
@@ -153,6 +161,14 @@
     if (!v) return;
     v.defaultPlaybackRate = v.playbackRate = speed = x; // default: kept over a new src (source / mode switch)
   }
+  async function pickSub(id) {
+    vod.ctl.pickSub(id);
+    subs = subs.map((c) => ({ ...c, on: c.id === id }));
+    if (id < 0) return (sub = null);
+    sub ||= await import('./subfeed.js');
+    delay = sub.subDelay(video());
+  }
+  const subName = (c) => (c.off ? t('tracks.off') : label(c.track, locale()) || t('tracks.track', { n: c.id + 1 }));
   const moveDelay = (by) => sub && (delay = sub.setSubDelay(video(), delay + by));
   const pickNight = () => setNight(video(), !night) && (night = !night);
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -222,6 +238,17 @@
           {/each}
         </div>
       </section>
+      {#if vod.ctl}
+        <section>
+          <b>{t('tracks.subs')}</b>
+          <div class="row">
+            {#each subs as c (c.id)}
+              <button aria-pressed={c.on} onclick={() => pickSub(c.id)}>{subName(c)}{c.track?.forced ? ` (${t('tracks.forced')})` : ''}</button>
+            {/each}
+          </div>
+          {#if subs.length < 2}<p class="hint">{t('tracks.noSubs')}</p>{/if}
+        </section>
+      {/if}
       {#if sub}
         <section>
           <b>{t('tools.subDelay')}</b>

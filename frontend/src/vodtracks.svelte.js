@@ -34,9 +34,6 @@ export class VodTracks {
     this.#ready = false;
   }
 
-  get has() {
-    return this.audio.length > 1 || this.subs.length > 0;
-  }
   /** Mode to play: direct cannot pick audio or carry subtitles. */
   mode(use) {
     return use === 'direct' && (this.aud > 0 || this.sub >= 0) ? 'remux' : use;

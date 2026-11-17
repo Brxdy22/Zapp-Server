@@ -283,7 +283,7 @@
     "cc": "Closed captions",
     "ccHint": "Shown when the channel sends them.",
     "noAudio": "Only one audio track.",
-    "noSubs": "No subtitles in this title.",
+    "noSubs": "No subtitles in this source.",
     "noCc": "No captions in this stream yet.",
     "loading": "Loading tracks…",
     "liveNote": "Changing audio restarts the channel for everyone watching it.",
