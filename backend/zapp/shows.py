@@ -294,6 +294,9 @@ class Shows:
                                   self._trim_tv, TV_TTL)
         if t and self.catalog:
             self.catalog.note(tid, t)  # genres/popularity for the grid: no second fetch
+        ce = getattr(self, "certs", None)
+        if t and ce is not None and "cert" in t:
+            ce.note("series", tid, t.get("cert"))  # US age rating (kid VOD cap)
         return t
 
     def _hit(self, key):

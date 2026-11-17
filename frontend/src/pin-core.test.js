@@ -32,6 +32,8 @@ test('valid', () => {
   assert.ok(valid('UDLR'));
   assert.ok(!valid('UDL'));
   assert.ok(!valid('UDLRUDLRU'));
+  assert.ok(!valid('UDLRUDL'));
+  assert.ok(valid('UDLRUD'));
   assert.ok(!valid('UDLX'));
   assert.ok(!valid(null));
 });

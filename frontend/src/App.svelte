@@ -29,7 +29,9 @@
   // Kid profile (kids.py; the server refuses the rest too): Live only, plus Movies / Series / My Zapp when its
   // VOD is on. No Dashboard, no Settings. Read once: a profile switch reloads the page.
   const KID = kidOf();
-  const KIDPAGES = KID ? (KID.vod ? ['live', 'movies', 'series', 'myzapp', 'vod', 'collection'] : ['live']) : null;
+  const KIDPAGES = KID
+    ? ['live', ...(KID.mcap ? ['movies'] : []), ...(KID.tcap ? ['series'] : []), ...(KID.mcap || KID.tcap ? ['myzapp', 'vod', 'collection'] : [])]
+    : null;
   const navShown = KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id)) : NAV;
   const guard = (r) => {
     if (!KIDPAGES || KIDPAGES.includes(r.page)) return r;

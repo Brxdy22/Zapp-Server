@@ -239,6 +239,15 @@ def _m6_discovery(conn):
         conn.execute(st)
 
 
+def _m7_certs(conn):
+    """0.6-dev50 kid profile VOD cap, additive only: table vod_cert (US age ratings per TMDB id, certs.py) +
+    index (kind, rank). An older Zapp (dev49: v6) sees v7, logs "newer than this Zapp" and runs as before."""
+    from .certs import SCHEMA as CERT_SCHEMA
+
+    for st in CERT_SCHEMA:
+        conn.execute(st)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -248,6 +257,7 @@ MIGRATIONS = [
     _m4_hidden,
     _m5_clean_sname,
     _m6_discovery,
+    _m7_certs,
 ]
 VERSION = len(MIGRATIONS)
 

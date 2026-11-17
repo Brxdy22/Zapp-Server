@@ -1,15 +1,17 @@
 """Kid profiles + household PIN + Settings lock (0.6-dev50).
 
-One household PIN, made of 4-8 D-pad directions (U D L R), so a TV remote enters it with the arrows. Only a
+One household PIN, made of 4-6 D-pad directions (U D L R), so a TV remote enters it with the arrows. Only a
 salted scrypt hash is stored (meta 'kid.pin'); the PIN itself is never stored, logged or echoed. Checks run off
 the event loop (~50 ms) and every wrong try counts in two Limiters (per client: 5 free, global: 10 free), then an
 escalating wait (2, 4, 8 ... 300 s) answered with 429 + Retry-After.
 
-A profile marked kid (meta 'kid.p<pid>' = {"groups": [live group ids], "vod": bool}) sees only the live groups
-in its list (none when empty) and, unless vod is on, no Movies / Series at all. The server refuses the rest
+A profile marked kid (meta 'kid.p<pid>' = {"groups": [live group ids], "mcap": "PG" | null, "tcap": "TV-PG" | null})
+sees only the live groups in its list (none when empty) and only movies / series with a US age rating up to its
+caps (certs.py; unrated / unknown = blocked; no cap = none of that kind). kidvod.py filters every VOD answer and
+checks every title id; the grid lists filter in SQL (catalog.list cap). The server refuses the rest
 (refuse() below, run by main.app's middleware after the profile is known; one dict lookup for normal profiles):
 Settings writes and actions, Dashboard data, backup, devices, pairing approval, profile edits, sync, VOD paths
-(vod off), live channels outside its groups (main._channel). Profile 1 (Default) can never be a kid profile.
+(no cap), live channels outside its groups (main._channel). Profile 1 (Default) can never be a kid profile.
 
 Leaving a kid profile needs the PIN: POST /api/profiles/switch {id, pin}. Web: the login session that entered
 a kid profile is locked to it (meta 'kid.lock<sid>', survives restarts), whatever cookie / header it sends
@@ -26,7 +28,7 @@ GET  (in /api/profiles)       -> "kids": {pid: cfg}, "pin": bool, "slock": bool,
 PUT  /api/profiles/pin {pin, old?}       admin: set / change (old needed when one is set)
 DELETE /api/profiles/pin {old}           admin: clear (409 while a kid profile exists)
 PUT  /api/profiles/slock {on}            admin: Settings lock on / off (needs a PIN)
-PUT  /api/profiles/kid/<pid> {kid, groups?, vod?}   admin
+PUT  /api/profiles/kid/<pid> {kid, groups?, mcap?, tcap?}   admin
 POST /api/profiles/pin/check {pin}       anyone signed in / device: {"ok": true, "ttl"} | 403 bad_pin | 429
 POST /api/profiles/switch {id, pin?}     anyone signed in / device: {"ok": true, "profile"}
 """
@@ -42,12 +44,13 @@ import time
 
 from starlette.responses import JSONResponse
 
+from . import certs
 from .auth import Limiter, _ip, _json, _locked_out
 from .profiles import DEFAULT
 
 log = logging.getLogger("zapp.kids")
 
-PIN_RE = re.compile(r"^[UDLR]{4,8}$")
+PIN_RE = re.compile(r"^[UDLR]{4,6}$")
 N, R, P, DK = 2 ** 14, 8, 1, 32  # scrypt cost (~50 ms, 16 MB)
 PASS_TTL = 600  # s a Settings-lock PIN check stays good for that session / device
 GROUPS_MAX = 2000
@@ -61,6 +64,8 @@ DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pai
 READ_ONLY = ("/api/settings", "/api/sync", "/api/profiles", "/api/hidden", "/api/sources")
 ALLOW = ("/api/profiles/switch", "/api/profiles/pin/check")
 VOD = ("/api/vod/", "/api/history")
+MOVIE_PATHS = ("/api/vod/movies",)
+SERIES_PATHS = ("/api/vod/series", "/api/vod/episodes")
 
 
 def hash_pin(pin: str, salt: bytes | None = None) -> str:
@@ -92,18 +97,20 @@ def clean_pin(v):
 
 
 def clean_cfg(body, old=None):
-    """{"groups": [ints], "vod": bool} from a body (missing keys keep old), or an error string."""
-    old = old or {"groups": [], "vod": False}
-    out = dict(old)
+    """{"groups": [ints], "mcap": str|None, "tcap": str|None} from a body (missing keys keep old), or an error."""
+    old = old or {"groups": [], "mcap": None, "tcap": None}
+    out = {"groups": old.get("groups") or [], "mcap": old.get("mcap"), "tcap": old.get("tcap")}
     if "groups" in body:
         g = body["groups"]
         if not isinstance(g, list) or len(g) > GROUPS_MAX or not all(type(x) is int and x >= 0 for x in g):
             return "bad groups"
         out["groups"] = sorted(set(g))
-    if "vod" in body:
-        if not isinstance(body["vod"], bool):
-            return "bad vod"
-        out["vod"] = body["vod"]
+    for key, kind in (("mcap", "movie"), ("tcap", "series")):
+        if key in body:
+            v = body[key]
+            if v is not None and (not isinstance(v, str) or not certs.cap_rank(kind, v)):
+                return f"bad {key}"
+            out[key] = v.strip().upper() if v else None
     return out
 
 
@@ -116,7 +123,8 @@ class Kids:
             log.warning("PIN and Settings lock cleared (ZAPP_PIN_RESET=1)")
         self.pin = None  # stored hash
         self.slock = False
-        self.cfg = {}  # pid -> {"groups": [...], "vod": bool}  (hot path: one dict lookup)
+        self.cfg = {}  # pid -> {"groups": [...], "mcap", "tcap"}  (hot path: one dict lookup)
+        self.ranks = {}  # pid -> (movie cap rank, series cap rank); 0 = none of that kind
         self.allow = {}  # pid -> frozenset of allowed live group ids
         self.locks = {}  # web session id -> kid pid
         for k, v in conn.execute("SELECT key, value FROM meta WHERE key LIKE 'kid.%'"):
@@ -139,6 +147,7 @@ class Kids:
 
     def _put(self, pid, c):
         self.cfg[pid] = c
+        self.ranks[pid] = (certs.cap_rank("movie", c.get("mcap")), certs.cap_rank("series", c.get("tcap")))
         self.allow[pid] = frozenset(c["groups"])
 
     def _set(self, key, value):
@@ -153,8 +162,11 @@ class Kids:
         return pid in self.cfg
 
     def vod_ok(self, pid) -> bool:
-        c = self.cfg.get(pid)
-        return c is None or c["vod"]
+        r = self.ranks.get(pid)
+        return r is None or any(r)
+
+    def any_cap(self) -> bool:
+        return any(any(r) for r in self.ranks.values())
 
     def live_ok(self, pid, group_id) -> bool:
         a = self.allow.get(pid)
@@ -167,8 +179,10 @@ class Kids:
             return False
         if path.startswith(DENY):
             return True
-        if not c["vod"] and path.startswith(VOD) and not path.startswith("/api/vod/src/"):
-            return True
+        if path.startswith(VOD) and not path.startswith("/api/vod/src/"):
+            m, t = self.ranks.get(pid, (0, 0))
+            if not (m or t) or (not m and path.startswith(MOVIE_PATHS)) or (not t and path.startswith(SERIES_PATHS)):
+                return True
         return method not in ("GET", "HEAD") and path.startswith(READ_ONLY)
 
     def session_profile(self, sid, pid, profiles):
@@ -234,6 +248,7 @@ class Kids:
         if c is None:
             self.cfg.pop(pid, None)
             self.allow.pop(pid, None)
+            self.ranks.pop(pid, None)
             self._set(K_CFG + str(pid), None)
             for sid in [s for s, p in self.locks.items() if p == pid]:
                 self.unlock(sid)
@@ -245,6 +260,7 @@ class Kids:
         """Profile pid was deleted (its meta rows went in profiles.delete_rows): forget it in memory."""
         self.cfg.pop(pid, None)
         self.allow.pop(pid, None)
+        self.ranks.pop(pid, None)
         for sid in [s for s, p in self.locks.items() if p == pid]:
             self.locks.pop(sid, None)
 
@@ -322,7 +338,7 @@ async def pin_route(request):
         return JSONResponse({"ok": True, "pin": False}, headers=_NS)
     p = clean_pin(d.get("pin"))
     if p is None:
-        return _err("PIN must be 4 to 8 directions", "bad_body", 400)
+        return _err("PIN must be 4 to 6 directions", "bad_body", 400)
     h = await asyncio.to_thread(hash_pin, p)
     k.pin = h
     k._set(K_PIN, h)
@@ -374,7 +390,11 @@ async def kid_route(request):
         return _err(c, "bad_body", 400)
     k.set_cfg(pid, c)
     _changed(s, pid)
-    log.info("profile %s kid=%s groups=%d vod=%s", pid, True, len(c["groups"]), c["vod"])
+    if k.any_cap():
+        ce = getattr(s, "certs", None)
+        if ce is not None:
+            ce.wake()  # ratings backfill (only while a kid profile has a VOD cap)
+    log.info("profile %s kid=%s groups=%d mcap=%s tcap=%s", pid, True, len(c["groups"]), c["mcap"], c["tcap"])
     return JSONResponse({"ok": True, "kid": c}, headers=_NS)
 
 

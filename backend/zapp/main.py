@@ -14,7 +14,8 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, kids, profiles, state
+from . import auth, config, db, devices, edge, kids, kidvod, profiles, state
+from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
 from .catalog import SORTS, WATCH, Catalog
@@ -291,6 +292,12 @@ async def _vod_list(request, kind):
             pid = _pid(request)
             marks = pb.marks_memo.get(pid) or await asyncio.to_thread(pb.watch_marks, pid)
             kw.update(ws=ws, marks=marks[kind])
+        kd = getattr(request.app.state, "kids", None)
+        if kd is not None and kd.cfg:
+            r = kd.ranks.get(_pid(request))
+            if r is not None:  # kid profile: its age cap in SQL (0 = none: refused before reaching here)
+                ce = request.app.state.certs
+                kw.update(cap=r[0] if kind == "movie" else r[1], capgen=ce.gen)
         b = await cat.alist(**kw)  # memo hit on the loop, cold build on the read pool
         # warm this page's posters (12 at once) now; the next page (body + posters) after the answer
         posters = request.app.state.posters
@@ -299,6 +306,9 @@ async def _vod_list(request, kind):
             kw["page"] = page + 1
             _bg(_next_page(cat, posters, kw))
         return b.response(request)
+    kd = getattr(request.app.state, "kids", None)
+    if kd is not None and kd.is_kid(_pid(request)):  # index not built yet: no ratings to check, nothing for kids
+        return JSONResponse({"count": 0, "page": page, "more": False, "items": [], "index": False})
     try:
         return (await request.app.state.vod.movies(search, min(page, 1000), cat.k.path)).response(request)
     except Exception:
@@ -855,6 +865,16 @@ async def lifespan(app):
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
     app.state.kids = app.state.hidden.kids = kids.Kids(app.state.db)
     app.state.kids.prune(set(app.state.auth.meta))
+    app.state.certs = Certs(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
+    app.state.catalog.certs = app.state.series.certs = app.state.tmdb.certs = app.state.shows.certs = app.state.certs
+    try:
+        n = app.state.certs.seed()
+        if n:
+            logging.getLogger("zapp").info("age ratings: %d from cached title answers", n)
+    except Exception as e:
+        logging.getLogger("zapp").warning("age ratings seed: %s", type(e).__name__)
+    if app.state.kids.any_cap():
+        app.state.certs.wake()
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -864,6 +884,7 @@ async def lifespan(app):
         yield
     finally:
         await app.state.dwatch.close()
+        await app.state.certs.close()
         await app.state.sync.close()
         await app.state.stats.close()
         await app.state.guide.close()
@@ -1092,6 +1113,11 @@ async def app(scope, receive, send):  # noqa: F811
         if kd is not None and kd.cfg and kd.refuse(scope.get("state", {}).get("profile", DEFAULT), path,
                                                   scope.get("method", "GET")):
             return await kids.forbid(send)  # kid profile: not allowed
+        if kd is not None and kd.cfg and path.startswith(kidvod.FILTER) and not path.startswith("/api/vod/src/"):
+            kp = scope.get("state", {}).get("profile", DEFAULT)
+            if kp in kd.cfg and getattr(_inner.state, "certs", None) is not None:
+                inner = (lambda s, r, x: _inner(s, r, x)) if media else (lambda s, r, x: _gzip(s, r, x))
+                return await kidvod.handle(_inner.state, scope, receive, send, inner)  # kid VOD cap
     if media:
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)

@@ -48,6 +48,8 @@ docs/             these notes
 | `playback.py`, `shelves.py`, `stats.py` | Dashboard Catalog and Server tabs; resume rows, played marks, Continue watching (hide: meta `cw.hidden` per profile; mark watched / unwatched: resume row at the end / at 0) |
 | `profiles.py` | Profiles and the active profile per request |
 | `kids.py` | Kid profiles, household PIN (scrypt hash, backoff), Settings lock, kid refusals, profile switch |
+| `certs.py` | US age ratings (`vod_cert`, DB v7): seed from cache, free notes from title/fill calls, budgeted backfill, allowed id sets |
+| `kidvod.py` | Kid VOD cap on every non-grid VOD answer: title id checks (403) and card filtering of JSON bodies |
 | `settings.py` | Server-side settings, shared by every browser |
 | `state.py` | Export / import (Settings > Data) |
 | `auth.py` | Web login with the Dispatcharr account: sessions (hashed, sliding expiry), rate limits, `/api/auth/*`, admin-only paths (`admin_only`, mirrored by `frontend/src/access.js`) |

@@ -259,6 +259,9 @@ class Tmdb:
                                  {"append_to_response": "credits,release_dates", "language": "en-US"}, self._trim_movie)
             if t and self.catalog:
                 self.catalog.note(tid, t)  # genres/popularity for the grid: no second fetch
+            ce = getattr(self, "certs", None)
+            if t and ce is not None and "cert" in t:
+                ce.note("movie", tid, t.get("cert"))  # US age rating (kid VOD cap)
         t = t or {}
         dur = m.get("duration_secs")
         genres = t.get("genres") or [g.strip() for g in (m.get("genre") or "").split(",") if g.strip()]

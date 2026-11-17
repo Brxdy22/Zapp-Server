@@ -247,6 +247,8 @@ class Catalog:
         self.fill_task = None
         self.fill_fail = 0.0  # TMDB unreachable: next fill run after 10 min
         self.fill_state = {"running": False, "rate": 0.0, "started": None, "fetched": 0}
+        self.certs = None  # certs.Certs (main): age ratings ride along with the fill call
+        self._certs = []
         self._fill_stat = (0.0, None)
         self.loop = asyncio.create_task(self._loop())
 
@@ -483,7 +485,11 @@ class Catalog:
         for attempt in range(5):
             await self.tmdb.slot(FILL_RATE_BUSY if self.busy() else FILL_RATE)
             try:
-                r = await self.tmdb.api.get(f"/{self.k.tmdb}/{tid}", params={"language": "en-US"})
+                ce = getattr(self, "certs", None)
+                params = {"language": "en-US"}
+                if ce is not None:  # US age rating in the same call (kid VOD cap, certs.py)
+                    params["append_to_response"] = "release_dates" if self.k.kind == "movie" else "content_ratings"
+                r = await self.tmdb.api.get(f"/{self.k.tmdb}/{tid}", params=params)
             except Exception as e:  # never str(e): it can hold the request URL
                 log.debug("fill %s: %s", tid, type(e).__name__)
                 await asyncio.sleep(2 + attempt * 3)
@@ -491,6 +497,11 @@ class Catalog:
             if r.status_code == 200:
                 d = r.json()
                 self.fill_state["fetched"] += 1
+                if ce is not None and ("release_dates" in d or "content_ratings" in d):
+                    from .certs import movie_cert, tv_cert
+
+                    self._certs.append((self.k.kind, tid, movie_cert(d.get("release_dates")) if self.k.kind == "movie"
+                                        else tv_cert(d.get("content_ratings"))))
                 return self._meta_row(tid, (g.get("name") for g in d.get("genres") or []),
                                       round(d.get("popularity") or 0, 3), _num(d.get("vote_average")),
                                       d.get("vote_count"), 1, _year(d.get("last_air_date")))
@@ -525,6 +536,9 @@ class Catalog:
                     log.warning("tmdb fill (%s): batch failed, retry in 10 min", self.k.noun)
                     break
                 self._store(rows)
+                if self._certs and getattr(self, "certs", None) is not None:
+                    self.certs.note_many(self._certs)
+                self._certs = []
                 n0 += len(rows)
                 st["rate"] = round(n0 / max(time.time() - t0, 1), 1)
                 await asyncio.sleep(0.05)  # yield
@@ -564,13 +578,15 @@ class Catalog:
     # build on the read pool (db.run), so a slow query never stalls the event loop.
     @staticmethod
     def _list_key(sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0):
+                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0, cap=0, capgen=0):
         # ws: keyed by the marks too (profile + progress scoped); len + hash keeps the key short
         # coll: 0 = off, else 1 + the collections table generation (themes.coll_gen: a rebuild misses the memo)
         w = f"|{ws}|{len(marks)}:{hash(marks)}" if ws else ""
         c = f"|c{coll}" if coll else ""
         if q4k:
             c += "|4k"
+        if cap:
+            c += f"|k{cap}:{capgen}"  # kid VOD cap + ratings generation (certs.py)
         return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}{w}{c}"
 
     async def alist(self, **kw) -> Body:
@@ -595,7 +611,7 @@ class Catalog:
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
     def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-             tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0) -> Body:
+             tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0, cap=0, capgen=0) -> Body:
         """ws: watch status filter (unwatched | progress | watched) over marks, Playback.watch_marks JSON
         of this kind (movie: id -> 1 finished / 0 in progress; series: id -> finished episodes).
         coll: movies in a listed TMDB collection (the `collections` table, >= 2 library parts; tmdb_text
@@ -607,7 +623,7 @@ class Catalog:
         if coll and k.kind != "movie":
             coll = 0
         key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category,
-                             ws, marks, coll, q4k)
+                             ws, marks, coll, q4k, cap, capgen)
         hit = self.bodies.get(key)
         if hit:
             return hit
@@ -649,6 +665,9 @@ class Catalog:
             args.append(th.coll_tids(rd) if th is not None else "[]")
         if q4k:
             where.append("q = '4K'")
+        if cap:  # kid profile: US age rating 1..cap only (vod_cert, kind + rank index); unrated never shows
+            where.append("tmdb_id IN (SELECT tmdb_id FROM vod_cert WHERE kind = ? AND rank BETWEEN 1 AND ?)")
+            args += [k.kind, cap]
         if ws in WATCH:
             ids = "SELECT CAST(key AS INTEGER) FROM json_each(?)"
             # series done = finished episodes reach its episode count (unknown count: never done)

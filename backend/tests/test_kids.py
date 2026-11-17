@@ -35,12 +35,17 @@ class Pure(unittest.TestCase):
     def test_clean_pin(self):
         self.assertEqual(clean_pin("udlr"), "UDLR")
         self.assertEqual(clean_pin(["U", "D", "L", "R", "U"]), "UDLRU")
-        for bad in ("UDL", "UDLRUDLRU", "1234", "UDLX", None, 1234, ["UD", 1]):
+        self.assertEqual(clean_pin("UDLRUD"), "UDLRUD")  # 6: the longest
+        for bad in ("UDL", "UDLRUDL", "UDLRUDLRU", "1234", "UDLX", None, 1234, ["UD", 1]):
             self.assertIsNone(clean_pin(bad), bad)
 
     def test_refuse_rules(self):
         k = Kids.__new__(Kids)
-        k.cfg = {2: {"groups": [20], "vod": False}, 3: {"groups": [], "vod": True}}
+        k.cfg, k.allow, k.ranks = {}, {}, {}
+        k._put(2, {"groups": [20], "mcap": None, "tcap": None})
+        k._put(3, {"groups": [], "mcap": "PG", "tcap": None})
+        k._put(4, {"groups": [], "mcap": None, "tcap": "TV-Y7"})
+        self.assertEqual((k.ranks[3], k.ranks[4]), ((2, 0), (0, 2)))
         r = k.refuse
         self.assertFalse(r(1, "/api/settings/action/x", "POST"))  # normal profile: never
         for p, m in (("/api/settings", "PUT"), ("/api/settings/action/clear-history", "POST"), ("/api/stats", "GET"),
@@ -54,7 +59,13 @@ class Pure(unittest.TestCase):
                      ("/api/profiles/pin/check", "POST"), ("/api/channels", "GET"), ("/api/live/3/index.m3u8", "GET"),
                      ("/api/favourites/3", "PUT"), ("/api/vod/src/abc", "GET"), ("/api/playback", "GET"), ("/api/auth/logout", "POST")):
             self.assertFalse(r(2, p, m), (p, m))
-        self.assertFalse(r(3, "/api/vod/movies", "GET"))  # vod on
+        self.assertFalse(r(3, "/api/vod/movies", "GET"))  # movie cap set
+        self.assertFalse(r(3, "/api/vod/movies/5/play", "GET"))
+        self.assertFalse(r(3, "/api/vod/shelf", "GET"))
+        self.assertTrue(r(3, "/api/vod/series", "GET"))  # no series cap
+        self.assertTrue(r(3, "/api/vod/episodes/7/play", "GET"))
+        self.assertFalse(r(4, "/api/vod/episodes/7/play", "GET"))
+        self.assertTrue(r(4, "/api/vod/movies/5/details", "GET"))
         self.assertTrue(r(3, "/api/stats", "GET"))
 
     def test_hidden_allow(self):
@@ -133,12 +144,19 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.c.put("/api/profiles/kid/1", json={"kid": True}).status_code, 400)  # default
         self.assertEqual(self.c.put("/api/profiles/kid/99", json={"kid": True}).status_code, 404)
         self.assertEqual(self.c.put(f"/api/profiles/kid/{self.kid}", json={"groups": ["x"]}).status_code, 400)
+        for bad in ({"mcap": "TV-PG"}, {"tcap": "PG"}, {"mcap": "X"}, {"mcap": 3}):
+            self.assertEqual(self.c.put(f"/api/profiles/kid/{self.kid}", json=bad).status_code, 400, bad)
+        r = self.c.put(f"/api/profiles/kid/{self.kid}", json={"mcap": "pg-13", "tcap": "TV-Y7"})
+        self.assertEqual(r.json()["kid"], {"groups": [20], "mcap": "PG-13", "tcap": "TV-Y7"})
+        self.assertEqual(self.k.ranks[self.kid], (3, 2))
+        self.c.put(f"/api/profiles/kid/{self.kid}", json={"mcap": None, "tcap": None})
+        self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": "LLLLLLL", "old": PIN}).status_code, 400)  # 7
         # change needs the old PIN
         self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": "LLLL"}).status_code, 403)
         self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": "LLLL", "old": PIN}).status_code, 200)
         self.assertEqual(self.c.request("DELETE", "/api/profiles/pin", json={"old": "LLLL"}).status_code, 409)
         d = self.c.get("/api/profiles").json()
-        self.assertEqual((d["pin"], d["slock"], d["kids"][str(self.kid)]), (True, False, {"groups": [20], "vod": False}))
+        self.assertEqual((d["pin"], d["slock"], d["kids"][str(self.kid)]), (True, False, {"groups": [20], "mcap": None, "tcap": None}))
         self.assertEqual(Kids(self.conn).cfg[self.kid]["groups"], [20])  # stored
 
     def test_kid_server_side_refusals(self):

@@ -82,6 +82,7 @@
     const a = await req('/api/profiles/slock', 'PUT', { on });
     if (a.ok) done(on ? t('kid.slockOn') : t('kid.slockOff'));
   }
+  const CAPS = [['mcap', ['G', 'PG', 'PG-13', 'R']], ['tcap', ['TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA']]];
   async function kidSet(p, body) {
     const a = await req(`/api/profiles/kid/${p.id}`, 'PUT', body);
     if (a.ok) done(t('kid.saved', { name: p.name }));
@@ -116,14 +117,21 @@
     <div class="kp">
       <label class="chk">
         <input type="checkbox" checked={!!k} disabled={busy || (!k && !P.k.pin)}
-          onchange={(e) => kidSet(p, e.currentTarget.checked ? { kid: true, groups: [], vod: false } : { kid: false })} />
+          onchange={(e) => kidSet(p, e.currentTarget.checked ? { kid: true, groups: [], mcap: null, tcap: null } : { kid: false })} />
         <span>{t('kid.isKid', { name: p.name })}</span>
       </label>
       {#if k}
-        <label class="chk sub">
-          <input type="checkbox" checked={k.vod} disabled={busy} onchange={(e) => kidSet(p, { kid: true, vod: e.currentTarget.checked })} />
-          <span>{t('kid.vod')}</span>
-        </label>
+        {#each CAPS as [key, opts] (key)}
+          <label class="cap sub">
+            <span>{t(`kid.${key}`)}</span>
+            <select value={k[key] || ''} disabled={busy}
+              onchange={(e) => kidSet(p, { kid: true, [key]: e.currentTarget.value || null })}>
+              <option value="">{t('kid.capNone')}</option>
+              {#each opts as o (o)}<option value={o}>{o}</option>{/each}
+            </select>
+          </label>
+        {/each}
+        {#if k.mcap || k.tcap}<small class="sub">{t('kid.capHint')}</small>{/if}
         <button class="btn sub" onclick={() => (openPid = openPid === p.id ? null : p.id)} aria-expanded={openPid === p.id}>
           {t('kid.groups', { n: k.groups.length })}
         </button>
@@ -193,6 +201,12 @@
     gap: 6px;
     padding: 8px 0;
     border-top: 1px solid var(--divider);
+  }
+  .cap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.9rem;
   }
   .sub {
     margin-left: 26px;

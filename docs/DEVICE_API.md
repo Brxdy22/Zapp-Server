@@ -76,11 +76,13 @@ search, settings and the web login are shared.
 - **The token's profile always wins.** `X-Zapp-Profile` and the `zapp_p` cookie are ignored for device tokens.
   Since 0.6-dev50 `GET /api/profiles` lists every profile (`"device": true`, plus `kids`, `pin`, `slock`, `lock`)
   and the TV switches itself with `POST /api/profiles/switch {"id": <id>, "pin"?: "UDLR..."}` (stored as the
-  device's profile). Leaving a **kid profile** needs the household PIN (4-8 D-pad directions): wrong -> 403
+  device's profile). Leaving a **kid profile** needs the household PIN (4-6 D-pad directions): wrong -> 403
   `{"code":"bad_pin"}`, too many tries -> 429 + Retry-After. Creating, editing or deleting profiles and the PIN /
   kid / Settings lock admin routes are 403 for devices.
-- A kid profile sees only its allowed live groups and, unless allowed, no Movies / Series; the server answers
-  403 `{"code":"kid"}` for the rest (Settings writes, Dashboard data, VOD paths, channels outside its groups).
+- A kid profile sees only its allowed live groups, and Movies / Series only up to its US rating caps (`mcap`:
+  G / PG / PG-13 / R, `tcap`: TV-Y ... TV-MA, `null` = none). Unrated titles are always hidden. Grid lists are
+  filtered in SQL, other VOD answers (shelves, search, history, My Zapp, title pages) drop refused cards; the server answers
+  403 `{"code":"kid"}` for the rest (Settings writes, Dashboard data, VOD titles over the cap, channels outside its groups).
 - `GET /api/device/me` tells the TV its profile (`profile`, `profile_name`), e.g. to show "Watching as Kids".
 - When a profile is deleted, its TVs move to the Default profile (they keep working).
 - Web browsers choose with the cookie `zapp_p=<id>` (or header `X-Zapp-Profile: <id>`); unknown or missing means

@@ -3,7 +3,7 @@
 // arrow buttons. OK (Enter) sends, Back (Escape / Backspace) takes the last one off, Back on an empty pad closes.
 
 export const MIN = 4;
-export const MAX = 8;
+export const MAX = 6;
 export const DIRS = ['U', 'L', 'R', 'D'];
 export const GLYPH = { U: '↑', D: '↓', L: '←', R: '→' };
 const KEYS = { ArrowUp: 'U', ArrowDown: 'D', ArrowLeft: 'L', ArrowRight: 'R', Up: 'U', Down: 'D', Left: 'L', Right: 'R' };
