@@ -38,6 +38,7 @@
   import { LK } from './liked.svelte.js';
   import { t } from './i18n.svelte.js';
   import { whenIdle } from './similar.js';
+  import { tileChips, chipTitle } from './qbadge.js';
 
   let {
     id = '',
@@ -323,9 +324,10 @@
 
 {#snippet badges(c, k)}
   {@const r = rankOf(c, k)}
+  {@const qs = tileChips(c)}
   {#if r && r <= 10 && !rank}<span class="top" aria-label={t('shelf.top10', { n: r })}>TOP<b>10</b></span>{/if}
   {#if c.tag}<span class="tag">{c.tag}</span>{/if}
-  {#if c.q}<span class="qb">{c.q}</span>{/if}
+  {#if qs.length}<span class="qbs">{#each qs as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}</span>{/if}
   {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
 {/snippet}
 
@@ -653,11 +655,16 @@
     bottom: 26px;
   }
   /* quality badge from the server's display title (titles.py: "4K-NF - X" -> "X" + 4K) */
-  .qb {
+  .qbs {
     position: absolute;
     top: 6px;
     left: 6px;
     z-index: 1;
+    display: flex;
+    gap: 3px;
+    pointer-events: none;
+  }
+  .qb {
     padding: 0 4px;
     border-radius: 3px;
     background: rgba(0, 0, 0, 0.72);

@@ -19,6 +19,7 @@ import httpx
 from . import db as dbm
 from .body import Body
 from .titles import disp
+from .quality import page as qpage
 from .logos import Logos
 
 log = logging.getLogger("zapp.tmdb")
@@ -82,6 +83,7 @@ class Tmdb:
         self.catalog = None  # set by main (local movie index)
         self.series = None  # set by main (local series index)
         self.colls = None  # set by main (colls.Colls: the title page's collection chip)
+        self.qual = None  # set by main (quality.Quality: the title page's probe badges, qa)
         self._next = 0.0  # bulk fill rate limiter (shared by both indexes): earliest next request
         self._pause = 0.0  # 429 backoff until
         if not self.on:
@@ -279,6 +281,10 @@ class Tmdb:
             if c:
                 out["coll"] = c
         disp(out, raw=True)  # display title + badge; raw for the title page's small source line
+        if self.qual is not None:  # probe badges (4K / HDR / DV / 5.1): only from earlier plays
+            qa = qpage(self.qual.get("movie", mid), out.get("q"))
+            if qa and qa != [out.get("q")]:
+                out["qa"] = qa
         # an error/no-key answer is kept briefly so a working TMDB fills it soon
         return self._body(key, out, 3600 if t or not self.on else 60)
 

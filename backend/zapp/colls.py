@@ -110,6 +110,8 @@ class Colls:
             out = {k: c.get(k) for k in CARD_KEYS}
             if c.get("q"):
                 out["q"] = c["q"]
+            if c.get("qs"):
+                out["qs"] = c["qs"]
             out["tmdb"] = r[5]
             cards.append(out)
             idl.append(tuple(ids[r[5]]))

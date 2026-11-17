@@ -30,6 +30,7 @@ from . import settings as zsettings
 from .settings import Settings
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
+from .quality import Quality
 from .sources import ROUTES as SOURCE_ROUTES, Sources
 from .hidden import ROUTES as HIDDEN_ROUTES, Hidden
 from .playback import Playback
@@ -783,6 +784,34 @@ async def spa(request):
     return JSONResponse({"error": "frontend not built"}, status_code=503)
 
 
+def _quality_setup(st):
+    """Probe badges (quality.py): the in-memory flags, the old cached probes' 4K / 5.1 (no probe), and a quiet
+    refresh when a play changes a title's flags: that kind's list / shelf / search bodies (generation, no index
+    sync) and the title page body. A probe runs once per new title or source, so this is rare."""
+    q = st.quality = Quality(st.db)
+    try:
+        n = q.backfill()
+        if n:
+            _log.info("quality badges: %d titles from cached probes", n)
+    except Exception as e:
+        _log.warning("quality backfill: %s", type(e).__name__)
+    st.vod.quality = q
+    st.catalog.qual = st.series.qual = st.tmdb.qual = q
+
+    def changed(kind, i):
+        cat = st.catalog if kind == "movie" else st.series if kind == "series" else None
+        if cat is None:
+            return
+        cat.gen += 1  # list / shelf / search / similar stamps; no on_bump (no theme sync for a badge)
+        cat.bodies.clear()
+        (st.tmdb.bodies if kind == "movie" else st.shows.bodies).pop(f"{'d' if kind == 'movie' else 's'}{i}", None)
+        sh = getattr(st, "shelves", None)
+        if sh is not None:
+            sh._bumped()  # warm the slow rows again (debounced)
+
+    q.on_change.append(changed)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
@@ -812,6 +841,7 @@ async def lifespan(app):
     app.state.shelves = Shelves(app.state)
     app.state.colls = app.state.tmdb.colls = Colls(app.state)
     app.state.search = Search(app.state)
+    _quality_setup(app.state)
     app.state.settings = Settings(app.state.db)
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.profiles = profiles.Profiles(app.state.db)

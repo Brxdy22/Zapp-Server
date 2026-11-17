@@ -35,6 +35,8 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from .quality import video_extra
+
 log = logging.getLogger("zapp.vod")
 
 SEG = 6  # HLS segment length (s)
@@ -408,6 +410,7 @@ class Vod:
         self.episodes = None  # set by main: async eid -> (episode dict, relation)
         self.choose = None  # set by sources.py: async (key, movie relations | None, relation) -> relation
         self.fallback = None  # set by sources.py: async key -> True if another source is left
+        self.quality = None  # set by main: quality.Quality (badges from the probes played titles get anyway)
         self.picked = None  # set by sources.py: async key -> the account picked by hand (None: auto / order)
         self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
         self.closed_at: dict = {}  # account -> last session close (GAP)
@@ -616,6 +619,7 @@ class Vod:
         if not refresh:
             hit = await self._hit(mid)
             if hit:
+                self._note(hit)
                 return hit
         g = self.gen.get(mid, 0)
         run = self.probing.get(mid)
@@ -640,6 +644,7 @@ class Vod:
                         raise
                     run[0] = self.gen.get(mid, 0)  # our own fallback moved the generation
                     log.info("%s: probe failed, trying the next source", mid)
+            self._note(res)
             fut.set_result(res)
             return res
         except Exception as e:
@@ -649,6 +654,14 @@ class Vod:
         finally:
             if self.probing.get(mid) is run:
                 self.probing.pop(mid, None)
+
+    def _note(self, info):
+        """Badge flags of the source that plays now (no probe of its own; a dict compare when unchanged)."""
+        if self.quality is not None:
+            try:
+                self.quality.note(info)
+            except Exception as e:
+                log.debug("quality: %s", type(e).__name__)
 
     async def _fits(self, mid, hit) -> bool:
         """A cached probe is for the source that plays now (older entries: the auto-best one)."""
@@ -663,6 +676,7 @@ class Vod:
         proc = await asyncio.create_subprocess_exec(
             "ffprobe", "-v", "error", "-show_entries",
             "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
+            ",color_transfer,color_primaries:stream_side_data=side_data_type"  # quality badges (quality.py)
             ":stream_tags=language,title:stream_disposition=default,forced",
             "-of", "json", url, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         self.procs[mid] = proc
@@ -693,12 +707,14 @@ class Vod:
             "ext": rel.get("ext"), "exts": rel.get("exts"), "format": fmt.get("format_name"),
             "bitrate": int(fmt.get("bit_rate") or 0) or None,
             "video": v and {"codec": v.get("codec_name"), "profile": v.get("profile"), "pix_fmt": v.get("pix_fmt"),
-                            "width": v.get("width"), "height": v.get("height")},
+                            "width": v.get("width"), "height": v.get("height"), **video_extra(v)},
             "audio": a and {"codec": a.get("codec_name"), "profile": a.get("profile"), "channels": a.get("channels")},
             "tracks": tracks_of(streams),
             "probe_ms": int((time.time() - t0) * 1000), "probed": int(time.time()),
             "acct": rel.get("account"),
         }
+        if m.get("sid"):  # episode: its series (quality badge of the series tile)
+            info["sid"] = m["sid"]
         info["auto"] = pick_mode(info)
         row, now = json.dumps(info), time.time()
         self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",

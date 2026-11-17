@@ -20,6 +20,7 @@ import time
 
 from .body import Body
 from .titles import disp
+from .quality import page as qpage
 from .tmdb import CAST_MAX, TV_TTL, _num, _tid, _year
 
 log = logging.getLogger("zapp.shows")
@@ -205,7 +206,7 @@ class Shows:
         title = self._title(e)
         name = f"{e['sname']} · {_label(e)}" + (f" · {title}" if title else "")
         return ({"id": f"e{eid}", "uuid": e["uuid"], "name": name, "year": e.get("year"),
-                 "duration_secs": e.get("dur")},
+                 "duration_secs": e.get("dur"), "sid": e.get("sid")},
                 {"account": e.get("account"), "stream_id": None, "ext": e.get("ext") or "",
                  "exts": [e["ext"]] if e.get("ext") else []})
 
@@ -347,6 +348,11 @@ class Shows:
             "seasons": seasons, "episodes": len(info["eps"]),
         }
         disp(out, raw=True)  # display title + badge; raw for the title page's small source line
+        qual = getattr(self.tmdb, "qual", None)
+        if qual is not None:  # probe badges of the episode played last (per source)
+            qa = qpage(qual.get("series", sid), out.get("q"))
+            if qa and qa != [out.get("q")]:
+                out["qa"] = qa
         return self._body(key, out, 900 if t or not self.tmdb.on else 60)
 
     async def season(self, sid: int, n: int):

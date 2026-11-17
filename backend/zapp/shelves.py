@@ -68,7 +68,7 @@ WARM_DELAY = 2.0  # s after a catalog bump before the slow rows are rebuilt in t
 LATER_MAX = 500  # titles kept in Watch later / Liked
 PER_PROFILE = ("because", "later", "liked")  # rows of one profile; all other rows are shared
 KINDS = ("movie", "series")
-CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")  # + q (4K badge) when set
+CARD_KEYS = ("kind", "id", "name", "year", "rating", "poster", "backdrop", "genres", "tag")  # + q (4K badge), qs (probe chips) when set
 
 # streaming service rows: these first (in this order), the rest alphabetical
 SVC_FIRST = ("Netflix", "Prime Video", "Disney+", "Hulu", "HBO Max", "Apple TV+", "Paramount+", "Peacock")
@@ -102,6 +102,8 @@ def _pick(c, keys):
     out = {k: c.get(k) for k in keys}
     if c.get("q"):
         out["q"] = c["q"]
+    if c.get("qs"):  # probe chips (quality.py), only when they add to q
+        out["qs"] = c["qs"]
     return out
 
 

@@ -23,6 +23,7 @@
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ, parse4k, q4kQ } from './vodfilter.js';
   import { rz, TV } from './tv.js';
+  import { tileChips, chipTitle } from './qbadge.js';
   import { savedSort, saveSort } from './sortpref.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
@@ -475,7 +476,7 @@
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster lift-art">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
-          {#if m.q}<span class="qb">{m.q}</span>{/if}
+          {#if m.q || m.qs}<span class="qbs">{#each tileChips(m) as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}</span>{/if}
           {#if pm}{#if pm[0] >= 1}<span class="pl" title={t('vodfilter.watch.watched')}>✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
         </div>
         <div class="name">{m.name}</div>
@@ -754,11 +755,16 @@
     overflow-clip-margin: 14px; /* paint containment would cut the lifted poster at the card edge */
   }
   /* quality badge from the server's display title (titles.py: "4K-NF - X" -> "X" + 4K) */
-  .qb {
+  .qbs {
     position: absolute;
     top: 6px;
     left: 6px;
     z-index: 1;
+    display: flex;
+    gap: 3px;
+    pointer-events: none;
+  }
+  .qb {
     padding: 0 4px;
     border-radius: 3px;
     background: rgba(0, 0, 0, 0.72);

@@ -15,6 +15,7 @@
   import { simId, seedOf, whenIdle } from './similar.js';
   import { collHref, collUrl, collTiles, getColl } from './coll.js';
   import { TV } from './tv.js';
+  import { pageChips, chipTitle } from './qbadge.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -229,7 +230,7 @@
     <div class="inner">
       <div class="poster">{#if poster}<img src={poster} alt="" decoding="async" />{/if}</div>
       <div class="info">
-        <h1 title={d?.raw || undefined}>{name}{#if d?.q ?? s?.q}<span class="qb">{d?.q ?? s?.q}</span>{/if}</h1>
+        <h1 title={d?.raw || undefined}>{name}{#each pageChips(d, s) as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}</h1>
         <div class="facts">
           {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}
@@ -436,6 +437,9 @@
     font-weight: 800;
     line-height: 1.5;
     opacity: 0.85;
+  }
+  .qb + .qb {
+    margin-left: 6px;
   }
   .facts {
     display: flex;

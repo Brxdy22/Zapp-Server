@@ -241,6 +241,7 @@ class Catalog:
         self.inflight = {}  # body key -> future: one cold build per key, however many askers
         self.on_bump = []  # callbacks after a generation bump (shelves.py warms its slow rows)
         self.themes = None  # themes.Themes (set by it): theme search for list(q=)
+        self.qual = None  # quality.Quality (set by main): probe badges on cards (qs), a dict lookup per card
         self.build_task = None
         self.build_fail = 0.0
         self.fill_task = None
@@ -678,6 +679,9 @@ class Catalog:
                 args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
         items = [disp({"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
                        "poster": r[6], k.out: r[7]}) for r in rows]
+        if self.qual is not None and self.qual.map:
+            for c in items:
+                self.qual.apply(c, k.kind, c["id"])
         b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
         b.pids = tuple(i["poster"] for i in items if i["poster"])
         return self._keep(gen, key, b)
@@ -783,6 +787,9 @@ class Catalog:
                              "backdrop": _img("card", bd),
                              "genres": [g for g in (r[6] or "").split("|") if g][:3],
                              "tag": card_tag(self.k.kind, r[2], r[8], r[7], cut, cur)}))
+        if self.qual is not None and self.qual.map:
+            for c in out:
+                self.qual.apply(c, self.k.kind, c["id"])
         return out
 
     def card(self, cid: int):
