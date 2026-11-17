@@ -494,8 +494,11 @@ _ADMIN_ALL = ("/api/settings/action/", "/api/devices", "/api/state/")
 _OPEN_ACTIONS = ("/api/settings/action/clear-continue", "/api/settings/action/clear-history")
 
 
+_OPEN_PROFILE = ("/api/profiles/switch", "/api/profiles/pin/check")  # kids.py: every signed-in user
+
+
 def admin_only(path: str, method: str) -> bool:
-    if path in _OPEN_ACTIONS:
+    if path in _OPEN_ACTIONS or path in _OPEN_PROFILE:
         return False
     if path.startswith(_ADMIN_ALL):
         return True

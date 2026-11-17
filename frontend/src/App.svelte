@@ -13,6 +13,7 @@
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
   import { collRoute } from './coll.js';
+  import { P as PR, kidOf } from './profiles.svelte.js';
 
   const NAV = [
     { id: 'dashboard', key: 'dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
@@ -25,7 +26,18 @@
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
   // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/collection/<key>[?n=<name>], #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
-  const parse = () => {
+  // Kid profile (kids.py; the server refuses the rest too): Live only, plus Movies / Series / My Zapp when its
+  // VOD is on. No Dashboard, no Settings. Read once: a profile switch reloads the page.
+  const KID = kidOf();
+  const KIDPAGES = KID ? (KID.vod ? ['live', 'movies', 'series', 'myzapp', 'vod', 'collection'] : ['live']) : null;
+  const navShown = KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id)) : NAV;
+  const guard = (r) => {
+    if (!KIDPAGES || KIDPAGES.includes(r.page)) return r;
+    history.replaceState(null, '', '#/live');
+    return { page: 'live', arg: null };
+  };
+  const parse = () => guard(parse0());
+  const parse0 = () => {
     const [page = 'dashboard', arg, b, c, d] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
     // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
     if (page === 'guide') {
@@ -155,7 +167,7 @@
 <div class="app" class:out={!!O.kind}>
   <nav aria-label={t('app.nav.aria')}>
     <div class="brand">Zapp</div>
-    {#each NAV as n (n.id)}
+    {#each navShown as n (n.id)}
       <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'myzapp', 'dashboard', 'settings'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{t('app.nav.' + n.key)}</span>
@@ -190,7 +202,8 @@
     {:else if route.page === 'pair'}
       {#await lazy(import('./Devices.svelte'), 'devices', 'profiles') then M}<M.default page code={route.code} />{/await}
     {:else if route.page === 'settings'}
-      {#await lazy(import('./Settings.svelte'), 'settings', 'tracks', 'login', 'accent', 'pwa', 'reminders', 'profiles', 'providers', 'devices') then M}<M.default />{/await}
+      <!-- Settings lock on: SetGate.svelte asks the PIN first, then shows Settings -->
+      {#await lazy(PR.k.slock ? import('./SetGate.svelte') : import('./Settings.svelte'), 'settings', 'tracks', 'login', 'accent', 'pwa', 'reminders', 'profiles', 'providers', 'devices', 'kid') then M}<M.default />{/await}
     {:else}
       <div class="soon-page">
         <h1>{t('app.nav.' + NAV.find((n) => n.id === route.page).key)}</h1>

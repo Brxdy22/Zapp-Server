@@ -163,6 +163,7 @@
       <small>{t('profiles.limit')}</small>
     {/if}
     {#if msg}<p class="msg" class:bad role="status">{msg}</p>{/if}
+    {#await import('./KidSettings.svelte') then M}<M.default />{/await}
   </div>
 </section>
 

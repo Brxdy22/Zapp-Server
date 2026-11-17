@@ -55,7 +55,7 @@ test('Settings hides every admin section behind shows(who, ...)', () => {
   }
   // the Manage profiles links follow the same rule
   for (const f of ['./ProfileSwitch.svelte', './ProfilePicker.svelte'])
-    assert.match(src(f), /\{#if shows\(who, 'profiles'\)\}[^\n]*profiles\.manage/, f);
+    assert.match(src(f), /\{#if shows\(who, 'profiles'\)[^}\n]*\}[^\n]*profiles\.manage/, f);
 });
 
 test('non-admin player prefs are not PUT to the shared server copy', () => {

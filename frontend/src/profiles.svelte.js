@@ -27,11 +27,19 @@ class Profiles {
   device = $state(false);
   loaded = $state(false);
   scope = $state(''); // Dashboard activity filter: '' = this profile, 'all', or another profile id
+  // kids.py: kids = kid profiles { "<id>": { groups: [live group ids], vod } }, pin = a household PIN is set,
+  // slock = Settings lock on, lock = this browser / TV runs a kid profile (leaving needs the PIN)
+  k = $state.raw({ kids: {}, pin: false, slock: false, lock: null });
 }
 export const P = new Profiles();
 
 /** Query suffix for /api/stats and /api/playback ('' for the active profile). */
 export const scopeQ = (sep = '?') => (P.scope ? `${sep}profile=${P.scope}` : '');
+
+/** Kid config of a profile (default: the active one), or null. */
+export const kidOf = (id = P.active) => P.k.kids[id] || null;
+/** Leaving the active profile needs the PIN (kid profile and a PIN is set). */
+export const needsPin = () => !!(kidOf() && P.k.pin);
 
 export const current = () => P.list.find((p) => p.id === P.active) || null;
 export const initial = (p) => ([...(p?.name || '?').trim()][0] || '?').toUpperCase();
@@ -59,10 +67,17 @@ export function prefer(id) {
 /** Sign out: drop this browser's profile choice. */
 export const forget = () => remember(0);
 
-/** Switch profile: store the choice, reload (fresh preloads and stores under the new profile). */
-export function switchTo(id) {
-  remember(id);
+/** Switch profile: store the choice, reload (fresh preloads and stores under the new profile). Leaving a kid
+ *  profile (pin given) and every TV switch go through the server first (kids.py); -> the answer when refused. */
+export async function switchTo(id, pin) {
+  if (P.device || kidOf() || pin != null) {
+    const { pinPost } = await import('./pin-core.js');
+    const a = await pinPost('/api/profiles/switch', pin != null ? { id, pin } : { id });
+    if (!a.ok) return a;
+  }
+  if (!P.device) remember(id);
   location.reload();
+  return { ok: true };
 }
 
 export function apply(d) {
@@ -71,6 +86,7 @@ export function apply(d) {
   P.active = d.active || 1;
   P.max = d.max || 10;
   P.device = !!d.device;
+  P.k = { kids: d.kids || {}, pin: !!d.pin, slock: !!d.slock, lock: d.lock || null };
   P.loaded = true;
 }
 
@@ -100,6 +116,12 @@ export async function boot() {
   if (!d) return 'app'; // old server / offline: profile 1, as before
   const ids = d.profiles.map((p) => p.id);
   if (d.device) return 'app';
+  if (d.lock) {
+    // this session is held on a kid profile by the server: follow it (leaving needs the PIN)
+    if (want === d.lock) return 'app';
+    remember(d.lock);
+    return 'reload';
+  }
   if (want && !ids.includes(want)) {
     remember(0); // that profile was deleted
     if (d.profiles.length > 1) return 'picker';

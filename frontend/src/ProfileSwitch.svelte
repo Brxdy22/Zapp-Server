@@ -1,7 +1,7 @@
 <script>
   // Profile switcher at the foot of the nav (bottom bar on phones): the active profile's avatar; click opens a
   // small menu (other profiles, Manage profiles, Sign out). Hidden with a single profile. No requests: main.js loaded P.
-  import { P, current, initial, switchTo } from './profiles.svelte.js';
+  import { P, current, initial, switchTo, needsPin } from './profiles.svelte.js';
   import { who, signOut } from './session.js';
   import { shows } from './access.js';
   // i18n (English catalogue) is not in the main bundle: loaded here only when the switcher shows
@@ -11,7 +11,20 @@
   });
 
   let open = $state(false);
-  let root;
+  let pinFor = $state(null); // profile id waiting for the PIN (leaving a kid profile)
+  let Pad = $state(null);
+  async function pick(p) {
+    if (!needsPin()) {
+      const a = await switchTo(p.id);
+      return a;
+    }
+    open = false;
+    const [M, I] = await Promise.all([import('./PinPad.svelte'), import('./i18n.svelte.js')]);
+    await I.need('kid');
+    Pad = M.default;
+    pinFor = p.id;
+  }
+  let root = $state();
   const me = $derived(current());
   const others = $derived(P.list.filter((p) => p.id !== P.active));
 
@@ -34,7 +47,11 @@
   });
 </script>
 
-{#if P.list.length > 1 && me && !P.device}
+{#if pinFor != null && Pad}
+  <Pad tkey="leaveTitle" check={(pin) => switchTo(pinFor, pin)}
+    onclose={() => ((pinFor = null), root?.querySelector('.me')?.focus())} />
+{/if}
+{#if P.list.length > 1 && me}
   <div class="ps" bind:this={root}>
     <button class="me" aria-haspopup="menu" aria-expanded={open} title={t('profiles.switchTitle', { name: me.name })}
       aria-label={t('profiles.switchTitle', { name: me.name })} onclick={() => (open = !open)}>
@@ -44,11 +61,11 @@
     {#if open}
       <div class="menu" role="menu">
         {#each others as p (p.id)}
-          <button role="menuitem" onclick={() => switchTo(p.id)}>
+          <button role="menuitem" onclick={() => pick(p)}>
             <span class="av sm" style:background={p.color}>{p.emoji || initial(p)}</span>{p.name}
           </button>
         {/each}
-        {#if shows(who, 'profiles')}<a role="menuitem" href="#/settings" onclick={() => (open = false)}>{t('profiles.manage')}</a>{/if}
+        {#if shows(who, 'profiles') && !P.device && !P.k.kids[P.active]}<a role="menuitem" href="#/settings" onclick={() => (open = false)}>{t('profiles.manage')}</a>{/if}
         {#if who.enabled && who.user}
           <button role="menuitem" onclick={signOut}>{t('login.signOut')}</button>
         {/if}

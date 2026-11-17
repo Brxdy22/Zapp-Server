@@ -157,7 +157,8 @@ class Search:
         return total, [{"kind": x["kind"], "id": x["id"], "name": x["name"], "year": x["year"], "poster": x["poster"]}
                        for x in cat.cards(rows)]
 
-    async def body(self, q: str, pid=None) -> Body:
+    async def body(self, q: str, pid=None, vod=True) -> Body:
+        """vod False (a kid profile without Movies / Series): channels only."""
         q = " ".join((q or "").split())[:MAX_Q]
         st = self.state
         data = None
@@ -171,12 +172,16 @@ class Search:
                 data = hid.view(data, pid)  # hidden channels / groups never show in search
         m, s = st.catalog, st.series
         th = getattr(st, "themes", None)
-        key = (q.casefold(), id(data), m.gen, m.built_at, s.gen, s.built_at, th.gen if th else 0)
+        key = (q.casefold(), id(data), m.gen, m.built_at, s.gen, s.built_at, th.gen if th else 0, vod)
         hit = self.bodies.get(key)
         if hit is not None and hit[0] is data:
             return hit[1]
         if len(q) < MIN_Q:
             res = {"q": q, "channels": {"total": 0, "items": []}, "movies": {"total": 0, "items": []},
+                   "series": {"total": 0, "items": []}, "people": {"total": 0, "items": []}}
+        elif not vod:
+            ct, ci = self.channels(data, q)
+            res = {"q": q, "channels": {"total": ct, "items": ci}, "movies": {"total": 0, "items": []},
                    "series": {"total": 0, "items": []}, "people": {"total": 0, "items": []}}
         else:
             ct, ci = self.channels(data, q)

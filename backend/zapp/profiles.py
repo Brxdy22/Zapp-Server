@@ -15,7 +15,8 @@ POST   /api/profiles {name, color, emoji}         -> {"profile"}; 400 bad, 409 l
 PUT    /api/profiles/<id> {name?, color?, emoji?} -> {"profile"}; 404, 400, 409
 DELETE /api/profiles/<id>         -> {"deleted", "rows"}; 400 for the default profile. Removes the profile's
        rows everywhere (one transaction); its paired devices move to the default profile.
-Device tokens: GET answers with the device's own profile only; changes are 403.
+Device tokens: GET lists every profile (0.6-dev50: the TV switches with POST /api/profiles/switch, kids.py);
+create / edit / delete are 403. Kid profiles, PIN, Settings lock: kids.py.
 """
 import asyncio
 import json
@@ -180,6 +181,9 @@ def delete_rows(conn, pid) -> int:
             n += conn.execute("DELETE FROM history_hidden WHERE profile_id = ?", (pid,)).rowcount
         except sqlite3.OperationalError:
             pass
+        from . import kids  # kid config + session locks of pid (meta rows, kids.py)
+
+        n += kids.delete_rows(conn, pid)
         conn.execute("UPDATE devices SET profile_id = ? WHERE profile_id = ?", (DEFAULT, pid))
         conn.execute("DELETE FROM profiles WHERE id = ?", (pid,))
     except BaseException:
@@ -197,6 +201,9 @@ def of(request) -> int:
 
 def scope_param(request):
     """?profile=all|<id> of the Dashboard polls: "all", a valid profile id, else the active profile."""
+    k = getattr(request.app.state, "kids", None)
+    if k is not None and k.is_kid(of(request)):
+        return of(request)  # a kid profile sees only its own activity
     v = request.query_params.get("profile")
     if v == "all":
         return "all"
@@ -246,12 +253,15 @@ async def profiles_route(request):
             return JSONResponse({"error": err[0]}, status_code=err[1], headers=_NS)
         return JSONResponse({"profile": p}, headers=_NS)
     active = st.get("profile", DEFAULT)
-    if _device(request) is not None:
-        rows = [dict(pr.rows[active])] if active in pr.rows else []
-        return JSONResponse({"profiles": rows, "active": active, "chosen": True, "default": DEFAULT, "max": MAX,
-                             "device": True}, headers=_NS)
+    k = getattr(request.app.state, "kids", None)
+    extra = k.public() if k is not None else {}
+    if k is not None:
+        extra["lock"] = active if k.is_kid(active) else None
+    if _device(request) is not None:  # 0.6-dev50: a TV may switch profiles itself (kid -> other needs the PIN)
+        return JSONResponse({"profiles": pr.list(), "active": active, "chosen": True, "default": DEFAULT, "max": MAX,
+                             "device": True, **extra}, headers=_NS)
     return JSONResponse({"profiles": pr.list(), "active": active, "chosen": bool(st.get("chosen")),
-                         "default": DEFAULT, "max": MAX, "device": False}, headers=_NS)
+                         "default": DEFAULT, "max": MAX, "device": False, **extra}, headers=_NS)
 
 
 async def profile_one(request):
@@ -280,6 +290,9 @@ async def profile_one(request):
     dv = getattr(s, "devices", None)
     if dv is not None:
         dv.moved(pid, DEFAULT)
+    k = getattr(s, "kids", None)
+    if k is not None:
+        k.dropped(pid)
     forget(s, pid)
     log.info("profile %s deleted (%d rows)", pid, n)
     return JSONResponse({"deleted": pid, "rows": n}, headers=_NS)

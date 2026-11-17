@@ -47,6 +47,7 @@ docs/             these notes
 | `tmdb.py`, `shows.py` | Title, person and series pages with TMDB data |
 | `playback.py`, `shelves.py`, `stats.py` | Dashboard Catalog and Server tabs; resume rows, played marks, Continue watching (hide: meta `cw.hidden` per profile; mark watched / unwatched: resume row at the end / at 0) |
 | `profiles.py` | Profiles and the active profile per request |
+| `kids.py` | Kid profiles, household PIN (scrypt hash, backoff), Settings lock, kid refusals, profile switch |
 | `settings.py` | Server-side settings, shared by every browser |
 | `state.py` | Export / import (Settings > Data) |
 | `auth.py` | Web login with the Dispatcharr account: sessions (hashed, sliding expiry), rate limits, `/api/auth/*`, admin-only paths (`admin_only`, mirrored by `frontend/src/access.js`) |

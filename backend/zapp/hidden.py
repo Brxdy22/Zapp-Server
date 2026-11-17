@@ -17,12 +17,13 @@ CREATE TABLE IF NOT EXISTS hidden_groups (profile_id INTEGER NOT NULL, group_id 
 MAX = 5000  # marks per profile and kind
 
 
-def visible(data: dict, hc: set, hg: set) -> dict:
+def visible(data: dict, hc: set, hg: set, allow=None) -> dict:
     """The channel list without hidden channels / groups (groups left with no channel drop too). Same object
-    when nothing is hidden."""
-    if not hc and not hg:
+    when nothing is hidden. allow: a kid profile's live group ids (kids.py), only those stay."""
+    if not hc and not hg and allow is None:
         return data
-    ch = [c for c in data["channels"] if c["id"] not in hc and c.get("group_id") not in hg]
+    ch = [c for c in data["channels"] if c["id"] not in hc and c.get("group_id") not in hg
+          and (allow is None or c.get("group_id") in allow)]
     used = {c.get("group_id") for c in ch}
     return {**data, "channels": ch, "groups": [g for g in data["groups"] if g["id"] in used]}
 
@@ -37,6 +38,7 @@ class Hidden:
         self.conn = conn
         self.cache: dict = {}  # pid -> (channel ids, group ids)
         self.memo: dict = {}  # pid -> (data, marks, Body)
+        self.kids = None  # kids.Kids: a kid profile's allowed live groups
 
     def marks(self, pid) -> tuple:
         m = self.cache.get(pid)
@@ -53,13 +55,14 @@ class Hidden:
 
     def _hit(self, data, pid):
         m = self.marks(pid)
-        if not m[0] and not m[1]:
+        allow = self.kids.allow.get(pid) if self.kids is not None else None
+        if not m[0] and not m[1] and allow is None:
             return None
         hit = self.memo.get(pid)
-        if not (hit and hit[0] is data and hit[1] is m):
+        if not (hit and hit[0] is data and hit[1] is m and hit[4] is allow):
             if len(self.memo) > 50:
                 self.memo.clear()
-            hit = self.memo[pid] = [data, m, visible(data, m[0], m[1]), None]
+            hit = self.memo[pid] = [data, m, visible(data, m[0], m[1], allow), None, allow]
         return hit
 
     def view(self, data, pid) -> dict:

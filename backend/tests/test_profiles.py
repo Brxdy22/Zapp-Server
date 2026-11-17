@@ -175,7 +175,7 @@ class Api(unittest.TestCase):
         # the token's profile wins over a header / cookie
         hx = {**h, "X-Zapp-Profile": "1", "Cookie": "zapp_p=1"}
         d = self.c.get("/api/profiles", headers=hx).json()
-        self.assertEqual(([p["id"] for p in d["profiles"]], d["active"], d["device"]), ([b], b, True))
+        self.assertEqual(([p["id"] for p in d["profiles"]], d["active"], d["device"]), ([1, b], b, True))  # dev50: full list
         self.assertEqual(self.c.get("/api/favourites", headers=hx).json(), [8])
         self.assertEqual(self.c.get("/api/favourites").json(), [3])
         me = self.c.get("/api/device/me", headers=h).json()

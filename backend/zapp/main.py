@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, profiles, state
+from . import auth, config, db, devices, edge, kids, profiles, state
 from .profiles import DEFAULT, of as _pid
 from .body import Body
 from .catalog import SORTS, WATCH, Catalog
@@ -149,6 +149,9 @@ async def _channel(request):
     ch = await request.app.state.channels.find(request.path_params["cid"])
     if not ch:
         raise HTTPException(404)
+    k = getattr(request.app.state, "kids", None)
+    if k is not None and not k.live_ok(_pid(request), ch.get("group_id")):
+        raise HTTPException(403)  # kid profile: channel outside its groups
     return ch
 
 
@@ -358,7 +361,10 @@ async def vod_collection(request):
 
 async def search(request):
     """Catalog page search box: ?q= (2+ chars) -> top channels, movies and series plus total counts."""
-    return (await request.app.state.search.body(request.query_params.get("q") or "", _pid(request))).response(request)
+    k = getattr(request.app.state, "kids", None)
+    pid = _pid(request)
+    vod = k is None or k.vod_ok(pid)
+    return (await request.app.state.search.body(request.query_params.get("q") or "", pid, vod)).response(request)
 
 
 async def vod_services(request):
@@ -847,6 +853,8 @@ async def lifespan(app):
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
+    app.state.kids = app.state.hidden.kids = kids.Kids(app.state.db)
+    app.state.kids.prune(set(app.state.auth.meta))
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
@@ -944,6 +952,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in kids.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
@@ -1056,18 +1065,33 @@ async def app(scope, receive, send):  # noqa: F811
             st["profile"] = dv.profile_of(did)  # the token's profile wins
         else:
             a = getattr(_inner.state, "auth", None)  # Dispatcharr login: session cookie, sha256 + dict lookup
+            sid = slocked = None
             if a is not None and a.required and not path.startswith(auth.OPEN) and not path.startswith(
                 devices.OPEN
             ):
                 sid = a.session(auth.cookie_value(auth.cookie_of(scope)))
                 if sid is None:
                     return await auth.deny(send)
-                if auth.admin_only(path, scope.get("method", "GET")) and not a.is_admin(sid):
-                    return await auth.forbid(send)  # signed in, not a Dispatcharr admin
+                if auth.admin_only(path, scope.get("method", "GET")):
+                    if not a.is_admin(sid):
+                        return await auth.forbid(send)  # signed in, not a Dispatcharr admin
+                    slocked = True
             pr = getattr(_inner.state, "profiles", None)  # active profile: header / cookie + one dict lookup
             if pr is not None:
                 st = scope.setdefault("state", {})
                 st["profile"], st["chosen"] = pr.resolve(scope)
+                st["sid"] = sid
+                kd = getattr(_inner.state, "kids", None)
+                if kd is not None and (kd.cfg or kd.locks) and sid is not None:
+                    p = kd.session_profile(sid, st["profile"], pr)  # a kid-locked session stays on its profile
+                    if p != st["profile"]:
+                        st["profile"], st["chosen"] = p, True
+                if slocked and kd is not None and not kd.pass_ok(("s", sid)):
+                    return await kids.pin_needed(send)  # Settings lock: PIN check first
+        kd = getattr(_inner.state, "kids", None)
+        if kd is not None and kd.cfg and kd.refuse(scope.get("state", {}).get("profile", DEFAULT), path,
+                                                  scope.get("method", "GET")):
+            return await kids.forbid(send)  # kid profile: not allowed
     if media:
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)

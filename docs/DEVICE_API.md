@@ -73,9 +73,14 @@ search, settings and the web login are shared.
 - A device token is tied to **one profile**, chosen at approve time (`profile`, default 1 = Default). It can be
   changed later in Settings > Devices (`PUT /api/devices/<id>`) without pairing again: the next request already
   uses the new profile.
-- **The token's profile always wins.** A device cannot pick another profile: `X-Zapp-Profile` and the `zapp_p`
-  cookie are ignored for device tokens. `GET /api/profiles` answers with the device's own profile only
-  (`"device": true`); creating, editing or deleting profiles is 403 for devices.
+- **The token's profile always wins.** `X-Zapp-Profile` and the `zapp_p` cookie are ignored for device tokens.
+  Since 0.6-dev50 `GET /api/profiles` lists every profile (`"device": true`, plus `kids`, `pin`, `slock`, `lock`)
+  and the TV switches itself with `POST /api/profiles/switch {"id": <id>, "pin"?: "UDLR..."}` (stored as the
+  device's profile). Leaving a **kid profile** needs the household PIN (4-8 D-pad directions): wrong -> 403
+  `{"code":"bad_pin"}`, too many tries -> 429 + Retry-After. Creating, editing or deleting profiles and the PIN /
+  kid / Settings lock admin routes are 403 for devices.
+- A kid profile sees only its allowed live groups and, unless allowed, no Movies / Series; the server answers
+  403 `{"code":"kid"}` for the rest (Settings writes, Dashboard data, VOD paths, channels outside its groups).
 - `GET /api/device/me` tells the TV its profile (`profile`, `profile_name`), e.g. to show "Watching as Kids".
 - When a profile is deleted, its TVs move to the Default profile (they keep working).
 - Web browsers choose with the cookie `zapp_p=<id>` (or header `X-Zapp-Profile: <id>`); unknown or missing means
@@ -89,7 +94,7 @@ search, settings and the web login are shared.
 A device token may: browse (channels, guide, logos, movies, series, search, shelves, details, images), play
 (live HLS, VOD play/HLS/direct, release), favourites, watch later, liked, resume/progress
 (`/api/vod/resume`, `/api/vod/played`, `/api/vod/continue`, `/api/vod/continue/hide`, `/api/vod/watched`), stats/playback reporting (`/api/stats`, `/api/playback`),
-`/api/device/me`, `GET /api/profiles` (its own profile). All per-profile data is the token's profile.
+`/api/device/me`, `GET /api/profiles`, `POST /api/profiles/switch`, `POST /api/profiles/pin/check`. All per-profile data is the token's profile.
 
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
 (web login and sessions; only `GET /api/auth/status` is allowed), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
