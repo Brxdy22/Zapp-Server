@@ -1,7 +1,7 @@
 <script>
   // Profile switcher at the foot of the nav (bottom bar on phones): the active profile's avatar; click opens a
   // small menu (other profiles, Manage profiles, Sign out). Hidden with a single profile. No requests: main.js loaded P.
-  import { P, current, initial, switchTo, needsPin } from './profiles.svelte.js';
+  import { P, current, initial, switchTo, needsPin, kidOf } from './profiles.svelte.js';
   import { who, signOut } from './session.js';
   import { shows } from './access.js';
   // i18n (English catalogue) is not in the main bundle: loaded here only when the switcher shows
@@ -16,7 +16,8 @@
   async function pick(p) {
     if (!needsPin()) {
       const a = await switchTo(p.id);
-      return a;
+      // refused with bad_pin: a PIN was set since this page loaded (kid profile): ask for it below
+      if (a.ok || !a.bad || !kidOf()) return a;
     }
     open = false;
     const [M, I] = await Promise.all([import('./PinPad.svelte'), import('./i18n.svelte.js')]);

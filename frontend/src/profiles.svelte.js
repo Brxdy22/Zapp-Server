@@ -28,7 +28,7 @@ class Profiles {
   loaded = $state(false);
   scope = $state(''); // Dashboard activity filter: '' = this profile, 'all', or another profile id
   // kids.py: kids = kid profiles { "<id>": { groups: [live group ids], vod } }, pin = a household PIN is set,
-  // slock = Settings lock on, lock = this browser / TV runs a kid profile (leaving needs the PIN)
+  // slock = Settings lock on, lock = this browser / TV runs a kid profile (leaving needs the PIN, if one is set)
   k = $state.raw({ kids: {}, pin: false, slock: false, lock: null });
 }
 export const P = new Profiles();
@@ -38,7 +38,7 @@ export const scopeQ = (sep = '?') => (P.scope ? `${sep}profile=${P.scope}` : '')
 
 /** Kid config of a profile (default: the active one), or null. */
 export const kidOf = (id = P.active) => P.k.kids[id] || null;
-/** Leaving the active profile needs the PIN (kid profile and a PIN is set). */
+/** Leaving the active profile needs the PIN (kid profile and a PIN is set; no PIN: leaving is free). */
 export const needsPin = () => !!(kidOf() && P.k.pin);
 
 export const current = () => P.list.find((p) => p.id === P.active) || null;

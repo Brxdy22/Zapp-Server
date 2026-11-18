@@ -76,7 +76,8 @@ search, settings and the web login are shared.
 - **The token's profile always wins.** `X-Zapp-Profile` and the `zapp_p` cookie are ignored for device tokens.
   Since 0.6-dev50 `GET /api/profiles` lists every profile (`"device": true`, plus `kids`, `pin`, `slock`, `lock`)
   and the TV switches itself with `POST /api/profiles/switch {"id": <id>, "pin"?: "UDLR..."}` (stored as the
-  device's profile). Leaving a **kid profile** needs the household PIN (4-6 D-pad directions): wrong -> 403
+  device's profile). Leaving a **kid profile** needs the household PIN (4-6 D-pad directions) when one is set; the PIN is
+  optional (0.6-dev51), with no PIN leaving is free and `pin` may be left out: wrong -> 403
   `{"code":"bad_pin"}`, too many tries -> 429 + Retry-After. Creating, editing or deleting profiles and the PIN /
   kid / Settings lock admin routes are 403 for devices.
 - A kid profile sees only its allowed live groups, and Movies / Series only up to its US rating caps (`mcap`:

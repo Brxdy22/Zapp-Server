@@ -1,4 +1,4 @@
-// Household PIN entry (kid profiles, Settings lock), pure and tested. The PIN is 4-8 D-pad directions
+// Household PIN entry (kid profiles, Settings lock), pure and tested. The PIN (optional) is 4-6 D-pad directions
 // (U D L R), so a TV remote types it with its arrows; a keyboard uses the arrow keys, a mouse / touch the four
 // arrow buttons. OK (Enter) sends, Back (Escape / Backspace) takes the last one off, Back on an empty pad closes.
 
@@ -11,7 +11,7 @@ const KEYS = { ArrowUp: 'U', ArrowDown: 'D', ArrowLeft: 'L', ArrowRight: 'R', Up
 export const valid = (seq) => typeof seq === 'string' && seq.length >= MIN && seq.length <= MAX && /^[UDLR]+$/.test(seq);
 
 /** One key on the pad: { seq, act } with act 'add' | 'del' | 'ok' | 'close' | null (key not for the pad).
- *  'ok' only when the sequence is long enough; a 9th direction is dropped. */
+ *  'ok' only when the sequence is long enough; a 7th direction is dropped. */
 export function step(seq, key) {
   const d = KEYS[key];
   if (d) return seq.length >= MAX ? { seq, act: null, used: true } : { seq: seq + d, act: 'add', used: true };

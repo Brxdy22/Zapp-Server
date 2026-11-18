@@ -136,7 +136,6 @@ class Routes(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
 
     def test_pin_and_kid_rules(self):
-        self.assertEqual(self.c.put(f"/api/profiles/kid/{self.kid}", json={"kid": True}).status_code, 409)  # no PIN
         self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": "123"}).status_code, 400)
         self.setup_kid()
         raw = repr(self.conn.execute("SELECT * FROM meta").fetchall())
@@ -154,10 +153,69 @@ class Routes(unittest.TestCase):
         # change needs the old PIN
         self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": "LLLL"}).status_code, 403)
         self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": "LLLL", "old": PIN}).status_code, 200)
-        self.assertEqual(self.c.request("DELETE", "/api/profiles/pin", json={"old": "LLLL"}).status_code, 409)
         d = self.c.get("/api/profiles").json()
         self.assertEqual((d["pin"], d["slock"], d["kids"][str(self.kid)]), (True, False, {"groups": [20], "mcap": None, "tcap": None}))
         self.assertEqual(Kids(self.conn).cfg[self.kid]["groups"], [20])  # stored
+
+    def test_kid_without_pin(self):
+        """dev51: the PIN is optional. A kid profile works with no PIN (same limits); leaving it is free."""
+        r = self.c.put(f"/api/profiles/kid/{self.kid}", json={"kid": True, "groups": [20]})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIsNone(self.k.pin)
+        h = {"X-Zapp-Profile": str(self.kid)}
+        self.assertEqual([c["id"] for c in self.c.get("/api/channels", headers=h).json()["channels"]], [3])
+        for m, p in (("PUT", "/api/settings"), ("GET", "/api/stats"), ("GET", "/api/vod/movies")):
+            self.assertEqual(self.c.request(m, p, headers=h, json={}).status_code, 403, p)
+        d = self.c.get("/api/profiles", headers=h).json()
+        self.assertEqual((d["pin"], d["kids"][str(self.kid)]["groups"]), (False, [20]))
+        self.assertEqual(self.c.put("/api/profiles/slock", json={"on": True}).json()["code"], "no_pin")  # lock needs one
+        # web: the session locks on entry, and leaving needs no PIN
+        a = login_on(self.c, self.conn)
+        sid = next(iter(a.meta))
+        self.c.cookies.set("zapp_p", str(self.kid))
+        self.assertEqual(self.c.get("/api/profiles").json()["lock"], self.kid)
+        self.assertEqual(self.c.post("/api/profiles/switch", json={"id": 1}).status_code, 200)
+        self.c.cookies.set("zapp_p", "1")
+        self.assertEqual((self.c.get("/api/profiles").json()["active"], self.k.locks), (1, {}))
+        # a PIN set later: an already locked session now needs it to leave
+        self.c.cookies.set("zapp_p", str(self.kid))
+        self.assertEqual(self.c.get("/api/profiles").json()["lock"], self.kid)
+        self.k.unlock(sid)
+        self.c.cookies.set("zapp_p", "1")
+        self.assertEqual(self.c.put("/api/profiles/pin", json={"pin": PIN}).status_code, 200)
+        self.k.locks[sid] = self.kid
+        self.assertEqual(self.c.post("/api/profiles/switch", json={"id": 1}).json()["code"], "bad_pin")
+        self.assertEqual(self.c.post("/api/profiles/switch", json={"id": 1, "pin": PIN}).status_code, 200)
+
+    def test_device_kid_without_pin(self):
+        r = self.c.put(f"/api/profiles/kid/{self.kid}", json={"kid": True, "groups": [20]})
+        self.assertEqual(r.status_code, 200, r.text)
+        code, poll = self.dv.start()
+        r = self.c.post("/api/device/pair/approve", json={"code": code, "name": "TV", "profile": self.kid})
+        did = r.json()["device"]["id"]
+        h = {"Authorization": f"Bearer {self.dv.poll(poll)[1]}"}
+        self.assertEqual(self.c.get("/api/profiles", headers=h).json()["lock"], self.kid)
+        self.assertEqual(self.c.get("/api/stats", headers=h).status_code, 403)
+        self.assertEqual(self.c.post("/api/profiles/switch", headers=h, json={"id": 1}).status_code, 200)
+        self.assertEqual(self.dv.profile_of(did), 1)
+
+    def test_pin_clear_with_kids(self):
+        """dev51: clearing the PIN while kid profiles exist is allowed; the Settings lock goes off with it."""
+        self.setup_kid()
+        self.assertEqual(self.c.put("/api/profiles/slock", json={"on": True}).status_code, 200)
+        self.assertEqual(self.c.request("DELETE", "/api/profiles/pin", json={"old": "LLLL"}).status_code, 403)
+        r = self.c.request("DELETE", "/api/profiles/pin", json={"old": PIN})
+        self.assertEqual(r.status_code, 200, r.text)
+        d = self.c.get("/api/profiles").json()
+        self.assertEqual((d["pin"], d["slock"], d["kids"][str(self.kid)]["groups"]), (False, False, [20]))
+        self.assertEqual((self.k.pin, self.k.slock), (None, False))
+        left = {k for (k,) in self.conn.execute("SELECT key FROM meta WHERE key LIKE 'kid.%'")}
+        self.assertEqual(left, {kids.K_CFG + str(self.kid)})
+        k2 = Kids(self.conn)  # after a restart too
+        self.assertEqual((k2.pin, k2.slock, self.kid in k2.cfg), (None, False, True))
+        self.assertTrue(k2.pass_ok(("s", 1)))
+        h = {"X-Zapp-Profile": str(self.kid)}
+        self.assertEqual(self.c.get("/api/stats", headers=h).status_code, 403)  # limits still hold
 
     def test_kid_server_side_refusals(self):
         self.setup_kid()

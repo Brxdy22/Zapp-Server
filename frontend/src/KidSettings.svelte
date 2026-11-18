@@ -1,6 +1,6 @@
 <script>
   // Settings > Profiles > Kids and PIN (lazy chunk, admin only like the rest of Profiles). Household PIN
-  // (set / change / remove, D-pad directions), Settings lock, and per profile: kid on / off, allowed live
+  // (optional: set / change / remove, D-pad directions; it only guards leaving a kid profile), Settings lock, and per profile: kid on / off, allowed live
   // groups, Movies & Series on / off. Requests only on a user action; the server enforces it all (kids.py).
   import { t } from './i18n.svelte.js';
   import { P, reload } from './profiles.svelte.js';
@@ -116,7 +116,7 @@
     {@const k = P.k.kids[p.id]}
     <div class="kp">
       <label class="chk">
-        <input type="checkbox" checked={!!k} disabled={busy || (!k && !P.k.pin)}
+        <input type="checkbox" checked={!!k} disabled={busy}
           onchange={(e) => kidSet(p, e.currentTarget.checked ? { kid: true, groups: [], mcap: null, tcap: null } : { kid: false })} />
         <span>{t('kid.isKid', { name: p.name })}</span>
       </label>
@@ -147,7 +147,7 @@
       {/if}
     </div>
   {/each}
-  {#if !P.k.pin}<small>{t('kid.pinFirst')}</small>{/if}
+  {#if !P.k.pin}<small>{t('kid.pinOpt')}</small>{/if}
   {#if msg}<p class="msg" class:bad role="status">{msg}</p>{/if}
 </div>
 

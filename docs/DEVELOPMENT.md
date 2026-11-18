@@ -47,7 +47,7 @@ docs/             these notes
 | `tmdb.py`, `shows.py` | Title, person and series pages with TMDB data |
 | `playback.py`, `shelves.py`, `stats.py` | Dashboard Catalog and Server tabs; resume rows, played marks, Continue watching (hide: meta `cw.hidden` per profile; mark watched / unwatched: resume row at the end / at 0) |
 | `profiles.py` | Profiles and the active profile per request |
-| `kids.py` | Kid profiles, household PIN (scrypt hash, backoff), Settings lock, kid refusals, profile switch |
+| `kids.py` | Kid profiles, optional household PIN (scrypt hash, backoff; guards leaving a kid profile, clearable while kids exist), Settings lock (needs a PIN), kid refusals, profile switch |
 | `certs.py` | US age ratings (`vod_cert`, DB v7): seed from cache, free notes from title/fill calls, budgeted backfill, allowed id sets |
 | `kidvod.py` | Kid VOD cap on every non-grid VOD answer: title id checks (403) and card filtering of JSON bodies |
 | `settings.py` | Server-side settings, shared by every browser |

@@ -1308,7 +1308,7 @@
   },
   "kid": {
     "title": "Kids and PIN",
-    "hint": "A kid profile sees only the live groups you pick, and Movies & Series only if you allow them. No Settings, no Dashboard. Leaving it needs the PIN. The PIN is 4 to 8 arrow presses (Up, Down, Left, Right), easy on a TV remote.",
+    "hint": "A kid profile sees only the live groups you pick, and Movies & Series only if you allow them. No Settings, no Dashboard. Leaving it needs the PIN when one is set. The PIN is 4 to 6 arrow presses (Up, Down, Left, Right), easy on a TV remote.",
     "pinIsSet": "PIN is set.",
     "noPin": "No PIN yet.",
     "setPin": "Set PIN",
@@ -1320,7 +1320,7 @@
     "noMatch": "Did not match. Start again.",
     "pinSaved": "PIN saved.",
     "pinRemoved": "PIN removed.",
-    "pinFirst": "Set a PIN first to make kid profiles or lock Settings.",
+    "pinOpt": "The PIN is optional. Without one, anyone can leave a kid profile. Set one to make leaving ask for it, or to lock Settings.",
     "slock": "Lock Settings with the PIN",
     "slockHint": "Opening Settings asks for the PIN (good for 10 minutes).",
     "slockOn": "Settings lock on.",

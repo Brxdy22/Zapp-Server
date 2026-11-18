@@ -1,4 +1,4 @@
-"""Kid profiles + household PIN + Settings lock (0.6-dev50).
+"""Kid profiles + household PIN + Settings lock (0.6-dev50; PIN optional since dev51).
 
 One household PIN, made of 4-6 D-pad directions (U D L R), so a TV remote enters it with the arrows. Only a
 salted scrypt hash is stored (meta 'kid.pin'); the PIN itself is never stored, logged or echoed. Checks run off
@@ -13,7 +13,8 @@ checks every title id; the grid lists filter in SQL (catalog.list cap). The serv
 Settings writes and actions, Dashboard data, backup, devices, pairing approval, profile edits, sync, VOD paths
 (no cap), live channels outside its groups (main._channel). Profile 1 (Default) can never be a kid profile.
 
-Leaving a kid profile needs the PIN: POST /api/profiles/switch {id, pin}. Web: the login session that entered
+The PIN is optional: a kid profile works without one (same limits), it only makes leaving ask for it.
+Leaving a kid profile needs the PIN when one is set (no PIN: free): POST /api/profiles/switch {id, pin}. Web: the login session that entered
 a kid profile is locked to it (meta 'kid.lock<sid>', survives restarts), whatever cookie / header it sends
 later. TV device token: its server-side profile is the lock. With LOGIN=off there is no session to lock: the
 kid limits still hold for the active profile, but leaving cannot be enforced (documented gap).
@@ -26,7 +27,7 @@ lock; kid profiles stay, and with no PIN set leaving them is free until a new PI
 
 GET  (in /api/profiles)       -> "kids": {pid: cfg}, "pin": bool, "slock": bool, "lock": pid | null
 PUT  /api/profiles/pin {pin, old?}       admin: set / change (old needed when one is set)
-DELETE /api/profiles/pin {old}           admin: clear (409 while a kid profile exists)
+DELETE /api/profiles/pin {old}           admin: clear (also turns the Settings lock off; kid profiles stay)
 PUT  /api/profiles/slock {on}            admin: Settings lock on / off (needs a PIN)
 PUT  /api/profiles/kid/<pid> {kid, groups?, mcap?, tcap?}   admin
 POST /api/profiles/pin/check {pin}       anyone signed in / device: {"ok": true, "ttl"} | 403 bad_pin | 429
@@ -329,12 +330,10 @@ async def pin_route(request):
         if e:
             return e
     if request.method == "DELETE":
-        if k.cfg:
-            return _err("turn the kid profiles off first", "kids", 409)
-        k.pin, k.slock = None, False
+        k.pin, k.slock = None, False  # kid profiles stay (leaving them is free now); the lock needs a PIN
         k._set(K_PIN, None)
         k._set(K_SLOCK, None)
-        log.info("PIN cleared")
+        log.info("PIN cleared (%d kid profiles stay)", len(k.cfg))
         return JSONResponse({"ok": True, "pin": False}, headers=_NS)
     p = clean_pin(d.get("pin"))
     if p is None:
@@ -383,8 +382,6 @@ async def kid_route(request):
         k.set_cfg(pid, None)
         _changed(s, pid)
         return JSONResponse({"ok": True, "kid": None}, headers=_NS)
-    if pid not in k.cfg and k.pin is None:
-        return _err("set a PIN first", "no_pin", 409)
     c = clean_cfg(d, k.cfg.get(pid))
     if isinstance(c, str):
         return _err(c, "bad_body", 400)

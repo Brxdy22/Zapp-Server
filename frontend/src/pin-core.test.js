@@ -44,3 +44,25 @@ test('server answers', () => {
   assert.deepEqual(answer(429, { wait: 8 }), { ok: false, wait: 8, bad: false });
   assert.equal(answer(429, null, '3').wait, 3);
 });
+
+// dev51: the PIN is optional. Read the sources (Svelte files are not importable here).
+import { readFileSync } from 'node:fs';
+const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+
+test('kid checkbox works with no PIN', () => {
+  const s = src('./KidSettings.svelte');
+  const box = s.match(/<input type="checkbox" checked=\{!!k\}[^>]*>/s)[0];
+  assert.ok(!box.includes('P.k.pin'), 'kid on / off must not need a PIN');
+  assert.ok(!s.includes('pinFirst'));
+  assert.match(s, /disabled=\{busy \|\| !P\.k\.pin\}/); // Settings lock still needs one
+});
+
+test('leaving a kid profile with no PIN is free; a PIN set later asks', () => {
+  const p = src('./profiles.svelte.js');
+  assert.match(p, /needsPin = \(\) => !!\(kidOf\(\) && P\.k\.pin\)/);
+  const sw = src('./ProfileSwitch.svelte');
+  assert.match(sw, /if \(a\.ok \|\| !a\.bad \|\| !kidOf\(\)\) return a;/);
+  const en = JSON.parse(src('./locales/en.json'));
+  assert.ok(en.kid.pinOpt && !en.kid.pinFirst);
+  assert.ok(!/4 to 8/.test(en.kid.hint));
+});
