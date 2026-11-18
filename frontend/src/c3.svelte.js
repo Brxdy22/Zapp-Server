@@ -6,6 +6,7 @@ import { S } from './settings.svelte.js';
 import { P, activeVideo } from './player.svelte.js';
 import { goChannel, lastChannel } from './recent.svelte.js';
 import { togglePip, pipVideo } from './pip.svelte.js';
+import { setFavicon } from './favicon.js';
 
 // UI text for main-bundle components: i18n (English catalogue) arrives with the idle chunk; until then ''.
 export const L = $state({ t: null });
@@ -38,9 +39,12 @@ const setTheme = (th) => {
   meta?.setAttribute('content', l ? '#f4f5f7' : '#0f1114');
 };
 setTheme(S.theme);
+// Tab favicon follows the logo colour (accent + theme), favicon.js: a data URI, no request
+setFavicon(S.accent, S.theme === 'light');
 $effect.root(() => {
   $effect(() => setAccent(S.accent));
   $effect(() => setTheme(S.theme));
+  $effect(() => setFavicon(S.accent, S.theme === 'light'));
 });
 
 // Backspace: last channel. P: picture in picture (VOD player if open, else the live tile). Not while typing.

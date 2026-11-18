@@ -30,7 +30,10 @@ function zappSw() {
       const icons = readdirSync(new URL('icons/', pub)).filter((f) => f.endsWith('.png')).map((f) => 'icons/' + f);
       const files = ['./', 'manifest.webmanifest', 'favicon.svg', ...icons.sort(), ...assets];
       // any output change (lazy chunks too) = new worker version = old caches dropped on activate
-      const version = createHash('sha1').update(Object.keys(bundle).sort().join('\n') + files.join('\n')).digest('hex').slice(0, 12);
+      // + the public files' bytes: new icon art under the same name also drops the old cache
+      const h = createHash('sha1').update(Object.keys(bundle).sort().join('\n') + files.join('\n'));
+      ['manifest.webmanifest', 'favicon.svg', ...icons].forEach((f) => h.update(readFileSync(new URL(f, pub))));
+      const version = h.digest('hex').slice(0, 12);
       const rules = readFileSync(new URL('./src/sw-rules.js', import.meta.url), 'utf8').replace(/^export /gm, '');
       const sw = `const VERSION = '${version}';\nconst FILES = ${JSON.stringify(files)};\n${rules}
 const SCOPE = self.registration.scope;
