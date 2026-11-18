@@ -4,9 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Zapp</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=55" />
+    <!-- PNG first for browsers without SVG favicons (Safari); sizes=32x32 so the others still take the SVG (last),
+      which favicon.js swaps for the accent colour and, on 1x screens, the 16 px "Za / pp" art -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=57" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=57" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=55" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=57" />
     <meta name="theme-color" content="#0f1114" />
     <!-- Theme before paint: dark unless the saved settings copy (localStorage zapp.settings, see settings.svelte.js)
       says light. html.light swaps the colour tokens (App.svelte, accent.css); c3.svelte.js keeps it in step. -->
