@@ -11,6 +11,7 @@
   import { V, play } from './vod.svelte.js';
   import { TV } from './tv.js';
   import { contProg } from './catrows.js';
+  import { extItem } from './extplayer.js';
   import { CW, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
 
   let { kind } = $props(); // 'movie' | 'episode'
@@ -75,6 +76,7 @@
     const h = hrefOf(c);
     openActs(e.currentTarget, [
       { label: t('watch.resume'), run: () => play(c.kind, c.id) },
+      ...extItem(t, c.kind, c.id),
       ...(h ? [{ label: t('watch.details'), run: () => (location.hash = h) }] : []),
       ...acts(c),
     ]);

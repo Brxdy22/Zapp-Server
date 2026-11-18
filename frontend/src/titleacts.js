@@ -8,6 +8,7 @@ import { CW, markWatched, hideCont, isWatched, openActs } from './watch.svelte.j
 import { LT, loadLater, toggleLater } from './later.svelte.js';
 import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
 import { isFav, toggleFav } from './data.svelte.js';
+import { extItem } from './extplayer.js';
 
 // Continue watching membership (server list, hidden ones left out): cached per CW change, 30 s at most
 let cw = null,
@@ -48,6 +49,7 @@ export async function openTitle(el, kind, id) {
   if (!series) {
     const at = resumeAt('movie', id);
     items.push({ label: at ? t('title.resumeAt', { time: clock(at) }) : t('title.play'), run: () => play('movie', id) });
+    items.push(...extItem(t, 'movie', id));
     const w = isWatched('movie', id);
     items.push({ label: t(w ? 'watch.markUnwatched' : 'watch.markWatched'), run: () => markWatched([{ kind: 'movie', id }], !w) });
   } else {
@@ -74,6 +76,7 @@ export function openHistory(el, r, on) {
   if (r.kind === 'movie' || r.sid) items.push({ label: t('watch.details'), run: () => (location.hash = r.kind === 'movie' ? `#/vod/movie/${r.id}` : `#/vod/series/${r.sid}`) });
   const at = resumeAt(r.kind, r.id);
   items.push({ label: at ? t('title.resumeAt', { time: clock(at) }) : t(ep ? 'hist.playEp' : 'title.play'), run: () => play(r.kind, r.id) });
+  if (r.kind === 'movie' || ep) items.push(...extItem(t, r.kind, r.id));
   const w = r.f >= 1;
   items.push({ label: t(w ? 'watch.markUnwatched' : 'watch.markWatched'), run: () => on.mark(!w) });
   items.push({ label: t('hist.removeLong'), run: () => on.remove() });

@@ -106,6 +106,24 @@ Web side: any signed-in user may approve a pairing (the TV's QR link). Listing, 
 devices (`/api/devices*`) is for Dispatcharr admins (user_level 10+) only while the login is on: others get
 **403** `{"error":"admin only","code":"admin"}`.
 
+## Launcher rows + external player (0.6-dev53)
+
+Device tokens only (anything else: 403 `{"code":"device"}`). Rows belong to the device's **profile**, never to the
+device: TVs on the same profile get the same answer; a kid profile gets only kid-allowed titles and channels.
+
+- `GET /api/tv/rows` -> `{"p": <profile id>, "kid": bool, "watch": [...], "fav": [...]}`, `ETag` (send
+  `If-None-Match`: 304 when unchanged). `watch` (max 20, newest first): `{k: "movie"|"episode", id, sid?, t (title),
+  s?, e? (season / episode), sub? (episode title), pos, dur (s), next? (1 = next episode, not started), u (last
+  activity, unix s), img? (`/api/vod/...` path, fetch with the token), ar (0 = 16:9 card, 1 = 2:3 poster)}`.
+  `fav` (max 30): `{id (channel), n (name), num?, img? (`/api/logo/<id>`)}`; hidden channels / groups left out.
+  When `p` changes, drop every launcher row of the old profile first.
+- `POST /api/tv/handoff {"kind": "movie"|"episode", "id": <id>}` -> `{"path", "title", "pos" (resume s), "ttl"}`.
+  `path` = `/api/vod/<movies|episodes>/<id>/play?mode=direct&st=<signed>`: a direct byte stream (Range works) an
+  external player may open without any header. The link is signed for this title and device only, starts within
+  `ttl` s (300), then stays good while the player keeps reading (60 min idle max, 8 h after mint), dies when the
+  device is revoked or the server restarts, and runs as the device's current profile (kid caps apply again).
+  Kid titles over the cap: 403 `{"code":"kid"}`. Never put the device token itself in a URL handed to other apps.
+
 ## Limits
 
 - start: 10 per minute per IP; at most 20 outstanding pairing requests in total.

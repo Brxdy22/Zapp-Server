@@ -1239,6 +1239,8 @@
   },
   "watch": {
     "more": "More actions",
+    "external": "Open in external player",
+    "externalFail": "Cannot open this title in an external player",
     "viewAll": "View all",
     "hide": "Remove from Continue watching",
     "markWatched": "Mark as watched",

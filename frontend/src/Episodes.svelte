@@ -10,6 +10,7 @@
   import { markWatched, openActs } from './watch.svelte.js';
   import { t } from './i18n.svelte.js';
   import { TV } from './tv.js';
+  import { canExt, extItem } from './extplayer.js';
 
   let { sid, seasons, pick = null, playing = null } = $props();
 
@@ -41,6 +42,12 @@
       { label: t('watch.seasonWatched'), run: () => markWatched(all, true) },
       { label: t('watch.seasonUnwatched'), run: () => markWatched(all, false) },
     ]);
+  }
+
+  // TV app (0.4.0+): hold OK on an episode = Play / Open in external player (no menu elsewhere: plain buttons)
+  const EXT = TV && canExt();
+  function epHold(ev, e) {
+    openActs(ev.currentTarget, [{ label: t('title.play'), run: () => play('episode', e.id) }, ...extItem(t, 'episode', e.id)]);
   }
 
   // TV: Up from the first episode goes to the picked season tab (the spatial pick would take the tab
@@ -108,7 +115,7 @@
       {@const pm = PL.d.e[e.id]}
       {@const done = pm?.[0] >= 1}
       <li>
-        <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} title={pm?.[3] ? t('title.resumeTip', { name: e.title, time: clock(pm[3]) }) : t('recent.play', { name: e.title })}>
+        <button class="ep" class:now={playing === e.id} onclick={() => play('episode', e.id)} data-hold={EXT ? '' : undefined} ontvhold={EXT ? (ev) => epHold(ev, e) : undefined} title={pm?.[3] ? t('title.resumeTip', { name: e.title, time: clock(pm[3]) }) : t('recent.play', { name: e.title })}>
           <div class="still">
             {#if e.still}<img src={e.still} alt="" loading="lazy" decoding="async" />{/if}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>

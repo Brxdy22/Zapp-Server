@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, kids, kidvod, profiles, state
+from . import auth, config, db, devices, edge, kids, kidvod, profiles, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -971,6 +971,7 @@ app = Starlette(
         Route("/api/health", health),
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in tvrows.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in kids.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
@@ -1073,6 +1074,12 @@ async def app(scope, receive, send):  # noqa: F811
                 if not from_cookie:
                     return await devices.reject(send)  # unknown / revoked: 401 at once
                 send = devices.clearing_send(send)
+        elif media and (sg := tvrows.signed_of(scope, path)) is not None:
+            # External player link (tvrows.py): short-lived, one title, one device; runs as that device
+            dv = getattr(_inner.state, "devices", None)
+            did = tvrows.check(sg, path, lambda d: d in dv.meta) if dv is not None else None
+            if did is None:
+                return await devices.reject(send)
         if did is not None:
             if path == "/api/auth/status" and scope.get("method") == "GET":
                 dv.seen(did)
@@ -1127,6 +1134,8 @@ class _NoLiveAccess(logging.Filter):
 
     def filter(self, record):
         args = record.args
+        if isinstance(args, tuple) and len(args) > 2 and "st=" in str(args[2]):
+            return False  # external player links (tvrows.py): never log the signature
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
                                      "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
