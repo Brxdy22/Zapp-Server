@@ -16,6 +16,7 @@ import asyncio
 import datetime
 import logging
 import re
+import sqlite3
 import time
 
 from .body import Body
@@ -30,6 +31,7 @@ REFRESH_H = 168  # Dispatcharr refreshes a series' episodes from the provider af
 ACTIVE_H = 6  # ...or this many for a series airing now (weekly shows: new episodes within hours, not a week)
 ACTIVE_DAYS = 30  # "airing now": an episode aired (or airs) within this many days
 FORCE_GAP = 60  # s between two forced refreshes of one series ("Refresh episodes")
+AUTO_GAP = 6 * 3600  # s between two automatic completeness refreshes of one series
 FORCE_ANY = 5  # s between two forced refreshes of any series (provider + Dispatcharr rate limits)
 EP_NAME = re.compile(r"\bS\d{1,3}\s*E\d{1,4}\b\s*[-:.]?\s*(.*)$", re.I)
 TMDB_IMG = re.compile(r"image\.tmdb\.org/t/p/[^/]+/([A-Za-z0-9_-]{4,64}\.(?:jpg|jpeg|png))")
@@ -87,6 +89,7 @@ class Shows:
         self.bodies: dict[str, tuple[float, Body]] = {}
         self.forced: dict[int, float] = {}  # sid -> last "Refresh episodes"
         self.forced_any = 0.0
+        self.auto: dict[int, float] = {}  # sid -> last automatic refresh of an incomplete list
 
     # ---------- Dispatcharr ----------
     async def _info(self, sid: int):
@@ -227,6 +230,91 @@ class Shows:
                     out[k] = {"id": x["id"], "label": _label(x), "title": self._title({**x, "sid": e.get("sid")})}
         return out
 
+    async def heal(self, sid: int):
+        """New id of a series Dispatcharr deleted and made again (new id), found by the title its plays
+        were logged under; None when unknown or ambiguous. Moves every saved mark of the old id (plays, Watch
+        later, liked, resume) to the new one. Episode ids died too: resume rows and plays move to the new
+        episode with the same season + episode number (read from the play names); rows without a match drop."""
+        try:
+            q = self.db.execute
+            r = q("SELECT name FROM plays WHERE sid=? AND name IS NOT NULL ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
+            title = (r[0] if r else "").split(" · ")[0].strip()
+            if not title:
+                return None
+            new = q("SELECT id FROM series WHERE name=? COLLATE NOCASE AND id<>?", (title, sid)).fetchall()
+            if len(new) != 1:
+                return None
+            nid = new[0][0]
+            info = None
+            try:
+                info = await self._info(nid)
+            except Exception as e:
+                log.warning("heal of series %s: no episode list of %s: %s", sid, nid, e)
+            byse = {(e["s"], e["n"]): e["id"] for e in info["eps"]} if info else {}
+            se = {}  # old episode id -> (season, episode)
+            for item, name in q("SELECT item, name FROM plays WHERE sid=? AND kind='episode'", (sid,)).fetchall():
+                m = re.search(r"S(\d+)\s*E(\d+)", name or "", re.I)
+                if m and str(item).isdigit():
+                    se[int(item)] = (int(m.group(1)), int(m.group(2)))
+            try:
+                for item, s_, e_ in q("SELECT item, season, ep FROM aerio_progress WHERE sid=? AND kind='episode'",
+                                      (sid,)).fetchall():
+                    se.setdefault(item, (s_, e_))
+            except sqlite3.Error:
+                pass
+            with self.db:
+                for row in q("SELECT profile_id, kind, item, pos, dur, updated FROM resume WHERE sid=?", (sid,)).fetchall():
+                    pid, kind, item, pos, dur, upd = row
+                    q("DELETE FROM resume WHERE profile_id=? AND kind=? AND item=?", (pid, kind, item))
+                    ne = byse.get(se.get(item))
+                    if ne:
+                        q("INSERT OR REPLACE INTO resume (profile_id, kind, item, sid, pos, dur, updated) "
+                          "VALUES (?,?,?,?,?,?,?)", (pid, kind, ne, nid, pos, dur, upd))
+                for old, k in se.items():
+                    if byse.get(k):
+                        q("UPDATE plays SET item=? WHERE sid=? AND kind='episode' AND item=?",
+                          (str(byse[k]), sid, str(old)))
+                q("UPDATE plays SET sid=? WHERE sid=?", (nid, sid))
+                for t in ("watchlater", "liked"):
+                    q(f"UPDATE OR REPLACE {t} SET id=? WHERE kind='series' AND id=?", (nid, sid))
+                q("DELETE FROM vod_quality WHERE kind='series' AND id=?", (sid,))
+                try:
+                    q("UPDATE aerio_progress SET sid=? WHERE sid=?", (nid, sid))
+                except sqlite3.Error:
+                    pass
+            log.info("series %s is gone: marks moved to %s (%s)", sid, nid, title)
+            return nid
+        except sqlite3.Error as e:
+            log.warning("heal of series %s failed: %s", sid, e)
+            return None
+
+    async def _complete(self, sid, info):
+        """Dispatcharr lists only part of a never-opened series at first (one season). When the index says
+        the series has far more episodes than listed, force one provider fetch now (once per AUTO_GAP s per
+        series, still under the forced-refresh rate limits) instead of waiting for INFO_TTL."""
+        try:
+            row = self.db.execute("SELECT eps FROM series WHERE id=?", (sid,)).fetchone()
+        except sqlite3.Error:
+            return info
+        want = row[0] if row and row[0] else 0
+        if not want or len(info["eps"]) >= want * 0.8:
+            return info
+        now = time.time()
+        if now - self.auto.get(sid, 0) < AUTO_GAP:
+            return info
+        self.auto[sid] = now
+        if len(self.auto) > 500:
+            self.auto = {k: v for k, v in self.auto.items() if now - v < AUTO_GAP}
+        if FORCE_ANY - (now - self.forced_any) > 0:
+            return info
+        self.forced_any = now
+        try:
+            new = await self._fetch(sid, force=True)
+        except Exception as e:
+            log.warning("auto refresh of series %s failed: %s", sid, e)
+            return info
+        return new or info
+
     async def refresh(self, sid: int):
         """"Refresh episodes": Dispatcharr fetches the series from the provider now, the caches drop it.
         (status, details body | None, wait s). One per series per FORCE_GAP s, one per FORCE_ANY s overall;
@@ -323,7 +411,9 @@ class Shows:
         else:
             info, t = await self._info(sid), None
         if info is None:
-            return None
+            nid = await self.heal(sid)
+            return await self.details(nid) if nid else None
+        info = await self._complete(sid, info)
         tid = info["tmdb_id"] or (row[1] if row else None)
         if tid and t is None:
             t = await self._tv(tid)

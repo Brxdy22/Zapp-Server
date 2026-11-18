@@ -29,6 +29,7 @@ EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
 ORDER_MAX = 50  # account ids kept in providerOrder
 FAIL_TTL = 900  # a failed source is skipped this long for that title
 LIST_TTL = 900
+SRC_TTL = 60  # provider lists: short, so a provider that just got a title shows up soon
 MAX_BODY = 256
 
 
@@ -131,7 +132,7 @@ class Sources:
     # ---------- lists ----------
     async def _series_rels(self, sid) -> list:
         hit = self.series.get(sid)
-        if hit and time.time() - hit[0] < LIST_TTL:
+        if hit and time.time() - hit[0] < SRC_TTL:
             return hit[1]
         out = []
         try:
@@ -174,7 +175,7 @@ class Sources:
     async def list(self, key) -> list:
         """Sources of a title in Dispatcharr order: [{account, name, ext, quality, stream_id}]."""
         hit = self.lists.get(key)
-        if hit and time.time() - hit[0] < LIST_TTL:
+        if hit and time.time() - hit[0] < SRC_TTL:
             return hit[1]
         if isinstance(key, str):  # episode
             e = await self.shows.episode(int(key[1:]))
