@@ -1,11 +1,13 @@
 // Track menu controller for the live player (active tile). Lazy: part of the track menu chunk.
 // Audio: the channel job's tracks from the server (TS PMT); a pick restarts the channel with `a=<n>`.
 // Subtitles: the text tracks the player exposes (captions need the full hls.js build: picking
-// "Closed captions" turns the Settings pref on and restarts the tile with it).
+// "Closed captions" turns them on for this channel session and restarts the tile with it). Live starts
+// with them off on every channel (livesubs.js); a pick here never changes the Settings pref (VOD's).
 import { P, T, retry, activeVideo, hlsFull } from './player.svelte.js';
 import { pickedAudio } from './livetracks.js';
-import { S, setSetting } from './settings.svelte.js';
-import { norm, prefOf } from './tracks.js';
+import { setSetting } from './settings.svelte.js';
+import { norm } from './tracks.js';
+import { liveCc, setLiveSub } from './livesubs.js';
 import { textList, applyText } from './livetext.js';
 
 // TS stream_type -> short codec name
@@ -30,7 +32,7 @@ export function liveCtl() {
         subs: tt.map((x, k) => ({ id: k, lang: x.language, title: x.label })),
         subCur: tt.findIndex((x) => x.mode === 'showing'),
         // no tracks yet: offer captions when the build in use cannot show them, or report none found
-        cc: !tt.length ? (S.subLang && hlsFull() ? 'none' : 'offer') : '',
+        cc: !tt.length ? (liveCc(ch.id) && hlsFull() ? 'none' : 'offer') : '',
       };
     },
     pickAudio(k, track) {
@@ -41,16 +43,15 @@ export function liveCtl() {
       if (l) setSetting('audioLang', l);
       retry(P.active); // new job with that track
     },
-    pickSub(k, track) {
+    pickSub(k) {
       const v = activeVideo();
+      const ch = T[P.active].ch;
       if (k === 'cc') {
-        setSetting('subLang', 'on');
-        if (!hlsFull()) retry(P.active); // reload with the captions-capable build
-        else applyText(v);
-        return;
+        setLiveSub(ch?.id, 'on');
+        return retry(P.active); // reload with the captions-capable build, caption parsing on
       }
-      setSetting('subLang', prefOf(k < 0 ? null : track));
-      applyText(v, k);
+      setLiveSub(ch?.id, k < 0 ? -1 : k); // this channel session only
+      applyText(v, k < 0 ? -1 : k);
     },
   };
 }

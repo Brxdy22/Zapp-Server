@@ -120,6 +120,10 @@ html.tv .grid:focus .sel {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
+/* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
+html.tv .grid .sel {
+  transition: none;
+}
 /* Player tile / movie stage: ring drawn by a layer above the video (an outline on the box itself sits under
    the playing video and does not show) */
 html.tv .player .screen:focus-visible,

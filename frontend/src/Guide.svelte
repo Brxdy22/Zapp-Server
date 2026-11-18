@@ -88,6 +88,10 @@
   const xa = $derived((xq - 1) * XSTEP);
   const xb = $derived((xq + 2) * XSTEP + (gridW || 2000));
   const inX = (progs, a, b) => progs.filter((p) => p.x < b && p.x + p.w > a);
+  // TV: scrollLeft for the pinned titles below (.prog.stk). A sticky title is a composited layer of its own;
+  // on every cell (dev38-53: ~280 layers) the TV paid for it on each D-pad move. Only the cells that begin
+  // left of the view need it (about one per row). Web: every cell, as before (GPU, wheel scroll).
+  let sx = $state(0);
   let scrolledToNow = !!mem; // TV restore: selection is already where it was
   let selS = null; // start of the selected program across a guide reload
 
@@ -278,17 +282,18 @@
   });
 
   // Info strip (UI idea #4): the focused programme above the grid while no preview box shows it (player off).
-  // TV: 100 ms debounce, so a held D-pad does not re-render the strip per row; it reads the EPG already loaded.
+  // TV: 100 ms debounce, so a held D-pad does not re-render the strip (or the preview box details) per row;
+  // it reads the EPG already loaded, no network.
   let info = $state.raw(null);
   $effect(() => {
     const d = detail;
-    if (!P.off) return;
     if (!TV) return void (info = d);
     const t = setTimeout(() => (info = d), 100);
     return () => clearTimeout(t);
   });
+  const shown = $derived(TV ? info : detail); // preview box details (web: at once)
   const ist = $derived(info ? progState(info.prog, now) : null);
-  const dst = $derived(TV && detail && !P.off ? progState(detail.prog, now) : null); // TV preview box: same bar
+  const dst = $derived(TV && shown && !P.off ? progState(shown.prog, now) : null); // TV preview box: same bar
   const hint = $derived(TV ? tt(MV.pick ? 'guide.hintPick' : 'guide.hintTv') : tt('guide.hintWeb'));
 
   let pinSkipped = false;
@@ -385,6 +390,7 @@
     }
     viewH = gridEl.clientHeight;
     if (gridEl.clientWidth !== gridW) gridW = gridEl.clientWidth;
+    if (TV && gridEl.scrollLeft !== sx) sx = gridEl.scrollLeft;
     const q = Math.floor(gridEl.scrollLeft / XSTEP);
     if (q !== xq) xq = q;
     hideTip();
@@ -629,7 +635,11 @@
     rowActs(r, p, b);
   }
 
+  // TV: one grid move per frame. A held D-pad repeats faster than a TV paints the guide; every repeat used
+  // to queue a move + render, so the ring lagged and kept going after the key was let go.
+  let moving = false;
   function onKey(e) {
+    if (TV && moving && e.repeat && e.key.startsWith('Arrow')) return e.preventDefault();
     const row = rows[sel.r];
     if (!row) return;
     let { r, p } = sel;
@@ -662,6 +672,10 @@
     sel = { r, p };
     pin = p < 0 ? rows[r].ch.id : null;
     reveal();
+    if (TV) {
+      moving = true;
+      requestAnimationFrame(() => (moving = false));
+    }
   }
 
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
@@ -679,24 +693,24 @@
       </div>
     {/if}
     <details class="info" open>
-      <summary>{detail ? detail.prog.title : tt('guide.details')}</summary>
-      {#if detail}
+      <summary>{shown ? shown.prog.title : tt('guide.details')}</summary>
+      {#if shown}
         <p class="meta">
           <!-- one string: whitespace before {/if} is trimmed ("4:30 AM ·7 NBC") -->
-          {[detail.prog.none ? '' : `${range(detail.prog.s, detail.prog.e)} ·`, detail.ch.number, detail.ch.name].filter((x) => x != null && x !== '').join(' ')}
+          {[shown.prog.none ? '' : `${range(shown.prog.s, shown.prog.e)} ·`, shown.ch.number, shown.ch.name].filter((x) => x != null && x !== '').join(' ')}
         </p>
         {#if dst?.at === 'now'}
           <p class="meta prow"><span class="ibar"><i style="transform:scaleX({dst.f})"></i></span>{tt('guide.leftShort', { t: shortDur(dst.leftMin) })}</p>
         {/if}
         {#if TV}<p class="meta small">{hint}</p>{/if}
-        {#if detail.prog.description}<p class="desc">{detail.prog.description}</p>{/if}
+        {#if shown.prog.description}<p class="desc">{shown.prog.description}</p>{/if}
         {#if !TV}<!-- TV: OK on the guide plays; one focus stop less between guide and player -->
-          <button class="play" onclick={() => playRow({ ch: detail.ch })}>
-            {P.ch?.id === detail.ch.id ? tt('guide.watching') : tt('guide.watch')}
+          <button class="play" onclick={() => playRow({ ch: shown.ch })}>
+            {P.ch?.id === shown.ch.id ? tt('guide.watching') : tt('guide.watch')}
           </button>
         {/if}
-        {#if !detail.prog.none && detail.prog.s > now}
-          {#await lazy(import('./RemindBtn.svelte'), 'reminders') then M}<M.default ch={detail.ch} prog={detail.prog} />{/await}
+        {#if !shown.prog.none && shown.prog.s > now}
+          {#await lazy(import('./RemindBtn.svelte'), 'reminders') then M}<M.default ch={shown.ch} prog={shown.prog} />{/await}
         {/if}
       {:else}
         <p class="meta">{tt('guide.select')}</p>
@@ -852,6 +866,7 @@
                 class="prog"
                 class:none={p.none}
                 class:clip={p.clip}
+                class:stk={!TV || p.x < sx}
                 class:air={p.s <= now && p.e > now}
                 class:playing={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now}
                 aria-current={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now ? 'true' : undefined}
@@ -1359,13 +1374,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    /* A show that began left of the view keeps its title + time readable: pinned just right of the sticky
-       channel column until the cell ends (compositor only, no scroll handler) */
-    position: sticky;
-    left: calc(var(--cw) + 8px);
     align-self: flex-start;
     max-width: 100%;
     box-sizing: border-box;
+  }
+  /* A show that began left of the view keeps its title + time readable: pinned just right of the sticky
+     channel column until the cell ends (compositor only, no scroll handler). TV: only cells that begin
+     left of the view (class stk, see sx), web: all */
+  .prog.stk b,
+  .prog.stk small {
+    position: sticky;
+    left: calc(var(--cw) + 8px);
   }
   .prog b {
     font-weight: 500;

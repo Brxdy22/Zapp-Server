@@ -76,6 +76,54 @@ export function pickSub(list, pref) {
   return forced;
 }
 
+// Forced subtitles: only the foreign-language parts (a sign, a line in another language). ffprobe flags
+// them (disposition forced=1); many files only say so in the track title.
+const FORCED = /\bforced\b|foreign\s+(?:parts?|language|dialog(?:ue)?)|\bparts?\s+only\b/i;
+/** A forced track: the forced flag, or a title like "English (Forced)" / "Foreign parts only". */
+export const isForced = (s) => !!s && (!!s.forced || FORCED.test(String(s.title || '')));
+
+/** VOD default (dev54): index of the forced track to show when nothing else was asked for, else -1. Only
+ *  forced tracks count; language: the viewer's UI language, else the audio track's, else an untagged one. */
+export function pickForced(list, audioLang, uiLang) {
+  if (!list?.length) return -1;
+  const f = [];
+  list.forEach((s, k) => isForced(s) && f.push(k));
+  for (const want of [uiLang, audioLang]) {
+    if (!norm(want)) continue;
+    const k = f.find((j) => sameLang(list[j].lang, want));
+    if (k !== undefined) return k;
+  }
+  const k = f.find((j) => !norm(list[j].lang));
+  return k === undefined ? -1 : k;
+}
+
+/** Subtitle to start a VOD title with (index or -1 off). manual = the viewer's own pick for this title
+ *  (null: none; 'off'; or the picked track {lang, forced, title, i}) wins; then the Settings pref (subLang);
+ *  then a forced track (pickForced); else off. */
+export function startSub(list, { pref = '', audioLang = '', uiLang = '', manual = null } = {}) {
+  if (manual === 'off') return -1;
+  if (manual && list?.length) {
+    const same = (s) => norm(s.lang) === norm(manual.lang) && isForced(s) === !!manual.forced;
+    let k = list.findIndex((s) => s.i === manual.i && same(s) && (s.title || '') === (manual.title || ''));
+    if (k < 0) k = list.findIndex((s) => same(s) && (s.title || '') === (manual.title || ''));
+    if (k < 0) k = list.findIndex(same);
+    if (k >= 0) return k;
+  }
+  const k = pickSub(list, pref);
+  return k >= 0 ? k : pickForced(list, audioLang, uiLang);
+}
+
+/** Live (livesubs.js): track index to show among the player's text tracks (langs: their languages), -1 =
+ *  all off. want: -1 off, an index, or 'on' = the Settings language when one matches, else the first track. */
+export function liveTrack(langs, want, pref = '') {
+  if (want === 'on') {
+    const list = (langs || []).map((lang) => ({ lang }));
+    const k = pref && pref !== 'on' ? pickSub(list, pref) : -1;
+    return k >= 0 ? k : list.length ? 0 : -1;
+  }
+  return typeof want === 'number' && want >= 0 && want < (langs || []).length ? want : -1;
+}
+
 /** Pref value to save when the user picks a track (subtitle Off = ''). */
 export const prefOf = (track) => (track ? norm(track.lang) || 'on' : '');
 

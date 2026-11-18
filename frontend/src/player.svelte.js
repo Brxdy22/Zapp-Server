@@ -4,10 +4,11 @@
 // P.ch / P.paused mirror the active tile for the rest of the app.
 // hls.js/light: no subtitles/alt audio/DRM, not used by live TS. Own chunk,
 // kept off page load: fetched on first play, or prefetched once the page is
-// idle (after load) so the first play is still instant. With subtitles on in
-// Settings the full build loads instead (its CEA-608/708 captions).
+// idle (after load) so the first play is still instant. The full build (its CEA-608/708 captions) loads
+// only when the viewer turns captions on for a channel (live subtitles start off: livesubs.js).
 import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
+import { liveCc, liveSubOf, endLiveSub } from './livesubs.js';
 import { TV, zoom } from './tv.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
@@ -19,7 +20,7 @@ let hlsP = null;
 let full = false; // Hls is the full build
 let pFull = false; // hlsP loads the full build
 export const hlsFull = () => full;
-export function loadHls(want = !!S.subLang) {
+export function loadHls(want = false) {
   if (hlsP && (pFull || !want)) return hlsP;
   pFull = want;
   const p = (hlsP = (want ? import('hls.js') : import('hls.js/light')).then(
@@ -125,6 +126,7 @@ function release(i, beacon = false) {
     if (!navigator.sendBeacon?.(url)) fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
     return;
   }
+  endLiveSub(r.cur); // the channel session ends: a captions pick on it goes (livesubs.js)
   r.cur = null;
   fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
 }
@@ -219,8 +221,8 @@ export function attach(i, el) {
   el.addEventListener('seeking', () => Math.abs(el.currentTime - lastT) > 1 && note('seeking'));
   el.addEventListener('waiting', () => note('waiting'));
   el.addEventListener('emptied', () => note('emptied'));
-  // captions/subtitles the player exposes: shown per the Settings pref (lazy module)
-  el.textTracks?.addEventListener('addtrack', () => import('./livetext.js').then((m) => m.applyText(el)));
+  // captions/subtitles the player exposes: off unless the viewer turned them on for this channel (livesubs.js)
+  el.textTracks?.addEventListener('addtrack', () => import('./livetext.js').then((m) => m.applyText(el, liveSubOf(T[i].ch?.id))));
   el.addEventListener('volumechange', () => {
     if (i !== P.active) return;
     if (T[i].autoMuted) {
@@ -368,12 +370,13 @@ export function playIn(i, ch, rebuild = false) {
   const video = r.video;
   if (!video) return;
   P.off = false;
-  if (!Hls || (S.subLang && !full)) {
+  const cc = liveCc(ch.id); // captions turned on for this channel (session): the full build reads them
+  if (!Hls || (cc && !full)) {
     // Very first start before the player chunk arrived (usually a few ms)
     r.pend = ch;
     T[i].ch = ch;
     if (i === P.active) sync();
-    loadHls().then(
+    loadHls(cc).then(
       () => {
         if (r.pend !== ch || T[i].ch !== ch) return;
         r.pend = null;
@@ -387,7 +390,11 @@ export function playIn(i, ch, rebuild = false) {
   }
   r.pend = null;
   r.dvr = false;
-  if (r.cur != null && r.cur !== ch.id) release(i); // zap: free the old channel now
+  if (r.cur != null && r.cur !== ch.id) {
+    release(i); // zap: free the old channel now
+    // the <video> is kept: a captions track the old channel showed must not show on this one
+    for (const t of video.textTracks || []) if (t.mode === 'showing') t.mode = 'disabled';
+  }
   r.cur = ch.id;
   T[i].ch = ch;
   applyAspect(video, aspectOf(`ch:${ch.id}`)); // picture shape kept per channel (toolbox)
@@ -420,6 +427,9 @@ export function playIn(i, ch, rebuild = false) {
       lowLatencyMode: false,
       maxBufferLength: small ? MUTED.ahead : 30,
       backBufferLength: small ? MUTED.back : BACK_ACTIVE,
+      // full build: read CEA-608/708 captions only on a channel the viewer turned them on for (off = no
+      // caption parsing work per segment); the light build has none anyway
+      enableCEA708Captions: cc,
     }));
     // Cold start: the first playlist is short, so start near its end
     // (length - 2 s) instead of its very start; then back to the normal 12 s.

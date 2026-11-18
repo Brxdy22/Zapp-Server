@@ -2,8 +2,35 @@
 // audio = every audio stream (`a=<i>` on /play picks it; ffmpeg maps 0:a:i), subs = subtitle streams;
 // text ones are written by the HLS job as WebVTT (subfeed.js). Direct play has neither, so a non-default
 // audio track or subtitles on switch the title to remux.
+// Start pick (dev54, startSub): the viewer's own pick for this title (this session, per profile) wins, then
+// the Settings subtitle pref, then a FORCED track (foreign parts only) in the UI / audio language, else off.
 import { S, setSetting } from './settings.svelte.js';
-import { pickAudio, pickSub, prefOf, norm } from './tracks.js';
+import { pickAudio, startSub, isForced, prefOf, norm } from './tracks.js';
+import { locale } from './i18n.svelte.js';
+import { pid } from './profiles.svelte.js';
+
+// Subtitle picks per title this session: `${profile}:${title base}` -> 'off' | {lang, forced, title, i}.
+// sessionStorage: kept over a page reload (TV app), gone with the session. Max 200 titles.
+const MEMO = 'zapp.subpick';
+let memo = null;
+function memoGet() {
+  if (memo) return memo;
+  try {
+    memo = new Map(Object.entries(JSON.parse(sessionStorage.getItem(MEMO) || '{}')));
+  } catch {
+    memo = new Map();
+  }
+  return memo;
+}
+function memoSet(key, v) {
+  const m = memoGet();
+  m.delete(key);
+  m.set(key, v);
+  while (m.size > 200) m.delete(m.keys().next().value);
+  try {
+    sessionStorage.setItem(MEMO, JSON.stringify(Object.fromEntries(m)));
+  } catch {}
+}
 
 export class VodTracks {
   aud = $state(0); // index into audio list
@@ -16,6 +43,7 @@ export class VodTracks {
 
   constructor(base) {
     this.base = base;
+    this.key = `${pid}:${base}`;
   }
 
   /** Once per title: lists from the probe, starting picks from the Settings prefs. */
@@ -23,9 +51,17 @@ export class VodTracks {
     if (this.#ready) return;
     this.#ready = true;
     this.audio = info?.tracks?.audio || [];
-    this.subs = (info?.tracks?.subs || []).filter((s) => s.text).slice(0, 8); // server writes the first 8 text tracks
+    this.subs = (info?.tracks?.subs || [])
+      .filter((s) => s.text)
+      .slice(0, 8) // server writes the first 8 text tracks
+      .map((s) => (!s.forced && isForced(s) ? { ...s, forced: true } : s)); // "English (Forced)" titles too
     this.aud = pickAudio(this.audio, S.audioLang);
-    this.sub = pickSub(this.subs, S.subLang);
+    this.sub = startSub(this.subs, {
+      pref: S.subLang,
+      audioLang: this.audio[this.aud]?.lang,
+      uiLang: locale(),
+      manual: memoGet().get(this.key) ?? null,
+    });
   }
 
   /** Another source (provider) was picked: its probe has its own track lists, pick again from prefs. */
@@ -80,7 +116,10 @@ export class VodTracks {
         if (k === this.sub) return;
         const was = this.sub;
         this.sub = k;
-        setSetting('subLang', prefOf(k < 0 ? null : this.subs[k]));
+        const s = k < 0 ? null : this.subs[k];
+        memoSet(this.key, s ? { lang: s.lang, forced: !!s.forced, title: s.title || '', i: s.i } : 'off');
+        // a forced track is this title's own default, not a "subtitles on" pref for every title
+        if (!s?.forced) setSetting('subLang', prefOf(s));
         if (k >= 0 && used() === 'direct') return restart(); // no job to read subtitles from: remux
         if (was >= 0 || k >= 0) this.attach(this.#video, used());
       },

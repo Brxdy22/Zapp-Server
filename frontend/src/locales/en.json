@@ -292,7 +292,7 @@
       "audioHint": "Picked first when a stream has more than one audio track. Changes when you pick a track in the player.",
       "audioAuto": "Stream default",
       "subs": "Subtitles",
-      "subsHint": "Shown at the start of playback when the stream has them. Changes when you pick a track in the player.",
+      "subsHint": "Movies and series: shown at the start when the title has them; forced subtitles (foreign parts only) show on their own. Live TV always starts with subtitles off: turn them on in the player.",
       "subsOff": "Off",
       "subsAny": "On (any language)"
     }
