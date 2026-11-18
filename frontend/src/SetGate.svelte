@@ -32,5 +32,5 @@
 {#if open}
   {#await import('./Settings.svelte') then M}<M.default />{/await}
 {:else}
-  <PinPad tkey="settingsTitle" {check} onclose={close} />
+  <PinPad tkey="settingsTitle" {check} onclose={close} refocus={false} />
 {/if}

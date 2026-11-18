@@ -1,9 +1,10 @@
 // node --test frontend/src/trend.test.js
-// Trending sort (Movies + Series Sort by) and the 4K chip of the grids (dev46).
+// Trending sort (Movies + Series Sort by) (dev46); the 4K chip of the grids is gone since dev52.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SORTS, DEF_SORT, okSort, menuSorts, parseRefine, refineHash, refineApi, parse4k, q4kQ } from './vodfilter.js';
+import { SORTS, DEF_SORT, okSort, menuSorts, parseRefine, refineHash, refineApi } from './vodfilter.js';
+import * as VF from './vodfilter.js';
 import { pick } from './tvnav-core.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -28,30 +29,20 @@ test('Trending: a sort option after Most popular, default stays Most popular', (
   assert.match(src('./sortpref.js'), /okSort\(localStorage\.getItem\(key\(kind\)\) \|\| DEF_SORT\)/);
 });
 
-test('4K chip: hash + API q4k=1, counts as a filter, Reset clears it, hidden with no 4K titles', () => {
-  assert.equal(parse4k(q('q4k=1')), true);
-  assert.equal(parse4k(q('q4k=0')), false);
-  assert.equal(parse4k(q('')), false);
-  const p = q('sort=name');
-  q4kQ(p, true);
-  assert.equal(p.toString(), 'sort=name&q4k=1');
-  const p2 = q('');
-  q4kQ(p2, false);
-  assert.equal(p2.toString(), '');
+test('4K chip removed (dev52): no chip, no q4k in hash / API, a saved q4k flag is dropped, tile badge stays', () => {
+  assert.equal(VF.parse4k, undefined);
+  assert.equal(VF.q4kQ, undefined);
   const mv = src('./Movies.svelte');
-  assert.match(mv, /q4k: parse4k\(p\)/);
-  assert.equal((mv.match(/q4kQ\(p, f\.q4k\);/g) || []).length, 2); // api() and hashQ()
-  assert.match(mv, /\(f\.coll \? 1 : 0\) \+ \(f\.q4k \? 1 : 0\)/); // active count: Reset shows + clears
-  assert.match(mv, /coll: false, q4k: false \}/); // DEF: reset() assigns it
-  assert.match(mv, /\{#if n4k \|\| f\.q4k\}\s*<button class="incoll q4k" class:on=\{f\.q4k\}/); // a link with q4k=1 can still turn it off
-  assert.match(mv, /n4k = K\.n4k = d\.q4k \|\| 0;/);
-  assert.equal(JSON.parse(src('./locales/en.json')).vodfilter.only4k, '4K');
+  assert.doesNotMatch(mv, /q4kQ|parse4k|n4k|only4k|class="incoll q4k"/);
+  assert.match(mv, /delete s\.q4k;/); // old sessionStorage state: ignored, never sent
+  assert.match(mv, /coll: false \}/);
+  assert.equal(JSON.parse(src('./locales/en.json')).vodfilter.only4k, undefined);
+  assert.match(src('./qbadge.js'), /'4K': '4K'/); // the 4K tile badge (names / probe) stays
 });
 
-test('TV: the 4K chip sits in the filter row, D-pad Right moves 4K -> In a collection, Left back', () => {
+test('TV: filter row without the 4K chip, D-pad Right moves Genres -> In a collection, Left back', () => {
   const R = (left, top, w, h) => ({ left, top, right: left + w, bottom: top + h });
-  const row = [R(40, 80, 90, 34), R(140, 80, 60, 34), R(210, 80, 150, 34)]; // Genres, 4K, In a collection
-  assert.equal(pick(row[1], [row[0], row[2]], 'right'), 1);
-  assert.equal(pick(row[2], [row[0], row[1]], 'left'), 1);
-  assert.equal(pick(row[1], [row[0], row[2]], 'left'), 0);
+  const row = [R(40, 80, 90, 34), R(140, 80, 150, 34)]; // Genres, In a collection
+  assert.equal(pick(row[0], [row[1]], 'right'), 0);
+  assert.equal(pick(row[1], [row[0]], 'left'), 0);
 });

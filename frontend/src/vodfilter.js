@@ -62,12 +62,6 @@ export function collQ(p, on) {
   if (on) p.set('coll', '1');
 }
 
-// "4K" chip (Movies and Series): hash and API both q4k=1 (titles whose name carries 4K, server q column)
-export const parse4k = (p) => p.get('q4k') === '1';
-export function q4kQ(p, on) {
-  if (on) p.set('q4k', '1');
-}
-
 // Count of Refine filters on (the pill badge)
 export const refineCount = (f) => (f.r ? 1 : 0) + (f.ws ? 1 : 0);
 

@@ -1,9 +1,11 @@
 <script>
   // Profile switcher at the foot of the nav (bottom bar on phones): the active profile's avatar; click opens a
   // small menu (other profiles, Manage profiles, Sign out). Hidden with a single profile. No requests: main.js loaded P.
+  import { tick } from 'svelte';
   import { P, current, initial, switchTo, needsPin, kidOf } from './profiles.svelte.js';
   import { who, signOut } from './session.js';
   import { shows } from './access.js';
+  import { enterKey, menuKey } from './psnav.js';
   // i18n (English catalogue) is not in the main bundle: loaded here only when the switcher shows
   let t = $state((k, v) => (k === 'profiles.switchTitle' ? v.name : ''));
   $effect(() => {
@@ -19,6 +21,7 @@
       // refused with bad_pin: a PIN was set since this page loaded (kid profile): ask for it below
       if (a.ok || !a.bad || !kidOf()) return a;
     }
+    root?.querySelector('.me')?.focus({ preventScroll: true }); // before the menu item goes: the pad comes back here
     open = false;
     const [M, I] = await Promise.all([import('./PinPad.svelte'), import('./i18n.svelte.js')]);
     await I.need('kid');
@@ -26,6 +29,28 @@
     pinFor = p.id;
   }
   let root = $state();
+  // D-pad / arrows (psnav.js): the arrow toward the menu enters it, Up / Down walk it, the opposite arrow closes it
+  async function toggle(e) {
+    open = !open;
+    if (!open || e.detail !== 0) return; // a mouse / touch click leaves the focus on the avatar
+    await tick(); // keyboard / TV OK: the focus goes into the menu, like any menu
+    focusItem(root?.querySelectorAll('.menu [role="menuitem"]')[0]);
+  }
+  const focusItem = (el) => el && (window.zappTV?.focus || ((x) => x.focus()))(el);
+  function navKey(e) {
+    if (!open || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
+    const me = root.querySelector('.me'),
+      menu = root.querySelector('.menu');
+    if (!me || !menu) return;
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    const r = menuKey(e.key, items.indexOf(document.activeElement), items.length, enterKey(me.getBoundingClientRect(), menu.getBoundingClientRect()));
+    if (!r.used) return;
+    e.preventDefault(); // tvnav (last window listener) skips a used key
+    if (r.to === -1) {
+      open = false;
+      focusItem(me);
+    } else if (r.to != null) focusItem(items[r.to]);
+  }
   const me = $derived(current());
   const others = $derived(P.list.filter((p) => p.id !== P.active));
 
@@ -53,9 +78,10 @@
     onclose={() => ((pinFor = null), root?.querySelector('.me')?.focus())} />
 {/if}
 {#if P.list.length > 1 && me}
-  <div class="ps" bind:this={root}>
+  <!-- svelte-ignore a11y_no_static_element_interactions (arrow keys of the menu inside; the buttons are the controls) -->
+  <div class="ps" bind:this={root} onkeydown={navKey}>
     <button class="me" aria-haspopup="menu" aria-expanded={open} title={t('profiles.switchTitle', { name: me.name })}
-      aria-label={t('profiles.switchTitle', { name: me.name })} onclick={() => (open = !open)}>
+      aria-label={t('profiles.switchTitle', { name: me.name })} onclick={toggle}>
       <span class="av" style:background={me.color}>{me.emoji || initial(me)}</span>
       <span class="nm">{me.name}</span>
     </button>

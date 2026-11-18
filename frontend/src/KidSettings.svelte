@@ -17,6 +17,9 @@
   let openPid = $state(null);
 
   const kids = $derived(P.list.filter((p) => p.id !== 1));
+  // TV app (device token): the server refuses PIN / kid / lock writes from devices (kids.py _no_device, 403
+  // 'device'), so the TV shows them read only and says where to change them (dev52: it showed "Wrong PIN")
+  const ro = $derived(P.device);
   const groups = $derived.by(() => {
     const seen = new Set(D.groups.map((g) => g.id));
     const extra = Object.values(P.k.kids).flatMap((k) => k.groups).filter((id) => !seen.has(id));
@@ -34,7 +37,7 @@
         await reload();
       } else if (!a.bad && !a.wait) {
         bad = true;
-        msg = d.error || t('common.failedHttp', { status: r.status });
+        msg = d.code === 'device' ? t('kid.tvOnly') : d.error || t('common.failedHttp', { status: r.status });
       }
       return a;
     } catch {
@@ -98,8 +101,11 @@
 <div class="kids">
   <h3>{t('kid.title')}</h3>
   <small>{t('kid.hint')}</small>
-  <div class="act">
-    {#if P.k.pin}
+  {#if ro}<p class="msg" role="note">{t('kid.tvOnly')}</p>{/if}
+  <div class="act" data-pin-home>
+    {#if ro}
+      <span class="st">{P.k.pin ? t('kid.pinIsSet') : t('kid.noPin')}</span>
+    {:else if P.k.pin}
       <span class="st">{t('kid.pinIsSet')}</span>
       <button class="btn" disabled={busy} onclick={changePin}>{t('kid.changePin')}</button>
       <button class="btn" disabled={busy} onclick={removePin}>{t('kid.removePin')}</button>
@@ -109,14 +115,14 @@
     {/if}
   </div>
   <label class="chk">
-    <input type="checkbox" checked={P.k.slock} disabled={busy || !P.k.pin} onchange={(e) => slock(e.currentTarget.checked)} />
+    <input type="checkbox" checked={P.k.slock} disabled={ro || busy || !P.k.pin} onchange={(e) => slock(e.currentTarget.checked)} />
     <span>{t('kid.slock')}<small>{t('kid.slockHint')}</small></span>
   </label>
   {#each kids as p (p.id)}
     {@const k = P.k.kids[p.id]}
     <div class="kp">
       <label class="chk">
-        <input type="checkbox" checked={!!k} disabled={busy}
+        <input type="checkbox" checked={!!k} disabled={ro || busy}
           onchange={(e) => kidSet(p, e.currentTarget.checked ? { kid: true, groups: [], mcap: null, tcap: null } : { kid: false })} />
         <span>{t('kid.isKid', { name: p.name })}</span>
       </label>
@@ -124,7 +130,7 @@
         {#each CAPS as [key, opts] (key)}
           <label class="cap sub">
             <span>{t(`kid.${key}`)}</span>
-            <select value={k[key] || ''} disabled={busy}
+            <select value={k[key] || ''} disabled={ro || busy}
               onchange={(e) => kidSet(p, { kid: true, [key]: e.currentTarget.value || null })}>
               <option value="">{t('kid.capNone')}</option>
               {#each opts as o (o)}<option value={o}>{o}</option>{/each}
@@ -138,7 +144,7 @@
         {#if openPid === p.id}
           <div class="gl" role="group" aria-label={t('kid.groupsAria', { name: p.name })}>
             {#each groups as g (g.id)}
-              <label class="chk"><input type="checkbox" checked={k.groups.includes(g.id)} disabled={busy}
+              <label class="chk"><input type="checkbox" checked={k.groups.includes(g.id)} disabled={ro || busy}
                 onchange={(e) => toggleGroup(p, g.id, e.currentTarget.checked)} /><span>{g.name}</span></label>
             {/each}
           </div>

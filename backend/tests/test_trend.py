@@ -1,6 +1,6 @@
 """Trending sort (dev46): daily TMDB trending fetch (trend.py, mocked TMDB only: no network) writes movies.trend /
 series.trend (rank write + clear, failure keeps old ranks, no key = no run), catalog list sort=trending (rank
-order, tie-break, popularity fallback, indexed), and the Movies grid 4K filter (q4k=1)."""
+order, tie-break, popularity fallback, indexed), and the Movies grid 4K filter removal (dev52: q4k ignored)."""
 import asyncio
 import json
 import tempfile
@@ -166,7 +166,6 @@ class TrendSortTest(Base):
         # ranked first (Bravo copies tie: by popularity), then the rest in Most popular order, no pop last
         self.assertEqual(await self.ids(sort="trending"), [5, 2, 3, 1, 4, 6])
         self.assertEqual(await self.ids("s", sort="trending"), [2, 1])
-        self.assertEqual(await self.ids(sort="trending", q4k=1), [5, 2])
 
     async def test_fallback_popular_without_ranks(self):
         self.assertEqual(await self.ids(sort="trending"), await self.ids(sort="popular"))
@@ -206,17 +205,15 @@ class TrendSortTest(Base):
 
 
 class FourKTest(Base):
-    async def test_filter_and_memo(self):
-        self.assertEqual(sorted(await self.ids(sort="name", q4k=1)), [2, 5])
-        self.assertEqual(len(await self.ids(sort="name")), 6)
-        a = await self.m.alist(sort="name", q4k=1)
-        self.assertIs(a, await self.m.alist(sort="name", q4k=1))
-        self.assertIsNot(a, await self.m.alist(sort="name"))
-        self.assertEqual(await self.ids("s", sort="name", q4k=1), [])
+    """dev52: the 4K filter chip is gone; the q column (tile badge) stays."""
+    async def test_no_filter_param(self):
+        import inspect
+        self.assertNotIn("q4k", inspect.signature(self.m.list).parameters)
+        self.assertNotIn("q4k", inspect.signature(self.m._list_key).parameters)
 
-    async def test_genres_body_counts_4k(self):
-        self.assertEqual(json.loads((await self.m.agenres()).raw)["q4k"], 2)
-        self.assertEqual(json.loads((await self.s.agenres()).raw)["q4k"], 0)  # Series: chip hidden
+    async def test_genres_body_has_no_4k_count(self):
+        self.assertNotIn("q4k", json.loads((await self.m.agenres()).raw))
+        self.assertNotIn("q4k", json.loads((await self.s.agenres()).raw))
 
     async def test_endpoint_params(self):
         from starlette.applications import Starlette
@@ -234,7 +231,7 @@ class FourKTest(Base):
                 return (cl.get("/api/vod/movies?q4k=1").json(), cl.get("/api/vod/movies?q4k=0").json(),
                         cl.get("/api/vod/movies?sort=trending").json())
         on, off, tr = await asyncio.get_running_loop().run_in_executor(None, call)
-        self.assertEqual((on["count"], off["count"]), (2, 6))
+        self.assertEqual((on["count"], off["count"]), (6, 6))  # q4k=1 from an old client: ignored
         self.assertEqual([x["id"] for x in tr["items"]], [1, 2, 4, 5, 3, 6])  # valid sort (popular, not the year fallback)
 
 

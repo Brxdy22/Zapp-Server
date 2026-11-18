@@ -644,8 +644,6 @@
     "matchAll": "Match all",
     "matchAny": "Match any",
     "inColl": "In a collection",
-    "only4k": "4K",
-    "only4kAria": "4K titles only",
     "noGenres": "No genres yet.",
     "reset": "Reset",
     "categories": "Categories",
@@ -1345,6 +1343,7 @@
     "left": "Left",
     "right": "Right",
     "ok": "OK",
-    "del": "Delete last"
+    "del": "Delete last",
+    "tvOnly": "On the TV app the PIN and kid settings are read only. Change them in Zapp Settings in a web browser (phone or computer)."
   }
 }

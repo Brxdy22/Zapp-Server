@@ -578,13 +578,11 @@ class Catalog:
     # build on the read pool (db.run), so a slow query never stalls the event loop.
     @staticmethod
     def _list_key(sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0, cap=0, capgen=0):
+                  tmdb=False, page=1, category="", ws="", marks="{}", coll=0, cap=0, capgen=0):
         # ws: keyed by the marks too (profile + progress scoped); len + hash keeps the key short
         # coll: 0 = off, else 1 + the collections table generation (themes.coll_gen: a rebuild misses the memo)
         w = f"|{ws}|{len(marks)}:{hash(marks)}" if ws else ""
         c = f"|c{coll}" if coll else ""
-        if q4k:
-            c += "|4k"
         if cap:
             c += f"|k{cap}:{capgen}"  # kid VOD cap + ratings generation (certs.py)
         return f"{sort}|{q}|{year_from}|{year_to}|{min_rating}|{','.join(genres)}|{all_genres}|{tmdb}|{page}|{category}{w}{c}"
@@ -611,19 +609,18 @@ class Catalog:
         return "%" + s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
     def list(self, sort="year", q="", year_from=None, year_to=None, min_rating=None, genres=(), all_genres=True,
-             tmdb=False, page=1, category="", ws="", marks="{}", coll=0, q4k=0, cap=0, capgen=0) -> Body:
+             tmdb=False, page=1, category="", ws="", marks="{}", coll=0, cap=0, capgen=0) -> Body:
         """ws: watch status filter (unwatched | progress | watched) over marks, Playback.watch_marks JSON
         of this kind (movie: id -> 1 finished / 0 in progress; series: id -> finished episodes).
         coll: movies in a listed TMDB collection (the `collections` table, >= 2 library parts; tmdb_text
         (kind, coll) index); truthy = on (alist passes 1 + coll_gen), movies only.
-        q4k: 4K titles only (q = '4K', written at index build; (q, added) index).
         sort=trending: TMDB trending rank (trend, 1 = top) then Most popular, as two indexed reads: the ranked
         titles by the (trend) index, then the rest (trend IS NULL) in Most popular order."""
         k = self.k
         if coll and k.kind != "movie":
             coll = 0
         key = self._list_key(sort, q, year_from, year_to, min_rating, genres, all_genres, tmdb, page, category,
-                             ws, marks, coll, q4k, cap, capgen)
+                             ws, marks, coll, cap, capgen)
         hit = self.bodies.get(key)
         if hit:
             return hit
@@ -663,8 +660,6 @@ class Catalog:
         if coll:  # member TMDB ids (themes.coll_tids, cached per collections rebuild) -> movies_tmdb probes
             where.append("tmdb_id IN (SELECT value FROM json_each(?))")
             args.append(th.coll_tids(rd) if th is not None else "[]")
-        if q4k:
-            where.append("q = '4K'")
         if cap:  # kid profile: US age rating 1..cap only (vod_cert, kind + rank index); unrated never shows
             where.append("tmdb_id IN (SELECT tmdb_id FROM vod_cert WHERE kind = ? AND rank BETWEEN 1 AND ?)")
             args += [k.kind, cap]
@@ -738,10 +733,7 @@ class Catalog:
         c = Counter()
         for (g,) in self.rd().execute(f"SELECT genres FROM {self.k.table} WHERE genres != ''"):
             c.update(x for x in g.split("|") if x)
-        # q4k: 4K titles in the index ((q, added) index): the grid's 4K chip shows only when > 0
-        n4k = self.rd().execute(f"SELECT COUNT(*) FROM {self.k.table} WHERE q = '4K'").fetchone()[0]
-        out = {"genres": [{"name": k, "count": v} for k, v in c.most_common() if v >= 3], "ready": self.ready,
-               "q4k": n4k}
+        out = {"genres": [{"name": k, "count": v} for k, v in c.most_common() if v >= 3], "ready": self.ready}
         return self._keep(gen, "\0genres", Body(out))
 
     def categories(self) -> Body:

@@ -3,11 +3,15 @@
   // Back (Escape) takes one off, Back on an empty pad closes. Mouse / touch: the four arrow buttons, OK, ⌫.
   // Keys run in the window capture phase while open, so tvnav never moves focus and no player behind seeks.
   // check(pin) -> Promise<{ ok, wait, bad }>; the pad shows wrong-PIN / wait text and never keeps the PIN.
+  // dev52 (TV): key repeat (a held arrow / OK) and an OK in the first GUARD ms after open (the OK that opened or
+  // sent the pad before) are eaten, not typed; OK is never `disabled` (a focused button that gets disabled
+  // drops the focus, and tvnav's watchdog then put it on the arrow above it); on close the focus goes back to
+  // the button that opened the pad (or the first button of its [data-pin-home] box when that one was replaced).
   import { onMount, onDestroy, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
-  import { step, valid, GLYPH, MAX } from './pin-core.js';
+  import { step, entry, GLYPH, MAX, GUARD } from './pin-core.js';
 
-  let { title = '', tkey = '', sub = '', confirm = false, check, onclose } = $props();
+  let { title = '', tkey = '', sub = '', confirm = false, check, onclose, refocus = true } = $props();
   let seq = $state('');
   let first = $state(''); // confirm mode: the first entry, waiting for the repeat
   let msg = $state('');
@@ -17,6 +21,10 @@
   let box;
   let okBtn = $state();
   let tm = 0;
+  // the opener: focused when the pad is created (before onMount moves the focus to OK)
+  const opener = typeof document !== 'undefined' ? document.activeElement : null;
+  const home = opener?.closest?.('[data-pin-home]') || null;
+  const born = performance.now();
 
   const waitS = $derived(Math.max(0, Math.ceil((until - now) / 1000)));
 
@@ -29,22 +37,14 @@
   }
 
   async function send() {
-    if (busy || waitS || !valid(seq)) return;
-    if (confirm && !first) {
-      first = seq;
-      seq = '';
-      msg = t('kid.again');
-      return;
-    }
-    if (confirm && first !== seq) {
-      first = '';
-      seq = '';
-      msg = t('kid.noMatch');
-      return;
-    }
-    busy = true;
-    const pin = seq;
+    if (busy || waitS) return;
+    const c = entry(seq, first, confirm);
+    if (c.act === 'none') return;
+    first = c.first;
     seq = '';
+    if (c.act !== 'send') return void (msg = t(c.act === 'again' ? 'kid.again' : 'kid.noMatch'));
+    busy = true;
+    const pin = c.pin;
     const a = await check(pin);
     busy = false;
     if (a?.ok) return onclose?.(true);
@@ -54,7 +54,7 @@
       now = Date.now();
       tickWait();
       msg = '';
-    } else msg = a?.net ? t('common.unreachable') : t('kid.wrong');
+    } else msg = a?.net ? t('common.unreachable') : a?.code === 'device' ? t('kid.tvOnly') : t('kid.wrong');
   }
 
   function press(key) {
@@ -68,12 +68,40 @@
 
   function key(e) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    // a held key (repeat) or an OK right after open: eaten (tvnav / players never see it), never typed
+    if (e.repeat || (isOk(e.key) && fresh())) {
+      if (step('', e.key).used) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+      return;
+    }
     // Enter on a pad button: let the button's click run (mouse / OK on a focused arrow button)
     if (e.key === 'Enter' && e.target?.closest?.('.pad button') && e.target !== okBtn) return;
     if (press(e.key)) {
       e.preventDefault();
       e.stopImmediatePropagation();
     }
+  }
+
+  const isOk = (k) => k === 'Enter' || k === ' ';
+  const fresh = () => performance.now() - born < GUARD;
+  const usable = (el) => el?.isConnected && !el.disabled && !el.closest('[inert]') && el !== document.body;
+  const focusEl = (el) => (window.zappTV?.focus || ((x) => x.focus({ preventScroll: true })))(el);
+  // where the focus goes back to: the opener, else (re-rendered away: Set PIN -> Change PIN) its box's first button
+  const backTo = () => (usable(opener) ? opener : home?.isConnected ? [...home.querySelectorAll('button, a[href], input, select')].find(usable) : null);
+  function restore() {
+    if (!refocus) return;
+    const el = backTo();
+    if (el && !el.closest('[aria-modal="true"], [data-nav-trap]')) focusEl(el); // now: the OK leaving the DOM never drops to <body>
+    // next frame: the opener's box may have re-rendered (reload of the profiles answer); another pad (Change
+    // PIN: old, then new) owns the focus by then and is left alone
+    requestAnimationFrame(() => {
+      const a = document.activeElement;
+      if (a?.closest?.('[aria-modal="true"], [data-nav-trap]')) return;
+      const b = backTo();
+      if (b && a !== b) focusEl(b);
+    });
   }
 
   onMount(async () => {
@@ -84,6 +112,7 @@
   onDestroy(() => {
     removeEventListener('keydown', key, true);
     clearInterval(tm);
+    restore();
   });
 </script>
 
@@ -100,7 +129,8 @@
     <div class="pad">
       <span></span><button type="button" aria-label={t('kid.up')} onclick={() => press('ArrowUp')}>{GLYPH.U}</button><span></span>
       <button type="button" aria-label={t('kid.left')} onclick={() => press('ArrowLeft')}>{GLYPH.L}</button>
-      <button type="button" class="ok" bind:this={okBtn} disabled={busy || !!waitS} onclick={() => press('Enter')}>{t('kid.ok')}</button>
+      <button type="button" class="ok" bind:this={okBtn} aria-disabled={busy || !!waitS} class:off={busy || !!waitS}
+        onclick={() => !fresh() && press('Enter')}>{t('kid.ok')}</button>
       <button type="button" aria-label={t('kid.right')} onclick={() => press('ArrowRight')}>{GLYPH.R}</button>
       <button type="button" class="del" aria-label={t('kid.del')} onclick={() => press('Backspace')}>⌫</button><button type="button" aria-label={t('kid.down')} onclick={() => press('ArrowDown')}>{GLYPH.D}</button><button type="button" class="x" aria-label={t('common.close')} onclick={() => onclose?.(false)}>✕</button>
     </div>
@@ -187,6 +217,7 @@
   .pad .x {
     font-size: 1rem;
   }
+  .pad button.off,
   .pad button:disabled {
     opacity: 0.5;
   }
