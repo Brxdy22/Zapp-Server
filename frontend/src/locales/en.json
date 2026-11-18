@@ -151,6 +151,10 @@
           "layouts": {
             "one": "{count} dashboard layout",
             "other": "{count} dashboard layouts"
+          },
+          "collections": {
+            "one": "{count} channel collection",
+            "other": "{count} channel collections"
           }
         }
       }
@@ -256,7 +260,12 @@
     "aspect": "Picture",
     "aspectCh": "Kept for this channel.",
     "aspectVod": "Kept for movies and series.",
-    "mode": { "fit": "Fit", "fill": "Fill", "stretch": "Stretch", "zoom": "Zoom" },
+    "mode": {
+      "fit": "Fit",
+      "fill": "Fill",
+      "stretch": "Stretch",
+      "zoom": "Zoom"
+    },
     "speed": "Speed",
     "subDelay": "Subtitle delay",
     "later": "Later",
@@ -758,9 +767,19 @@
     "empty": {
       "search": "No channels match \"{q}\".",
       "favs": "No favourite channels yet. Use the star next to a channel to add one.",
-      "group": "No channels in this group."
+      "group": "No channels in this group.",
+      "coll": "No channels in this collection yet. Hold OK (or right-click) a channel: Collections."
     },
-    "actMv": "Add to multiview"
+    "actMv": "Add to multiview",
+    "coll": {
+      "menu": "Collections…",
+      "new": "New collection…",
+      "in": "Added to {name}.",
+      "out": "Removed from {name}.",
+      "kid": "This channel is not allowed in this profile.",
+      "full": "That collection is full.",
+      "pill": "Your collection"
+    }
   },
   "dash": {
     "tabCatalog": "Catalog",
@@ -1353,5 +1372,46 @@
     "ok": "OK",
     "del": "Delete last",
     "tvOnly": "On the TV app the PIN and kid settings are read only. Change them in Zapp Settings in a web browser (phone or computer)."
+  },
+  "chancoll": {
+    "title": "Channel collections",
+    "hint": "Your own channel groups for this profile, shown as pills on Live (TV: in the group picker). Add a channel from its menu (hold OK or right-click): Collections.",
+    "none": "No collections yet.",
+    "new": "New collection",
+    "rename": "Rename collection",
+    "name": "Collection name",
+    "suggest": "Suggested names",
+    "save": "Save",
+    "newBtn": "New collection",
+    "renameBtn": "Rename",
+    "del": "Delete",
+    "delYes": "Yes, delete",
+    "remove": "Remove",
+    "up": "Move {name} up",
+    "down": "Move {name} down",
+    "empty": "No channels in it yet.",
+    "count": {
+      "one": "{count} channel",
+      "other": "{count} channels"
+    },
+    "gone": "{n} channels are no longer on Dispatcharr (kept in case they come back).",
+    "sug": {
+      "sports": "Sports",
+      "news": "News",
+      "kids": "Kids",
+      "movies": "Movies",
+      "music": "Music",
+      "docs": "Docs"
+    },
+    "err": {
+      "empty": "Type a name.",
+      "long": "Name too long (32 characters at most).",
+      "exists": "A collection with that name exists.",
+      "limit": "30 collections at most.",
+      "name": "Type a name.",
+      "full": "That collection is full (500 channels).",
+      "kid": "This channel is not allowed in this profile.",
+      "error": "Could not reach the server."
+    }
   }
 }

@@ -181,6 +181,11 @@ def delete_rows(conn, pid) -> int:
             n += conn.execute("DELETE FROM history_hidden WHERE profile_id = ?", (pid,)).rowcount
         except sqlite3.OperationalError:
             pass
+        try:  # channel collections (chancolls.py, DB v8)
+            n += conn.execute("DELETE FROM chan_coll_items WHERE profile_id = ?", (pid,)).rowcount
+            n += conn.execute("DELETE FROM chan_colls WHERE profile_id = ?", (pid,)).rowcount
+        except sqlite3.OperationalError:
+            pass
         from . import kids  # kid config + session locks of pid (meta rows, kids.py)
 
         n += kids.delete_rows(conn, pid)

@@ -4,7 +4,7 @@
   import { t, tp, locale } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
 
-  const KEYS = ['favourites', 'watchlater', 'liked', 'resume', 'settings', 'layouts'];
+  const KEYS = ['favourites', 'watchlater', 'liked', 'resume', 'settings', 'layouts', 'collections'];
   let file = $state(null); // raw text of the picked file
   let prev = $state(null); // dry-run answer
   let mode = $state('merge');

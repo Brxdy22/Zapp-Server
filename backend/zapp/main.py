@@ -36,6 +36,7 @@ from .shows import Shows
 from .quality import Quality
 from .sources import ROUTES as SOURCE_ROUTES, Sources
 from .hidden import ROUTES as HIDDEN_ROUTES, Hidden
+from .chancolls import ROUTES as CHANCOLL_ROUTES, ChanColls
 from .playback import Playback
 from .history import History, REMOVE_MAX
 from .stats import Stats
@@ -866,6 +867,7 @@ async def lifespan(app):
     app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
     app.state.channels = Channels(app.state.dc, app.state.db)
     app.state.hidden = Hidden(app.state.db)
+    app.state.chancolls = ChanColls(app.state.db)
     app.state.channels.on_remap = app.state.hidden.reload
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
@@ -1010,6 +1012,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in CHANCOLL_ROUTES),
         Route("/api/stats", stats),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),

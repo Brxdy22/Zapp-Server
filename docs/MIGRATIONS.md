@@ -52,6 +52,12 @@ file has not had yet, in order.
   tables; its writes name their columns, so the new ones keep their default (NULL). After such a rollback and an
   upgrade again, `q` may be stale for renamed titles until the next index rebuild (daily) rewrites it; `coll_id`
   is NULL for rows the old fill wrote.
+- **Version 7 (`_m7_certs`, 0.6-dev50 kid VOD cap)** adds table `vod_cert` (US age ratings per TMDB id). Additive.
+- **Version 8 (`_m8_chancolls`, 0.6-dev59 channel collections)** adds `chan_colls (profile_id, coll_id, name,
+  pos)` and `chan_coll_items (profile_id, coll_id, uuid, pos)` (keyed by the Dispatcharr channel uuid; a uuid
+  Dispatcharr no longer lists is kept). CREATE IF NOT EXISTS only, shapes frozen in `db.py` (`V8_TABLES`).
+  Reversible: dev58 (v7 code) on a v8 DB logs "newer than this Zapp", leaves the version alone and ignores the
+  tables; the collections are back when dev59+ runs again.
 
 ## Add a migration
 

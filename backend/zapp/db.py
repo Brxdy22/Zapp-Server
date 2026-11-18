@@ -248,6 +248,23 @@ def _m7_certs(conn):
         conn.execute(st)
 
 
+# v8 tables, frozen here (chancolls.SCHEMA may change later; a shipped migration must not).
+V8_TABLES = (
+    "CREATE TABLE IF NOT EXISTS chan_colls (profile_id INTEGER NOT NULL, coll_id INTEGER NOT NULL, "
+    "name TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (profile_id, coll_id)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS chan_coll_items (profile_id INTEGER NOT NULL, coll_id INTEGER NOT NULL, "
+    "uuid TEXT NOT NULL, pos INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (profile_id, coll_id, uuid)) WITHOUT ROWID",
+)
+
+
+def _m8_chancolls(conn):
+    """0.6-dev59 named channel collections per profile (chancolls.py), additive only: tables chan_colls +
+    chan_coll_items (keyed by Dispatcharr channel uuid). An older Zapp (dev58: v7) sees v8, logs "newer than
+    this Zapp" and ignores them."""
+    for st in V8_TABLES:
+        conn.execute(st)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -258,6 +275,7 @@ MIGRATIONS = [
     _m5_clean_sname,
     _m6_discovery,
     _m7_certs,
+    _m8_chancolls,
 ]
 VERSION = len(MIGRATIONS)
 

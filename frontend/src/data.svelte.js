@@ -1,5 +1,6 @@
 import { loadPlayed } from './vod.svelte.js';
 import { t } from './i18n.svelte.js';
+import { toggled } from './chancoll.js';
 
 // Shared channel list + favourites, loaded once per page load, plus Dispatcharr sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
@@ -9,6 +10,8 @@ class Data {
   channels = $state.raw([]);
   groups = $state.raw([]);
   favs = $state.raw([]);
+  colls = $state.raw([]); // channel collections of the profile: [{ id, name, uuids, gone }] (chancoll.js)
+  collsOk = $state(false);
   error = $state('');
   loaded = $state(false);
 }
@@ -33,6 +36,94 @@ export function loadData() {
     .then((r) => (r.ok ? r.json() : []))
     .then((f) => (D.favs = f))
     .catch(() => {});
+  loadColls();
+}
+
+/** The profile's channel collections (tiny; parallel to the channel list, never in the way of first paint). */
+export function loadColls() {
+  return fetch('/api/chancolls')
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((d) => {
+      D.colls = d.colls || [];
+      D.collsOk = true;
+    })
+    .catch(() => {});
+}
+
+const jsonReq = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const why = async (r) => {
+  try {
+    return (await r.json()).reason || 'error';
+  } catch {
+    return 'error';
+  }
+};
+
+/** Channel uuid in / out of collection id: at once in the list, server after (undone when refused).
+ * Resolves 'ok' or the refusal: 'kid' (outside a kid profile's groups), 'full', 'channel', 'error'. */
+export async function collSet(id, uuid, on) {
+  const before = D.colls;
+  D.colls = toggled(D.colls, id, uuid, on);
+  if (D.colls === before) return 'ok';
+  try {
+    const r = await fetch(`/api/chancolls/${id}/ch/${encodeURIComponent(uuid)}`, { method: on ? 'PUT' : 'DELETE' });
+    if (r.ok) return 'ok';
+    D.colls = before;
+    return await why(r);
+  } catch {
+    D.colls = before;
+    return 'error';
+  }
+}
+
+/** New collection. Resolves { id } or { err: 'exists' | 'limit' | 'name' | 'error' }. */
+export async function collCreate(name) {
+  try {
+    const r = await fetch('/api/chancolls', jsonReq('POST', { name }));
+    if (!r.ok) return { err: await why(r) };
+    const c = await r.json();
+    D.colls = [...D.colls, { id: c.id, name: c.name, uuids: [], gone: 0 }];
+    return { id: c.id };
+  } catch {
+    return { err: 'error' };
+  }
+}
+
+export async function collRename(id, name) {
+  try {
+    const r = await fetch(`/api/chancolls/${id}`, jsonReq('PATCH', { name }));
+    if (!r.ok) return await why(r);
+    const c = await r.json();
+    D.colls = D.colls.map((x) => (x.id === id ? { ...x, name: c.name } : x));
+    return 'ok';
+  } catch {
+    return 'error';
+  }
+}
+
+export async function collDelete(id) {
+  try {
+    const r = await fetch(`/api/chancolls/${id}`, { method: 'DELETE' });
+    if (!r.ok && r.status !== 404) return 'error';
+    D.colls = D.colls.filter((x) => x.id !== id);
+    return 'ok';
+  } catch {
+    return 'error';
+  }
+}
+
+/** New order (the whole list, already moved): at once, server after. */
+export async function collOrder(list) {
+  const before = D.colls;
+  D.colls = list;
+  try {
+    const r = await fetch('/api/chancolls/order', jsonReq('PUT', { ids: list.map((c) => c.id) }));
+    if (r.ok) return 'ok';
+  } catch {
+    // below
+  }
+  D.colls = before;
+  return 'error';
 }
 
 /** After an outage: load again what failed (channels never arrived). */
@@ -43,7 +134,7 @@ export function reloadData() {
 }
 
 /** Channels list again (an unhide: the server's per-profile list brings it back). */
-export const reloadChannels = () => loadChannels().catch(() => {});
+export const reloadChannels = () => (loadColls(), loadChannels().catch(() => {}));
 
 /**
  * Hide a channel ("channel") or a whole group ("group") for this profile: gone from the list at once (guide,
@@ -139,7 +230,10 @@ async function syncNow(method = 'POST') {
 function applyDw(dw) {
   S.dw = dw;
   if (dwRev !== -1 && dw.rev !== dwRev) {
-    if (started) loadChannels().catch(() => {});
+    if (started) {
+      loadChannels().catch(() => {});
+      loadColls(); // a channel back on Dispatcharr: back in its collections
+    }
     D.gen++;
   }
   dwRev = dw.rev;

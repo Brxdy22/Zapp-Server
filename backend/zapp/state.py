@@ -1,7 +1,7 @@
 """State export / import (Settings > Data): the user's own data as one JSON file.
 
 In the file: settings (shared) and per profile its name / colour / emoji, favourites (ordered channel ids),
-watch later, liked, Zapp resume points and dashboard layouts. Never in it: login sessions,
+watch later, liked, Zapp resume points, dashboard layouts, hidden marks and channel collections. Never in it: login sessions,
 device tokens, the play log, AerioTV progress, caches.
 
 GET  /api/state/export?scope=active|all   -> the file (attachment): the active profile (default) or every one.
@@ -31,6 +31,7 @@ from .settings import clean_layout, layout_key
 from . import profiles as zprof
 from .profiles import DEFAULT, layout_prefix
 from . import hidden as zhidden
+from . import chancolls as zcolls
 
 FORMAT = "zapp-state"
 VERSION = 2  # file format version; bump on a breaking change, keep reading older ones (1: no profiles)
@@ -76,6 +77,7 @@ def _profile_data(conn, pid) -> dict:
                                                 "WHERE profile_id = ? ORDER BY updated DESC")],
         "layouts": {},
         "hidden": zhidden.export_marks(conn, pid),
+        "collections": zcolls.export_colls(conn, pid),
     }
     pre = layout_prefix(pid)
     for k, raw in conn.execute("SELECT key, value FROM meta WHERE key = ? OR key LIKE ?",
@@ -173,8 +175,12 @@ def _lists(src, now) -> dict:
         hid = zhidden.clean_marks(src.get("hidden"))
     except ValueError:
         raise Bad("bad hidden")
+    try:
+        colls = zcolls.clean_colls(src.get("collections"))
+    except ValueError:
+        raise Bad("bad collections")
     return {"favourites": favs, "watchlater": titles("watchlater"), "liked": titles("liked"), "resume": resume,
-            "layouts": lays, "hidden": hid}
+            "layouts": lays, "hidden": hid, "collections": colls}
 
 
 def parse(raw: bytes) -> dict:
@@ -232,6 +238,8 @@ def parse(raw: bytes) -> dict:
 
 def counts(data, settings=None) -> dict:
     out = {k: len(data[k]) for k in LISTS}
+    if data.get("collections"):
+        out["collections"] = len(data["collections"])
     if settings is not None:
         out["settings"] = len(settings)
     return out
@@ -311,6 +319,7 @@ def _apply_one(conn, pid, data, mode):
     conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                      [(pre + k, json.dumps(v)) for k, v in data["layouts"].items()])
     zhidden.apply_marks(conn, pid, data.get("hidden"), mode == "replace")
+    zcolls.apply_colls(conn, pid, data.get("collections"), mode == "replace")
 
 
 # ---------- routes ----------
@@ -391,6 +400,9 @@ def refresh(s, pids=()):
     hd = getattr(s, "hidden", None)
     if hd is not None:
         hd.reload()
+    cc = getattr(s, "chancolls", None)
+    if cc is not None:
+        cc.reload()
     sh = getattr(s, "shelves", None)
     if sh is not None:
         sh.changed()

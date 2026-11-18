@@ -10,7 +10,7 @@
   import { who } from './session.js';
   import { shows } from './access.js';
   import { sfx } from './profiles.svelte.js';
-  import { t, locale, locales, setLocale } from './i18n.svelte.js';
+  import { t, locale, locales, setLocale, lazy } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
   import { TV, CHKEYS, chMode, fireTV, TVTEXT } from './tv.js';
   import { S as SY, syncClick, setSyncMode } from './data.svelte.js';
@@ -289,6 +289,7 @@
       </section>
       {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
+      {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
       </div>
     </div>
     <div class="grp" data-grp="look">

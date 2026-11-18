@@ -18,7 +18,8 @@
   import { openActs } from './watch.svelte.js';
   import { remOk } from './c3-core.js';
   import { S, setSetting } from './settings.svelte.js';
-  import { D, loadData, inGroup, FAV, isFav, toggleFav, hide as hideMark } from './data.svelte.js';
+  import { D, loadData, inGroup, FAV, isFav, toggleFav, hide as hideMark, collSet, collCreate } from './data.svelte.js';
+  import { isColl, collSets, groupOk, collItems, memberOf } from './chancoll.js';
   import { RC } from './recent.svelte.js';
   import { hasRem, toggleReminder } from './reminders.svelte.js';
   import Star from './Star.svelte';
@@ -321,8 +322,13 @@
   // Group chips: near-duplicate names merged into one chip (livechips.js), once per group list
   const chipSet = $derived(mergeGroups(D.groups));
   // The selected chip (a restored id of a group merged into another chip selects that chip)
-  const gsel = $derived(group == null || group === FAV ? group : chipOf(chipSet.of, group));
-  const inChip = (c, g) => (g == null || g === FAV ? inGroup(c, g) : chipOf(chipSet.of, c.group_id) === g);
+  // Channel collections (chancoll.js): one uuid Set each, once per collections change; a deleted one -> All
+  const collMap = $derived(collSets(D.colls));
+  const gsel = $derived(
+    group == null || group === FAV ? group : isColl(group) ? groupOk(group, collMap, D.collsOk) : chipOf(chipSet.of, group),
+  );
+  const inChip = (c, g) =>
+    g == null || g === FAV ? inGroup(c, g) : isColl(g) ? !!collMap.get(g)?.has(c.uuid) : chipOf(chipSet.of, c.group_id) === g;
 
   const noData = $derived(tt('guide.noData'));
   const rows = $derived(
@@ -544,7 +550,14 @@
   }
   // TV group dropdown (GroupPick.svelte): same order as the chips
   const groupItems = $derived(
-    TV ? [{ id: null, name: tt('guide.all') }, { id: FAV, name: tt('guide.favs') }, ...chipSet.chips.map((g) => ({ id: g.id, name: g.name }))] : [],
+    TV
+      ? [
+          { id: null, name: tt('guide.all') },
+          { id: FAV, name: tt('guide.favs') },
+          ...collItems(D.colls),
+          ...chipSet.chips.map((g) => ({ id: g.id, name: g.name })),
+        ]
+      : [],
   );
   const playingRow = () => rows.findIndex((x) => x.ch.id === P.ch?.id);
 
@@ -736,7 +749,39 @@
     items.push({ label: tt('guide.hideCh'), run: () => hideIt('channel', ch.id) });
     const chip = ch.group_id != null && chipSet.chips.find((g) => g.id === chipOf(chipSet.of, ch.group_id));
     if (chip) items.push({ label: tt('guide.hideGroup', { name: chip.name }), run: () => hideIt('group', chip.ids) });
+    if (ch.uuid) items.push({ label: tt('guide.coll.menu'), run: () => collActs(ch, anchor) });
     openActs(anchor || gridEl, items, TV ? gridEl : null);
+  }
+  // "Collections..." sub menu: each collection with a check (OK toggles, the menu stays for more), then New
+  function collActs(ch, anchor) {
+    const items = memberOf(D.colls, ch.uuid).map((c) => ({
+      label: `${c.on ? '✓' : '\u2003'} ${c.name}`,
+      run: () => {
+        const done = collSet(c.id, ch.uuid, !c.on); // the list changes at once: menu again with the new check
+        // out of the collection the guide shows: the row leaves, so no menu at it; focus stays in the grid
+        if (c.on && gsel === `c:${c.id}`) {
+          if (TV) queueMicrotask(() => gridEl?.focus({ preventScroll: true }));
+        } else collActs(ch, anchor);
+        done.then((r) => flash(r, c.on ? 'guide.coll.out' : 'guide.coll.in', c.name));
+      },
+    }));
+    items.push({ label: tt('guide.coll.new'), run: () => (nameFor = ch) });
+    openActs(anchor?.isConnected ? anchor : gridEl, items, TV ? gridEl : null); // the row may have left the list
+  }
+  let nameFor = $state.raw(null); // channel the "New collection" dialog adds to
+  async function newColl(name) {
+    const ch = nameFor;
+    const r = await collCreate(name);
+    if (r.err) return r.err; // the dialog shows it and stays open
+    nameFor = null;
+    if (ch) flash(await collSet(r.id, ch.uuid, true), 'guide.coll.in', name);
+    if (TV) queueMicrotask(() => gridEl?.focus({ preventScroll: true }));
+    return '';
+  }
+  function flash(r, ok, name) {
+    hideMsg = r === 'ok' ? tt(ok, { name }) : tt(r === 'kid' ? 'guide.coll.kid' : r === 'full' ? 'guide.coll.full' : 'guide.hideErr');
+    clearTimeout(hideT);
+    hideT = setTimeout(() => (hideMsg = ''), 4000);
   }
   let hideMsg = $state('');
   let hideT = 0;
@@ -885,6 +930,9 @@
     <p class="hint">{tt('guide.connHint')}</p>
   {/if}
   {#if hideMsg}<p class="hint" role="status">{hideMsg}</p>{/if}
+  {#if nameFor}
+    {#await lazy(import('./CollName.svelte'), 'chancoll') then M}<M.default onsave={newColl} oncancel={() => (nameFor = null)} />{/await}
+  {/if}
   {#if RC.list.some((c) => c.id !== P.ch?.id)}
     {#await import('./RecentRow.svelte') then M}<M.default />{/await}
   {/if}
@@ -904,6 +952,12 @@
   <div class="chips" data-nav-row>
     <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
     <button class="chip" class:on={gsel === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
+    {#each D.colls as c (c.id)}
+      {@const k = `c:${c.id}`}
+      <button class="chip coll" class:on={gsel === k} onclick={() => (group = k)} title={tt('guide.coll.pill')}
+        ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" /></svg>{c.name}</button
+      >
+    {/each}
     {#each chipSet.chips as g (g.id)}
       <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
@@ -947,7 +1001,7 @@
   {/if}
   {#if gerr || D.error}<p class="meta">{gerr || D.error}</p>{/if}
   {#if D.loaded && !rows.length}
-    <p class="meta empty">{q ? tt('guide.empty.search', { q: query.trim() }) : gsel === FAV ? tt('guide.empty.favs') : tt('guide.empty.group')}</p>
+    <p class="meta empty">{q ? tt('guide.empty.search', { q: query.trim() }) : gsel === FAV ? tt('guide.empty.favs') : isColl(gsel) ? tt('guide.empty.coll') : tt('guide.empty.group')}</p>
   {/if}
 
   <div class="gridwrap">
@@ -1291,6 +1345,20 @@
   }
   .chip:hover {
     background: var(--hover);
+  }
+  .chip.coll {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-style: dashed;
+  }
+  .chip.coll svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
   }
   .chip.on {
     background: var(--accent);

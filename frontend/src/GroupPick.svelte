@@ -1,5 +1,6 @@
 <script>
   // TV mode channel group picker on the Live page (replaces the chip row; own lazy chunk, loaded only in TV).
+  // Entries with coll: true are channel collections (chancoll.js): a small list mark before the name.
   // OK opens; Up/Down (PageUp/PageDown, Home/End) move; OK picks; Back (Escape) closes. Focus stays inside
   // while open (data-nav-trap), returns to the button on close.
   import { tick } from 'svelte';
@@ -59,7 +60,9 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div class="list" role="listbox" aria-label={label} tabindex="-1" data-nav-trap bind:this={list} onkeydown={key} onfocusout={out}>
       {#each items as g, k (g.id ?? '')}
-        <div class="opt" role="option" tabindex="-1" aria-selected={g.id === value} onclick={() => pickAt(k)}>{g.name}</div>
+        <div class="opt" role="option" tabindex="-1" aria-selected={g.id === value} onclick={() => pickAt(k)}
+          >{#if g.coll}<svg class="cm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" /></svg>{/if}{g.name}</div
+        >
       {/each}
     </div>
   {/if}
@@ -119,6 +122,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     cursor: pointer;
+  }
+  .cm {
+    width: 15px;
+    height: 15px;
+    margin-right: 6px;
+    vertical-align: -2px;
+    stroke-width: 2.4;
+    stroke-linecap: round;
   }
   .opt[aria-selected='true'] {
     color: var(--accent);

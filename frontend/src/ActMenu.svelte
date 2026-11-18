@@ -97,8 +97,11 @@
     background: var(--panel);
     color: var(--text);
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+    max-height: calc(100vh - 16px); /* a long list (channel collections): scrolls, focus keeps the item in view */
+    overflow-y: auto;
   }
   button {
+    flex: none;
     display: block;
     width: 100%;
     min-height: 36px;
