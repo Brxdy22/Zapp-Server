@@ -35,7 +35,7 @@ test('Guide.svelte: no transition on the cells, sticky titles only under .stk', 
   const base = gcss.match(/\n  \.prog b,\n  \.prog small\s*\{([^}]*)\}/);
   assert.ok(base && !/sticky/.test(base[1]), 'base title rule is not sticky');
   assert.match(gcss, /\.prog\.stk b,\s*\n\s*\.prog\.stk small\s*\{[^}]*position:\s*sticky/);
-  assert.match(guide, /class:stk=\{!TV \|\| p\.x < sx\}/);
+  assert.match(guide, /class:stk=\{!TV \|\| \(p\.x < sx && p\.x \+ p\.w > sx && i >= vr0 && i <= vr1\)\}/); // dev58: only cells across the left edge
 });
 
 test('Guide.svelte: TV held D-pad = one move per frame, info strip debounced, no fetch in onKey', () => {

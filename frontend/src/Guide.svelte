@@ -11,7 +11,7 @@
 </script>
 
 <script>
-  import { untrack } from 'svelte';
+  import { untrack, tick } from 'svelte';
   import {
     P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo, MV, mvHook,
   } from './player.svelte.js';
@@ -25,7 +25,8 @@
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
   import ColSplitter from './ColSplitter.svelte';
-  import { t as tt, lazy } from './i18n.svelte.js';
+  import { t as tt, lazy, locale } from './i18n.svelte.js';
+  import { H as HOUR, dayStart, dayQuery, dayPills, nextTarget, todayHours, DayCache, emptyGuide } from './epgwin.js';
   import { TV, zoom, unzoom } from './tv.js';
   import { mergeGroups, chipOf } from './livechips.js';
   import { progState, shortDur, firstLine } from './guideinfo.js';
@@ -95,13 +96,28 @@
   let scrolledToNow = !!mem; // TV restore: selection is already where it was
   let selS = null; // start of the selected program across a guide reload
 
-  function loadGuide() {
-    fetch('/api/guide?hours=12')
+  // dev58 day pills: view = local midnight of the shown day (null = Today: the base window, now-1 h on).
+  // Only the shown day is parsed; fetched days wait in a small LRU (TV 2, web 3). One fetch in flight.
+  let view = $state(null);
+  let dayG = $state.raw(null);
+  let todayH = $state(0); // 0 = the 12 h first paint; else Today runs to midnight (todayHours)
+  let loadingDay = $state(null);
+  let emptyFrom = $state(Infinity); // first day that came back with no EPG (it and later pills dim)
+  let dayErr = $state('');
+  let switching = false; // a view switch: the roll effect leaves the scroll alone (land() sets it)
+  const cache = new DayCache(TV ? 2 : 3);
+  let ctrl = null;
+  const cur = $derived(view == null ? guide : dayG);
+
+  function loadGuide(after) {
+    const h = todayH ? Math.max(12, todayHours(Date.now() - HOUR, Date.now()) || 12) : 12;
+    fetch(`/api/guide?hours=${h}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((g) => {
-        selS = rows[sel.r]?.progs[sel.p]?.s ?? null;
+        if (view == null) selS = rows[sel.r]?.progs[sel.p]?.s ?? null;
         guide = g;
         gerr = '';
+        if (after && view == null) after();
       })
       .catch(() => {
         if (!guide) gerr = tt('guide.loadErr');
@@ -137,14 +153,113 @@
 
   // Dispatcharr's channels / EPG changed (server change watch, data.svelte.js): fresh guide at once
   $effect(() => {
-    if (D.gen) loadGuide();
+    if (!D.gen) return;
+    untrack(() => {
+      cache.clear();
+      emptyFrom = Infinity;
+      loadGuide();
+      if (view != null && win && gridEl) pickDay(view, win.s + (gridEl.scrollLeft / PX) * MIN, true);
+    });
   });
+
+  const today = $derived(dayStart(now));
+  const pills = $derived(dayPills(today, locale(), { today: tt('guide.today'), tomorrow: tt('guide.tomorrow') }));
+  // A new day: Today is the base window again, a shown day that is now in the past goes back to Today
+  let prevToday = null;
+  $effect(() => {
+    const d = today;
+    untrack(() => {
+      if (prevToday != null && d !== prevToday) {
+        todayH = 0;
+        emptyFrom = Infinity;
+        if (view != null && view < d) showToday();
+      }
+      prevToday = d;
+    });
+  });
+
+  // After a switch: scroll so time t sits at the left edge, the ring on the programme at t (same row)
+  function land(t) {
+    tick().then(() => {
+      switching = false;
+      if (!gridEl || !win) return;
+      const row = rows[sel.r];
+      if (row && sel.p >= 0) sel = { r: sel.r, p: nowIndex(row.progs, Math.max(t, win.s)) };
+      gridEl.scrollLeft = Math.max(0, ((t - win.s) / MIN) * PX - (TV ? 0 : 60));
+      if (sel.p >= 0) reveal();
+    });
+  }
+
+  function showToday() {
+    ctrl?.abort();
+    ctrl = null;
+    loadingDay = null;
+    dayErr = '';
+    if (view != null) {
+      switching = true;
+      view = null;
+      dayG = null;
+      const row = rows[sel.r];
+      if (row && sel.p >= 0) sel = { r: sel.r, p: nowIndex(row.progs, now) };
+    }
+    follow = true;
+  }
+
+  // One local day from the pills (OK / click only: no fetch on focus) or Right past a window's end (t)
+  function pickDay(day, t = null, fresh = false) {
+    if (day === today) return t == null ? jumpNow() : (showToday(), (follow = false), land(t));
+    ctrl?.abort();
+    ctrl = null;
+    const k = dayQuery(day);
+    const show = (g) => {
+      switching = true;
+      dayG = g;
+      view = day;
+      follow = false;
+      dayErr = '';
+      if (emptyGuide(g)) emptyFrom = Math.min(emptyFrom, day);
+      else if (day >= emptyFrom) emptyFrom = Infinity;
+      land(t ?? day);
+    };
+    const hit = !fresh && cache.get(k);
+    if (hit) return show(hit);
+    loadingDay = day;
+    const c = (ctrl = new AbortController());
+    fetch(`/api/guide?${k}`, { signal: c.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((g) => {
+        if (ctrl !== c) return;
+        ctrl = null;
+        loadingDay = null;
+        cache.put(k, g);
+        show(g);
+      })
+      .catch(() => {
+        if (ctrl !== c) return; // aborted by a newer pick
+        ctrl = null;
+        loadingDay = null;
+        dayErr = tt('guide.dayErr');
+      });
+  }
+
+  // Right at the end of the window: Today grows to midnight (same start, no jump), then the next day
+  function goNext() {
+    if (!win || loadingDay != null) return false;
+    const tgt = nextTarget(win.e, today, view, guide ? Date.parse(guide.start) : now, Date.now());
+    if (!tgt) return false;
+    const t = win.e;
+    if (tgt.kind === 'today') {
+      todayH = tgt.hours;
+      loadGuide(() => land(t));
+    } else pickDay(tgt.day, t);
+    return true;
+  }
 
   // Window aligned to 30-min slots
   const win = $derived.by(() => {
-    if (!guide) return null;
-    const s = Math.floor(Date.parse(guide.start) / (30 * MIN)) * 30 * MIN;
-    const e = Math.ceil(Date.parse(guide.end) / (30 * MIN)) * 30 * MIN;
+    if (!cur) return null;
+    const s = Math.floor(Date.parse(cur.start) / (30 * MIN)) * 30 * MIN;
+    const e = Math.ceil(Date.parse(cur.end) / (30 * MIN)) * 30 * MIN;
     return { s, e, w: ((e - s) / MIN) * PX };
   });
   const slots = $derived(win ? Array.from({ length: (win.e - win.s) / (30 * MIN) }, (_, i) => win.s + i * 30 * MIN) : []);
@@ -152,8 +267,8 @@
   // Parse programs once per load
   const parsed = $derived.by(() => {
     const out = {};
-    if (!guide || !win) return out;
-    for (const [cid, progs] of Object.entries(guide.channels)) {
+    if (!cur || !win) return out;
+    for (const [cid, progs] of Object.entries(cur.channels)) {
       out[cid] = progs.map((p, j) => {
         const s = Date.parse(p.start);
         const e = Date.parse(p.end);
@@ -230,6 +345,9 @@
   const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + BUF));
   // Same row objects as `rows` (no per-scroll copies): keyed each keeps their DOM
   const visible = $derived(rows.slice(first, last));
+  // TV sticky titles (one layer each): only rows on screen, not the BUF rows above / below (dev58)
+  const vr0 = $derived(Math.floor((scrollTop - HEAD_H) / ROW_H));
+  const vr1 = $derived(Math.ceil((scrollTop + viewH) / ROW_H));
 
   const nowX = $derived(win ? ((now - win.s) / MIN) * PX : 0);
   // Details: a selected program, or what is airing now on a pinned channel
@@ -343,7 +461,7 @@
     autoLeft = gridEl.scrollLeft;
   }
   $effect(() => {
-    if (!gridEl || !win || !follow) return;
+    if (!gridEl || !win || !follow || view != null) return;
     void nowX, CH_W, gridW; // re-run on tick, window roll, column or viewport resize
     applyFollow();
   });
@@ -360,7 +478,9 @@
   });
   $effect(() => {
     if (!TV) return;
-    Object.assign(keep, { on: true, group, sel, pin, follow, ch: P.ch?.id ?? null });
+    // a later day is not kept: the next visit opens on Today (channel column of the same row)
+    const day = view != null;
+    Object.assign(keep, { on: true, group, sel: day ? { r: sel.r, p: -1 } : sel, pin, follow: day || follow, ch: P.ch?.id ?? null });
   });
 
   // Window rolled forward: keep the view on the same times when not following
@@ -369,6 +489,11 @@
     const s = win?.s;
     if (s == null) return;
     untrack(() => {
+      if (switching) {
+        prevS = s;
+        selS = null;
+        return;
+      }
       if (prevS != null && s !== prevS) {
         if (!follow && gridEl) gridEl.scrollLeft -= ((s - prevS) / MIN) * PX;
         const row = rows[sel.r];
@@ -403,7 +528,7 @@
     if (!follow && win) {
       clearTimeout(settleT);
       settleT = setTimeout(() => {
-        if (!gridEl || follow) return;
+        if (!gridEl || follow || view != null) return; // a later day never follows the now line
         const near = Math.max(48, (gridEl.clientWidth - CH_W) * 0.08);
         if (Math.abs(gridEl.scrollLeft - followX()) < near) follow = true;
       }, 600);
@@ -440,6 +565,7 @@
   // TV double-tap Back (tvnav.js 'tvtop'): first channel row, top of the list, time back to now
   function toTop() {
     if (!rows.length) return;
+    showToday();
     sel = { r: 0, p: -1 };
     pin = rows[0].ch.id;
     follow = true;
@@ -448,6 +574,7 @@
   }
 
   function jumpNow() {
+    showToday();
     follow = true;
     if (gridEl && win) applyFollow();
     revealRow(playingRow());
@@ -655,7 +782,10 @@
       p = row.progs[j] && row.progs[j].x + row.progs[j].w > x0 ? j : Math.max(0, row.progs.findIndex(seen));
     }
     else if (TV && e.key === 'ArrowLeft') p = seen(row.progs[p - 1]) ? p - 1 : -1;
-    else if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
+    else if (e.key === 'ArrowRight' && p >= 0 && p === row.progs.length - 1 && row.progs[p].e >= win.e - MIN) {
+      if (!e.repeat) goNext(); // last programme reaches the window end: next chunk (held key: no chain)
+      return e.preventDefault();
+    } else if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
     else if (e.key === 'ArrowLeft') p = Math.max(-1, p - 1);
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const t = Math.max(row.progs[p]?.s ?? now, win.s);
@@ -682,6 +812,24 @@
   // Clickable row bits are positioned off --cw (channel column width) so a
   // column drag rewrites one custom property, not every block's style.
 </script>
+
+{#snippet days()}
+  <!-- Day pills: OK / click loads that day (cached), Left / Right between them on TV, Down to the grid -->
+  <div class="days" data-nav-row role="group" aria-label={tt('guide.daysAria')}>
+    {#each pills as d, i (d.day)}
+      {@const on = (view ?? today) === d.day}
+      <button
+        class="chip day"
+        class:on
+        class:dim={d.day >= emptyFrom}
+        class:busy={loadingDay === d.day}
+        aria-pressed={on}
+        title={d.day >= emptyFrom ? tt('guide.dayNoData') : undefined}
+        onclick={() => (i === 0 ? jumpNow() : pickDay(d.day))}>{d.label}</button
+      >
+    {/each}
+  </div>
+{/snippet}
 
 <div class="guide" class:off={P.off}>
   <div class="preview" class:wide bind:this={previewEl} style={four ? `--dock-h:min(${dockH}px, 50vh);--dock-w:calc(var(--dock-h) * 16 / 9)` : `--dock-h:${dockH}px;--dock-w:${dockW}px`}>
@@ -763,12 +911,15 @@
   {/if}
   <button
     class="mode now-btn"
-    class:on={follow}
-    aria-pressed={follow}
+    class:on={follow && view == null}
+    aria-pressed={follow && view == null}
     title={tt('guide.nowTitle')}
     onclick={jumpNow}>{tt('guide.now')}</button
   >
+  {#if TV}{@render days()}{/if}
   </div>
+  {#if !TV}{@render days()}{/if}
+  {#if dayErr}<p class="meta" role="status">{dayErr}</p>{/if}
 
   <!-- TV multiview pick banner: right above the grid (Up from its top row = Play) -->
   {#if TV && MV.pick}
@@ -866,7 +1017,7 @@
                 class="prog"
                 class:none={p.none}
                 class:clip={p.clip}
-                class:stk={!TV || p.x < sx}
+                class:stk={!TV || (p.x < sx && p.x + p.w > sx && i >= vr0 && i <= vr1)}
                 class:air={p.s <= now && p.e > now}
                 class:playing={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now}
                 aria-current={!p.none && P.ch?.id === row.ch.id && p.s <= now && p.e > now ? 'true' : undefined}
@@ -886,7 +1037,7 @@
             {/each}
           </div>
         {/each}
-        <div class="now" style="left:calc(var(--cw) + {nowX}px)"></div>
+        {#if nowX >= 0 && nowX <= win.w}<div class="now" style="left:calc(var(--cw) + {nowX}px)"></div>{/if}
       </div>
     {:else if !gerr}
       <p class="meta pad">{tt('guide.loading')}</p>
@@ -1155,6 +1306,23 @@
   }
   .now-btn {
     padding: 4px 12px;
+  }
+  .days {
+    flex: none;
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .filters .days {
+    flex: 0 1 auto;
+  }
+  .chip.day.dim:not(.on) {
+    opacity: 0.55;
+  }
+  .chip.day.busy {
+    border-style: dashed;
   }
   .grid.icon .chanbtn {
     padding-inline: 0;

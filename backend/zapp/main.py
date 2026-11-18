@@ -1,6 +1,7 @@
 """zapp ASGI app: API + built frontend with SPA fallback."""
 import asyncio
 import contextlib
+import datetime as dt
 import hashlib
 import json
 import logging
@@ -23,6 +24,7 @@ from .colls import Colls
 from .channels import Channels
 from .dispatcharr import Dispatcharr
 from .guide import Guide
+from . import guide as guide_mod
 from .live import Live
 from .logos import Logos
 from .search import Search
@@ -85,13 +87,44 @@ async def channels(request):
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
 
 
+_kid_only = {}  # pid -> (channel view, frozenset of its channel ids as str)
+
+
+async def _guide_only(request):
+    """A kid profile's channel ids (the guide shows only those, EPG text included); None = everything."""
+    st = request.app.state
+    pid = _pid(request)
+    k = getattr(st, "kids", None)
+    if k is None or k.allow.get(pid) is None:
+        return None
+    view = st.hidden.view(await st.channels.get(), pid)
+    hit = _kid_only.get(pid)
+    if not hit or hit[0] is not view:
+        if len(_kid_only) > 50:
+            _kid_only.clear()
+        hit = _kid_only[pid] = (view, frozenset(str(c["id"]) for c in view["channels"]))
+    return hit[1]
+
+
 async def guide(request):
+    """?hours=N (1..26): now-1 h..now+N h (first paint, Today). ?start=<UTC ISO>&hours=N: one local day
+    (day pills), guide.chunk_window rules; 400 when outside them."""
+    q = request.query_params
     try:
-        hours = min(24, max(1, int(request.query_params.get("hours", 12))))
+        hours = min(guide_mod.MAX_H, max(1, int(q.get("hours", 12))))
     except ValueError:
         hours = 12
+    win = None
+    if q.get("start"):
+        try:
+            win = guide_mod.chunk_window(q["start"], q.get("hours", ""), dt.datetime.now(dt.timezone.utc))
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
     try:
-        return (await request.app.state.guide.body(hours)).response(request)
+        only = await _guide_only(request)
+        g = request.app.state.guide
+        b = await (g.range_body(*win, only) if win else g.body(hours, only))
+        return b.response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
 
