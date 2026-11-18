@@ -2,14 +2,14 @@
   // TV control bar of the live player (TV mode only, own lazy chunk; Player.svelte owns keys and timing).
   // OK on the playing tile (docked, side spot or full screen) brings it up. Rows: channel info (full screen),
   // live rewind (jump back / forward by the skip step, LIVE; SeekBar.svelte), then play/pause, channel
-  // down/up (Live page), mute, audio/subtitles, full screen on/off. data-nav-trap while up: the D-pad stays in.
-  import { P, T, togglePlay, setMuted, exit, activeVideo, activeHls } from './player.svelte.js';
+  // down/up (Live page), audio/subtitles, toolbox, multiview, stop, full screen on/off (no mute: the TV's volume). data-nav-trap while up: the D-pad stays in.
+  import { P, T, togglePlay, exit, activeVideo, activeHls } from './player.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import SeekBar from './SeekBar.svelte';
   import { startPick } from './mvtv.js';
   import { RC } from './recent.svelte.js';
 
-  let { on, muted, full, onzap, onfull, onrecent, el = $bindable() } = $props();
+  let { on, full, onzap, onfull, onrecent, el = $bindable() } = $props();
   const err = $derived(!!T[P.active].error);
   // full screen: the Live recents (RecentRow.svelte, last 8 other channels) under the buttons; a chip zaps the
   // same tile (no extra stream, nothing preloaded)
@@ -38,9 +38,7 @@
         <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></svg>
       </button>
     {/if}
-    <button onclick={() => setMuted(!P.muted)} aria-label={muted ? tt('player.unmute') : tt('player.mute')}>
-      <svg viewBox="0 0 24 24"><path d={muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
-    </button>
+    <!-- no mute / volume on TV (dev56): the TV shows and sets the volume itself -->
     {#if !err}
       <span class="tvtrk">{#await import('./LiveTracks.svelte') then M}<M.default look="bar" />{/await}</span>
       <!-- player toolbox: stream info, picture, sleep, Go live (lazy) -->

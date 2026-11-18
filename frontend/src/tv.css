@@ -434,3 +434,20 @@ html.tv .player:not(.tvfs) .tiles.mvtv .err p {
 .tvnumpad.none span {
   color: #f99;
 }
+
+/* "Press Back again to stop playback" (tvnav.js, dev56): fixed bottom centre, over the page and the side
+   player, never takes focus or pointer, no layout shift (shown / hidden only) */
+.tvhint {
+  position: fixed;
+  left: 50%;
+  bottom: 40px;
+  z-index: 2147483000;
+  transform: translateX(-50%);
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.88);
+  color: #fff;
+  font: 600 18px/1.2 system-ui, sans-serif;
+  white-space: nowrap;
+  pointer-events: none;
+}

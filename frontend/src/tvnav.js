@@ -7,10 +7,12 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS } from './tvnav-core.js';
+import { P, exit as stopLive } from './player.svelte.js';
+import { V } from './vod.svelte.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale, tvText } from './tv.js';
-import { lazy } from './i18n.svelte.js';
+import { lazy, need, t as tt } from './i18n.svelte.js';
 import { numKeydown, cancel as numCancel } from './tvnum.js';
 
 // Window size in rect px (old CSS zoom model: rects are style px, tv.js)
@@ -299,6 +301,10 @@ window.addEventListener = function (type, fn, opt) {
   }
 };
 add.call(window, 'keydown', onKey);
+// "Press Back again to stop playback" hint (back() below): any other key cancels it silently and keeps its
+// normal job. First capture listener of all (number entry stops the event), returns at once with no hint.
+add.call(window, 'keydown', (e) => stopAt && e.isTrusted && !e.repeat && !isBackKey(e.key) && unarm(), true);
+add.call(window, 'pointerdown', () => stopAt && unarm(), true);
 // Channel number entry (tvnum.js): digits, then OK / Back while a number shows; first of all key handlers
 add.call(
   window,
@@ -603,11 +609,64 @@ function undoStep(want) {
   toTop(want);
 }
 
+// ---------- Back twice = stop playback (dev56) ----------
+// A mini player plays (live dock / side spot, not full screen; or the VOD mini player) and a Back reaches the
+// page level on a plain page: the normal step happens and a hint shows for STOP_MS; a 2nd Back in that time
+// stops ALL streams (live exit() frees every tile slot and clears the dock; the VOD player reports its spot and
+// releases on unmount), whatever page it lands on. While something plays a quick double Back is this stop, not
+// the first-entry jump (dblBack); nothing playing = unchanged. Menus, dialogs, Toolbox, PIN pad, banner, full
+// screen players, multiview and text fields are not plain: their Back closes / steps them first, never stops.
+// Precedence table: tvnav-core backAct().
+const playing = () => (!!P.ch && !P.off && !P.full) || !!V.id;
+const calm = () => plain() && !document.querySelector('.tbox, [role="dialog"]');
+let stopAt = 0;
+let hintEl = null;
+let hintT = 0;
+function unarm() {
+  stopAt = 0;
+  clearTimeout(hintT);
+  if (hintEl) hintEl.hidden = true;
+}
+function arm(now) {
+  stopAt = now;
+  clearTimeout(hintT);
+  hintT = setTimeout(unarm, STOP_MS);
+  need('tvback').then(() => {
+    if (stopAt !== now) return; // cancelled meanwhile
+    if (!hintEl) {
+      hintEl = document.createElement('div');
+      hintEl.className = 'tvhint';
+      hintEl.setAttribute('role', 'status');
+      hintEl.setAttribute('aria-live', 'polite');
+      document.body.append(hintEl);
+    }
+    hintEl.textContent = tt('tvback.stopHint');
+    hintEl.hidden = false;
+  });
+}
+function stopAll() {
+  unarm();
+  if (P.ch && !P.off) stopLive();
+  if (V.id) V.id = null;
+}
+
 function back() {
-  if (numCancel()) return true; // typing a channel number: Back drops it
-  if (document.fullscreenElement) return false;
+  if (numCancel()) return unarm(), true; // typing a channel number: Back drops it
   const now = performance.now() || 1;
-  if (dbl.tap(now, plain())) {
+  const play = playing();
+  const pl = calm();
+  const fs = !!document.fullscreenElement;
+  const act = backAct({ fs, plain: pl, playing: play, since: stopAt ? now - stopAt : null, dbl: !fs && !play && dbl.tap(now, plain()) });
+  unarm();
+  if (act === 'native') return false;
+  if (act === 'stop') {
+    dbl.tap(now, false); // no double tap right after
+    step = null;
+    stopAll();
+    return true;
+  }
+  if (play) dbl.tap(now, false);
+  if (act === 'top') {
     const how = dblPage(step, location.hash, now);
     const want = step?.hash;
     step = null;
@@ -627,6 +686,7 @@ function back() {
   const t = document.activeElement || document.body;
   const ev = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true });
   if (!t.dispatchEvent(ev)) return true; // an Escape handler took it
+  if (armAfter({ plain: pl, playing: play, used: false })) arm(now);
   const main = mainEl();
   // side spot player: Back = back to the page
   if (sideOf(t)) {
@@ -651,6 +711,7 @@ function back() {
 // true: the web shows it (the APK falls back to its own Exit / Cancel dialog on false).
 let bm = null;
 function backHold() {
+  unarm();
   (bm ||= lazy(import('./backmenu.js'), 'tvback')).then((m) => m.open(backItems(location.hash, !!window.ZappApp?.exit))).catch(() => (bm = null));
   return true;
 }

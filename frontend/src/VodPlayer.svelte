@@ -14,6 +14,8 @@
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { TV, zoom } from './tv.js';
+  import { keepsLevel } from './tvvol.js';
+  import { openActs } from './watch.svelte.js';
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
@@ -190,8 +192,8 @@
       const use = tr.mode(m === 'auto' ? info.auto : m);
       used = use;
       status = tt('vod.starting');
-      video.volume = P.volume;
-      video.muted = P.muted;
+      video.volume = TV ? 1 : P.volume; // TV: always 1.0 unmuted, the TV sets the volume (tvvol.js)
+      video.muted = TV ? false : P.muted;
       applyAspect(video, aspectOf('vod')); // picture shape (toolbox), one for all VOD
       // t: the resume spot, so the server's warm start opens upstream there (one open per start, not 0 then the spot)
       const src = `${base}/play?mode=${use}${tr.q()}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
@@ -261,6 +263,7 @@
 
   // Shared volume memory with the live player
   function onVolume() {
+    if (!keepsLevel(TV)) return; // TV: nothing kept, the web's saved level stays
     P.volume = video.volume;
     P.muted = video.muted;
     save('zapp.volume', { volume: video.volume, muted: video.muted });
@@ -637,6 +640,14 @@
     save('zapp.float', geo);
   }
   const stop = (e) => e.stopPropagation();
+  // TV mini player: hold OK = the live tile's menu (full screen, stop)
+  function miniActs(e) {
+    if (!TV || full) return;
+    openActs(e.currentTarget, [
+      { label: tt('guide.actFull'), run: expand },
+      { label: tt('guide.actStop'), run: leave },
+    ]);
+  }
 </script>
 
 <div
@@ -690,7 +701,15 @@
   {/if}
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="stage" bind:this={stageEl} tabindex={TV ? 0 : undefined}>
+  <!-- TV mini player = the live side spot (dev56): one focus stop, short OK ('tvok') = full page, hold OK = menu -->
+  <div
+    class="stage"
+    bind:this={stageEl}
+    tabindex={TV ? 0 : undefined}
+    data-hold={TV && !full ? 'ok' : undefined}
+    ontvok={() => !full && expand()}
+    ontvhold={miniActs}
+  >
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={video}
@@ -764,6 +783,11 @@
       </div>
     {/if}
 
+    {#if TV && !full}
+      <!-- TV mini: no buttons inside (live tile parity); progress line, title + time while focused -->
+      <div class="tvcap" aria-hidden="true"><span class="title">{name}</span><span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span></div>
+      <div class="tvprog" aria-hidden="true"><i style:width={`${pct}%`}></i></div>
+    {:else}
     <div class="bar" class:mbar={!full}>
       <div
         class="track"
@@ -800,19 +824,22 @@
           <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
           {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
           {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => video} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && used !== 'direct', ctl: tctl }} />{/await}{/if}
-          <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.02"
-            value={P.muted ? 0 : P.volume}
-            oninput={(e) => {
-              video.volume = +e.currentTarget.value;
-              if (video.volume > 0) video.muted = false;
-            }}
-            aria-label={tt('player.volume')}
-          />
+          {#if !TV}
+            <!-- web only: a TV shows and sets the volume itself -->
+            <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.02"
+              value={P.muted ? 0 : P.volume}
+              oninput={(e) => {
+                video.volume = +e.currentTarget.value;
+                if (video.volume > 0) video.muted = false;
+              }}
+              aria-label={tt('player.volume')}
+            />
+          {/if}
           {#if pipOk}<button onclick={() => togglePip(video)} aria-label={tt(PIP.on ? 'pip.exit' : 'pip.enter')} title={tt(PIP.on ? 'pip.exit' : 'pip.enter')}>⧉</button>{/if}
           <button onclick={fullscreen} aria-label={tt('vod.fullscreen')}>⛶</button>
         </div>
@@ -825,6 +852,7 @@
         </div>
       {/if}
     </div>
+    {/if}
   </div>
   {#if !full && !TV}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -1123,6 +1151,54 @@
   .vol {
     width: 64px;
     accent-color: var(--accent);
+  }
+  /* TV mini player (dev56): looks like the live side spot tile; VOD extras = progress line, caption on focus */
+  .tvprog {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: rgb(255 255 255 / 0.25);
+    z-index: 4;
+    pointer-events: none;
+  }
+  .tvprog i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+  }
+  .tvcap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 4;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    padding: 24px 10px 10px;
+    font-size: 0.8rem;
+    background: linear-gradient(transparent, rgb(0 0 0 / 0.8));
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .stage:focus-visible .tvcap {
+    visibility: visible;
+  }
+  .tvcap .title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tvcap .time {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  :global(html.tv) .mini .center {
+    top: 8px; /* the full page's 64 px (under its top bar) sat low in the small tile */
   }
   .grip {
     position: absolute;

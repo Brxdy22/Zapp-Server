@@ -280,3 +280,24 @@ export function numFind(list, digits) {
   for (const c of list) if (c.number != null && c.number !== '' && +c.number === n) return c;
   return null;
 }
+
+/**
+ * Back while a mini player plays (dev56): "Press Back again to stop playback". One Back = one call
+ * (zappTV.back(), APK sends one per short press; held Back is backHold()). Precedence:
+ * 1 channel number typed (caller, before this), 2 native fullscreen ->
+ * 'native', 3 hint up + plain + plays -> 'stop', 4 nothing plays + double tap -> 'top' (first entry),
+ * 5/6 'step': an Escape handler, else the page step (side spot -> page, root -> rail, else history / exit).
+ * s = { fs, plain, playing, since (ms since the Back that showed the hint, null = no hint), dbl (dblBack hit,
+ * computed only when nothing plays) }. A Back < min ms after the armed one is a key repeat (old APK): a step.
+ */
+export const STOP_MS = 3000;
+export function backAct({ fs = false, plain = false, playing = false, since = null, dbl = false }, ms = STOP_MS, min = 80) {
+  if (fs) return 'native';
+  if (plain && playing && since != null && since >= min && since <= ms) return 'stop';
+  if (dbl && !playing) return 'top';
+  return 'step';
+}
+/** After a 'step': show the hint when it reached the page level (no Escape handler used it) on a plain page while playing */
+export const armAfter = ({ plain = false, playing = false, used = false }) => plain && playing && !used;
+/** Keys that are Back themselves (never cancel the hint) */
+export const isBackKey = (k) => k === 'Escape' || k === 'GoBack' || k === 'BrowserBack';

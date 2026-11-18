@@ -10,6 +10,7 @@ import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
 import { liveCc, liveSubOf, endLiveSub } from './livesubs.js';
 import { TV, zoom } from './tv.js';
+import { startLevel, keepsLevel } from './tvvol.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 import { wakeAct, WAKE_MS } from './wake.js';
@@ -146,9 +147,10 @@ export function save(key, v) {
   } catch {}
 }
 
-const vol = load('zapp.volume', { volume: 0.5, muted: false });
-P.volume = typeof vol.volume === 'number' ? Math.min(1, Math.max(0, vol.volume)) : 0.5;
-P.muted = !!vol.muted;
+// sound level: web = the saved one (zapp.volume), TV = 1.0 unmuted, nothing read or saved (tvvol.js)
+const vol = startLevel(TV, TV ? null : load('zapp.volume', { volume: 0.5, muted: false }));
+P.volume = vol.volume;
+P.muted = vol.muted;
 P.dockH = load('zapp.dockH', null);
 P.layout = [1, 2, 4].includes(load('zapp.layout', 1)) ? Math.min(load('zapp.layout', 1), maxTiles()) : 1;
 if (TV) P.layout = maxTiles(); // TV: the cap, the layout follows the tile count
@@ -229,6 +231,7 @@ export function attach(i, el) {
       if (el.muted) return; // autoplay fallback mute: never saved
       T[i].autoMuted = false;
     }
+    if (!keepsLevel(TV)) return; // TV: no level kept (the TV sets the volume)
     P.volume = el.volume;
     P.muted = el.muted;
     save('zapp.volume', { volume: el.volume, muted: el.muted });

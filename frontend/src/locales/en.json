@@ -1295,7 +1295,8 @@
     "exit": "Exit Zapp",
     "reload": "Reload",
     "dash": "Go to Dashboard",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "stopHint": "Press Back again to stop playback"
   },
   "hiddenset": {
     "title": "Hidden channels",

@@ -201,7 +201,7 @@
       const free = !TV && (t === document.body || t === document.documentElement || (box.contains(t) && t.tagName !== 'BUTTON' && t.tagName !== 'VIDEO'));
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (k === 'k' || (k === ' ' && free)) togglePlay();
-      else if (k === 'm') setMuted(!P.muted);
+      else if (k === 'm' && !TV) setMuted(!P.muted); // TV: no mute / volume (the TV's own)
       else if (k === 'f') fullscreen();
       else if ((k === 'ArrowUp' || k === 'ArrowDown') && free) {
         setVolume(Math.round(Math.min(1, Math.max(0, (P.muted ? 0 : P.volume) + (k === 'ArrowUp' ? 0.05 : -0.05))) * 100) / 100);
@@ -510,7 +510,7 @@
     {#await lazy(import('./MvTv.svelte'), 'mv') then M}<M.default host={tilesEl} {stages} full={P.full} onbar={showBar} onfull={toFull} refocus={() => P.full && focus(stages[P.active])} />{/await}
   {/if}
   {#if TV && P.ch && !P.off}
-    {#await lazy(import('./TvBar.svelte'), 'mv') then M}<M.default on={bar} {muted} full={P.full} onzap={zapBy} onfull={() => toFull(!P.full)} onrecent={() => (focus(stage()), barFor(3000))} bind:el={barEl} />{/await}
+    {#await lazy(import('./TvBar.svelte'), 'mv') then M}<M.default on={bar} full={P.full} onzap={zapBy} onfull={() => toFull(!P.full)} onrecent={() => (focus(stage()), barFor(3000))} bind:el={barEl} />{/await}
   {/if}
   {#if !docked && !TV}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
