@@ -13,10 +13,25 @@ export const groupKey = (name) =>
 
 const shouty = (s) => !/\p{Ll}/u.test(s); // no lowercase letter at all ("NETFLIX KIDS")
 
+// Kept upper case in a title-cased chip: 1-2 letter words (US, UK, HD), words with a digit (4K, FHD1) and
+// known channel / league initials.
+const KEEP = new Set(
+  'ABC AMC BBC BET CBC CBS CNN CW DAZN ESPN FHD FX HBO HGTV HLN IFC MLB MSNBC MTV NBA NBC NFL NHL NHK PBS PPV RAI SEC SD SHO TBS TLC TNT TSN TV TVE UFC UHD USA VH1 VIP WWE XL'.split(' '),
+);
+/** "NETFLIX KIDS" -> "Netflix Kids", "US | SPORTS HD" -> "US | Sports HD"; names with a lowercase letter as they are. */
+export function titleCase(s) {
+  if (!s || !shouty(s)) return s;
+  return s.replace(/\p{L}[\p{L}\p{N}'’]*|\p{N}[\p{L}\p{N}]*/gu, (w) => {
+    if (/\p{N}/u.test(w) || w.length <= 2 || KEEP.has(w.replace(/['’]/g, ''))) return w;
+    const lw = w.toLocaleLowerCase();
+    return lw.charAt(0).toLocaleUpperCase() + lw.slice(1);
+  });
+}
+
 /**
  * groups: [{ id, name }] in server order. Returns
  *   chips: [{ id, name, ids }] in first-seen order; id = the first group's id (so a saved / restored group
- *          id still selects its chip), name = a variant that is not all caps when one exists, else the first.
+ *          id still selects its chip), name = a variant that is not all caps when one exists, else the first title-cased.
  *   of:    Map group id -> chip id (only for groups merged into another chip's id).
  */
 export function mergeGroups(groups) {
@@ -36,6 +51,7 @@ export function mergeGroups(groups) {
     of.set(g.id, c.id);
     if (shouty(c.name) && !shouty(g.name)) c.name = g.name;
   }
+  for (const c of chips) c.name = titleCase(c.name); // only all-caps names change (once per group list)
   return { chips, of };
 }
 
