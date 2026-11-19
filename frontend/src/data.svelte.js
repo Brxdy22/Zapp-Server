@@ -1,6 +1,7 @@
 import { loadPlayed } from './vod.svelte.js';
 import { t } from './i18n.svelte.js';
 import { toggled } from './chancoll.js';
+import { remSync } from './reminders.svelte.js';
 
 // Shared channel list + favourites, loaded once per page load, plus Dispatcharr sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
@@ -214,6 +215,7 @@ async function syncNow(method = 'POST') {
     // AerioTV watch progress changed (read-only pull): fresh played marks
     if (st.prog !== prog && (prog !== -1 || st.prog > 0)) loadPlayed(true);
     prog = st.prog;
+    remSync(st.rem); // reminders changed by a Dispatcharr pull (AerioTV / another Zapp device)
     // a push still waiting (debounce, retry): look again shortly
     if (st.pending && (st.state === 'ok' || st.state === 'syncing') && method === 'GET') {
       clearTimeout(checkTimer);

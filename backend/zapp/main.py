@@ -7,6 +7,7 @@ import json
 import logging
 import mimetypes
 import os
+import time
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -168,6 +169,28 @@ async def sync_status(request):
     else:
         st = s.status()
     return JSONResponse({**st, "dw": w.status()}, headers={"Cache-Control": "no-store"})
+
+
+async def reminders(request):
+    """Default profile's EPG reminders, shared by its browsers / TVs and synced two-way with Dispatcharr App Data
+    (AerioTV categories.reminders; sync.py). GET -> {"rows": [[ch, start, end, title, name]], "rev"} (Unix s).
+    POST {"add": [rows], "del": ["ch:start"]} -> same answer. Other profiles: 404 (their reminders stay in the
+    browser)."""
+    from .sync import rem_row
+    s = request.app.state.sync
+    if _pid(request) != DEFAULT:
+        return JSONResponse({"error": "default profile only"}, status_code=404)
+    if request.method == "POST":
+        d = await _small_json(request, 64 * 1024)
+        add, dele = (d.get("add", []), d.get("del", [])) if isinstance(d, dict) else (None, None)
+        if not (isinstance(add, list) and isinstance(dele, list) and len(add) <= 200 and len(dele) <= 200
+                and all(isinstance(k, str) and len(k) < 40 for k in dele)):
+            return JSONResponse({"error": "bad body"}, status_code=400)
+        now = time.time()
+        rows = [r for r in (rem_row(x, now) for x in add) if r is not None]
+        s.edit_rems(rows, dele)
+        s.changed()  # Dispatcharr push, debounced (no-op when sync is off)
+    return JSONResponse({"rows": s.rems(), "rev": s.rem_rev}, headers={"Cache-Control": "no-store"})
 
 
 async def sync_mode(request):
@@ -1031,6 +1054,7 @@ app = Starlette(
         Route("/api/favourites/{cid:int}", favourite, methods=["PUT", "DELETE"]),
         Route("/api/sync", sync_status, methods=["GET", "POST"]),
         Route("/api/sync/mode", sync_mode, methods=["PUT"]),
+        Route("/api/reminders", reminders, methods=["GET", "POST"]),
         Route("/api/live/{cid:int}/index.m3u8", live_playlist),
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),

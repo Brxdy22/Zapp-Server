@@ -366,3 +366,86 @@ class WipeGuard(Base):
         dc.store = {}
         self.run_(s.run())
         self.assertEqual(len(got), 1)  # the second (lost) pull handed nothing on
+
+
+def rvalue(ids, rows, **kw):
+    v = value(ids, **kw)
+    v["categories"]["reminders"] = {"updatedAt": "2026-11-01T00:00:00Z", "deviceId": "TV-1",
+                                    "data": {"rows": rows, "other": 1}}
+    return v
+
+
+FUT = 4_000_000_000  # far future (Unix s)
+
+
+class Reminders(Base):
+    """dev65 reminders two-way (spec 4.4)."""
+
+    def run_(self, coro):
+        return asyncio.run(coro)
+
+    def test_pure(self):
+        self.assertEqual(sync.rem_row([1, FUT, FUT + 60, "T" * 80, "N"]), [1, FUT, FUT + 60, "T" * 60, "N"])
+        self.assertEqual(sync.rem_row([1, FUT, FUT + 60, "é" * 40, "x"])[3], "é" * 30)  # 60 bytes, char boundary
+        self.assertIsNone(sync.rem_row([1, FUT + 60, FUT, "", ""]))  # end before start
+        self.assertIsNone(sync.rem_row([True, FUT, FUT + 1]))
+        self.assertIsNone(sync.rem_row([1, 10, 20, "", ""], now=100))  # over
+        self.assertEqual(sync.rem_row([1, FUT, FUT + 1]), [1, FUT, FUT + 1, "", ""])
+        a, b, c = [1, FUT, FUT + 9, "a", "x"], [2, FUT, FUT + 9, "b", "y"], [3, FUT + 5, FUT + 9, "c", "z"]
+        self.assertEqual(sync.merge_rems(None, [a], [b], 0), [a, b])  # first sync: union
+        self.assertEqual(sync.merge_rems(["1:%d" % FUT, "2:%d" % FUT], [a], [a, b], 0), [a])  # local removal
+        self.assertEqual(sync.merge_rems(["1:%d" % FUT, "2:%d" % FUT], [a, b], [b], 0), [b])  # remote removal
+        self.assertEqual(sync.merge_rems(["1:%d" % FUT], [a, c], [a, b], 0), [a, b, c])  # both add
+        self.assertEqual(sync.rems_of({"categories": {"reminders": {"data": "x"}}}), None)
+        self.assertEqual(sync.rems_of({"categories": {}}), ([], False))
+
+    def test_pull_then_local_add_pushes_only_reminders(self):
+        self.set_local([1])
+        row = [7, FUT, FUT + 1800, "Show", "Chan"]
+        dc = FakeDC({PATH: rvalue([1], [row, [8, 100, 200, "old", "gone"]])})  # a past row: dropped, no write for it
+        s = self.mk(dc)
+        st = self.run_(s.run())
+        self.assertEqual(s.rems(), [row])
+        self.assertEqual(st["rem"], 1)
+        self.assertEqual(dc.puts, [])
+        new = [9, FUT + 3600, FUT + 5400, "Film", "Other"]
+        s.edit_rems([new])
+        self.run_(s.run(push=True))
+        sent = dc.puts[-1][1]["categories"]
+        self.assertEqual(sent["reminders"]["data"]["rows"], [row, new])
+        self.assertEqual(sent["reminders"]["data"]["other"], 1)  # unknown member kept
+        self.assertEqual(sent["reminders"]["deviceId"], s.device_id)
+        self.assertEqual(sent["favorites"]["updatedAt"], "2026-11-01T00:00:00Z")  # unchanged category untouched
+
+    def test_removals_both_ways(self):
+        a, b = [7, FUT, FUT + 60, "A", "x"], [8, FUT, FUT + 60, "B", "y"]
+        dc = FakeDC({PATH: rvalue([], [a, b])})
+        s = self.mk(dc)
+        self.run_(s.run())
+        s.edit_rems(dele=["7:%d" % FUT])  # Zapp removed a
+        self.run_(s.run(push=True))
+        self.assertEqual(dc.puts[-1][1]["categories"]["reminders"]["data"]["rows"], [b])
+        dc.store[PATH] = rvalue([], [])  # TV removed b
+        self.run_(s.run())
+        self.assertEqual(s.rems(), [])
+
+    def test_no_category_no_rows_no_write(self):
+        dc = FakeDC({PATH: value([1])})
+        s = self.mk(dc)
+        self.set_local([1])
+        self.run_(s.run())
+        self.assertEqual(dc.puts, [])
+        s.edit_rems([[7, FUT, FUT + 60, "A", "x"]])
+        self.run_(s.run(push=True))
+        self.assertEqual(dc.puts[-1][1]["categories"]["reminders"]["data"]["rows"], [[7, FUT, FUT + 60, "A", "x"]])
+
+    def test_malformed_left_alone(self):
+        v = value([1])
+        v["categories"]["reminders"] = {"updatedAt": "x", "data": {"rows": "bad"}}
+        dc = FakeDC({PATH: v})
+        s = self.mk(dc)
+        self.set_local([1])
+        s.edit_rems([[7, FUT, FUT + 60, "A", "x"]])
+        self.run_(s.run(push=True))
+        self.assertEqual(dc.puts, [])  # nothing else changed: no write, bad sub-object untouched
+        self.assertEqual(s.rems(), [[7, FUT, FUT + 60, "A", "x"]])  # kept locally

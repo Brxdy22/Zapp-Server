@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   ACCENTS, SWATCH, pushRecent, readRecent, lastOf, RECENT_MAX,
-  makeRem, readRems, toggleRem, remOk, splitDue, LEAD, REM_MAX,
+  makeRem, readRems, toggleRem, remOk, splitDue, LEAD, REM_MAX, fromRow, fromRows, toRow,
 } from './c3-core.js';
 
 const ch = (id) => ({ id, name: `C${id}`, number: id, logo_id: 7, extra: 'dropped' });
@@ -106,4 +106,15 @@ test('every new UI key exists in en.json', () => {
   for (const a of ACCENTS) keys.add(`accent.${a || 'default'}`);
   assert.ok(keys.size > 20);
   for (const k of keys) assert.ok(get(k) !== undefined, k);
+});
+
+test('reminder server rows <-> records (dev65 /api/reminders)', () => {
+  const T = 4_000_000_000;
+  const rec = fromRow([7, T, T + 1800, 'Show', 'Chan'], new Map([[`7:${T * 1000}`, 42]]));
+  assert.deepEqual(rec, { k: `7:${T * 1000}`, ch: 7, name: 'Chan', logo_id: 42, title: 'Show', s: T * 1000, e: (T + 1800) * 1000 });
+  assert.deepEqual(toRow(rec), [7, T, T + 1800, 'Show', 'Chan']);
+  const local = [{ ...rec }];
+  const got = fromRows([[8, T + 60, T + 120, '', 'B'], [7, T, T + 1800, 'Show', 'Chan'], [9, 1, 2, 'past', ''], ['bad']], local, Date.now());
+  assert.deepEqual(got.map((x) => [x.ch, x.logo_id]), [[7, 42], [8, null]]); // by start, past + bad out, logo kept
+  assert.deepEqual(fromRows(null, [], 0), []);
 });

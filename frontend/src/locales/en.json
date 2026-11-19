@@ -465,7 +465,7 @@
     "on": "Reminder set",
     "off": "Remove reminder",
     "key": "Remind me / remove reminder",
-    "hint": "A notification when a programme starts. Works while Zapp is open (tab or app).",
+    "hint": "A notification when a programme starts. Works while Zapp is open (tab or app). The Default profile's reminders are shared with its other devices and with AerioTV through Dispatcharr.",
     "perm": "Notifications",
     "permOn": "Allowed",
     "permOff": "Blocked in the browser: reminders show inside Zapp only.",

@@ -2,7 +2,7 @@
 // shows again (background timers may run late). Fires a browser notification (when allowed) plus an in-page
 // toast, then drops the reminder. Works while a Zapp tab or the installed app is open.
 import { mount } from 'svelte';
-import { RM, setRems } from './reminders.svelte.js';
+import { RM, dropRems } from './reminders.svelte.js';
 import { splitDue } from './c3-core.js';
 import { t, need } from './i18n.svelte.js';
 import { time } from './time.js';
@@ -15,7 +15,10 @@ export function schedule() {
   timer = 0;
   const now = Date.now();
   const { due, keep, next } = splitDue(RM.list, now);
-  if (keep.length !== RM.list.length) setRems(keep);
+  if (keep.length !== RM.list.length) {
+    const left = new Set(keep.map((r) => r.k));
+    dropRems(RM.list.filter((r) => !left.has(r.k)).map((r) => r.k)); // fired / over: gone on every device too
+  }
   due.forEach(fire);
   if (next != null) timer = setTimeout(schedule, Math.min(MAX_WAIT, Math.max(1000, next - now)));
 }

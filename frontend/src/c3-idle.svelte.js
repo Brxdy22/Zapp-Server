@@ -6,6 +6,7 @@ import { S } from './settings.svelte.js';
 import { MS, msOk, setHandlers, setMeta, setState, abs } from './media.svelte.js';
 import { goChannel, lastChannel } from './recent.svelte.js';
 import { RM, startReminders } from './reminders.svelte.js';
+import { pid } from './profiles.svelte.js';
 
 export function start(L) {
   L.t = t;
@@ -26,7 +27,7 @@ export function start(L) {
       if (typeof h === 'string' && h.startsWith('#/')) location.hash = h;
     });
   }
-  if (RM.list.length) startReminders();
+  if (RM.list.length || pid === 1) startReminders(); // Default profile: the server list may have some (dev65)
   if (msOk) liveSession();
 }
 

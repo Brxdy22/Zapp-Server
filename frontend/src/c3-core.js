@@ -66,6 +66,22 @@ export function toggleRem(list, ch, prog) {
   return [...list, makeRem(ch, prog)].sort((a, b) => a.s - b.s).slice(0, REM_MAX);
 }
 
+// Server rows (GET /api/reminders, dev65: shared by the default profile's devices + AerioTV via Dispatcharr):
+// [channel id, start s, end s, title, channel name].
+/** Server row -> reminder record (logo from the local record of the same key, when there is one). */
+export function fromRow(r, logos) {
+  const s = r[1] * 1000;
+  const k = remKey(r[0], s);
+  return { k, ch: r[0], name: r[4] || '', logo_id: logos?.get(k) ?? null, title: r[3] || '', s, e: r[2] * 1000 };
+}
+/** Reminder record -> server row. */
+export const toRow = (x) => [x.ch, Math.floor(x.s / 1000), Math.ceil(x.e / 1000), x.title || '', x.name || ''];
+/** Server rows -> clean local list (same rules as readRems), local logos kept. */
+export function fromRows(rows, local, now) {
+  const logos = new Map((local || []).map((x) => [x.k, x.logo_id]));
+  return readRems((Array.isArray(rows) ? rows : []).filter((r) => Array.isArray(r) && r.length >= 3).map((r) => fromRow(r, logos)), now);
+}
+
 /** Can a reminder be set for this programme? (real programme, not started yet) */
 export const remOk = (prog, now) => !!prog && !prog.none && Number.isFinite(prog.s) && prog.s > now;
 

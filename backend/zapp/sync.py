@@ -16,6 +16,13 @@ Ids Zapp does not know (gone, not built yet) are kept, never dropped.
 Everything runs in background tasks with short timeouts; the star toggle only
 touches SQLite and marks the list dirty.
 
+Reminders (dev65, spec 4.4, categories.reminders): two-way for the default profile. Row = [channelId, start,
+end (Unix s), title (<= 60 B), channelName (<= 40 B)], identity channelId + start, future only (rows whose end
+passed are dropped), cap 200; removal = absence. Same three-way merge by identity against the last agreed keys
+(meta "aerio.remBase"). Zapp's own list lives in meta "rem.rows" (the browsers / TVs of the default profile
+read and change it through /api/reminders); rows of channels Zapp does not know are kept. A malformed reminders
+sub-object is left alone (never read, never written). Only categories that changed are rewritten.
+
 Profiles (0.5): sync is tied to the default profile (PROFILE = 1) only. Its favourites are the two-way list and
 the pulled progress counts for it alone (playback._merged); other profiles never sync. The protocol is unchanged."""
 import asyncio
@@ -102,6 +109,67 @@ def now_iso(after=None) -> str:
                                              if isinstance(c, dict)]
         t = max([t] + [_parse(x) + 1 for x in stamps])
     return datetime.fromtimestamp(int(t), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+REM_CAP = 200
+TITLE_B, NAME_B = 60, 40
+
+
+def _cut(s, n):
+    """s cut to n UTF-8 bytes on a character boundary."""
+    s = s if isinstance(s, str) else ""
+    b = s.encode("utf-8")
+    return s if len(b) <= n else b[:n].decode("utf-8", "ignore")
+
+
+def rem_row(r, now=None):
+    """A clean reminder row [ch, start, end, title, name] or None (bad, or over when now is given)."""
+    if not (isinstance(r, list) and len(r) >= 3 and _int(r[0]) and _int(r[1]) and _int(r[2])):
+        return None
+    ch, s, e = r[0], r[1], r[2]
+    if not (0 < ch < 2 ** 53 and 0 < s < e < 2 ** 40) or (now is not None and e <= now):
+        return None
+    t = r[3] if len(r) > 3 and isinstance(r[3], str) else ""
+    n = r[4] if len(r) > 4 and isinstance(r[4], str) else ""
+    return [ch, s, e, _cut(t, TITLE_B), _cut(n, NAME_B)]
+
+
+def rem_key(r) -> str:
+    return f"{r[0]}:{r[1]}"
+
+
+def rems_clean(rows, now=None) -> list:
+    """Clean rows, one per identity (first wins), by start, cap REM_CAP."""
+    out, seen = [], set()
+    for r in rows if isinstance(rows, list) else []:
+        c = rem_row(r, now)
+        if c is not None and rem_key(c) not in seen:
+            seen.add(rem_key(c))
+            out.append(c)
+    out.sort(key=lambda r: (r[1], r[0]))
+    return out[:REM_CAP]
+
+
+def rems_of(value):
+    """(rows, readable) from categories.reminders; None when the sub-object is there but malformed (spec reader
+    rule 1: ignore it alone). No value / no category = ([], False)."""
+    sub = ((value or {}).get("categories") or {}).get("reminders") if isinstance(value, dict) else None
+    if sub is None:
+        return [], False
+    if not isinstance(sub, dict) or not isinstance(sub.get("data"), dict) or not isinstance(sub["data"].get("rows"), list):
+        return None
+    return rems_clean(sub["data"]["rows"]), True
+
+
+def merge_rems(base, local, remote, now) -> list:
+    """Three-way merge by identity (base = agreed keys or None: union). Remote rows first (local fields win for a
+    shared key: Zapp's title / name), past rows dropped, by start, cap REM_CAP."""
+    b = set(base or ())
+    lk = {rem_key(r): r for r in local}
+    rk = {rem_key(r) for r in remote}
+    out = [lk.get(rem_key(r), r) for r in remote if not (rem_key(r) in b and rem_key(r) not in lk)]
+    out += [r for k, r in lk.items() if k not in rk and k not in b]
+    return rems_clean(out, now)
 
 
 def favs_of(value: dict) -> list[int]:
@@ -192,16 +260,20 @@ def check(value) -> str | None:
     return None
 
 
-def build(value: dict | None, ids: list[int], device_id: str, ts: str) -> dict:
-    """New value: the fetched one with only favourites + envelope replaced."""
+def build(value: dict | None, ids: list[int] | None, device_id: str, ts: str, rems: list | None = None) -> dict:
+    """New value: the fetched one with only favourites (ids not None) / reminders (rems not None) + envelope
+    replaced."""
     out = copy.deepcopy(value) if value else {"schemaVersion": KNOWN_VERSION, "categories": {}}
     cats = out.setdefault("categories", {})
-    old = cats.get("favorites") if isinstance(cats.get("favorites"), dict) else {}
-    sub = dict(old)  # keeps "extra" and any unknown sub-object fields
-    data = dict(old.get("data")) if isinstance(old.get("data"), dict) else {}
-    data["ids"] = ids  # unknown data members round-trip
-    sub.update(updatedAt=ts, deviceId=device_id, data=data)
-    cats["favorites"] = sub
+    for name, member, v in (("favorites", "ids", ids), ("reminders", "rows", rems)):
+        if v is None:
+            continue
+        old = cats.get(name) if isinstance(cats.get(name), dict) else {}
+        sub = dict(old)  # keeps "extra" and any unknown sub-object fields
+        data = dict(old.get("data")) if isinstance(old.get("data"), dict) else {}
+        data[member] = v  # unknown data members round-trip
+        sub.update(updatedAt=ts, deviceId=device_id, data=data)
+        cats[name] = sub
     out.update(schemaVersion=KNOWN_VERSION, deviceId=device_id, platform="web",
                appVersion=f"zapp-{__version__}", updatedAt=ts)
     return out
@@ -234,6 +306,7 @@ class FavSync:
         self.on_progress = None  # async (rows) -> None; set by main (Playback.set_aerio in a thread)
         self.prog_rev = 0  # bumps when pulled progress changed (frontend refetches played marks)
         self.seen = None  # hash of the value as last read (peek / dwatch.py)
+        self.rem_rev = 0  # bumps when the reminders changed (browsers / TVs refetch /api/reminders)
         self.device_id = self._meta("aerio.deviceId")
         if not self.device_id:
             self.device_id = str(uuid.uuid4()).upper()
@@ -272,6 +345,38 @@ class FavSync:
         self.conn.commit()
         self.rev += 1
 
+    # --- reminders (default profile; meta, tiny) ---
+    def rems(self) -> list:
+        raw = self._meta("rem.rows")
+        try:
+            return rems_clean(json.loads(raw), time.time()) if raw else []
+        except ValueError:
+            return []
+
+    def set_rems(self, rows):
+        """Store the list; any change bumps rem_rev (status "rem": the profile's other devices refetch)."""
+        rows = rems_clean(rows, time.time())
+        if rows == self.rems():
+            return rows
+        self._set_meta("rem.rows", json.dumps(rows, separators=(",", ":"), ensure_ascii=False))
+        self.rem_rev += 1
+        return rows
+
+    def edit_rems(self, add=(), dele=()):
+        """/api/reminders: add rows, drop keys (the route then calls changed(): push like a star toggle)."""
+        gone = set(dele)
+        cur = [r for r in self.rems() if rem_key(r) not in gone]
+        have = {rem_key(r) for r in cur}
+        return self.set_rems(cur + [r for r in add if rem_key(r) not in have])
+
+    def rem_base(self):
+        raw = self._meta("aerio.remBase")
+        try:
+            v = json.loads(raw) if raw is not None else None
+        except ValueError:
+            return None
+        return [k for k in v if isinstance(k, str)] if isinstance(v, list) else None
+
     def _backup(self, value):
         """Once, before Zapp's first ever write: keep the untouched value (private file)."""
         if self.backup_dir is None:
@@ -287,7 +392,7 @@ class FavSync:
 
     def status(self) -> dict:
         return {"state": self.state, "error": self.error, "lastOk": self.last_ok, "rev": self.rev,
-                "pending": self.dirty, "mode": self.mode, "prog": self.prog_rev}
+                "pending": self.dirty, "mode": self.mode, "prog": self.prog_rev, "rem": self.rem_rev}
 
     # --- remote ---
     async def _key(self):
@@ -343,18 +448,34 @@ class FavSync:
             return
         await self._progress(value)
         remote, base, hold = remote_view(value, self.base())
-        if hold and not self.dirty:
-            log.warning("[DSYNC] %s: remote favourites empty, %d agreed: kept, nothing applied", self.key, len(base))
-            self.last_pull = time.time()
-            self.state, self.error = "ok", ""
-            return
         was_dirty = self.dirty
         self.dirty = False  # local edits from here on are caught by the next push
-        result = merge(base, self.local(), remote)
-        self._set_local(result)
-        self.last_pull = time.time()
-        if result == remote:
-            self._set_base(result)
+        result = None  # None: favourites left alone this round
+        if hold and not was_dirty:
+            log.warning("[DSYNC] %s: remote favourites empty, %d agreed: kept, nothing applied", self.key, len(base))
+        else:
+            result = merge(base, self.local(), remote)
+            self._set_local(result)
+        now = time.time()
+        rv = rems_of(value)
+        rems = rkeys = None  # None: reminders left alone (malformed remote sub-object)
+        if rv is None:
+            log.warning("[DSYNC] malformed %s reminders, left alone", self.key)
+        else:
+            rrows, readable = rv
+            rkeys = [rem_key(r) for r in rrows if r[2] > now]
+            rems = self.set_rems(merge_rems(self.rem_base() if readable else None, self.rems(), rrows, now))
+        self.last_pull = now
+        fav_same = result is None or result == remote
+        rem_same = rems is None or [rem_key(r) for r in rems] == rkeys
+        if fav_same and rem_same:
+            if result is not None:
+                self._set_base(result)
+            if rems is not None:
+                self._set_meta("aerio.remBase", json.dumps([rem_key(r) for r in rems]))
+            if result is None and rem_same:
+                self.state, self.error = "ok", ""
+                return
         elif self.mode != "on" or ro:
             self.dirty = was_dirty
             self.state, self.error = "readonly", ro or "read-only mode"
@@ -362,7 +483,8 @@ class FavSync:
         else:
             if value is not None and not self._meta("aerio.backup"):
                 self._backup(value)
-            body = compact(build(value, result, self.device_id, now_iso(value)))
+            body = compact(build(value, None if fav_same else result, self.device_id, now_iso(value),
+                                 None if rem_same else rems))
             r = await self.dc.put(f"{BASE}{self.key}/", content=body.encode(),
                                   headers={"Content-Type": "application/json"}, timeout=TIMEOUT)
             if r.status_code >= 300:
@@ -372,8 +494,12 @@ class FavSync:
                     self.state, self.error = "error", f"write refused ({r.status_code})"
                     return
                 r.raise_for_status()
-            log.info("[DSYNC] PUT %s %d bytes, %d favourites", self.key, len(body), len(result))
-            self._set_base(result)
+            log.info("[DSYNC] PUT %s %d bytes, %d favourites, %d reminders", self.key, len(body),
+                     len(result or ()), len(rems or ()))
+            if result is not None:
+                self._set_base(result)
+            if rems is not None:
+                self._set_meta("aerio.remBase", json.dumps([rem_key(r) for r in rems]))
         self.state, self.error, self.last_ok, self.fails = "ok", "", time.time(), 0
 
     async def _progress(self, value):
