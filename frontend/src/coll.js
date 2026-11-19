@@ -48,6 +48,9 @@ export function nextPart(tiles) {
 // Small client cache for the title page row / collection page (5 min, in-flight shared, failures dropped)
 const TTL = 300000;
 const cache = new Map();
+/** Forget the cached answer for url (the header art arrived later: next getColl asks the server). */
+export const dropColl = (url) => void cache.delete(url);
+
 export function getColl(url, f = fetch) {
   if (!url) return Promise.resolve(null);
   const c = cache.get(url);

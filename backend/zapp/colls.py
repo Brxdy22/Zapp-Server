@@ -2,7 +2,7 @@
 collection page (#/collection/<key>). GET /api/vod/collection?key=<slug>&name=<raw name>.
 
 Data: the `collections` table (themes.coll_rows, rebuilt by the theme sync; never per request) and the
-tmdb_text (kind, coll) index. No TMDB call here. The table is read whole into a small in-memory index (~1k rows)
+tmdb_text (kind, coll) index. One TMDB call at most per collection (dev65 header art, background, _fetch_art). The table is read whole into a small in-memory index (~1k rows)
 once per rebuild (themes.coll_gen). A collection is found by its key, else by its raw name (a slug clash can give
 a name a new key on a later rebuild: links that carry both still open). Parts = every library movie of the
 collection (first row per TMDB id: provider copies left out), by year; cards shared by all profiles (LRU,
@@ -23,6 +23,7 @@ from urllib.parse import quote
 
 from . import db as dbm
 from .body import Body, Lru
+from .playback import _img
 from .profiles import DEFAULT
 
 log = logging.getLogger("zapp.colls")
@@ -54,6 +55,8 @@ class Colls:
         self.shelf_base = None  # (stamp, rows (key, name, n, art) by pop, {key: tile}, raw names listed)
         self.lately = {}  # pid -> (stamp, seen set, frozenset of collection raw names with a part seen)
         self.shelf_bodies = Lru(SHELF_BODIES)  # (pid, page) -> ((stamp, lately names), Body)
+        self.arts = {}  # key -> header art URL (None: tried, TMDB had none) for parts with no cached backdrop
+        self.art_jobs = {}  # key -> task: one TMDB fetch per collection however many askers
 
     def _gen(self):
         return getattr(getattr(self.s, "themes", None), "coll_gen", 0)
@@ -156,18 +159,56 @@ class Colls:
                 f.add_done_callback(lambda _f, fk=fk: self.building.pop(fk, None))
             got = self.parts.put(ck, (stamp, *await asyncio.shield(f)))
         _, cards, idl, art = got
+        later = False
+        if art is None:  # no part has a cached backdrop: the art part's TMDB page, fetched once in the background
+            art = self.arts.get(ck)
+            if art is None and ck not in self.arts:
+                later = self._fetch_art(ck, c[5])
         done = await self._finished(pid)
         w = tuple(i for i, ids in enumerate(idl) if any(x in done for x in ids))
         bk = (ck, pid)
         hit = self.bodies.get(bk)
-        if hit and hit[0] == (stamp, w):
+        if hit and hit[0] == (stamp, w, art, later):
             return hit[1]
         ws = set(w)
         parts = [{**p, "w": 1} if i in ws else p for i, p in enumerate(cards)]
-        b = Body({"key": ck, "name": c[1], "title": title_of(c[1]), "n": len(parts), "y0": c[3], "y1": c[4],
-                  "art": art, "parts": parts})
-        self.bodies.put(bk, ((stamp, w), b))
+        d = {"key": ck, "name": c[1], "title": title_of(c[1]), "n": len(parts), "y0": c[3], "y1": c[4],
+             "art": art, "parts": parts}
+        if later:
+            d["later"] = True  # art on its way: the page asks again shortly
+        b = Body(d)
+        self.bodies.put(bk, ((stamp, w, art, later), b))
         return b
+
+    def _fetch_art(self, ck, tid) -> bool:
+        """Header art for a collection whose parts have no cached backdrop (dev65; most of them: TMDB pages are
+        cached only for titles someone opened). One background TMDB /movie call for the art part (the same cache
+        row the title page uses, so that page is warm too): the collection's own backdrop, else the movie's.
+        True while a fetch runs (the answer says "later"); never blocks the page."""
+        tm = getattr(self.s, "tmdb", None)
+        if tm is None or not getattr(tm, "on", False) or not tid:
+            self.arts[ck] = None
+            return False
+        if ck in self.art_jobs:
+            return True
+
+        async def run():
+            try:
+                t = await tm._tmdb(f"tmdb:movie:{tid}", f"/movie/{tid}",
+                                   {"append_to_response": "credits,release_dates", "language": "en-US"},
+                                   tm._trim_movie)
+                t = t if isinstance(t, dict) else {}
+                if len(self.arts) > 4000:
+                    self.arts.clear()
+                self.arts[ck] = _img("backdrop", t.get("cbackdrop") or t.get("backdrop"))
+            except Exception as e:  # never str(e)
+                log.warning("collection art %s: %s", ck, type(e).__name__)
+                self.arts[ck] = None
+            finally:
+                self.art_jobs.pop(ck, None)
+
+        self.art_jobs[ck] = asyncio.ensure_future(run())
+        return True
 
     # ---------- Collections shelf (Dashboard Catalog row) ----------
     def _tiles(self, rows):

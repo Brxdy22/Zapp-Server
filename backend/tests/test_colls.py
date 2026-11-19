@@ -20,8 +20,8 @@ from test_similar import FakeStats
 
 
 class NoTmdb:
-    """Fails the test when anything asks TMDB."""
-    on = True
+    """Fails the test when anything asks TMDB. on=False: no TMDB key (dev65 header art fetch never starts)."""
+    on = False
 
     def __getattr__(self, name):
         raise AssertionError(f"TMDB asked: {name}")
@@ -175,3 +175,60 @@ class EndpointTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeTmdb:
+    on = True
+
+    def __init__(self, val):
+        self.val, self.calls, self.gate = val, [], asyncio.Event()
+
+    @staticmethod
+    def _trim_movie(d):
+        return d
+
+    async def _tmdb(self, key, path, params, trim, ttl=0):
+        self.calls.append(key)
+        await self.gate.wait()
+        return self.val
+
+
+class ArtTest(Base):
+    """dev65: header art fetched once in the background when no part has a cached backdrop."""
+
+    async def test_art_later_then_set(self):
+        tm = self.state.tmdb = FakeTmdb({"backdrop": "/movie.jpg", "cbackdrop": "/coll.jpg"})
+        d = await self.get("space-trek-collection")
+        self.assertIsNone(d["art"])
+        self.assertTrue(d["later"])
+        d2 = await self.get("space-trek-collection")  # second asker while it runs: no second call
+        self.assertTrue(d2["later"])
+        self.assertEqual(len(tm.calls), 1)
+        self.assertTrue(tm.calls[0].startswith("tmdb:movie:"))
+        tm.gate.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        d3 = await self.get("space-trek-collection")
+        self.assertEqual(d3["art"], "/api/vod/image/backdrop/coll.jpg")  # the collection's own backdrop first
+        self.assertNotIn("later", d3)
+        self.assertEqual(len(tm.calls), 1)
+
+    async def test_no_art_at_tmdb_tried_once(self):
+        tm = self.state.tmdb = FakeTmdb(False)
+        tm.gate.set()
+        await self.get("space-trek-collection")
+        for _ in range(5):
+            await asyncio.sleep(0)
+        d = await self.get("space-trek-collection")
+        self.assertIsNone(d["art"])
+        self.assertNotIn("later", d)
+        await self.get("space-trek-collection")
+        self.assertEqual(len(tm.calls), 1)
+
+    async def test_movie_backdrop_fallback(self):
+        tm = self.state.tmdb = FakeTmdb({"backdrop": "/movie.jpg", "cbackdrop": None})
+        tm.gate.set()
+        await self.get("space-trek-collection")
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.assertEqual((await self.get("space-trek-collection"))["art"], "/api/vod/image/backdrop/movie.jpg")

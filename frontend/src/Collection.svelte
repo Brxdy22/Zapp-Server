@@ -6,7 +6,7 @@
   import Shelf from './Shelf.svelte';
   import { seed, back, play, PL, loadPlayed } from './vod.svelte.js';
   import { seedOf } from './similar.js';
-  import { collUrl, collTiles, nextPart, getColl } from './coll.js';
+  import { collUrl, collTiles, nextPart, getColl, dropColl } from './coll.js';
   import { t, tp } from './i18n.svelte.js';
 
   let { key = '', name = '' } = $props();
@@ -15,10 +15,29 @@
   let err = $state(0); // 0 | 404 | 1
   $effect(() => {
     let alive = true;
-    getColl(collUrl(key, name))
-      .then((x) => alive && (x ? (d = x) : (err = 404)))
+    let timer = 0;
+    const url = collUrl(key, name);
+    // header art on its way (server fetches it once in the background): ask again twice, art only
+    const later = (x, n) => {
+      if (!x?.later || !alive || n > 2) return;
+      timer = setTimeout(() => {
+        dropColl(url);
+        getColl(url)
+          .then((y) => {
+            if (!alive || !y) return;
+            if (y.art && d && !d.art) d = { ...d, art: y.art };
+            later(y, n + 1);
+          })
+          .catch(() => {});
+      }, n * 1500);
+    };
+    getColl(url)
+      .then((x) => alive && (x ? ((d = x), later(x, 1)) : (err = 404)))
       .catch(() => alive && (err = 1));
-    return () => (alive = false);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
   });
   $effect(() => loadPlayed());
 

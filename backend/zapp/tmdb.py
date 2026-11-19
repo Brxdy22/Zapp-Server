@@ -187,6 +187,7 @@ class Tmdb:
             "vote": _num(d.get("vote_average")), "votes": d.get("vote_count") or 0,
             "pop": round(d.get("popularity") or 0, 3),
             "backdrop": d.get("backdrop_path"), "poster": d.get("poster_path"), "cert": cert or "",
+            "cbackdrop": (d.get("belongs_to_collection") or {}).get("backdrop_path"),  # collection page art (dev65)
             "cast": [{"id": c["id"], "name": c.get("name"), "role": c.get("character") or "",
                       "photo": c.get("profile_path")} for c in (credits.get("cast") or [])[:CAST_MAX] if c.get("id")],
             "directors": [{"id": c["id"], "name": c.get("name")} for c in credits.get("crew") or []
