@@ -72,3 +72,25 @@ class Store(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdultCap(unittest.TestCase):
+    """dev65 live rating cap: a kid profile never gets a channel Dispatcharr flags adult, even in an allowed group."""
+
+    def test_visible_drops_adult_for_kids_only(self):
+        data = {"channels": [{"id": 1, "group_id": 10}, {"id": 2, "group_id": 10, "adult": True},
+                             {"id": 3, "group_id": 20, "adult": True}],
+                "groups": [{"id": 10, "name": "A"}, {"id": 20, "name": "B"}]}
+        kid = visible(data, set(), set(), frozenset({10, 20}))
+        self.assertEqual([c["id"] for c in kid["channels"]], [1])
+        self.assertEqual([g["id"] for g in kid["groups"]], [10])  # group left with no channel drops
+        self.assertIs(visible(data, set(), set()), data)  # normal profile: untouched
+
+    def test_live_ok(self):
+        from zapp.kids import Kids
+        k = Kids.__new__(Kids)
+        k.allow = {5: frozenset({10})}
+        self.assertTrue(k.live_ok(5, 10))
+        self.assertFalse(k.live_ok(5, 10, True))
+        self.assertFalse(k.live_ok(5, 11))
+        self.assertTrue(k.live_ok(1, 11, True))  # not a kid profile

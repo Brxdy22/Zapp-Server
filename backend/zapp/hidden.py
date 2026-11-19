@@ -19,11 +19,12 @@ MAX = 5000  # marks per profile and kind
 
 def visible(data: dict, hc: set, hg: set, allow=None) -> dict:
     """The channel list without hidden channels / groups (groups left with no channel drop too). Same object
-    when nothing is hidden. allow: a kid profile's live group ids (kids.py), only those stay."""
+    when nothing is hidden. allow: a kid profile's live group ids (kids.py), only those stay, and never a channel
+    Dispatcharr flags adult (dev65: the live rating cap; Dispatcharr's EPG carries no programme ratings)."""
     if not hc and not hg and allow is None:
         return data
     ch = [c for c in data["channels"] if c["id"] not in hc and c.get("group_id") not in hg
-          and (allow is None or c.get("group_id") in allow)]
+          and (allow is None or (c.get("group_id") in allow and not c.get("adult")))]
     used = {c.get("group_id") for c in ch}
     return {**data, "channels": ch, "groups": [g for g in data["groups"] if g["id"] in used]}
 

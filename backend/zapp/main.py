@@ -185,8 +185,8 @@ async def _channel(request):
     if not ch:
         raise HTTPException(404)
     k = getattr(request.app.state, "kids", None)
-    if k is not None and not k.live_ok(_pid(request), ch.get("group_id")):
-        raise HTTPException(403)  # kid profile: channel outside its groups
+    if k is not None and not k.live_ok(_pid(request), ch.get("group_id"), ch.get("adult", False)):
+        raise HTTPException(403)  # kid profile: channel outside its groups, or flagged adult
     return ch
 
 

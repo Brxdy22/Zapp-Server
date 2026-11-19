@@ -89,6 +89,8 @@ class Channels:
                 "logo_id": c.get("effective_logo_id", c.get("logo_id")),
                 "tvg_id": c.get("effective_tvg_id", c.get("tvg_id")),
             }
+            if c.get("is_adult"):
+                row["adult"] = True  # Dispatcharr's adult flag: never in a kid profile (dev65); absent = not adult
             catchup(row, c)
             out.append(row)
         out.sort(key=lambda c: (c["number"] is None, c["number"] or 0, c["name"]))

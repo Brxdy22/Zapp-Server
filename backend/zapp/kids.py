@@ -169,9 +169,9 @@ class Kids:
     def any_cap(self) -> bool:
         return any(any(r) for r in self.ranks.values())
 
-    def live_ok(self, pid, group_id) -> bool:
+    def live_ok(self, pid, group_id, adult=False) -> bool:
         a = self.allow.get(pid)
-        return a is None or group_id in a
+        return a is None or (group_id in a and not adult)
 
     def refuse(self, pid, path, method) -> bool:
         """True: a kid profile may not make this call."""
