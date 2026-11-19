@@ -490,6 +490,7 @@
         {:else if t.slow}
           <div class="err slow" role="status">
             <p>{tt('player.slowStart')}</p>
+            {#if t.src}<small class="src">{tt('player.slowSource', { n: t.src.n, m: t.src.m })}</small>{/if}
             <small>{tt('player.slowHint')}</small>
             <button class="retry" onclick={() => retry(i)} onpointerdown={(e) => e.stopPropagation()}>{tt('player.retry')}</button>
           </div>
@@ -800,6 +801,10 @@
   .err small {
     color: #bbb;
     word-break: break-word;
+  }
+  .err small.src {
+    color: #eee;
+    font-variant-numeric: tabular-nums;
   }
   .retry {
     width: auto;

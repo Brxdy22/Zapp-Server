@@ -15,7 +15,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, kids, kidvod, profiles, state, tvrows
+from . import auth, config, db, devices, edge, kids, kidvod, profiles, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -240,6 +240,12 @@ async def live_tracks(request):
 async def live_info(request):
     return JSONResponse(await request.app.state.live.stats((await _channel(request))["uuid"]),
                         headers={"Cache-Control": "no-store"})
+
+
+async def live_source(request):
+    """{"n", "m"}: the Dispatcharr stream (n of m) the channel plays now, for the "Still trying" note; {} unknown."""
+    ch = await _channel(request)
+    return JSONResponse(await request.app.state.srcinfo.get(ch["id"], ch["uuid"]), headers={"Cache-Control": "no-store"})
 
 
 async def live_segment(request):
@@ -871,6 +877,7 @@ async def lifespan(app):
     app.state.channels.on_remap = app.state.hidden.reload
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
+    app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
     app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80)
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
@@ -1029,6 +1036,7 @@ app = Starlette(
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
         Route("/api/live/{cid:int}/tracks", live_tracks),
         Route("/api/live/{cid:int}/info", live_info),
+        Route("/api/live/{cid:int}/source", live_source),
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),
         Route("/api/vod/movies", vod_movies),

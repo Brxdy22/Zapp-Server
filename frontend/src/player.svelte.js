@@ -15,6 +15,7 @@ import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 import { wakeAct, WAKE_MS } from './wake.js';
 import { applyAspect, aspectOf } from './aspect.js';
+import { srcOf, sameSrc } from './srcline.js';
 
 let Hls = null;
 let hlsP = null;
@@ -90,6 +91,7 @@ class Tile {
   autoMuted = $state(false);
   wait = $state(false); // live stalled > STALL_MS while meant to play: "Reconnecting..." chip
   slow = $state(false); // cold start with no picture after SLOW_MS: "Still trying" note + Retry (no endless spinner)
+  src = $state.raw(null); // while slow: { n, m } = Dispatcharr source n of m (GET /api/live/<id>/source), else null
 }
 const STALL_MS = 3000;
 export const SLOW_MS = 15000;
@@ -110,6 +112,7 @@ const R = Array.from({ length: N }, () => ({
   dvr: false, // user seeked back: hls.js live catch-up is off until LIVE
   wait: 0, // TV: staggered start pending (resumeOthers)
   slow: 0, // cold start timer (watchSlow)
+  sp: 0, // source line poll while the "Still trying" note shows (srcPoll)
 }));
 
 // Server-side viewer ids: one per tile per page load
@@ -275,15 +278,35 @@ export function attach(i, el) {
 // channel or stop. No polling.
 function unslow(i) {
   clearTimeout(R[i].slow);
-  R[i].slow = 0;
+  clearTimeout(R[i].sp);
+  R[i].slow = R[i].sp = 0;
   if (T[i].slow) T[i].slow = false;
+  if (T[i].src) T[i].src = null;
 }
 function watchSlow(i, ch) {
   unslow(i);
   R[i].slow = setTimeout(() => {
     R[i].slow = 0;
-    if (!R[i].played && T[i].ch === ch && !T[i].error && !T[i].blocked && !R[i].wasPaused) T[i].slow = true;
+    if (!R[i].played && T[i].ch === ch && !T[i].error && !T[i].blocked && !R[i].wasPaused) {
+      T[i].slow = true;
+      srcPoll(i, ch);
+    }
   }, SLOW_MS);
+}
+// "Source n of m" under the note: one small call now, then every SRC_MS while the note shows (Dispatcharr may
+// move to its next stream meanwhile). Stops with unslow (playing, error, new channel, stop).
+const SRC_MS = 6000;
+function srcPoll(i, ch) {
+  fetch(`/api/live/${ch.id}/source`)
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then((d) => {
+      if (!T[i].slow || T[i].ch !== ch) return;
+      const v = srcOf(d);
+      if (!sameSrc(T[i].src, v)) T[i].src = v;
+      clearTimeout(R[i].sp);
+      R[i].sp = setTimeout(() => T[i].slow && T[i].ch === ch && srcPoll(i, ch), SRC_MS);
+    });
 }
 
 // Autoplay with a per-start token so stale retries are ignored. AbortError

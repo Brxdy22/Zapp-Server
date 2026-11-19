@@ -1013,6 +1013,7 @@
   "player": {
     "reconnecting": "Reconnecting...",
     "slowStart": "Still trying to start this channel…",
+    "slowSource": "Source {n} of {m}",
     "slowHint": "The source is slow or not sending. Zapp keeps trying; Retry starts it again.",
     "mini": "Mini player (arrows move, shift+arrows resize)",
     "play": "Play",
