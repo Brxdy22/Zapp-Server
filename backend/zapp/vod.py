@@ -143,8 +143,8 @@ class Source:
         if r is not None:
             try:
                 await r.aclose()
-            except Exception:
-                pass
+            except Exception as e:  # upstream already closed
+                log.debug("upstream close: %r", e)
 
     async def open(self, rng: str | None):
         """Open upstream (closing any open response first). Returns the
@@ -201,8 +201,8 @@ class Source:
             self.cur = None
         try:
             await r.aclose()
-        except Exception:
-            pass
+        except Exception as e:  # upstream already closed
+            log.debug("upstream close: %r", e)
 
     async def stop(self):
         """Upstream off: close our response, then tell Dispatcharr to drop the

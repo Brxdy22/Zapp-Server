@@ -170,8 +170,8 @@ class Quality:
                   "SELECT item, sid FROM aerio_progress WHERE kind = 'episode' AND sid IS NOT NULL"):
             try:
                 sids.update(self.db.execute(q).fetchall())
-            except Exception:
-                pass
+            except Exception as e:  # optional table missing on a bare DB: skip that source of sids
+                log.debug("quality sid query skipped: %r", e)
         for key, value in rows:
             try:
                 info = json.loads(value)

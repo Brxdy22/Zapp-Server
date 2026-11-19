@@ -265,8 +265,8 @@ class Sources:
         if not self.hosts:  # same-provider slot hold (Vod GAP): one accounts read, never in the way
             try:
                 await asyncio.wait_for(self.accounts(), 3)
-            except Exception:
-                pass
+            except Exception as e:  # slot hold is best effort; the pick is stored either way
+                log.debug("accounts read for slot hold failed: %r", e)
         if isinstance(pk, str) and pk != key:
             playing = getattr(self.vod, "sources", {})
             for k in [k for k in self.vod.meta if isinstance(k, str) and k != key]:

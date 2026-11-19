@@ -17,6 +17,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import time
@@ -26,6 +27,8 @@ from starlette.responses import JSONResponse, Response
 from . import kidvod
 from .profiles import DEFAULT
 from .titles import disp
+
+log = logging.getLogger("zapp.tvrows")
 
 WATCH_MAX = 20
 FAV_MAX = 30
@@ -244,8 +247,8 @@ async def handoff_route(request):
         if shows is not None and i not in shows.eps:
             try:
                 await shows.episode(i)
-            except Exception:
-                pass
+            except Exception as e:  # best effort warm-up; the title check below decides
+                log.debug("episode %s warm-up failed: %r", i, e)
     kid = await _kid_sets(st, pid)
     if kid is not None and not await kidvod.title_ok(st, "movies" if kind == "movie" else "episodes", i, *kid):
         return _err("not for kid profiles", "kid", 403)

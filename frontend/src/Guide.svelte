@@ -130,14 +130,16 @@
     loadGuide();
     // now line: no ticks while the tab is hidden, catch up on return
     const t = setInterval(() => !document.hidden && (now = Date.now()), TICK);
-    const g = setInterval(loadGuide, REFRESH);
+    // 30 min refresh skipped while hidden (missed = load on return)
+    let away = 0, missed = false;
+    const g = setInterval(() => (document.hidden ? (missed = true) : loadGuide()), REFRESH);
     // back after a long spell away (TV sleep: the 30 min timer may not have run): fresh guide at once
-    let away = 0;
     const vis = () => {
       if (document.hidden) return void (away = Date.now());
       now = Date.now();
-      if (away && now - away > 10 * MIN) loadGuide();
+      if (missed || (away && now - away > 10 * MIN)) loadGuide();
       away = 0;
+      missed = false;
     };
     document.addEventListener('visibilitychange', vis);
     const woke = (e) => +e.detail > 10 * MIN && loadGuide(); // APK 0.3.3+ after sleep
