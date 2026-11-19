@@ -5,8 +5,9 @@
   import { TV, zoom, dpadZaps } from './tv.js';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
-    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook,
+    setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
   } from './player.svelte.js';
+  import { mediaAction } from './vodkeys.js';
   import { shownSpot } from './spotlight.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
@@ -222,6 +223,15 @@
     const onBar = !!barEl?.contains(t);
     const mk = mvOn ? mvHook.key?.(e, t, onBar) : undefined; // full-screen multiview grid (MvTv.svelte)
     if (mk !== undefined) return mk;
+    // Remote media keys: Play / Pause toggles the playing channel (not while multiview pick mode owns it);
+    // FF / Rew are used up so they do nothing on live (the bar's seek buttons do timeshift)
+    const ma = MV.pick ? null : mediaAction(e);
+    if (ma === 'toggle' || (ma === 'play' && P.paused) || (ma === 'pause' && !P.paused)) {
+      if (!e.repeat) togglePlay();
+      if (P.full) barFor();
+      return true;
+    }
+    if (ma) return true;
     if (!P.full && !onBar && t !== stage()) return false;
     if (k === 'Escape') {
       // the bar with focus on it: Back hides it; the banner only (entering full screen, a zap): Back leaves at once

@@ -19,6 +19,7 @@
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
+  import { mediaAction, seekDir, holdTarget } from './vodkeys.js';
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt } from './i18n.svelte.js';
@@ -442,13 +443,56 @@
     return () => el.removeEventListener('focusin', on);
   });
 
-  // ---- TV (full page): the stage holds focus while the controls are hidden. OK / Up / Down bring them up
-  // (focus on play), Left / Right skip, Back leaves (mini player). With the controls up the D-pad moves
+  // ---- TV (full page): the stage holds focus while the controls are hidden. OK = play / pause (bar shows
+  // briefly), Up / Down bring them up (focus on play), Left / Right skip (held = fast seek), Back leaves (mini player). With the controls up the D-pad moves
   // between them (tvnav.js, .vp is a data-nav-trap), OK presses, Back hides them. Mini player: OK expands.
   let stageEl;
   const ctlFocus = () => queueMicrotask(() => root?.querySelector('.ctl button')?.focus({ preventScroll: true }));
+  // Held Left / Right / FF / Rew (TV full page): the first press skips one step, repeats only move the bar's
+  // time (drag) faster and faster (vodkeys.js holdDist); one seek on the key up (or 600 ms without a repeat).
+  let hold = null,
+    holdT = 0;
+  function holdKey(e, dir) {
+    if (!video) return;
+    if (!e.repeat || !hold || hold.dir !== dir) {
+      holdEnd();
+      skip(dir * step);
+      hold = { dir, key: e.key, base: video.currentTime, t0: e.timeStamp };
+      return;
+    }
+    drag = holdTarget(hold.base, dir, e.timeStamp - hold.t0, total());
+    clearTimeout(holdT);
+    holdT = setTimeout(holdEnd, 600);
+  }
+  function holdEnd() {
+    clearTimeout(holdT);
+    if (!hold) return;
+    const to = drag;
+    hold = null;
+    drag = null;
+    if (to != null) seek(to);
+  }
+  const keyUp = (e) => hold && e.key === hold.key && holdEnd();
+  // Remote media keys (any mode): Play/Pause, Play, Pause, FF / Rew (= skip, held = fast seek), Next episode
+  function media(a, e) {
+    if (!video) return false;
+    if (a === 'next') return info?.next && !e.repeat ? (goNext(), true) : !!info?.next;
+    if (a === 'fwd' || a === 'back') {
+      const dir = a === 'fwd' ? 1 : -1;
+      if (TV && full) holdKey(e, dir);
+      else skip(dir * step);
+    } else if (!e.repeat) {
+      if (a === 'toggle') toggle();
+      else if (a === 'play' && video.paused) toggle();
+      else if (a === 'pause' && !video.paused) video.pause();
+    }
+    if (full) wake();
+    return true;
+  }
   function tvKey(e, t) {
     const k = e.key;
+    const ma = mediaAction(e);
+    if (ma) return media(ma, e);
     if (!full) {
       if (k === 'Enter' && t === stageEl) return (expand(), true);
       return false;
@@ -463,8 +507,11 @@
     }
     wake();
     if (inCtl) return false;
-    if (k === 'ArrowLeft' || k === 'ArrowRight') return (skip(k === 'ArrowLeft' ? -step : step), true);
-    if (k === 'Enter' || k === 'ArrowUp' || k === 'ArrowDown') return (ctlFocus(), true);
+    const dir = seekDir(e);
+    if (dir) return (holdKey(e, dir), true);
+    // OK with the controls hidden: play / pause, the bar shows (wake above) and focus stays on the stage
+    if (k === 'Enter') return (e.repeat || toggle(), true);
+    if (k === 'ArrowUp' || k === 'ArrowDown') return (ctlFocus(), true);
     return false;
   }
   // TV: the full page player takes focus; controls hidden again = focus back on the stage
@@ -486,6 +533,11 @@
       return;
     }
     const k = e.key;
+    const ma = mediaAction(e);
+    if (ma) {
+      if (media(ma, e)) e.preventDefault();
+      return;
+    }
     if (!full) {
       // mini player: only play/pause and mute; arrows/space keep scrolling the page
       const free = t === document.body || t === document.documentElement || root?.contains(t);
@@ -523,7 +575,10 @@
     addEventListener('pagehide', hide);
     document.addEventListener('visibilitychange', vis);
     addEventListener('keydown', key);
+    addEventListener('keyup', keyUp);
     return () => {
+      removeEventListener('keyup', keyUp);
+      clearTimeout(holdT);
       removeEventListener('pagehide', hide);
       document.removeEventListener('visibilitychange', vis);
       removeEventListener('keydown', key);
