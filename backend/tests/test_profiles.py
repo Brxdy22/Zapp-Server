@@ -377,5 +377,29 @@ class PlayLog(unittest.TestCase):
         self.assertEqual(s.conn.execute("SELECT profile_id FROM plays").fetchall(), [(1,)])
 
 
+class MetaWhitelist(unittest.TestCase):
+    """Profiles.update builds its SQL SET from clean_meta keys: only name/color/emoji may ever get through."""
+
+    def test_clean_meta_only_known_keys(self):
+        evil = {"name": "A", "color": "#ABCDEF", "emoji": "x", "id": 9, "created": 0,
+                "name = 'x', id": "y", "kid": 1, "1=1; DROP TABLE profiles; --": 1}
+        self.assertEqual(set(profiles.clean_meta(evil, False)), {"name", "color", "emoji"})
+        self.assertEqual(profiles.clean_meta({"id": 5, "x; --": 1}, True), {})
+        self.assertEqual(profiles.clean_meta({"emoji": "e", "created": 1}, True), {"emoji": "e"})
+
+    def test_update_ignores_unknown_keys(self):
+        conn = sqlite3.connect(":memory:")
+        p = profiles.Profiles(conn)
+        row, err = p.add({"name": "Kid"})
+        self.assertIsNone(err)
+        pid = row["id"]
+        out, err = p.update(pid, {"id": 99, "created": 0, "name = 'pwn', id": 1, "color": "#112233"})
+        self.assertIsNone(err)
+        self.assertEqual((out["id"], out["name"], out["color"]), (pid, "Kid", "#112233"))
+        self.assertEqual(conn.execute("SELECT id, name FROM profiles ORDER BY id").fetchall(),
+                         [(1, "Default"), (pid, "Kid")])
+        self.assertEqual(p.update(pid, {"id": 1}), (dict(p.rows[pid]), None))  # nothing to set: no SQL
+
+
 if __name__ == "__main__":
     unittest.main()

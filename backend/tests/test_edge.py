@@ -150,9 +150,23 @@ class Headers(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual(c.value(), v1)
 
     def test_real_index_hash(self):
-        idx = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
-        if idx.is_file():
-            self.assertEqual(edge.csp_for(idx.read_bytes()).count("sha256-"), 1)
+        """Source index.html (full-repo mount) and the built one (DIST_DIR in the image): one hash per inline script."""
+        import os
+        here = Path(__file__).resolve().parents
+        cands = [here[2] / "frontend" / "index.html"] if len(here) > 2 else []
+        if os.environ.get("DIST_DIR"):
+            cands.append(Path(os.environ["DIST_DIR"]) / "index.html")
+        found = [p for p in cands if p.is_file()]
+        if not found:
+            self.skipTest("no index.html mounted")
+        for idx in found:
+            html = idx.read_bytes()
+            blocks = [m for m in edge._INLINE.findall(html) if m.strip()]
+            self.assertGreaterEqual(len(blocks), 1, idx)
+            csp = edge.csp_for(html)
+            self.assertEqual(csp.count("sha256-"), len(blocks), idx)
+            for m in blocks:
+                self.assertIn("'sha256-" + base64.b64encode(hashlib.sha256(m).digest()).decode() + "'", csp)
 
     def test_app_adds_headers(self):
         c = TestClient(main.app)
