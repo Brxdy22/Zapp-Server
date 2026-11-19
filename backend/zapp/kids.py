@@ -122,18 +122,23 @@ class Kids:
             conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (K_PIN, K_SLOCK))
             conn.commit()
             log.warning("PIN and Settings lock cleared (ZAPP_PIN_RESET=1)")
+        self.locks = {}  # web session id -> kid pid
+        self.reload(locks=True)
+        self.passed = {}  # ("s", sid) | ("d", did) -> until (Settings lock window)
+        self.per = Limiter(5)
+        self.glob = Limiter(10)
+
+    def reload(self, locks=False):
+        """(Re)read the PIN hash, Settings lock and kid configs from meta (start; after a backup import)."""
         self.pin = None  # stored hash
         self.slock = False
-        self.cfg = {}  # pid -> {"groups": [...], "mcap", "tcap"}  (hot path: one dict lookup)
-        self.ranks = {}  # pid -> (movie cap rank, series cap rank); 0 = none of that kind
-        self.allow = {}  # pid -> frozenset of allowed live group ids
-        self.locks = {}  # web session id -> kid pid
-        for k, v in conn.execute("SELECT key, value FROM meta WHERE key LIKE 'kid.%'"):
+        cfg, self.cfg, self.ranks, self.allow = {}, {}, {}, {}
+        for k, v in self.conn.execute("SELECT key, value FROM meta WHERE key LIKE 'kid.%'"):
             if k == K_PIN:
                 self.pin = v
             elif k == K_SLOCK:
                 self.slock = v == "1"
-            elif k.startswith(K_LOCK) and k[len(K_LOCK):].isdigit() and (v or "").isdigit():
+            elif locks and k.startswith(K_LOCK) and k[len(K_LOCK):].isdigit() and (v or "").isdigit():
                 self.locks[int(k[len(K_LOCK):])] = int(v)
             elif k.startswith(K_CFG) and k[len(K_CFG):].isdigit():
                 try:
@@ -141,10 +146,9 @@ class Kids:
                 except (ValueError, TypeError, AttributeError):
                     continue
                 if isinstance(c, dict):
-                    self._put(int(k[len(K_CFG):]), c)
-        self.passed = {}  # ("s", sid) | ("d", did) -> until (Settings lock window)
-        self.per = Limiter(5)
-        self.glob = Limiter(10)
+                    cfg[int(k[len(K_CFG):])] = c
+        for pid, c in cfg.items():
+            self._put(pid, c)
 
     def _put(self, pid, c):
         self.cfg[pid] = c
@@ -264,6 +268,57 @@ class Kids:
         self.ranks.pop(pid, None)
         for sid in [s for s, p in self.locks.items() if p == pid]:
             self.locks.pop(sid, None)
+
+
+# ---------- backup (state.py, dev65) ----------
+HASH_RE = re.compile(rf"^scrypt\${N}\${R}\${P}\$[0-9a-f]{{32}}\$[0-9a-f]{{{DK * 2}}}$")
+
+
+def export_cfg(conn, pid):
+    """A profile's kid config for the backup file, or None (not kid / unreadable)."""
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (K_CFG + str(pid),)).fetchone()
+    try:
+        c = clean_cfg(json.loads(row[0])) if row else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return c if isinstance(c, dict) else None
+
+
+def export_pin(conn):
+    """{"hash", "slock"} for a whole-household backup, or None when no PIN is set. Only the salted scrypt hash
+    (as stored) leaves Zapp, never the PIN."""
+    rows = dict(conn.execute("SELECT key, value FROM meta WHERE key IN (?, ?)", (K_PIN, K_SLOCK)).fetchall())
+    h = rows.get(K_PIN)
+    if not (isinstance(h, str) and HASH_RE.match(h)):
+        return None
+    return {"hash": h, "slock": rows.get(K_SLOCK) == "1"}
+
+
+def clean_backup_pin(v):
+    """The file's {"hash", "slock"} or None. Only this Zapp's exact scrypt shape (same cost) is taken: a crafted
+    file can never set a huge cost that stalls every PIN check."""
+    if not isinstance(v, dict) or not isinstance(v.get("hash"), str) or not HASH_RE.match(v["hash"]):
+        return None
+    return {"hash": v["hash"], "slock": v.get("slock") is True}
+
+
+def apply_cfg(conn, pid, c):
+    """Import (inside its transaction): make pid a kid profile with config c. Default never; never un-kids."""
+    if c is None or pid == DEFAULT:
+        return
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                 (K_CFG + str(pid), json.dumps(c, separators=(",", ":"))))
+
+
+def apply_pin(conn, p) -> bool:
+    """Import (inside its transaction): the file's PIN hash (+ Settings lock) only when no PIN is set here; an
+    existing PIN is never replaced or cleared by a file. True when applied."""
+    if p is None or conn.execute("SELECT 1 FROM meta WHERE key = ?", (K_PIN,)).fetchone():
+        return False
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (K_PIN, p["hash"]))
+    if p["slock"]:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (K_SLOCK, "1"))
+    return True
 
 
 def delete_rows(conn, pid) -> int:

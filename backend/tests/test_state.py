@@ -286,3 +286,87 @@ class Api(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KidBackup(Api):
+    """dev65: kid limits per profile + the household PIN (hash only, scope=all) in the backup file."""
+    KEYS = Api.KEYS + ("kids",)
+
+    def setUp(self):
+        super().setUp()
+        from zapp import kids
+        self.kz = kids
+        self.kd = main._inner.state.kids = kids.Kids(self.conn)
+
+    def kid(self, name="Kids"):
+        b = self.add(name)
+        self.kd.set_cfg(b, {"groups": [3, 4], "mcap": "PG", "tcap": None})
+        return b
+
+    def test_export_kid_and_pin_hash_only(self):
+        b = self.kid()
+        h = self.kz.hash_pin("UDLR")
+        self.kd._set(self.kz.K_PIN, h)
+        self.kd._set(self.kz.K_SLOCK, "1")
+        allf = self.c.get("/api/state/export", params={"scope": "all"})
+        d = allf.json()["data"]
+        self.assertEqual(d["profiles"][1]["kid"], {"groups": [3, 4], "mcap": "PG", "tcap": None})
+        self.assertNotIn("kid", d["profiles"][0])
+        self.assertEqual(d["kidpin"], {"hash": h, "slock": True})
+        self.assertNotIn("UDLR", allf.text)
+        self.assertEqual(self.c.get("/api/state/export", headers={"X-Zapp-Profile": str(b)}).status_code, 403)
+        one = state.export(self.conn, [b])["data"]  # scope=active from an adult profile of this one
+        self.assertNotIn("kidpin", one)  # one profile: no household PIN
+        self.assertEqual(one["profiles"][0]["kid"]["mcap"], "PG")
+
+    def test_import_kid_and_pin(self):
+        b = self.kid()
+        h = self.kz.hash_pin("LLRR")
+        self.kd._set(self.kz.K_PIN, h)
+        d = self.c.get("/api/state/export", params={"scope": "all"}).json()
+        # a fresh Zapp: no kid profile, no PIN
+        self.kd.set_cfg(b, None)
+        self.kd._set(self.kz.K_PIN, None)
+        self.kd.reload()
+        pv = self.c.post("/api/state/import", params={"to": "all", "dry": "1"}, content=json.dumps(d)).json()
+        self.assertEqual((pv["counts"].get("kid"), pv["counts"].get("pin")), (1, 1))
+        r = self.c.post("/api/state/import", params={"to": "all"}, content=json.dumps(d))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(self.kd.is_kid(b))
+        self.assertEqual(self.kd.allow[b], frozenset({3, 4}))
+        self.assertEqual(self.kd.pin, h)
+        self.assertTrue(self.kz.verify_pin("LLRR", self.kd.pin))
+
+    def test_import_never_replaces_pin_or_unkids(self):
+        b = self.kid()
+        d = self.c.get("/api/state/export", params={"scope": "all"}).json()
+        mine = self.kz.hash_pin("UUUU")
+        self.kd._set(self.kz.K_PIN, mine)
+        d["data"]["kidpin"] = {"hash": self.kz.hash_pin("DDDD"), "slock": True}
+        del d["data"]["profiles"][1]["kid"]  # an older file without kid limits
+        r = self.c.post("/api/state/import", params={"to": "all", "mode": "replace"}, content=json.dumps(d))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.kd.pin, mine)  # kept
+        self.assertFalse(self.kd.slock)
+        self.assertTrue(self.kd.is_kid(b))  # still a kid profile
+
+    def test_pin_only_with_to_all_and_strict_hash(self):
+        self.kid()
+        d = self.c.get("/api/state/export", params={"scope": "all"}).json()
+        d["data"]["kidpin"] = {"hash": self.kz.hash_pin("UDUD"), "slock": False}
+        self.c.post("/api/state/import", params={"src": "0"}, content=json.dumps(d))  # to = active profile
+        self.assertIsNone(self.kd.pin)
+        # a huge scrypt cost is refused (would stall every PIN check)
+        d["data"]["kidpin"] = {"hash": "scrypt$1073741824$8$1$" + "0" * 32 + "$" + "0" * 64, "slock": True}
+        self.c.post("/api/state/import", params={"to": "all"}, content=json.dumps(d))
+        self.assertIsNone(self.kd.pin)
+
+    def test_bad_kid_and_default_never_kid(self):
+        self.kid()
+        d = self.c.get("/api/state/export", params={"scope": "all"}).json()
+        d["data"]["profiles"][1]["kid"] = {"groups": "x"}
+        self.assertEqual(self.c.post("/api/state/import", params={"to": "all"}, content=json.dumps(d)).status_code, 400)
+        d["data"]["profiles"][1]["kid"] = {"groups": [1]}
+        d["data"]["profiles"][0]["kid"] = {"groups": [1]}
+        self.assertEqual(self.c.post("/api/state/import", params={"to": "all"}, content=json.dumps(d)).status_code, 200)
+        self.assertFalse(self.kd.is_kid(1))

@@ -1,8 +1,12 @@
 """State export / import (Settings > Data): the user's own data as one JSON file.
 
 In the file: settings (shared) and per profile its name / colour / emoji, favourites (ordered channel ids),
-watch later, liked, Zapp resume points, dashboard layouts, hidden marks and channel collections. Never in it: login sessions,
-device tokens, the play log, AerioTV progress, caches.
+watch later, liked, Zapp resume points, dashboard layouts, hidden marks and channel collections; kid profiles also
+their kid limits ("kid": live groups + rating caps, dev65), and a whole-household export (scope=all) the household
+PIN as its salted scrypt hash only plus the Settings lock ("kidpin"; 4-6 arrow presses is a small space, so the
+file is as private as the PIN). Import adds / updates kid limits but never turns a kid profile back into a normal
+one; the PIN is taken only with to=all and only when this Zapp has none (never replaced or cleared by a file).
+Never in it: login sessions, device tokens, the play log, AerioTV progress, caches.
 
 GET  /api/state/export?scope=active|all   -> the file (attachment): the active profile (default) or every one.
 POST /api/state/import?mode=merge|replace[&dry=1][&to=<profile id>|all][&src=<n>]
@@ -32,6 +36,7 @@ from . import profiles as zprof
 from .profiles import DEFAULT, layout_prefix
 from . import hidden as zhidden
 from . import chancolls as zcolls
+from . import kids as zkids
 
 FORMAT = "zapp-state"
 VERSION = 2  # file format version; bump on a breaking change, keep reading older ones (1: no profiles)
@@ -79,6 +84,9 @@ def _profile_data(conn, pid) -> dict:
         "hidden": zhidden.export_marks(conn, pid),
         "collections": zcolls.export_colls(conn, pid),
     }
+    kid = zkids.export_cfg(conn, pid) if pid != DEFAULT else None
+    if kid is not None:
+        out["kid"] = kid  # dev65: kid limits (live groups, rating caps)
     pre = layout_prefix(pid)
     for k, raw in conn.execute("SELECT key, value FROM meta WHERE key = ? OR key LIKE ?",
                                (pre + "dashboard.layout", pre + "dashboard.layout.%")):
@@ -92,9 +100,9 @@ def _profile_data(conn, pid) -> dict:
     return out
 
 
-def export(conn, pids=None) -> dict:
+def export(conn, pids=None, household=False) -> dict:
     """The whole file as a dict: profiles pids (default: the default profile), in id order. `conn` must be used by
-    this thread only (stats.conn under stats.dblock)."""
+    this thread only (stats.conn under stats.dblock). household (scope=all): also the PIN hash + Settings lock."""
     pids = [DEFAULT] if pids is None else pids
     data = {"settings": {}, "profiles": []}
     for k, raw in conn.execute("SELECT key, value FROM settings"):
@@ -111,6 +119,10 @@ def export(conn, pids=None) -> dict:
         n, c, e = rows[pid]
         data["profiles"].append({"name": n, "color": c or zprof.DEFAULT_COLOR, "emoji": e or "",
                                  "default": pid == DEFAULT, **_profile_data(conn, pid)})
+    if household:
+        pin = zkids.export_pin(conn)
+        if pin is not None:
+            data["kidpin"] = pin
     return {"format": FORMAT, "version": VERSION, "zapp": __version__, "exported": time.time(), "data": data}
 
 
@@ -179,8 +191,13 @@ def _lists(src, now) -> dict:
         colls = zcolls.clean_colls(src.get("collections"))
     except ValueError:
         raise Bad("bad collections")
+    kid = None
+    if src.get("kid") is not None:
+        kid = zkids.clean_cfg(src["kid"]) if isinstance(src["kid"], dict) else "bad"
+        if isinstance(kid, str):
+            raise Bad("bad kid")
     return {"favourites": favs, "watchlater": titles("watchlater"), "liked": titles("liked"), "resume": resume,
-            "layouts": lays, "hidden": hid, "collections": colls}
+            "layouts": lays, "hidden": hid, "collections": colls, "kid": kid}
 
 
 def parse(raw: bytes) -> dict:
@@ -231,15 +248,20 @@ def parse(raw: bytes) -> dict:
             profs.append({**meta, "default": p.get("default") is True, "data": _lists(p, now)})
         if sum(p["default"] for p in profs) > 1:
             raise Bad("bad profiles")
+    for p in profs:
+        if p["default"]:
+            p["data"]["kid"] = None  # the default profile is never a kid profile
     meta = {"exported": d.get("exported") if _num(d.get("exported")) else None,
             "zapp": d.get("zapp") if isinstance(d.get("zapp"), str) else None, "version": v}
-    return {"meta": meta, "settings": sett, "profiles": profs}
+    return {"meta": meta, "settings": sett, "profiles": profs, "kidpin": zkids.clean_backup_pin(src.get("kidpin"))}
 
 
 def counts(data, settings=None) -> dict:
     out = {k: len(data[k]) for k in LISTS}
     if data.get("collections"):
         out["collections"] = len(data["collections"])
+    if data.get("kid"):
+        out["kid"] = 1
     if settings is not None:
         out["settings"] = len(settings)
     return out
@@ -257,7 +279,7 @@ def plan(p, to, src, rows) -> dict:
             targets.append((pid, fp))
         if len(rows) + sum(1 for pid, _ in targets if pid is None) > zprof.MAX:
             raise Bad(f"profile limit ({zprof.MAX}) reached")
-        return {"settings": p["settings"], "targets": targets}
+        return {"settings": p["settings"], "targets": targets, "kidpin": p.get("kidpin")}
     if not profs:
         return {"settings": p["settings"], "targets": []}
     if not (0 <= src < len(profs)):
@@ -286,6 +308,7 @@ def apply(conn, data, mode) -> list:
             _apply_one(conn, pid, fp["data"], mode)
         conn.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                          [(k, json.dumps(v)) for k, v in data["settings"].items()])
+        zkids.apply_pin(conn, data.get("kidpin"))  # to=all only; never over a PIN set here
     except BaseException:
         conn.rollback()
         raise
@@ -320,6 +343,7 @@ def _apply_one(conn, pid, data, mode):
                      [(pre + k, json.dumps(v)) for k, v in data["layouts"].items()])
     zhidden.apply_marks(conn, pid, data.get("hidden"), mode == "replace")
     zcolls.apply_colls(conn, pid, data.get("collections"), mode == "replace")
+    zkids.apply_cfg(conn, pid, data.get("kid"))  # adds / updates kid limits; an import never un-kids a profile
 
 
 # ---------- routes ----------
@@ -346,7 +370,7 @@ async def export_route(request):
     if scope not in ("active", "all"):
         return JSONResponse({"error": "bad scope"}, status_code=400)
     pids = sorted(_rows(s)) if scope == "all" else [zprof.of(request)]
-    d = await _locked(s, export, pids)
+    d = await _locked(s, export, pids, scope == "all")
     name = "zapp-export-%s.json" % time.strftime("%Y%m%d-%H%M%S", time.localtime(d["exported"]))
     return Response(json.dumps(d, separators=(",", ":")), media_type="application/json",
                     headers={**NC, "Content-Disposition": f'attachment; filename="{name}"'})
@@ -379,8 +403,10 @@ async def import_route(request):
     tot = {k: 0 for k in LISTS}
     for _pid, fp in pl["targets"]:
         for k, n in counts(fp["data"]).items():
-            tot[k] += n
+            tot[k] = tot.get(k, 0) + n
     tot["settings"] = len(p["settings"])
+    if pl.get("kidpin"):
+        tot["pin"] = 1
     out = {"counts": tot, "mode": mode, **p["meta"],
            "profiles": [{"name": fp["name"], "default": fp["default"], "counts": counts(fp["data"])}
                         for fp in p["profiles"]]}
@@ -403,6 +429,9 @@ def refresh(s, pids=()):
     cc = getattr(s, "chancolls", None)
     if cc is not None:
         cc.reload()
+    kd = getattr(s, "kids", None)
+    if kd is not None:
+        kd.reload()  # kid limits / PIN from the file (hidden's memo sees the new allow sets by identity)
     sh = getattr(s, "shelves", None)
     if sh is not None:
         sh.changed()

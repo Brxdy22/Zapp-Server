@@ -112,7 +112,7 @@
       "state": {
         "title": "Backup / restore",
         "export": "Export data",
-        "exportHint": "Favourites, watch later, liked, resume points, layouts and settings as a JSON file. No passwords, secrets or device tokens.",
+        "exportHint": "Favourites, watch later, liked, resume points, layouts, settings and kid profile limits as a JSON file. Exporting every profile also keeps the household PIN, as a one-way hash only: keep that file private. No passwords, secrets or device tokens.",
         "import": "Import data",
         "importHint": "Pick a Zapp export file.",
         "preview": "File from {date}, Zapp {version}",
@@ -127,7 +127,12 @@
         "failed": "Import failed: {error}",
         "exporting": "Exporting...",
         "importing": "Importing...",
+        "pinIn": "Household PIN and Settings lock (taken only when no PIN is set here)",
         "counts": {
+          "kid": {
+            "one": "{count} kid profile's limits",
+            "other": "{count} kid profiles' limits"
+          },
           "favourites": {
             "one": "{count} favourite channel",
             "other": "{count} favourite channels"

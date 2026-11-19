@@ -127,6 +127,8 @@
         {/if}
         <ul>
           {#each KEYS as k (k)}<li>{tp(`settings.data.state.counts.${k}`, prev.counts[k] || 0)}</li>{/each}
+          {#if prev.counts.kid}<li>{tp('settings.data.state.counts.kid', prev.counts.kid)}</li>{/if}
+          {#if prev.counts.pin}<li>{t('settings.data.state.pinIn')}</li>{/if}
         </ul>
         <div class="seg" role="radiogroup" aria-label={t('settings.data.state.mode')}>
           {#each ['merge', 'replace'] as m (m)}
