@@ -397,8 +397,8 @@ class Remux:
             if self.proc is not None:
                 try:
                     self.proc.stdin.close()
-                except Exception:
-                    pass
+                except Exception as e:  # ffmpeg already gone
+                    log.debug("%s: ffmpeg stdin close: %r", self.name, e)
 
     def _pick(self, tracks: list) -> int:
         a = self.want_audio
