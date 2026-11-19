@@ -30,6 +30,23 @@ def _latin(c) -> bool:
     return o < 0x250 or 0x1E00 <= o <= 0x1EFF
 
 
+def unaccent(s: str) -> str:
+    """Lower case with Latin accents dropped, everything else kept ('Étoile du Nord' -> 'etoile du nord'): the
+    name-sort key base (catalog._sname, group names), so É sorts with E, not after Z. Same Latin rule as fold()."""
+    s = s or ""
+    if s.isascii():
+        return s.lower()
+    out, base = [], ""
+    for c in unicodedata.normalize("NFKD", s.casefold().translate(LATIN_X)):
+        if unicodedata.combining(c):
+            if base and _latin(base):
+                continue
+        else:
+            base = c
+        out.append(c)
+    return unicodedata.normalize("NFC", "".join(out))
+
+
 def fold(s: str) -> str:
     """Lower case, accents dropped, punctuation runs -> one space ('Télé-Ciné 5' -> 'tele cine 5').
     NFKD; combining marks dropped only after a Latin letter, so other scripts stay intact (NFC again).

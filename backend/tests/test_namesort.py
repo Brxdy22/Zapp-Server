@@ -132,3 +132,24 @@ class Rebuild(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Accents(unittest.TestCase):
+    """dev65: Latin accents ignored in the name sort ("Étoile" sorts with E, not after Z)."""
+
+    def test_accent_key(self):
+        self.assertEqual(_sname("Étoile"), "etoile")
+        self.assertEqual(_sname("L'Été meurtrier"), "l'ete meurtrier")
+        self.assertEqual(_sname("Æon Flux"), "aeon flux")
+        self.assertEqual(_sname("Über"), "uber")
+        self.assertEqual(_sname("The Ångström"), "angstrom")  # article still dropped
+        self.assertEqual(_sname("Шерлок"), "шерлок")  # other scripts kept
+
+    def test_order(self):
+        names = ["Zodiac", "Étoile", "Echo", "Fargo", "Amélie", "Avatar"]
+        got = sorted(names, key=_sname)
+        self.assertEqual(got, ["Amélie", "Avatar", "Echo", "Étoile", "Fargo", "Zodiac"])
+
+    def test_group_names(self):
+        from zapp.search import unaccent
+        self.assertEqual(sorted(["Zee", "Émissions", "Enfants"], key=unaccent), ["Émissions", "Enfants", "Zee"])

@@ -6,6 +6,8 @@ import json
 import logging
 import time
 
+from .search import unaccent
+
 TTL = 300
 KEY = "channels.v2"
 log = logging.getLogger("zapp.channels")
@@ -93,7 +95,7 @@ class Channels:
         used = {c["group_id"] for c in out}
         grp = sorted(
             ({"id": g["id"], "name": g["name"]} for g in groups if g["id"] in used),
-            key=lambda g: g["name"].lower(),
+            key=lambda g: unaccent(g["name"]),  # accents ignored: "Émissions" with E
         )
         return {"channels": out, "groups": grp}
 

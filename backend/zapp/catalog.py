@@ -25,7 +25,7 @@ from datetime import datetime
 
 from . import db as dbm
 from .body import Body, Lru
-from .search import fold
+from .search import fold, unaccent
 from .titles import clean, disp
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
@@ -139,9 +139,9 @@ LEAD = re.compile(r"^[\W_]+")
 
 def _sname(name: str, year=None) -> str:
     """Name-sort key: the clean display title (titles.clean: no "NF - " / "4K-" tags, no trailing 4K), then no
-    leading punctuation or article, lower case. Sort only: name / fname (matching, search, TMDB) stay raw."""
-    s = LEAD.sub("", clean(name or "", year if isinstance(year, int) else None)[0].strip())
-    return ARTICLE.sub("", s).lower() or s.lower()
+    leading punctuation or article, lower case, Latin accents dropped (dev65: Étoile with E). Sort only: name / fname (matching, search, TMDB) stay raw."""
+    s = LEAD.sub("", unaccent(clean(name or "", year if isinstance(year, int) else None)[0].strip()))
+    return ARTICLE.sub("", s) or s
 
 
 def _qual(name, year=None):
