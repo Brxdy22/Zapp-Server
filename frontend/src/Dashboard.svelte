@@ -83,6 +83,8 @@
   // Combined view: Dispatcharr's lists (every app) joined with Zapp's own jobs server-side.
   const st = $derived(s?.streams || { source: 'zapp', live: s?.playing.live || [], vod: s?.playing.vod || [] });
   const nowPlaying = $derived(s ? st.live.length + st.vod.length : 0);
+  // dev68: paired TVs that report an app older than the one built with this server (Settings > Devices lists all)
+  const tvOld = $derived(s?.tv?.devices?.filter((d) => d.old) || []);
   // Short client label from a user agent: "SomeApp/1.2 (Android ...)" -> "SomeApp"
   const app = (c) => (c.zapp ? 'Zapp' : (c.ua || '').split(/[\s/(]/)[0] || t('dash.client'));
 
@@ -182,6 +184,11 @@
     </nav>
     {#if tab === 'server'}
       {#if s}<span class="sub">{t('dash.sub', { v: s.version, d: dur(s.uptime) })}</span>{/if}
+      {#if tvOld.length}
+        <a class="pill tvold" href="#/settings" title={tvOld.map((d) => `${d.name}: ${d.app}`).join('\n')}
+          >{tp('dash.tvOldN', tvOld.length, { n: tvOld.length, v: s.tv.app })}</a
+        >
+      {/if}
       {#if err}<span class="err">{t('dash.updateFailed', { error: err })}</span>{/if}
     {/if}
     {#if lay && !TV && (tab !== 'server' || s)}<LayoutBar L={lay} />{/if}
@@ -430,6 +437,14 @@
         <div><b>{dur(s.uptime)}</b><span>{t('dash.kUptime')}</span></div>
       </div>
       <p class="muted small">{t('dash.started', { date: new Date((s.now - s.uptime) * 1000).toLocaleString() })}</p>
+      {#if s.tv?.devices?.length}
+        <h3>{t('dash.tvApps')}</h3>
+        <ul class="tvapps">
+          {#each s.tv.devices as d, i (i)}
+            <li><span>{d.name}</span><b class:old={d.old}>{d.app || '–'}{#if d.old} · {t('dash.tvAppOld', { v: s.tv.app })}{/if}</b></li>
+          {/each}
+        </ul>
+      {/if}
     {/snippet}
 
     {#snippet boxHead(id)}
@@ -598,6 +613,40 @@
     text-transform: none;
     letter-spacing: 0;
     font-weight: 400;
+  }
+  .tvapps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 13px;
+  }
+  .tvapps li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+  }
+  .tvapps span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tvapps b {
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .pill.tvold {
+    color: #ffb74d;
+    text-decoration: none;
+  }
+  :global(html.light) .pill.tvold {
+    color: #a65c00;
+  }
+  .tvapps b.old {
+    color: #ffb74d;
+  }
+  :global(html.light) .tvapps b.old {
+    color: #a65c00;
   }
   .pill {
     font-size: 12px;

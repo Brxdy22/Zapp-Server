@@ -80,6 +80,43 @@ class Unit(unittest.TestCase):
         self.d.seen(did, 5000.0 + devices.SEEN_EVERY + 1)
         self.assertEqual(self.conn.execute("SELECT last_seen FROM devices").fetchone()[0], 5000.0 + devices.SEEN_EVERY + 1)
 
+    def test_app_version(self):
+        # dev68: X-Zapp-App header first, else the ZappTV/<v> user agent; stored once per change
+        self.assertEqual(devices.app_of(b"ZappTV/0.6.0"), "0.6.0")
+        self.assertEqual(devices.app_of(b"Mozilla/5.0 (Linux; Android 14) Chrome/157 Mobile Safari/537.36 ZappTV/0.5.0"), "0.5.0")
+        self.assertEqual(devices.app_of(b"ZappTV/1.0-rc1"), "1.0-rc1")
+        for raw in (None, b"", b"VLC/3.0.20", b"ZappTV/", b"ZappTV/x.y", b"Mozilla/5.0"):
+            self.assertIsNone(devices.app_of(raw), raw)
+        sc = {"headers": [(b"user-agent", b"Mozilla ZappTV/0.5.0"), (b"x-zapp-app", b"ZappTV/0.6.0")]}
+        self.assertEqual(devices.app_raw(sc), b"ZappTV/0.6.0")
+        self.assertEqual(devices.app_raw({"headers": [(b"user-agent", b"Mozilla ZappTV/0.5.0")]}), b"Mozilla ZappTV/0.5.0")
+        self.assertIsNone(devices.app_raw({"headers": []}))
+        self.assertTrue(devices.older("0.5.0", "0.6.0"))
+        self.assertTrue(devices.older("0.6", "0.6.1"))
+        self.assertFalse(devices.older("0.6.0", "0.6.0"))
+        self.assertFalse(devices.older("0.6", "0.6.0"))
+        self.assertFalse(devices.older("0.7.0", "0.6.0"))
+        self.assertFalse(devices.older("1.0-rc1", "0.6.0"))
+        self.assertFalse(devices.older(None, "0.6.0"))
+        self.assertFalse(devices.older("junk", "0.6.0"))
+
+        code, _ = self.d.start()
+        did = self.d.approve(code, "tv")["id"]
+        self.assertEqual(self.d.list()[0]["app"], None)
+        self.assertFalse(self.d.list()[0]["old"])
+        self.d.seen(did, 5000.0, raw=b"Mozilla ZappTV/0.5.0")
+        self.assertEqual(self.conn.execute("SELECT app FROM devices").fetchone()[0], "0.5.0")
+        self.assertEqual((self.d.list()[0]["app"], self.d.list()[0]["old"]), ("0.5.0", devices.older("0.5.0")))
+        self.conn.execute("UPDATE devices SET app='x'")  # same raw again: no parse, no write
+        self.d.seen(did, 5001.0, raw=b"Mozilla ZappTV/0.5.0")
+        self.assertEqual(self.conn.execute("SELECT app FROM devices").fetchone()[0], "x")
+        self.d.seen(did, 5002.0, raw=b"VLC/3.0")  # external player: keeps the app version
+        self.assertEqual(self.d.meta[did]["app"], "0.5.0")
+        self.d.seen(did, 5003.0, raw=b"ZappTV/0.6.0")
+        self.assertEqual(self.conn.execute("SELECT app FROM devices").fetchone()[0], "0.6.0")
+        self.assertEqual(devices.Devices(self.conn).meta[did]["app"], "0.6.0")  # survives a restart
+        self.assertEqual(self.d.apps(), [{"name": "tv", "app": "0.6.0", "old": devices.older("0.6.0")}])
+
     def test_tag_playlist(self):
         pl = b"#EXTM3U\n#EXTINF:4.0,\nhls/remux/0.ts\n#EXTINF:4.0,\n12.ts?vid=a\n#EXT-X-ENDLIST\n"
         out = devices.tag_playlist(pl, "TOK").decode().split("\n")
@@ -247,6 +284,18 @@ class Api(unittest.TestCase):
         # empty cookie = none sent
         self.assertIsNone(devices.token_of({"headers": [(b"cookie", b"zapp_dt=")]}, "/api/channels"))
         self.assertEqual(devices.token_src({"headers": [(b"cookie", b"a=1; zapp_dt=xyz")]}, "/api/x"), ("xyz", True))
+
+    def test_app_version_api(self):
+        tok, dev = self.pair()
+        self.tv.get("/api/device/me", headers={**self.H(tok), "X-Zapp-App": "ZappTV/0.1.0"})
+        j = self.web.get("/api/devices").json()
+        self.assertEqual(j["tv_app"], devices.TV_APP)
+        self.assertEqual((j["devices"][0]["app"], j["devices"][0]["old"]), ("0.1.0", True))
+        # WebView requests: cookie + user agent only
+        self.tv.cookies.set("zapp_dt", tok)
+        self.tv.get("/api/auth/status", headers={"User-Agent": f"Mozilla/5.0 ZappTV/{devices.TV_APP}"})
+        d0 = self.web.get("/api/devices").json()["devices"][0]
+        self.assertEqual((d0["app"], d0["old"]), (devices.TV_APP, False))
 
     def test_device_self_unpair(self):
         tok, dev = self.pair()

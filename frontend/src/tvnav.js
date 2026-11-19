@@ -712,7 +712,7 @@ function back() {
 let bm = null;
 function backHold() {
   unarm();
-  (bm ||= lazy(import('./backmenu.js'), 'tvback')).then((m) => m.open(backItems(location.hash, !!window.ZappApp?.exit))).catch(() => (bm = null));
+  (bm ||= lazy(import('./backmenu.js'), 'tvback')).then((m) => m.open(backItems(location.hash, !!window.ZappApp?.exit, !!window.ZappApp?.settings))).catch(() => (bm = null));
   return true;
 }
 

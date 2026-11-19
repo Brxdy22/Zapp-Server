@@ -322,6 +322,38 @@ class Migrations(unittest.TestCase):
         self.assertEqual(uv(c), db.VERSION)
 
 
+
+class V9DeviceApp(unittest.TestCase):
+    """0.6-dev68: devices.app (TV app version) on a v8 DB; idempotent; dev67 code (v8) leaves it alone."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_v9_from_v8(self):
+        c = sqlite3.connect(Path(self.tmp.name) / "zapp.db")
+        c.execute("CREATE TABLE devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, hash TEXT NOT NULL "
+                  "UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1)")  # dev67 shape
+        self.assertEqual(db.migrate(c, db.MIGRATIONS[:8]), 8)  # a dev67 DB
+        c.execute("INSERT INTO devices (name, hash, created, last_seen, profile_id) VALUES ('tv', 'h', 1, 2, 1)")
+        c.commit()
+        self.assertNotIn("app", db._cols(c, "devices"))
+        self.assertEqual(db.migrate(c, db.MIGRATIONS[:9]), 9)
+        self.assertEqual(c.execute("SELECT name, last_seen, profile_id, app FROM devices").fetchall(),
+                         [("tv", 2.0, 1, None)])
+        db._m9_device_app(c)  # again: no error
+        self.assertEqual(db.migrate(c, db.MIGRATIONS[:8]), 9)  # dev67 code: left alone
+        from zapp import devices
+        c.execute("UPDATE devices SET app='0.5.0'")
+        self.assertEqual(devices.Devices(c).meta[1]["app"], "0.5.0")
+        f = db.connect(Path(self.tmp.name) / "fresh")  # fresh DB: same devices shape
+        self.assertEqual(db._cols(c, "devices"), db._cols(f, "devices"))
+        f.close()
+        c.close()
+
+
 # dev41/dev42 (v5) shape of movies, series, tmdb_text
 V5_VOD = """
 CREATE TABLE movies (id INTEGER PRIMARY KEY, uuid TEXT, name TEXT, sname TEXT, year INTEGER,

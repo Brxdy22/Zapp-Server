@@ -265,6 +265,13 @@ def _m8_chancolls(conn):
         conn.execute(st)
 
 
+def _m9_device_app(conn):
+    """0.6-dev68 TV app version per device (devices.py): column devices.app (e.g. "0.6.0", from the X-Zapp-App
+    header or the ZappTV/<v> user agent). Additive: an older Zapp (dev67: v8) sees v9, logs "newer than this Zapp"
+    and ignores the column."""
+    _add_col(conn, "devices", "app", "TEXT")
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -276,6 +283,7 @@ MIGRATIONS = [
     _m6_discovery,
     _m7_certs,
     _m8_chancolls,
+    _m9_device_app,
 ]
 VERSION = len(MIGRATIONS)
 

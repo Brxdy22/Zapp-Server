@@ -197,6 +197,10 @@ test('backItems: hold-Back menu, Exit only with the APK bridge, Dashboard only o
   assert.deepEqual(backItems('', true), ['exit', 'reload', 'cancel']);
   assert.deepEqual(backItems(undefined, false), ['reload', 'cancel']);
   assert.deepEqual(backItems('#/vod/movie/12?x=1', false), ['reload', 'dash', 'cancel']);
+  // APK 0.6.0+: "TV app settings" under Exit; never without the bridge
+  assert.deepEqual(backItems('#/live', true, true), ['exit', 'tvapp', 'reload', 'dash', 'cancel']);
+  assert.deepEqual(backItems('#/dashboard', true, true), ['exit', 'tvapp', 'reload', 'cancel']);
+  assert.deepEqual(backItems('#/live', false, true), ['reload', 'dash', 'cancel']);
 });
 
 test('dblBack: second plain Back within 350 ms jumps; repeats, slow taps and busy states do not', () => {

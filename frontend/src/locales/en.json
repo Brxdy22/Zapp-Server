@@ -242,6 +242,8 @@
     "none": "No devices paired.",
     "seen": "Added {added} · Last seen {seen}",
     "never": "never",
+    "app": "TV app {v}",
+    "appOld": "older than this server (TV app {v}): update the TV app",
     "revoke": "Revoke",
     "revokeAll": "Revoke all",
     "confirmAll": "Sign out every device?",
@@ -854,6 +856,12 @@
     "checked": "Checked {ago}",
     "linkLoad": "{live} · {clients} clients · {vod} VOD",
     "kVersion": "version",
+    "tvApps": "TV apps",
+    "tvAppOld": "older than server ({v})",
+    "tvOldN": {
+      "one": "{n} TV app older than server ({v})",
+      "other": "{n} TV apps older than server ({v})"
+    },
     "kUptime": "uptime",
     "started": "Started {date}",
     "playing": "{n} playing",
@@ -1323,6 +1331,7 @@
   "tvback": {
     "ask": "What do you want to do?",
     "exit": "Exit Zapp",
+    "tvapp": "TV app settings",
     "reload": "Reload",
     "dash": "Go to Dashboard",
     "cancel": "Cancel",

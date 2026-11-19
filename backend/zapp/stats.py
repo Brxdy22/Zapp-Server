@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__
+from . import TV_APP, __version__
 from . import db as dbm
 from .profiles import DEFAULT
 
@@ -485,6 +485,11 @@ class Stats:
                          "filling": bool(fs.get("running")), "rate": fs.get("rate")}
         return out
 
+    def _tv(self):
+        """Paired TVs and their app versions (Server tab, "TV app older than server" hint). In memory, tiny."""
+        d = getattr(self.s, "devices", None)
+        return {"app": TV_APP, "devices": d.apps() if d is not None else []}
+
     async def response_body(self, scope=DEFAULT) -> bytes:
         """scope: profile id or "all" (the usage numbers; everything else is shared)."""
         at, body = self.body.get(scope) or (0.0, None)
@@ -513,6 +518,7 @@ class Stats:
             "catalog": catalog,
             "usage": p.get(f"use:{scope}"),
             "usage_profile": scope,
+            "tv": self._tv(),
         }
         body = json.dumps(out, separators=(",", ":")).encode()
         if len(self.body) > 20:

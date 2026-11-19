@@ -59,6 +59,10 @@ file has not had yet, in order.
   Reversible: dev58 (v7 code) on a v8 DB logs "newer than this Zapp", leaves the version alone and ignores the
   tables; the collections are back when dev59+ runs again.
 
+- **Version 9 (`_m9_device_app`, 0.6-dev68 TV app version)** adds the column `devices.app` (TEXT, NULL until
+  the TV reports a version through `X-Zapp-App` or its `ZappTV/<v>` user agent). Additive: dev67 (v8 code) on
+  a v9 DB logs "newer than this Zapp" and ignores the column (its INSERTs name their columns).
+
 ## Add a migration
 
 1. Write a function at the end of the migrations block in `db.py`:

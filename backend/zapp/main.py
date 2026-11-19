@@ -1150,11 +1150,11 @@ async def app(scope, receive, send):  # noqa: F811
                 return await devices.reject(send)
         if did is not None:
             if path == "/api/auth/status" and scope.get("method") == "GET":
-                dv.seen(did)
+                dv.seen(did, raw=devices.app_raw(scope))
                 return await devices.device_status(send)  # the SPA boots without a login page
             if devices.denied(path):
                 return await devices.reject(send, scope_err=True)  # settings, login, pairing, devices: web only
-            dv.seen(did)
+            dv.seen(did, raw=devices.app_raw(scope))
             st = scope.setdefault("state", {})
             st["device"] = did
             st["profile"] = dv.profile_of(did)  # the token's profile wins

@@ -13,6 +13,7 @@ export function open(items) {
   const app = window.ZappApp;
   const run = {
     exit: () => app.exit(),
+    tvapp: () => app.settings(),
     reload: () => (app?.reload ? app.reload() : location.reload()),
     dash: () => (location.hash = '#/dashboard'),
     cancel: () => {},

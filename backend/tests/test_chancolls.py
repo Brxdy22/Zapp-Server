@@ -180,19 +180,19 @@ class Migration(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_v8_from_v7_idempotent_and_rollback_safe(self):
-        self.assertEqual(db.VERSION, 8)
+        self.assertGreaterEqual(db.VERSION, 8)
         c = sqlite3.connect(self.dir / "zapp.db")
         self.assertEqual(db.migrate(c, db.MIGRATIONS[:7]), 7)  # a dev58 DB
         c.execute("CREATE TABLE IF NOT EXISTS keepme (x)")
         c.execute("INSERT INTO keepme VALUES (1)")
         c.commit()
-        self.assertEqual(db.migrate(c), 8)
+        self.assertEqual(db.migrate(c, db.MIGRATIONS[:8]), 8)
         have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({"chan_colls", "chan_coll_items", "keepme"} <= have)
         c.execute("INSERT INTO chan_colls (profile_id, coll_id, name, pos) VALUES (1, 1, 'Mix', 0)")
         c.commit()
         db._m8_chancolls(c)  # run again: no error, data kept
-        self.assertEqual(db.migrate(c), 8)
+        self.assertEqual(db.migrate(c, db.MIGRATIONS[:8]), 8)
         self.assertEqual(c.execute("SELECT name FROM chan_colls").fetchall(), [("Mix",)])
         # dev58 code (7 migrations) on the v8 DB: left alone, logs newer
         with self.assertLogs("zapp.db", "WARNING") as lg:

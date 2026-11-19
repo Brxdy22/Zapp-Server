@@ -64,6 +64,14 @@ the public name.
   (`{"error":"bad device token"}`, `WWW-Authenticate: Bearer error="invalid_token"`): drop it and pair again.
   Do not send the header to the pairing endpoints.
 
+## App version (0.6-dev68)
+
+Send `X-Zapp-App: ZappTV/<versionName>` (e.g. `ZappTV/0.6.0`) on native requests; a WebView app may also end
+its user agent with `ZappTV/<versionName>` (the header wins). The server stores the last version per device
+(`devices.app`) and shows it in Settings > Devices and on the Server tab, with a "TV app older than server" hint
+when it is below the app version built with that server (`zapp.TV_APP`). `GET /api/devices` gives
+`{"devices": [{..., "app": "0.6.0" | null, "old": bool}], "tv_app": "0.6.0"}`.
+
 ## Profile claim
 
 Zapp has profiles (who is watching). Favourites, watch later, liked, resume points / played marks, the play log

@@ -17,6 +17,7 @@
   let bad = $state(false);
   let wait = $state(0);
   let list = $state(null); // null until loaded (Settings only)
+  let tvApp = $state(''); // TV app version built with this server (dev68+)
   let confirmAll = $state(false);
   let tick = 0;
   let nameEl;
@@ -33,7 +34,11 @@
   async function load() {
     try {
       const r = await fetch('/api/devices', { cache: 'no-store' });
-      if (r.ok) list = (await r.json()).devices;
+      if (r.ok) {
+        const j = await r.json();
+        list = j.devices;
+        tvApp = j.tv_app || '';
+      }
     } catch {}
   }
 
@@ -143,6 +148,7 @@
             <li>
               <div class="dn">
                 <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
+                {#if d.app}<small class:old={d.old}>{t('devices.app', { v: d.app })}{#if d.old} · {t('devices.appOld', { v: tvApp })}{/if}</small>{/if}
               </div>
               {#if multi}
                 <select aria-label={t('profiles.deviceProfileOf', { name: d.name })} value={d.profile || 1}
@@ -363,6 +369,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .dn small.old {
+    color: #ffb74d;
+  }
   .act {
     display: flex;
     flex-wrap: wrap;
@@ -378,6 +387,9 @@
   :global(html.light) .btn.danger,
   :global(html.light) .msg.bad {
     color: #c62828;
+  }
+  :global(html.light) .dn small.old {
+    color: #a65c00;
   }
 
 </style>

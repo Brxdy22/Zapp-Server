@@ -10,6 +10,9 @@ All hashes are loaded into a dict, so the per-request check is one sha256 + one 
 Lookups are keyed by the hash of the secret, so lookup timing tells nothing about the secret itself;
 pairing codes (low entropy) are compared with hmac.compare_digest against every pending entry (<= MAX_PENDING).
 last_seen is kept in memory and written at most once per SEEN_EVERY seconds per device, off the event loop.
+App version (0.6-dev68): the TV app sends `X-Zapp-App: ZappTV/<versionName>` (its WebView user agent ends in
+`ZappTV/<versionName>` too). The raw header is compared with the last one seen per device (bytes ==), so the
+parse runs only when it changes; a new version is written once, off the loop.
 
 Scope: a device token may browse, play, use favourites, resume/progress, watch later/liked and stats; it
 may NOT touch settings, the login (/api/auth/*), approve pairings or manage devices (DENY below) -> 403.
@@ -27,7 +30,7 @@ from urllib.parse import parse_qsl
 
 from starlette.responses import JSONResponse, Response
 
-from . import edge
+from . import TV_APP, edge
 from .auth import Limiter, _ip, _json, _locked_out
 from .profiles import DEFAULT
 
@@ -45,7 +48,42 @@ SEEN_EVERY = 300  # s between last_seen writes per device
 NAME_MAX = 40
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1)"""
+hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1, app TEXT)"""
+_APP = re.compile(rb"ZappTV/(\d{1,4}(?:\.\d{1,4}){0,3}(?:-[A-Za-z0-9.]{1,16})?)")
+
+
+def app_raw(scope):
+    """Raw bytes that carry the TV app version: X-Zapp-App header, else User-Agent, else None."""
+    ua = None
+    for k, v in scope.get("headers") or ():
+        if k == b"x-zapp-app":
+            return v
+        if k == b"user-agent":
+            ua = v
+    return ua
+
+
+def app_of(raw) -> str | None:
+    """"0.6.0" from b"ZappTV/0.6.0" (also inside a user agent), else None."""
+    m = _APP.search(raw) if raw else None
+    return m.group(1).decode() if m else None
+
+
+def _ver(s):
+    """"0.6.0" -> (0, 6, 0); a "-rc1" style suffix is ignored. None if not a version."""
+    try:
+        return tuple(int(x) for x in s.split("-")[0].split("."))
+    except (AttributeError, ValueError):
+        return None
+
+
+def older(app, ref=TV_APP) -> bool:
+    """True when the device's app version is lower than the one built with this server (missing: False)."""
+    a, b = _ver(app), _ver(ref)
+    if a is None or b is None:
+        return False
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) < b + (0,) * (n - len(b))
 
 # Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
 DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices")
@@ -98,10 +136,12 @@ class Devices:
         self.by_hash = {}  # sha256 hex -> device id (the hot-path set)
         self.meta = {}  # id -> {"name", "created", "last_seen", "profile"}
         self.saved = {}  # id -> last_seen value in the DB
-        for i, name, h, created, seen, pid in conn.execute(
-                "SELECT id, name, hash, created, last_seen, profile_id FROM devices"):
+        self.raw = {}  # id -> last raw X-Zapp-App / User-Agent bytes (skip the parse while unchanged)
+        for i, name, h, created, seen, pid, app in conn.execute(
+                "SELECT id, name, hash, created, last_seen, profile_id, app FROM devices"):
             self.by_hash[h] = i
-            self.meta[i] = {"name": name, "created": created, "last_seen": seen, "profile": pid or DEFAULT}
+            self.meta[i] = {"name": name, "created": created, "last_seen": seen, "profile": pid or DEFAULT,
+                            "app": app}
             self.saved[i] = seen or 0
         self.pending = {}  # poll hash -> {"code", "exp", "token", "id"}
         self.start_rate = Rate(START_PER_MIN)
@@ -140,20 +180,39 @@ class Devices:
             if m["profile"] == old:
                 m["profile"] = new
 
-    def seen(self, did, now=None):
-        """Note a request from device did; persist last_seen at most every SEEN_EVERY s (off the loop)."""
+    def seen(self, did, now=None, raw=None):
+        """Note a request from device did; persist last_seen at most every SEEN_EVERY s (off the loop).
+        raw: app_raw() of the request; a changed app version is stored at once (off the loop)."""
         now = now or time.time()
         m = self.meta.get(did)
         if m is None:
             return
+        if raw is not None and raw != self.raw.get(did):
+            self.raw[did] = raw
+            app = app_of(raw)
+            if app is not None and app != m.get("app"):
+                m["app"] = app
+                self._bg(self._write_app, did, app)
         m["last_seen"] = now
         if now - self.saved.get(did, 0) < SEEN_EVERY:
             return
         self.saved[did] = now
+        self._bg(self._write_seen, did, now)
+
+    @staticmethod
+    def _bg(fn, *a):
         try:
-            asyncio.get_running_loop().run_in_executor(None, self._write_seen, did, now)
+            asyncio.get_running_loop().run_in_executor(None, fn, *a)
         except RuntimeError:
-            self._write_seen(did, now)
+            fn(*a)
+
+    def _write_app(self, did, app):
+        try:
+            self.conn.execute("UPDATE devices SET app=? WHERE id=?", (app, did))
+            self.conn.commit()
+            log.info("device %s runs TV app %s", did, app)
+        except Exception:
+            log.warning("app version write failed", exc_info=True)
 
     def _write_seen(self, did, now):
         try:
@@ -220,7 +279,7 @@ class Devices:
                                 "VALUES (?, ?, ?, NULL, ?)", (name, h, now, profile))
         self.conn.commit()
         did = cur.lastrowid
-        self.meta[did] = {"name": name, "created": now, "last_seen": None, "profile": profile}
+        self.meta[did] = {"name": name, "created": now, "last_seen": None, "profile": profile, "app": None}
         self.saved[did] = 0
         self.by_hash[h] = did
         hit.update(token=token, id=did, code="", exp=max(hit["exp"], now + COLLECT_GRACE))  # code single-use
@@ -229,7 +288,13 @@ class Devices:
 
     # ---------- management ----------
     def list(self):
-        return [{"id": i, **m} for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"])]
+        """Newest first; app = TV app version (None until it reports one), old = older than TV_APP."""
+        return [{"id": i, **m, "old": older(m.get("app"))}
+                for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"])]
+
+    def apps(self):
+        """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES)."""
+        return [{"name": d["name"], "app": d["app"], "old": d["old"]} for d in self.list()]
 
     def revoke(self, did) -> bool:
         if did not in self.meta:
@@ -240,6 +305,7 @@ class Devices:
             del self.by_hash[h]
         self.meta.pop(did, None)
         self.saved.pop(did, None)
+        self.raw.pop(did, None)
         log.info("device %s revoked", did)
         return True
 
@@ -250,6 +316,7 @@ class Devices:
         self.by_hash.clear()
         self.meta.clear()
         self.saved.clear()
+        self.raw.clear()
         for e in self.pending.values():  # approved-but-uncollected tokens die too
             e["token"] = None
             e["exp"] = 0
@@ -441,7 +508,7 @@ async def devices_list(request):
     d = request.app.state.devices
     if request.method == "DELETE":
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
-    return JSONResponse({"devices": d.list()}, headers=_NS)
+    return JSONResponse({"devices": d.list(), "tv_app": TV_APP}, headers=_NS)
 
 
 async def device_one(request):
