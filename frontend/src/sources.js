@@ -55,6 +55,15 @@ export async function failed(base, account) {
   }
 }
 
+// Player retry loop: a new round over every source (the server clears this title's failed marks)
+export async function again(base) {
+  try {
+    keep(base, await call(base, { again: true }));
+  } catch {
+    // the round goes on with the server's current choice
+  }
+}
+
 // Menu keyboard: index after an arrow / Home / End key (-1: not a move key)
 export function nextIndex(key, i, n) {
   if (!n) return -1;

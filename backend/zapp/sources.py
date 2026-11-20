@@ -279,6 +279,16 @@ class Sources:
             await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
 
+    async def again(self, key):
+        """Player retry loop (vodretry.js, past its quick tries): a new round over every source, so the title's
+        failed marks go. With no open session of the title its chosen relation is dropped too (the round starts
+        at the top of the order); another viewer's session of it keeps its source and plays on."""
+        self.failed.pop(key, None)
+        keys = getattr(self.vod, "_keys", None)
+        if keys is None or not keys(key):
+            await self.vod.forget(key)
+        log.info("%s: retry round, every source again", key)
+
     async def set_pick(self, key, account):
         """Title page / player choice: an account id, or None = back to the Settings order / auto-best.
         An episode's choice counts for its series: the other episodes' cached choices are dropped
@@ -388,6 +398,9 @@ async def sources_route(request):
         if not isinstance(body, dict):
             raise HTTPException(400)
         try:
+            if body.get("again") is True:
+                await src.again(key)
+                return JSONResponse(await src.state(key), headers={"Cache-Control": "no-store"})
             if "failed" in body:
                 a = body["failed"]  # null = the source that plays now
                 if a is not None and type(a) is not int:

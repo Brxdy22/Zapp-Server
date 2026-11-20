@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRetry, kindOf, NET, LAST, BUSY, LOAD, MAX } from './vodretry.js';
+import { createRetry, kindOf, NET, LAST, BUSY, LOAD, MAX, ROUND_MS } from './vodretry.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 
@@ -20,16 +20,16 @@ test('kindOf sorts failures: transient, busy, load, hard', () => {
   assert.equal(kindOf(), 'hard');
 });
 
-test('net: same source with backoff, then the next source, then one last try, then fail', () => {
+test('net: same source with backoff, then the next source, then one last try, then the loop', () => {
   const r = createRetry();
   assert.deepEqual(r.next('net'), { act: 'retry', delay: NET[0] });
   assert.deepEqual(r.next('net'), { act: 'retry', delay: NET[1] });
   assert.deepEqual(r.next('net'), { act: 'source' });
   assert.deepEqual(r.next('nosrc'), { act: 'retry', delay: LAST });
   assert.deepEqual(r.next('net'), { act: 'source' });
-  assert.deepEqual(r.next('nosrc'), { act: 'fail' });
-  assert.equal(r.tries, 3);
-  assert.ok(NET[0] < NET[1] && NET[1] < LAST);
+  assert.deepEqual(r.next('nosrc'), { act: 'round', delay: ROUND_MS, n: 1 }); // never an error
+  assert.ok(r.looping);
+  assert.ok(NET[0] < NET[1] && NET[1] < LAST && LAST < ROUND_MS);
 });
 
 test('moved to another source: it gets its own same-source tries', () => {
@@ -41,37 +41,48 @@ test('moved to another source: it gets its own same-source tries', () => {
   assert.deepEqual(r.next('net'), { act: 'retry', delay: NET[0] });
 });
 
-test('busy and load: a little later, capped', () => {
+test('busy and load: a little later, then the loop (no error)', () => {
   const r = createRetry();
   assert.deepEqual(r.next('busy'), { act: 'retry', delay: BUSY[0] });
   assert.deepEqual(r.next('busy'), { act: 'retry', delay: BUSY[1] });
-  assert.deepEqual(r.next('busy'), { act: 'fail' });
-  assert.deepEqual(r.next('load'), { act: 'retry', delay: LOAD[0] });
-  assert.deepEqual(r.next('load'), { act: 'retry', delay: LOAD[1] });
-  assert.deepEqual(r.next('load'), { act: 'fail' });
+  assert.equal(r.next('busy').act, 'round');
+  const q = createRetry();
+  assert.deepEqual(q.next('load'), { act: 'retry', delay: LOAD[0] });
+  assert.deepEqual(q.next('load'), { act: 'retry', delay: LOAD[1] });
+  assert.equal(q.next('load').act, 'round');
 });
 
-test('hard errors never retry', () => {
+test('hard errors never retry, not even in the loop', () => {
   const r = createRetry();
   assert.deepEqual(r.next('hard'), { act: 'fail' });
   assert.deepEqual(r.next('what'), { act: 'fail' });
   assert.equal(r.tries, 0);
+  r.next('busy'), r.next('busy'), r.next('busy');
+  assert.ok(r.looping);
+  assert.deepEqual(r.next('hard'), { act: 'fail' });
 });
 
-test('never forever: MAX tries per title across sources, reset after steady play', () => {
+test('loop: past MAX quick tries, every source once per round, rounds every ROUND_MS forever', () => {
   const r = createRetry();
-  let n = 0;
-  for (let i = 0; i < 100; i++) {
+  let quick = 0;
+  for (let i = 0; i < 100 && !r.looping; i++) {
     const d = r.next('net');
-    if (d.act === 'retry') n++;
+    if (d.act === 'retry') quick++;
     else if (d.act === 'source') r.moved();
-    else break;
   }
-  assert.equal(n, MAX);
-  assert.equal(r.next('busy').act, 'fail');
-  r.reset();
+  assert.equal(quick, MAX);
+  for (let n = 1; n <= 50; n++) {
+    assert.equal(r.next('net').act, 'source'); // inside a round: next source at once, no same-source hammering
+    assert.deepEqual(r.next('nosrc'), { act: 'round', delay: ROUND_MS, n }); // all tried: wait, new round
+    r.moved(); // the round starts on a source again
+    assert.equal(r.next('busy').act, 'round');
+    assert.equal(r.next('load').act, 'round');
+    n += 2;
+  }
+  r.reset(); // played smoothly / user Retry: quick tries again
+  assert.ok(!r.looping);
   assert.equal(r.tries, 0);
-  assert.equal(r.next('net').act, 'retry');
+  assert.deepEqual(r.next('net'), { act: 'retry', delay: NET[0] });
 });
 
 test('VodPlayer wiring: releases before reopening, keeps the spot, no timers on the happy path', () => {
@@ -80,9 +91,15 @@ test('VodPlayer wiring: releases before reopening, keeps the spot, no timers on 
   assert.ok(later.indexOf('teardown()') < later.indexOf('release(false)'), 'old stream stops first');
   assert.match(later, /rel\.then\(\(\) => my === token && start\(mode\)\)/); // reopen only after the release
   assert.match(later, /resumeAt = p/); // last spot, not from the start
-  assert.match(s, /clearTimeout\(retryT\);\n\s*clearTimeout\(stallT\);/); // teardown drops a pending retry
+  assert.match(s, /clearTimeout\(retryT\);\n\s*clearInterval\(retryI\);\n\s*clearTimeout\(stallT\);/); // teardown drops a pending retry
   assert.match(s, /onwaiting=\{\(\) => \(\(buffering = true\), \(steadyAt = 0\), armStall\(\)\)\}/);
   assert.doesNotMatch(s, /error = tt\(d\.type === Hls/); // fatal hls errors go through fail()
+  const rnd = s.slice(s.indexOf('function round('), s.indexOf('function armStall('));
+  assert.ok(rnd.indexOf('teardown()') < rnd.indexOf('release(false)'), 'loop: old stream stops first');
+  assert.ok(rnd.indexOf('await rel') < rnd.indexOf('sm.again(base)'), 'loop: released before the new round');
+  assert.ok(rnd.indexOf('sm.again(base)') < rnd.indexOf('reSource()'), 'loop: failed marks cleared, then every source');
+  assert.match(rnd, /resumeAt = p/);
+  assert.match(s, /clearInterval\(retryI\)/); // countdown dropped on teardown (unmount, Back, new pick)
   assert.match(s, /const retry = \(\) => pickMode\(mode\)/); // manual Retry: pickMode resets the counts
   assert.match(s.slice(s.indexOf('async function pickMode('), s.indexOf('const retry =')), /rt\.reset\(\)/);
 });

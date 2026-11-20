@@ -157,6 +157,28 @@ class Choose(unittest.TestCase):
         self.assertEqual(s._failed(5), set())
         conn.close(), tmp.cleanup()
 
+    def test_again_clears_failed_for_a_new_round(self):
+        s, v, st, tmp, conn = make({"/api/vod/movies/5/providers/": [rel(1), rel(2)]})
+        v.meta[5] = ({}, {"account": 1})
+        self.run_(s.fallback(5, 1))
+        self.assertFalse(self.run_(s.fallback(5, 2)))  # all failed
+        v.forgot.clear()
+        v.meta[5] = ({}, {"account": 2})
+        self.run_(s.again(5))
+        self.assertEqual(s._failed(5), set())  # every source gets tried again
+        self.assertEqual(v.forgot, [5])  # no session open: the round starts at the top of the order
+        self.assertEqual(self.run_(s.choose(5, [rel(1), rel(2)], AUTO))["account"], 1)
+        conn.close(), tmp.cleanup()
+
+    def test_again_keeps_another_viewers_session(self):
+        s, v, st, tmp, conn = make()
+        s.failed[5] = {1: 9e12}
+        v._keys = lambda k: [(5, "other")]  # another player of the title plays
+        self.run_(s.again(5))
+        self.assertEqual(s._failed(5), set())
+        self.assertEqual(v.forgot, [])  # its stream and choice stay
+        conn.close(), tmp.cleanup()
+
     def test_fallback_single_source(self):
         s, v, st, tmp, conn = make({"/api/vod/movies/5/providers/": [rel(1)]})
         self.assertFalse(self.run_(s.fallback(5, 1)))

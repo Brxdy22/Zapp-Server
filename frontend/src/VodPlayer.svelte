@@ -77,6 +77,7 @@
   // mode + tracks); the error shows only after the cap. Idle on the happy path (no timers while it plays).
   const rt = createRetry();
   let retryT = 0;
+  let retryI = 0; // loop round countdown (1 s, only while a round waits)
   let stallT = 0;
   let retrying = false; // a retry runs: "Retrying…" until it plays
   let failTok = -1; // token of the stream whose failure is being handled (one at a time)
@@ -169,6 +170,7 @@
     token++;
     used = ''; // a late error event of the old stream is ignored (onError)
     clearTimeout(retryT);
+    clearInterval(retryI);
     clearTimeout(stallT);
     steadyAt = 0;
     tr.detach();
@@ -192,7 +194,7 @@
       if (!info) {
         const r = await fetch(`${base}/info?v=${vid}`);
         const d = await r.json().catch(() => ({}));
-        if (r.status === 503 && d.reason === 'busy') return my === token && fail('busy', '', '', d.account);
+        if (r.status === 503 && d.reason === 'busy') return my === token && fail('busy');
         if (!r.ok) throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status });
         if (my !== token) return;
         info = d;
@@ -276,8 +278,8 @@
     fail(kindOf({ code, started: startMs > 0 }), tt(used === 'direct' ? 'vod.err.direct' : 'vod.err.generic'), tt('vod.err.code', { code }));
   }
 
-  // A playback failure: retry by itself or, past the cap (vodretry.js), say why. kind: net | busy | load | hard.
-  async function fail(kind, msg = '', detail = '', acct) {
+  // A playback failure: quick retries, then the endless loop (vodretry.js); only a hard error shows. kind: net | busy | load | hard.
+  async function fail(kind, msg = '', detail = '') {
     if (switching || failTok === token) return;
     const my = (failTok = token);
     let d = rt.next(kind);
@@ -289,9 +291,8 @@
       d = rt.next('nosrc');
     }
     if (d.act === 'retry') return later(d.delay);
-    retrying = false;
-    if (kind === 'busy') return busyErr(acct ?? info?.acct);
-    if (kind === 'load') return loadErr();
+    if (d.act === 'round') return round(d.delay, d.n);
+    retrying = false; // hard error: say it at once, no loop
     status = '';
     buffering = false;
     error = msg || tt('vod.err.generic');
@@ -310,6 +311,35 @@
     buffering = false;
     status = tt('vod.retrying');
     retryT = setTimeout(() => rel.then(() => my === token && start(mode)), ms);
+  }
+  // The loop (quick tries used up): wait ms with a countdown, then a new round over every source (the server
+  // clears the title's failed marks; nothing else of it stops), same spot. Ends when it plays, or on Back /
+  // another title / Retry / a mode or source pick (teardown clears the timers).
+  function round(ms, n) {
+    const p = video && video.currentTime > 5 ? video.currentTime : lastPos;
+    if (p > 5) (resumeAt = p), (quiet = true);
+    teardown();
+    const my = token;
+    const rel = release(false); // the old session goes first: no slot held through the wait
+    retrying = true;
+    error = errDetail = '';
+    buffering = false;
+    let left = Math.round(ms / 1000);
+    const say = () => (status = tt('vod.retryIn', { n: left, round: n }));
+    say();
+    retryI = setInterval(() => --left > 0 && say(), 1000);
+    retryT = setTimeout(async () => {
+      clearInterval(retryI);
+      status = tt('vod.retrying');
+      await rel;
+      if (my !== token) return;
+      const sm = (sm0 ??= await import('./sources.js'));
+      await sm.again(base);
+      if (my !== token) return;
+      srcTries = 0; // every source again this round
+      rt.moved();
+      reSource();
+    }, ms);
   }
   // Waiting long after it played (not seeking, not paused): a stall, retried like a network drop
   function armStall() {
@@ -414,36 +444,14 @@
     reSource();
   }
   // The playing source failed upstream: the server skips it and picks the next one (if any)
-  // Source busy (server 503 reason busy: provider connection limit). A hand-picked source says so with Retry
-  // (no silent move to another one); Auto / Settings order moves on as before.
-  async function busyErr(acct) {
-    teardown();
-    const my = token;
-    status = '';
-    buffering = false;
-    const say = () => (error = tt('providers.busy', { name: (acct != null && nameOfAcct(acct)) || `#${acct ?? '?'}` }));
-    say();
-    errDetail = tt('providers.busyHint');
-    sm0 ??= await import('./sources.js');
-    await sm0.cached(base).catch(() => null);
-    if (my === token && error) say();
-  }
+  // Source busy (server 503 reason busy: provider connection limit): a hand-picked source waits a little and
+  // tries again (no silent move to another one); Auto / Settings order moves on first. Never an error: the loop.
   let sm0 = null; // sources.js once loaded (names for messages)
-  const nameOfAcct = (a) => sm0?.nameOf(base, a) || '';
   async function onBusy() {
     const sm = (sm0 = await import('./sources.js'));
     const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
-    const acct = info?.acct ?? st?.current;
-    if (st?.pick != null) return fail('busy', '', '', acct); // hand-picked: a little later, then Source busy
-    if (!(await srcFail())) fail('busy', '', '', acct); // no other source to try: later, then busy (not a silent stop)
-  }
-  // Server at its ffmpeg cap (429): another source would not help; Retry when one ends
-  function loadErr() {
-    teardown();
-    status = '';
-    buffering = false;
-    error = tt('vod.err.load');
-    errDetail = '';
+    if (st?.pick != null) return fail('busy'); // hand-picked: a little later, then the loop
+    if (!(await srcFail())) fail('busy'); // no other source to try: later, then the loop
   }
   // Which source really plays (Dispatcharr's own fallback or a plugin can move a pick): asked once a start
   // plays; a mismatch shows "Source busy, playing <name>".
