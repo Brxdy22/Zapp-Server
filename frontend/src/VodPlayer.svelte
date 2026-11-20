@@ -25,6 +25,7 @@
   import { t as tt } from './i18n.svelte.js';
   import { VodTracks } from './vodtracks.svelte.js';
   import { applyAspect, aspectOf } from './aspect.js';
+  import { createRetry, kindOf, STALL_MS, STEADY_MS } from './vodretry.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -72,6 +73,15 @@
   let want = $state.raw(null); // {account, name} just picked: told when another source plays instead
   let switching = false; // a pick is being posted: the old stream's errors are not source failures
   let note = $state(''); // short notice (source switch / fallback)
+  // Auto retry (vodretry.js): a failure tries again by itself (old session released first, same spot, same
+  // mode + tracks); the error shows only after the cap. Idle on the happy path (no timers while it plays).
+  const rt = createRetry();
+  let retryT = 0;
+  let stallT = 0;
+  let retrying = false; // a retry runs: "Retrying…" until it plays
+  let failTok = -1; // token of the stream whose failure is being handled (one at a time)
+  let lastPos = 0; // last real playing spot (s): the retry's start point
+  let steadyAt = 0; // playing smoothly since (ms): counts reset after STEADY_MS
   let noteT = 0;
   function showNote(m) {
     note = m;
@@ -99,6 +109,8 @@
   }
   function onTime() {
     cur = video.currentTime;
+    if (cur > 0) lastPos = cur;
+    if (steadyAt && rt.tries && performance.now() - steadyAt > STEADY_MS) rt.reset();
     if (!video.paused && performance.now() - lastRep > REPORT) report();
   }
   function onMeta() {
@@ -156,6 +168,9 @@
   function teardown() {
     token++;
     used = ''; // a late error event of the old stream is ignored (onError)
+    clearTimeout(retryT);
+    clearTimeout(stallT);
+    steadyAt = 0;
     tr.detach();
     hls?.destroy();
     hls = null;
@@ -171,14 +186,14 @@
     error = errDetail = '';
     used = '';
     startMs = 0;
-    status = tt(info ? 'vod.starting' : 'vod.probing');
+    status = tt(retrying ? 'vod.retrying' : info ? 'vod.starting' : 'vod.probing');
     t0 = performance.now();
     try {
       if (!info) {
         const r = await fetch(`${base}/info?v=${vid}`);
-        const d = await r.json();
-        if (r.status === 503 && d.reason === 'busy') return my === token && busyErr(d.account);
-        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        const d = await r.json().catch(() => ({}));
+        if (r.status === 503 && d.reason === 'busy') return my === token && fail('busy', '', '', d.account);
+        if (!r.ok) throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status });
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
@@ -194,7 +209,7 @@
       tr.init(info);
       const use = tr.mode(m === 'auto' ? info.auto : m);
       used = use;
-      status = tt('vod.starting');
+      if (!retrying) status = tt('vod.starting');
       video.volume = TV ? 1 : P.volume; // TV: always 1.0 unmuted, the TV sets the volume (tvvol.js)
       video.muted = TV ? false : P.muted;
       applyAspect(video, aspectOf('vod')); // picture shape (toolbox), one for all VOD
@@ -234,10 +249,10 @@
             if (!d.fatal || h !== hls) return;
             if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
             if (d.response?.code === 503) return onBusy(); // no free slot at the source
-            if (d.response?.code === 429) return loadErr(); // too many movies converting on the server
-            error = tt(d.type === Hls.ErrorTypes.NETWORK_ERROR ? 'vod.err.network' : 'vod.err.generic');
-            errDetail = `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`;
-            if (d.type === Hls.ErrorTypes.NETWORK_ERROR) srcFail();
+            if (d.response?.code === 429) return fail('load'); // too many movies converting on the server
+            const net = d.type === Hls.ErrorTypes.NETWORK_ERROR;
+            fail(kindOf({ status: d.response?.code, net, started: startMs > 0 }), tt(net ? 'vod.err.network' : 'vod.err.generic'),
+              `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`);
           });
           h.loadSource(src);
           h.attachMedia(video);
@@ -251,18 +266,60 @@
         }
       });
     } catch (e) {
-      if (my === token) (error = tt('vod.err.start')), (errDetail = e.message);
+      if (my === token) fail(kindOf({ status: e.status, net: e.name === 'TypeError' }), tt('vod.err.start'), e.message);
     }
   }
 
   function onError() {
-    if (!video?.error || !used) return;
-    if (used === 'direct') {
-      error = tt('vod.err.direct');
-      errDetail = tt('vod.err.code', { code: video.error.code });
-      if (video.error.code === 2) srcFail(); // network: another source, not another mode
+    if (!video?.error || !used || (used !== 'direct' && hls)) return;
+    const code = video.error.code;
+    fail(kindOf({ code, started: startMs > 0 }), tt(used === 'direct' ? 'vod.err.direct' : 'vod.err.generic'), tt('vod.err.code', { code }));
+  }
+
+  // A playback failure: retry by itself or, past the cap (vodretry.js), say why. kind: net | busy | load | hard.
+  async function fail(kind, msg = '', detail = '', acct) {
+    if (switching || failTok === token) return;
+    const my = (failTok = token);
+    let d = rt.next(kind);
+    if (d.act === 'source') {
+      status = tt('vod.retrying');
+      buffering = false;
+      if (await srcFail()) return rt.moved(); // the server marked it, the next source plays (reSource)
+      if (my !== token) return;
+      d = rt.next('nosrc');
     }
-    else if (!hls) (error = tt('vod.err.generic')), (errDetail = tt('vod.err.code', { code: video.error.code }));
+    if (d.act === 'retry') return later(d.delay);
+    retrying = false;
+    if (kind === 'busy') return busyErr(acct ?? info?.acct);
+    if (kind === 'load') return loadErr();
+    status = '';
+    buffering = false;
+    error = msg || tt('vod.err.generic');
+    errDetail = detail;
+  }
+  // Retry in ms: the old session is released now (no slot held through the wait), then the same mode and
+  // tracks reopen at the last spot (a fresh upstream)
+  function later(ms) {
+    const p = video && video.currentTime > 5 ? video.currentTime : lastPos;
+    if (p > 5) (resumeAt = p), (quiet = true);
+    teardown();
+    const my = token;
+    const rel = release(false);
+    retrying = true;
+    error = errDetail = '';
+    buffering = false;
+    status = tt('vod.retrying');
+    retryT = setTimeout(() => rel.then(() => my === token && start(mode)), ms);
+  }
+  // Waiting long after it played (not seeking, not paused): a stall, retried like a network drop
+  function armStall() {
+    clearTimeout(stallT);
+    if (!startMs) return; // the first start has its own load timeouts
+    stallT = setTimeout(() => {
+      if (!video || !used || video.paused || !buffering) return;
+      if (video.seeking) return armStall();
+      fail('net', tt('vod.err.network'), 'stall');
+    }, STALL_MS);
   }
 
   // Shared volume memory with the live player
@@ -312,6 +369,8 @@
 
   async function pickMode(m) {
     mode = m;
+    rt.reset(); // the user's own pick / Retry: fresh tries
+    retrying = false;
     // keep the spot across a mode switch (else a saved spot not applied yet stays pending)
     if (video && video.currentTime > 5) (resumeAt = video.currentTime), (quiet = true);
     teardown();
@@ -338,6 +397,8 @@
     const sm = await import('./sources.js');
     if (video && video.currentTime > 5) (resumeAt = video.currentTime), (quiet = true);
     switching = true;
+    rt.reset();
+    retrying = false;
     teardown();
     status = tt('providers.switching');
     try {
@@ -373,8 +434,8 @@
     const sm = (sm0 = await import('./sources.js'));
     const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
     const acct = info?.acct ?? st?.current;
-    if (st?.pick != null) return busyErr(acct);
-    if (!(await srcFail())) busyErr(acct); // no other source to try: say busy (not a silent stop)
+    if (st?.pick != null) return fail('busy', '', '', acct); // hand-picked: a little later, then Source busy
+    if (!(await srcFail())) fail('busy', '', '', acct); // no other source to try: later, then busy (not a silent stop)
   }
   // Server at its ffmpeg cap (429): another source would not help; Retry when one ends
   function loadErr() {
@@ -790,14 +851,17 @@
       onclick={toggle}
       ondblclick={full ? fullscreen : expand}
       onplay={() => ((paused = false), (ended = false), stopCd(), wake())}
-      onpause={() => ((paused = true), (idle = false), video.ended || report())}
+      onpause={() => ((paused = true), (idle = false), clearTimeout(stallT), video.ended || report())}
       onplaying={() => {
         buffering = false;
         status = '';
+        retrying = false;
+        clearTimeout(stallT);
+        steadyAt = performance.now();
         if (!startMs) startMs = Math.round(performance.now() - t0);
         if (srcOn) checkActual();
       }}
-      onwaiting={() => (buffering = true)}
+      onwaiting={() => ((buffering = true), (steadyAt = 0), armStall())}
       ontimeupdate={onTime}
       onloadedmetadata={onMeta}
       ondurationchange={() => isFinite(video.duration) && video.duration > 0 && (dur = video.duration)}

@@ -1221,6 +1221,7 @@
     "probing": "Probing source…",
     "starting": "Starting…",
     "buffering": "Buffering…",
+    "retrying": "Retrying…",
     "err": {
       "network": "Could not reach the source. Check the connection, then retry.",
       "generic": "Playback stopped with an error.",
