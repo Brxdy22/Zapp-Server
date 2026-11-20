@@ -1226,6 +1226,7 @@
       "generic": "Playback stopped with an error.",
       "start": "Could not start playback.",
       "direct": "Direct play failed. Try remux.",
+      "load": "Too many movies are converting on the server right now. Retry when one ends.",
       "code": "Media error {code}"
     },
     "expand": "Expand",

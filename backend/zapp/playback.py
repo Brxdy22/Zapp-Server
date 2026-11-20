@@ -791,16 +791,17 @@ class Playback:
         chans = self._channels()
         out, missing = [], []
         v = self.s.vod
-        for mid, src in list(v.sources.items()):
+        for sk, src in list(v.sources.items()):
             if src.closed:
                 continue
+            mid = src.mid  # sk: the title, or (title, viewer) for a second player of it
             ep = isinstance(mid, str)
             i = int(mid[1:]) if ep else mid
-            job = v.jobs.get(mid)
+            job = v.jobs.get(sk)
             o = self.st.open.get(f"v:{mid}")
             row = {"kind": "episode" if ep else "movie", "id": i, "name": src.name,
                    "since": o[3] if o else now, "mode": job.mode if job else "direct",
-                   "paused": bool(job and job.paused), "idle": round(now - v.seen.get(mid, now), 1)}
+                   "paused": bool(job and job.paused), "idle": round(now - v.seen.get(sk, now), 1)}
             if job:  # HLS: the player asks for segments a little ahead of what it shows
                 row["pos"] = job.req * SEG
             keys = [("episode" if ep else "movie", i)]

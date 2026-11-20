@@ -53,7 +53,7 @@ export function subsOff(video) {
 }
 
 /** Start feeding subtitle stream i (ffmpeg 0:s:i) of the title at base into video. Returns stop(). */
-export function subsOn(video, base, i) {
+export function subsOn(video, base, i, vid = '') {
   const tt = trackOf(video);
   clear(tt);
   tt.mode = 'showing';
@@ -70,7 +70,9 @@ export function subsOn(video, base, i) {
     if (dead || busy) return;
     busy = true;
     try {
-      const r = await fetch(`${base}/subs/${i}?o=${off}&j=${encodeURIComponent(job)}`, { cache: 'no-store' });
+      const r = await fetch(`${base}/subs/${i}?o=${off}&j=${encodeURIComponent(job)}${vid ? `&v=${vid}` : ''}`, {
+        cache: 'no-store',
+      });
       const d = r.ok ? await r.json() : null;
       if (dead || !d) return;
       if (d.job !== job) (job = d.job), (done = false); // new ffmpeg run (seek far / restart): its file from 0

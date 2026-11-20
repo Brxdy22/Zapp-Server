@@ -3,10 +3,14 @@
 Keys: a movie is its Dispatcharr id (int), an episode is "e<id>" (str); the
 same pipeline serves both (episodes resolve through shows.py).
 
-One title plays at a time and each title has at most ONE upstream
-connection: a Source wraps one Dispatcharr VOD session and closes its open
-response before it opens another (a new Range request, a seek, an ffmpeg
-reconnect). ffmpeg/ffprobe never talk to Dispatcharr themselves: they read
+Many titles play at once (one Source per viewer and title; a play never stops another one). Each
+Source is ONE upstream connection: it wraps one Dispatcharr VOD session and closes its open response
+before it opens another (a new Range request, a seek, an ffmpeg reconnect). Sessions: the first viewer
+of a title owns key <mid>; another viewer (?v=) of the same title gets its own key (<mid>, v), so two
+players never close each other's response or restart each other's ffmpeg. A full account (Zapp's own
+open sessions >= its Dispatcharr max_streams) is skipped for a new play when the title has another
+source; none left: "source busy" (503), nothing running is stopped. ffmpeg jobs are capped
+(MAX_JOBS, MAX_TRANSCODE: 429), direct play is not. ffmpeg/ffprobe never talk to Dispatcharr themselves: they read
 /api/vod/src/<id> (secret key, local only), which goes through the Source.
 
 Modes:
@@ -48,6 +52,19 @@ NEAR = 4  # a request up to this many segments past ffmpeg's output waits instea
 # on the same provider server) waits until GAP s after the last close, else it is refused (connection limit).
 GAP = 2.0
 BUSY = (429, 458, 503)  # upstream answers that mean "no free slot" (458: provider connection limit)
+# ffmpeg jobs at once over all viewers (a seek or track change of a running job never counts twice).
+# Remux copies video (light, paused when ahead); transcode: NVENC sessions or libx264 cores.
+MAX_JOBS = max(1, int(os.environ.get("VOD_MAX_JOBS", "6") or 6))
+MAX_TRANSCODE = int(os.environ.get("VOD_MAX_TRANSCODE", "0") or 0)  # 0 = auto: 4 with NVENC, 2 with libx264
+
+
+def ok_viewer(v) -> str:
+    """?v= viewer id of a player (short [a-z0-9]), else "" (old clients: shared per-title session)."""
+    return v if isinstance(v, str) and 0 < len(v) <= 24 and v.isalnum() and v.isascii() else ""
+
+
+class Overloaded(Exception):
+    """No room for one more ffmpeg job right now (MAX_JOBS / MAX_TRANSCODE)."""
 
 
 class SourceBusy(Exception):
@@ -118,9 +135,10 @@ def pick_mode(info: dict) -> str:
 class Source:
     """One Dispatcharr VOD session = at most one open upstream response."""
 
-    def __init__(self, dc, key, movie: dict, rel: dict):
+    def __init__(self, dc, key, movie: dict, rel: dict, v: str = ""):
         self.dc = dc
-        self.mid = key
+        self.mid = key  # the title
+        self.v = v  # viewer id ("" = owner / old client)
         self.name = movie.get("name") or str(key)
         self.ext = rel.get("ext") or ("" if isinstance(key, str) else "mp4")
         q = {"m3u_account_id": rel["account"]} if rel.get("account") else {}
@@ -154,6 +172,10 @@ class Source:
             if self.closed:
                 return None
             hdr = {"Range": rng} if rng else {}
+            if self.v:  # a second player of one title: Dispatcharr tells viewers apart by IP + user agent and would
+                # resume (wait for) the first player's session instead of opening one of its own
+                ua = getattr(getattr(self.dc, "http", None), "headers", {}).get("user-agent") or "zapp"
+                hdr["User-Agent"] = f"{ua} viewer/{self.v}"
             t0 = time.time()
             r = await self.dc.open_stream(self.path or self.base, hdr)
             for _ in range(3):
@@ -239,8 +261,9 @@ def gap_wait(closed: dict, account, now: float, same=None, gap: float = GAP) -> 
 
 
 class HlsJob:
-    def __init__(self, vod, src: Source, mode: str, info: dict, start: int, audio: int = 0):
+    def __init__(self, vod, src: Source, mode: str, info: dict, start: int, audio: int = 0, sk=None):
         self.vod = vod
+        self.sk = src.mid if sk is None else sk  # session key in Vod.jobs
         self.audio = audio
         self.src = src
         self.mid = src.mid
@@ -258,6 +281,8 @@ class HlsJob:
 
     def _cmd(self, enc: str) -> list[str]:
         url = f"http://127.0.0.1:{self.vod.port}/api/vod/src/{self.mid}?k={self.vod.key}"
+        if isinstance(self.sk, tuple):
+            url += f"&v={self.sk[1]}"
         cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
                "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "4"]
         if enc == "h264_nvenc":
@@ -403,9 +428,14 @@ class Vod:
         self.tmp.mkdir(parents=True, exist_ok=True)
         for p in self.tmp.iterdir():
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
-        self.sources: dict[int, Source] = {}
-        self.jobs: dict[int, HlsJob] = {}
-        self.seen: dict[int, float] = {}  # movie -> last client request
+        # session key: the title (first viewer) or (title, viewer id) for another viewer of it (_sk)
+        self.sources: dict = {}
+        self.jobs: dict = {}
+        self.seen: dict = {}  # session -> last client request
+        self.owner: dict = {}  # title -> viewer id of the session at key <title>
+        self.opening: dict = {}  # session -> future while its Source is being set up (outside the lock)
+        self.limit = None  # set by sources.py: account -> max sessions (None: no known limit)
+        self.reroute = None  # set by sources.py: async (key, avoid accounts) -> relation (skips full accounts)
         self.meta: dict = {}  # key -> (movie/episode, chosen relation)
         self.episodes = None  # set by main: async eid -> (episode dict, relation)
         self.choose = None  # set by sources.py: async (key, movie relations | None, relation) -> relation
@@ -486,30 +516,102 @@ class Vod:
         return m, rel
 
     # ---------- sessions ----------
-    def touch(self, mid):
-        self.seen[mid] = time.time()
-
-    async def source(self, mid) -> Source:
-        async with self.lock:
+    def _sk(self, mid, v: str = ""):
+        """Session key of viewer v on title mid: the title itself (its first viewer, or an old client without
+        v), else (mid, v) while another viewer owns the title's session."""
+        if v:
+            k = (mid, v)
+            if k in self.sources or k in self.jobs or k in self.opening:
+                return k
             src = self.sources.get(mid)
-            if src and not src.closed:
-                return src
-            # one movie at a time: its connection goes first
-            for other in list(self.sources):
-                if other != mid:
-                    await self._stop(other, "another movie started")
+            if ((src is not None and not src.closed) or mid in self.opening) and self.owner.get(mid, "") != v:
+                return k
+        return mid
+
+    def session(self, mid, v: str = ""):
+        """The open Source of viewer v on title mid, else None (never opens one)."""
+        src = self.sources.get(self._sk(mid, v))
+        return src if src is not None and not src.closed else None
+
+    def touch(self, mid, v: str = ""):
+        self.seen[self._sk(mid, v)] = time.time()
+
+    def used(self, account, skip=None) -> int:
+        """Open sessions on an account (the one Dispatcharr really plays from, once known)."""
+        n = 0
+        for k, s in self.sources.items():
+            if k != skip and not s.closed and (s.actual if s.actual is not None else s.account) == account:
+                n += 1
+        return n
+
+    def full(self, account, skip=None) -> bool:
+        lim = self.limit(account) if self.limit and account is not None else None
+        return bool(lim) and self.used(account, skip) >= lim
+
+    async def room(self, mid, v: str = ""):
+        """Before a new session: the title's account has a free slot, else move to a source that has one
+        (this title only; nothing running stops). Hand-picked or none free: SourceBusy. In memory, no
+        request unless the account is full."""
+        if self.limit is None or self.session(mid, v) is not None:
+            return
+        _, rel = await self._meta(mid)
+        a = rel.get("account")
+        if a is None or not self.full(a):
+            return
+        if self.picked and await self.picked(mid) == a:
+            raise SourceBusy(a)
+        avoid = {b for b in {s.actual if s.actual is not None else s.account for s in self.sources.values()}
+                 if b is not None and self.full(b)}
+        new = await self.reroute(mid, avoid) if self.reroute else None
+        if not new or new.get("account") in avoid or new.get("account") is None:
+            log.info("%s: every source is busy (provider connection limit)", mid)
+            raise SourceBusy(a)
+        log.info("%s: source %s full, playing %s", mid, a, new.get("account"))
+        self.gen[mid] = self.gen.get(mid, 0) + 1  # a probe of the old source is not shared
+        self.meta[mid] = (self.meta[mid][0], new)
+
+    async def source(self, mid, v: str = "") -> Source:
+        loop = asyncio.get_running_loop()
+        while True:
+            async with self.lock:
+                k = self._sk(mid, v)
+                src = self.sources.get(k)
+                if src and not src.closed:
+                    return src
+                wait = self.opening.get(k)
+                if wait is None:
+                    fut = self.opening[k] = loop.create_future()
+                    if k == mid:
+                        self.owner[mid] = v  # owned from now on: this viewer's other requests find it
+                    break
+            await asyncio.shield(wait)  # the same session is being set up by another request: use it
+        try:
+            # no lock held here: a provider slot wait or a slow lookup never holds up another title
             m, rel = await self._meta(mid)
             w = gap_wait(self.closed_at, rel.get("account"), time.time(), self.same)
             if w > 0:
                 log.info("%s: waiting %.1f s for the provider to free the last slot", m.get("name") or mid, w)
                 await asyncio.sleep(w)
-            src = self.sources[mid] = Source(self.dc, mid, m, rel)
-            self.touch(mid)
+            async with self.lock:
+                src = self.sources[k] = Source(self.dc, mid, m, rel, v if k != mid else "")
+                self.seen[k] = time.time()
+            if len(self.sources) > 1:
+                log.info("%s: %d sessions open", src.name, len(self.sources))
             return src
+        finally:
+            if self.opening.get(k) is fut:
+                del self.opening[k]
+            if k == mid and mid not in self.sources and self.owner.get(mid) == v:
+                self.owner.pop(mid, None)  # setup failed: no owner
+            fut.set_result(None)
 
     async def _stop(self, mid, why: str, mark: bool = False):
+        """Stop one session (key from _sk)."""
         src = self.sources.pop(mid, None)
         job = self.jobs.pop(mid, None)
+        self.seen.pop(mid, None)
+        if not isinstance(mid, tuple):
+            self.owner.pop(mid, None)
         if src or job:
             log.info("%s: stopping (%s)", src.name if src else mid, why)
         if src:
@@ -521,13 +623,17 @@ class Vod:
         if job:
             await job.stop()
 
-    async def release(self, mid):
-        async with self.lock:
-            await self._stop(mid, "released")
+    def _keys(self, mid) -> list:
+        """Every session of a title."""
+        return [k for k in {*self.sources, *self.jobs} if k == mid or (isinstance(k, tuple) and k[0] == mid)]
 
-    async def forget(self, mid):
-        """Another source for this title: stop its stream, its probe, and drop the chosen relation
-        (next play re-picks)."""
+    async def release(self, mid, v: str = ""):
+        async with self.lock:
+            await self._stop(self._sk(mid, v), "released")  # another viewer's session of the title stays
+
+    async def forget(self, mid, account=None):
+        """Another source for this title: stop its stream (the sessions on `account`, else all of the title),
+        its probe, and drop the chosen relation (next play re-picks)."""
         self.gen[mid] = self.gen.get(mid, 0) + 1
         if len(self.gen) > 5000:
             self.gen = {mid: self.gen[mid]}
@@ -538,33 +644,37 @@ class Vod:
             except ProcessLookupError:
                 pass
         async with self.lock:
-            await self._stop(mid, "source change", mark=True)
+            for k in self._keys(mid):
+                s = self.sources.get(k)
+                if account is None or s is None or s.account == account:
+                    await self._stop(k, "source change", mark=True)
             self.meta.pop(mid, None)
 
     async def _reap(self):
         while True:
             await asyncio.sleep(5)
             now = time.time()
-            for mid in list(self.sources):
-                if now - self.seen.get(mid, 0) > IDLE:
+            for k in list(self.sources):
+                if now - self.seen.get(k, 0) > IDLE:
                     async with self.lock:
-                        if now - self.seen.get(mid, 0) > IDLE:
-                            await self._stop(mid, "idle")
+                        if k in self.sources and now - self.seen.get(k, 0) > IDLE:
+                            await self._stop(k, "idle")
 
     def busy(self) -> bool:
         return bool(self.sources or self.jobs)
 
     # ---------- byte proxy (direct play + the local ffmpeg/ffprobe link) ----------
-    async def proxy(self, mid, rng: str | None, viewer: bool):
-        """(status, headers, body iterator) through the movie's one upstream.
+    async def proxy(self, mid, rng: str | None, viewer: bool, v: str = ""):
+        """(status, headers, body iterator) through the session's one upstream.
         viewer=True (browser direct play) counts as client activity."""
         if viewer:
-            self.touch(mid)
-            src = await self.source(mid)
+            self.touch(mid, v)
+            src = await self.source(mid, v)
         else:
-            src = self.sources.get(mid)
-            if src is None or src.closed:
+            src = self.session(mid, v)
+            if src is None:
                 return 410, {}, None
+        sk = self._sk(mid, v)
         r = await src.open(rng)
         if r is None:
             return 410, {}, None
@@ -585,7 +695,7 @@ class Vod:
                 async for chunk in r.aiter_raw(CHUNK):
                     n += 1
                     if viewer and not n & 15:
-                        self.seen[mid] = time.time()
+                        self.seen[sk] = time.time()
                     yield chunk
             except (httpx.HTTPError, RuntimeError):
                 pass  # closed by a newer request or a stop
@@ -614,8 +724,9 @@ class Vod:
         alt = self._cached_info(f"{mid}@{a}")
         return alt if alt and "tracks" in alt and alt.get("acct") == a else None
 
-    async def info(self, mid, refresh: bool = False) -> dict:
-        self.touch(mid)
+    async def info(self, mid, refresh: bool = False, v: str = "") -> dict:
+        self.touch(mid, v)
+        await self.room(mid, v)  # a full account: another source for this new play (or SourceBusy)
         if not refresh:
             hit = await self._hit(mid)
             if hit:
@@ -632,12 +743,12 @@ class Vod:
                 acct = None
                 try:
                     acct = (await self._meta(mid))[1].get("account")
-                    res = await self._probe(mid)
+                    res = await (self._probe(mid, v) if v else self._probe(mid))
                     break
                 except Exception:
                     if self.gen.get(mid, 0) != run[0]:
                         raise  # stopped by a source change: not this source's fault, nothing to mark
-                    src = self.sources.get(mid)
+                    src = self.sources.get(self._sk(mid, v))
                     if src and src.status in BUSY and acct is not None and self.picked and await self.picked(mid) == acct:
                         raise SourceBusy(acct)  # picked by hand: say so, never move on silently
                     if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
@@ -668,8 +779,8 @@ class Vod:
         _, rel = await self._meta(mid)
         return hit.get("acct", rel.get("auto", rel.get("account"))) == rel.get("account")
 
-    async def _probe(self, mid) -> dict:
-        src = await self.source(mid)
+    async def _probe(self, mid, v: str = "") -> dict:
+        src = await self.source(mid, v)
         m, rel = await self._meta(mid)
         url = f"http://127.0.0.1:{self.port}/api/vod/src/{mid}?k={self.key}"
         t0 = time.time()
@@ -742,10 +853,11 @@ class Vod:
 
     # ---------- HLS ----------
     @staticmethod
-    def playlist(info: dict, mode: str, audio: int = 0) -> bytes:
+    def playlist(info: dict, mode: str, audio: int = 0, v: str = "") -> bytes:
         dur = float(info.get("duration") or 0)
         n = max(1, math.ceil(dur / SEG))
-        q = f"?a={audio}" if audio > 0 else ""
+        q = "&".join(x for x in (f"a={audio}" if audio > 0 else "", f"v={v}" if v else "") if x)
+        q = f"?{q}" if q else ""
         out = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG + 4}",
                "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-MEDIA-SEQUENCE:0"]
         for k in range(n):
@@ -755,31 +867,50 @@ class Vod:
         out.append("#EXT-X-ENDLIST")
         return ("\n".join(out) + "\n").encode()
 
-    async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0) -> HlsJob:
+    def _room_for_job(self, sk, mode: str):
+        """Overloaded when one more ffmpeg job (not replacing this session's own) is over the caps."""
+        others = [j for k, j in self.jobs.items() if k != sk and not j.stopping and (j.running or j.proc is None)]
+        if len(others) >= MAX_JOBS:
+            raise Overloaded(f"{len(others)} ffmpeg jobs running (max {MAX_JOBS})")
+        if mode == "transcode":
+            cap = MAX_TRANSCODE or (4 if self._enc == "h264_nvenc" else 2)
+            n = sum(1 for j in others if j.mode == "transcode")
+            if n >= cap:
+                raise Overloaded(f"{n} transcodes running (max {cap})")
+
+    async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0, v: str = "") -> HlsJob:
         """Job for mode at segment k: reuse the running one when k is close."""
-        src = await self.source(mid)
+        sk = self._sk(mid, v)
+        if sk not in self.jobs:
+            if mode == "transcode":
+                await self.encoder()  # cap depends on the encoder (probed once)
+            self._room_for_job(sk, mode)  # before any upstream open: a full box never opens a slot
+        src = await self.source(mid, v)
+        sk = self._sk(mid, v)
         async with self.lock:
-            job = self.jobs.get(mid)
+            job = self.jobs.get(sk)
             if job and job.mode == mode and job.audio == audio and (job.running or job.finished):
                 p = job.produced()
                 if job.start <= k <= p + NEAR or (job.finished and job.start <= k <= p):
                     job.wanted(k)
                     return job
             if job:
-                self.jobs.pop(mid, None)
+                self.jobs.pop(sk, None)
                 await src._drop_cur()  # upstream first
                 await job.stop()
+            else:
+                self._room_for_job(sk, mode)  # again under the lock (two new plays at once)
             if src.closed:
                 raise RuntimeError("stopped")
-            job = HlsJob(self, src, mode, info, k, audio)
-            self.jobs[mid] = job
+            job = HlsJob(self, src, mode, info, k, audio, sk)
+            self.jobs[sk] = job
             await job.run()
             return job
 
-    async def segment(self, mid, mode: str, k: int, audio: int = 0) -> Path | None:
-        self.touch(mid)
-        info = await self.info(mid)
-        job = await self.hls_start(mid, mode, info, k, audio)
+    async def segment(self, mid, mode: str, k: int, audio: int = 0, v: str = "") -> Path | None:
+        self.touch(mid, v)
+        info = await self.info(mid, v=v)
+        job = await self.hls_start(mid, mode, info, k, audio, v)
         f = job.dir / f"{k}.ts"
         t0 = time.time()
         while time.time() - t0 < SEG_WAIT:
@@ -790,15 +921,15 @@ class Vod:
                 return f
             if not job.running:
                 return f if f.is_file() else None
-            if self.jobs.get(mid) is not job:
+            if self.jobs.get(job.sk) is not job:
                 return None  # replaced by a newer seek
             await asyncio.sleep(0.15)
         return None
 
-    async def subs(self, mid, i: int, offset: int = 0, jid: str = "") -> dict:
+    async def subs(self, mid, i: int, offset: int = 0, jid: str = "", v: str = "") -> dict:
         """New complete WebVTT cue blocks of text subtitle i from the current job, read from byte
         offset (from 0 when jid is not the current job's id). Never touches upstream."""
-        job = self.jobs.get(mid)
+        job = self.jobs.get(self._sk(mid, v))
         cur = job.dir.name if job else ""
         if jid != cur:
             offset = 0

@@ -41,8 +41,9 @@ export class VodTracks {
   #stop = null;
   #video = null;
 
-  constructor(base) {
+  constructor(base, vid = '') {
     this.base = base;
+    this.vid = vid; // player viewer id (?v=): its own server session
     this.key = `${pid}:${base}`;
   }
 
@@ -88,7 +89,7 @@ export class VodTracks {
     const s = this.subs[this.sub];
     const { subsOn } = await import('./subfeed.js');
     if (this.#video !== video || this.subs[this.sub] !== s) return;
-    this.#stop = subsOn(video, this.base, s.i);
+    this.#stop = subsOn(video, this.base, s.i, this.vid);
   }
   detach() {
     this.#stop?.();

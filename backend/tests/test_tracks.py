@@ -180,7 +180,7 @@ class Subs(unittest.IsolatedAsyncioTestCase):
         self.dir = Path(self.tmp.name) / "7-remux-1"
         self.dir.mkdir()
         self.job = SimpleNamespace(dir=self.dir, finished=False)
-        self.vod = SimpleNamespace(jobs={7: self.job})
+        self.vod = SimpleNamespace(jobs={7: self.job}, _sk=lambda mid, v="": mid)
 
     async def asyncTearDown(self):
         self.tmp.cleanup()
@@ -189,7 +189,7 @@ class Subs(unittest.IsolatedAsyncioTestCase):
         return await Vod.subs(self.vod, *a)
 
     async def test_no_job(self):
-        self.assertEqual(await Vod.subs(SimpleNamespace(jobs={}), 7, 0, 5, "x"),
+        self.assertEqual(await Vod.subs(SimpleNamespace(jobs={}, _sk=lambda mid, v="": mid), 7, 0, 5, "x"),
                          {"job": "", "text": "", "next": 0, "done": False})
 
     async def test_no_file_yet(self):
@@ -228,13 +228,16 @@ class Routes(unittest.TestCase):
         class FakeVod:
             jobs = {}
 
-            async def info(self, mid):
+            async def info(self, mid, v=""):
                 return {"auto": "direct", "duration": 12, "tracks": {"audio": [{"i": 0}, {"i": 1}], "subs": []}}
 
-            def touch(self, mid):
+            def touch(self, mid, v=""):
                 pass
 
-            async def hls_start(self, mid, mode, info, k, audio=0):
+            def _sk(self, mid, v=""):
+                return mid
+
+            async def hls_start(self, mid, mode, info, k, audio=0, v=""):
                 calls.append((mode, audio))
 
             playlist = staticmethod(Vod.playlist)

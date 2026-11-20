@@ -112,11 +112,14 @@ class Stats:
                 cid = self._chan_id(uuid)
                 cur["l:" + uuid] = ("live", str(cid if cid is not None else uuid), job.name, job.started, job.last)
         vod = self.s.vod
-        for mid, src in list(vod.sources.items()):
+        for sk, src in list(vod.sources.items()):
             if not src.closed:
+                mid = src.mid  # session key: the title, or (title, viewer) for a second player of it
                 kind = "episode" if isinstance(mid, str) else "movie"
                 item = mid[1:] if isinstance(mid, str) else str(mid)
-                cur[f"v:{mid}"] = (kind, item, src.name, now, vod.seen.get(mid, now))
+                last = vod.seen.get(sk, now)
+                old = cur.get(f"v:{mid}")
+                cur[f"v:{mid}"] = (kind, item, src.name, now, max(last, old[4]) if old else last)
         ended = []
         for k, p in list(self.open.items()):
             if k in cur:
@@ -408,14 +411,15 @@ class Stats:
                          "idle": round(now - job.last, 1), "fail": (job.fail or {}).get("reason")})
         vod = []
         v = self.s.vod
-        for mid, src in list(v.sources.items()):
-            job = v.jobs.get(mid)
+        for sk, src in list(v.sources.items()):
+            mid = src.mid  # sk: the title, or (title, viewer) for a second player of it
+            job = v.jobs.get(sk)
             o = self.open.get(f"v:{mid}")
             vod.append({"kind": "episode" if isinstance(mid, str) else "movie",
                         "id": int(mid[1:]) if isinstance(mid, str) else mid, "name": src.name,
                         "since": o[3] if o else now, "mode": job.mode if job else "direct",
                         "enc": getattr(job, "enc", None) if job and job.mode == "transcode" else None,
-                        "paused": bool(job and job.paused), "idle": round(now - v.seen.get(mid, now), 1)})
+                        "paused": bool(job and job.paused), "idle": round(now - v.seen.get(sk, now), 1)})
         return {"live": live, "vod": vod}
 
     def _streams(self, dc, zp):
@@ -429,7 +433,7 @@ class Stats:
         uas = {j.ua: uuid for uuid, j in list(jobs.items())}
         zl = {r["uuid"]: r for r in zp["live"]}  # uuid -> zapp live row
         v = self.s.vod
-        sids = {src.sid: mid for mid, src in list(v.sources.items()) if src.sid and not src.closed}
+        sids = {src.sid: src.mid for src in list(v.sources.values()) if src.sid and not src.closed}
         zvr = {(r["kind"], r["id"]): r for r in zp["vod"]}
         my_ua = self.s.dc.http.headers.get("user-agent") or "\0"
         ok = bool(dc and dc.get("ok") and "live" in dc)
@@ -460,7 +464,7 @@ class Stats:
         for k in (dc or {}).get("vod") or () if ok else ():
             mid = sids.get(k.get("id"))
             own = mid is not None
-            if not own and k.get("ua") == my_ua and k.get("ip") == "127.0.0.1":
+            if not own and str(k.get("ua") or "").startswith(my_ua) and k.get("ip") == "127.0.0.1":
                 continue  # Zapp's own session that already ended; Dispatcharr's snapshot is behind
             row = {**k, "zapp": own, "idle": round(now - k["last"], 1) if k.get("last") else None}
             row.pop("id", None)

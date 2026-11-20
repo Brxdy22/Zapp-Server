@@ -64,7 +64,7 @@ class FakeVod:
         self.meta = {}
         self.forgot = []
 
-    async def forget(self, key):
+    async def forget(self, key, account=None):
         self.forgot.append(key)
         self.meta.pop(key, None)
 
@@ -250,7 +250,7 @@ class SettingsPut(unittest.TestCase):
         conn = db.connect(Path(tmp.name))
         app = Starlette(routes=[Route("/api/settings", main.settings_get_put, methods=["GET", "PUT"])])
         app.state.settings = Settings(conn)
-        app.state.vod = SimpleNamespace(meta={5: ({}, {"account": 1}), 6: ({}, {"account": 1})}, sources={5: object()})
+        app.state.vod = SimpleNamespace(meta={5: ({}, {"account": 1}), 6: ({}, {"account": 1})}, sources={5: SimpleNamespace(mid=5)})
         r = TestClient(app).put("/api/settings", json={"providerOrder": [2, 1]})
         self.assertEqual(r.json()["settings"]["providerOrder"], [2, 1])
         self.assertEqual(list(app.state.vod.meta), [5])

@@ -44,7 +44,7 @@ from .stats import Stats
 from .sync import FavSync
 from .dwatch import DWatch
 from .tmdb import IMG_CC, Tmdb
-from .vod import BUSY, MAX_AUDIO, MODES, SEG, SourceBusy, Vod
+from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, Vod, ok_viewer
 
 _log = logging.getLogger("zapp")
 
@@ -500,12 +500,16 @@ def _key(request):
 async def vod_info(request):
     mid = _key(request)
     try:
-        info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1")
+        info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1",
+                                                v=_vid(request))
         if isinstance(mid, str):  # episode: series + next/previous (fresh, not part of the probe cache)
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
     except SourceBusy as e:
         return _busy(e.account)
     except Exception:
+        b = _upstream_busy(request.app.state.vod, mid, _vid(request))
+        if b is not None:
+            return _busy(b)  # every source refused: no free connection (not a broken title)
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
     ep = isinstance(mid, str)
@@ -522,9 +526,21 @@ def _busy(account):
                         headers={"Cache-Control": "no-store"})
 
 
-def _upstream_busy(vod, mid):
-    src = vod.sources.get(mid)
+def _upstream_busy(vod, mid, v=""):
+    src = vod.sources.get(vod._sk(mid, v))
     return src.account if src is not None and src.status in BUSY else None
+
+
+def _vid(request) -> str:
+    """Player viewer id (?v=): its own session per player, so two players of one title never clash."""
+    return ok_viewer(request.query_params.get("v"))
+
+
+def _overloaded(e):
+    """429: too many ffmpeg jobs (remux/transcode) at once; the player says so (no source switch)."""
+    _log.info("vod: %s", e)
+    return JSONResponse({"error": "server busy", "reason": "load"}, status_code=429,
+                        headers={"Cache-Control": "no-store", "Retry-After": "10"})
 
 
 async def vod_played(request):
@@ -720,7 +736,7 @@ async def vod_image(request):
 
 
 async def _byte_proxy(request, mid, viewer):
-    st, h, body = await request.app.state.vod.proxy(mid, request.headers.get("range"), viewer)
+    st, h, body = await request.app.state.vod.proxy(mid, request.headers.get("range"), viewer, _vid(request))
     if body is None:
         return Response(status_code=st, headers={"Cache-Control": "no-store"})
     return StreamingResponse(body, status_code=st, headers=h)
@@ -737,10 +753,13 @@ async def vod_play(request):
     except ValueError:
         raise HTTPException(400)
     try:
-        info = await vod.info(mid)
+        info = await vod.info(mid, v=_vid(request))
     except SourceBusy as e:
         return _busy(e.account)
     except Exception:
+        b = _upstream_busy(vod, mid, _vid(request))
+        if b is not None:
+            return _busy(b)
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
     if mode == "auto":
@@ -752,17 +771,20 @@ async def vod_play(request):
     request.app.state.stats.note(f"v:{mid}", _pid(request))  # play log row for this profile
     if mode == "direct":
         return await _byte_proxy(request, mid, True)
-    vod.touch(mid)
+    v = _vid(request)
+    vod.touch(mid, v)
     try:
-        await vod.hls_start(mid, mode, info, warm_seg(request.query_params.get("t")), a)
+        await vod.hls_start(mid, mode, info, warm_seg(request.query_params.get("t")), a, v)
+    except Overloaded as e:
+        return _overloaded(e)
     except Exception:
-        b = _upstream_busy(vod, mid)
+        b = _upstream_busy(vod, mid, v)
         if b is not None:
             return _busy(b)
         _log.warning("vod hls start %s %s failed", mid, mode, exc_info=True)
         return JSONResponse({"error": "stream start failed"}, status_code=502)
     dt = devices.dt_of(request)
-    pl = vod.playlist(info, mode, a)
+    pl = vod.playlist(info, mode, a, v)
     return Response(devices.tag_playlist(pl, dt) if dt else pl, media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
 
@@ -785,12 +807,15 @@ async def vod_segment(request):
         a = _aidx(request, MAX_AUDIO) or 0
     except ValueError:
         raise HTTPException(400)
+    v = _vid(request)
     try:
-        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a)
+        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a, v)
+    except Overloaded as e:
+        return _overloaded(e)
     except Exception:
         f = None
     if f is None:
-        b = _upstream_busy(request.app.state.vod, _key(request))
+        b = _upstream_busy(request.app.state.vod, _key(request), v)
         if b is not None:
             return _busy(b)  # hls.js: 503 = no free slot (player: Source busy / next source)
         raise HTTPException(404)
@@ -805,7 +830,8 @@ async def vod_subs(request):
     """New WebVTT cue blocks of text subtitle n of the running job (?o= byte offset, ?j= job id)."""
     o = request.query_params.get("o", "0")
     o = int(o) if o.isdigit() else 0
-    r = await request.app.state.vod.subs(_key(request), request.path_params["n"], o, request.query_params.get("j", ""))
+    r = await request.app.state.vod.subs(_key(request), request.path_params["n"], o, request.query_params.get("j", ""),
+                                         _vid(request))
     return JSONResponse(r, headers={"Cache-Control": "no-store"})
 
 
@@ -822,7 +848,7 @@ async def vod_src(request):
 
 
 async def vod_release(request):
-    await request.app.state.vod.release(_key(request))
+    await request.app.state.vod.release(_key(request), _vid(request))
     return Response(status_code=204)
 
 
@@ -924,6 +950,7 @@ async def lifespan(app):
     _quality_setup(app.state)
     app.state.settings = Settings(app.state.db)
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
+    app.state.sources.limit(None)  # account connection limits: first read in the background
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
@@ -1017,7 +1044,8 @@ async def settings_get_put(request):
             return JSONResponse({"error": "bad settings"}, status_code=400)
         if "providerOrder" in patch and hasattr(request.app.state, "vod"):  # next play of a title re-picks
             v = request.app.state.vod
-            v.meta = {k: x for k, x in v.meta.items() if k in v.sources}  # what plays now keeps its source
+            on = {s.mid for s in list(v.sources.values())}
+            v.meta = {k: x for k, x in v.meta.items() if k in on}  # what plays now keeps its source
         return JSONResponse(s.put(patch) if patch else s.get(), headers=h)
     return JSONResponse(s.get(), headers=h)
 

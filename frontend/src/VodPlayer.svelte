@@ -31,6 +31,8 @@
   const ep = kind === 'episode';
   // svelte-ignore state_referenced_locally
   const base = `/api/vod/${ep ? 'episodes' : 'movies'}/${id}`;
+  // Viewer id: this player's own server session, so two players of one title (web + TV) never clash
+  const vid = Math.random().toString(36).slice(2, 10);
 
   const STEPS = [10, 15, 20, 30];
   const step = $derived(S.skipStep); // Settings tab value, shared with the live seek bar
@@ -51,7 +53,7 @@
   let idle = $state(false);
   let hls = null;
   // svelte-ignore state_referenced_locally
-  const tr = new VodTracks(base); // audio / subtitle choice (tracks menu)
+  const tr = new VodTracks(base, vid); // audio / subtitle choice (tracks menu)
   const tctl = tr.ctl(() => pickMode(mode), () => used); // track menu + toolbox subtitles
   let t0 = 0;
   let token = 0;
@@ -146,7 +148,7 @@
   }
 
   const release = (beacon) => {
-    const url = `${base}/release`;
+    const url = `${base}/release?v=${vid}`;
     if (beacon && navigator.sendBeacon?.(url)) return Promise.resolve();
     return fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
   };
@@ -173,7 +175,7 @@
     t0 = performance.now();
     try {
       if (!info) {
-        const r = await fetch(`${base}/info`);
+        const r = await fetch(`${base}/info?v=${vid}`);
         const d = await r.json();
         if (r.status === 503 && d.reason === 'busy') return my === token && busyErr(d.account);
         if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
@@ -197,7 +199,7 @@
       video.muted = TV ? false : P.muted;
       applyAspect(video, aspectOf('vod')); // picture shape (toolbox), one for all VOD
       // t: the resume spot, so the server's warm start opens upstream there (one open per start, not 0 then the spot)
-      const src = `${base}/play?mode=${use}${tr.q()}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
+      const src = `${base}/play?mode=${use}&v=${vid}${tr.q()}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
       if (use === 'direct') {
         video.src = src;
       } else {
@@ -232,6 +234,7 @@
             if (!d.fatal || h !== hls) return;
             if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
             if (d.response?.code === 503) return onBusy(); // no free slot at the source
+            if (d.response?.code === 429) return loadErr(); // too many movies converting on the server
             error = tt(d.type === Hls.ErrorTypes.NETWORK_ERROR ? 'vod.err.network' : 'vod.err.generic');
             errDetail = `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`;
             if (d.type === Hls.ErrorTypes.NETWORK_ERROR) srcFail();
@@ -371,7 +374,15 @@
     const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
     const acct = info?.acct ?? st?.current;
     if (st?.pick != null) return busyErr(acct);
-    srcFail();
+    if (!(await srcFail())) busyErr(acct); // no other source to try: say busy (not a silent stop)
+  }
+  // Server at its ffmpeg cap (429): another source would not help; Retry when one ends
+  function loadErr() {
+    teardown();
+    status = '';
+    buffering = false;
+    error = tt('vod.err.load');
+    errDetail = '';
   }
   // Which source really plays (Dispatcharr's own fallback or a plugin can move a pick): asked once a start
   // plays; a mismatch shows "Source busy, playing <name>".
@@ -387,16 +398,22 @@
     showNote(tt('providers.actual', { name: sm.nameOf(base, st.actual) || `#${st.actual}` }));
   }
 
+  // true: handled (switching, or a stale report); false: no other source to try
   async function srcFail() {
-    if (switching || srcTries >= 3 || !info) return;
+    if (switching) return true;
+    if (srcTries >= 3 || !info) return false;
     const my = token;
     const acct = info.acct;
     srcTries++;
     const sm = await import('./sources.js');
-    if (my !== token || !(await sm.failed(base, acct)) || my !== token) return; // switched meanwhile: stale
+    if (my !== token) return true; // switched meanwhile: stale
+    const left = await sm.failed(base, acct);
+    if (my !== token) return true;
+    if (!left) return false;
     showNote(tt('providers.failedNext', { name: sm.nameOf(base, acct) || `#${acct}` }));
     want = null;
     reSource();
+    return true;
   }
   // A pick on the title page while this title plays
   $effect(() => {

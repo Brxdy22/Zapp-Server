@@ -29,6 +29,7 @@ EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
 ORDER_MAX = 50  # account ids kept in providerOrder
 FAIL_TTL = 900  # a failed source is skipped this long for that title
 LIST_TTL = 900
+ACCT_TTL = 600  # account limits (max_streams) re-read in the background this often
 SRC_TTL = 60  # provider lists: short, so a provider that just got a title shows up soon
 MAX_BODY = 256
 
@@ -95,7 +96,12 @@ class Sources:
         vod.fallback = self.fallback
         vod.picked = self._pick
         vod.same = self.same_provider
+        vod.limit = self.limit
+        vod.reroute = self.reroute
         self.hosts: dict = {}  # account id -> provider server host (from accounts())
+        self.limits: dict = {}  # account id -> max streams (0 / missing: no limit known)
+        self.acct_at = 0.0  # last accounts read (limits)
+        self.acct_task = None
 
     # ---------- state ----------
     def order(self) -> list:
@@ -201,13 +207,14 @@ class Sources:
         self.lists[key] = (time.time(), lst)
 
     # ---------- choice (called by Vod._meta on a cache miss) ----------
-    async def choose(self, key, rels, auto: dict) -> dict:
+    async def choose(self, key, rels, auto: dict, avoid=()) -> dict:
         """rels: the movie's raw Dispatcharr relations (None for an episode); auto: Vod's own choice.
-        Returns the relation to play, with "auto" = the account auto-best would use."""
-        auto = {**auto, "auto": auto.get("account")}
+        Returns the relation to play, with "auto" = the account auto-best would use.
+        avoid: accounts with no free slot now (skipped like failed ones, not remembered)."""
+        auto = {**auto, "auto": auto.get("auto", auto.get("account"))}
         if rels is not None:
             self._keep(key, distinct([x for x in map(norm, rels) if x]))
-        order, pick, failed = self.order(), await self._pick(key), self._failed(key)
+        order, pick, failed = self.order(), await self._pick(key), self._failed(key) | set(avoid)
         if pick is None and not failed:
             if not order or order[0] == auto.get("account"):
                 return auto  # the default path: nothing to look up
@@ -234,6 +241,26 @@ class Sources:
                     "id": None}
         return auto
 
+    # ---------- connection limits (Vod.room) ----------
+    def limit(self, account):
+        """Max sessions of an account (Dispatcharr max_streams over its active profiles), None = unknown or
+        no limit. In memory: a stale table is re-read in the background, never on the play path."""
+        if time.time() - self.acct_at > ACCT_TTL and (self.acct_task is None or self.acct_task.done()):
+            self.acct_at = time.time()
+            try:
+                self.acct_task = asyncio.get_running_loop().create_task(self.accounts())
+            except RuntimeError:  # no loop (sync caller)
+                pass
+        return self.limits.get(account) or None
+
+    async def reroute(self, key, avoid) -> dict | None:
+        """The relation to play when the current one's account is full: the usual order, skipping `avoid`."""
+        m = self.vod.meta.get(key)
+        if m is None:
+            return None
+        new = await self.choose(key, None, m[1], avoid)
+        return None if new.get("account") in avoid else new
+
     async def fallback(self, key, account=None) -> bool:
         """Mark the source that plays key (or `account`) failed and forget the title's stream + choice.
         True if another source is left to try. A report for a source that no longer plays (the player
@@ -249,7 +276,7 @@ class Sources:
         left = [s for s in lst if s["account"] not in self._failed(key)]
         log.info("%s: source %s failed, %d left", key, acct, len(left))
         if m is None or m[1].get("account") == acct:
-            await self.vod.forget(key)
+            await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
 
     async def set_pick(self, key, account):
@@ -309,17 +336,34 @@ class Sources:
         try:
             accts = await asyncio.wait_for(self.dc.get_json("/api/m3u/accounts/"), 15)
         except Exception:
+            self.acct_at = time.time() - ACCT_TTL + 30  # limits: try again soon (startup before login)
             return []
+        self.acct_at = time.time()
         out = []
         for a in accts if isinstance(accts, list) else ():
             # VOD comes from Xtream Codes accounts only (Dispatcharr imports no VOD from plain M3U)
             if a.get("id") and a.get("server_url"):
                 self.hosts[a["id"]] = (urlsplit(str(a["server_url"])).hostname or "").lower()
+            if a.get("id"):
+                self.limits[a["id"]] = _slots(a)
             if a.get("id") and a.get("is_active", True) and a.get("account_type", "XC") == "XC":
                 out.append({"id": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80],
                             "priority": a.get("priority") or 0})
         out.sort(key=lambda a: -a["priority"])
         return [{"id": a["id"], "name": a["name"]} for a in out]
+
+
+def _slots(a: dict) -> int:
+    """Connections an account allows: the sum over its active profiles (0 on any = unlimited), else its own
+    max_streams. 0 = no limit known (Dispatcharr / the provider still refuse a full one: BUSY fallback)."""
+    try:
+        profs = [p for p in a.get("profiles") or () if isinstance(p, dict) and p.get("is_active", True)]
+        if profs:
+            caps = [int(p.get("max_streams") or 0) for p in profs]
+            return 0 if 0 in caps else sum(caps)
+        return max(0, int(a.get("max_streams") or 0))
+    except (TypeError, ValueError):
+        return 0
 
 
 # ---------- routes ----------

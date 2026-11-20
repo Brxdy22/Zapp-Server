@@ -174,7 +174,7 @@ class ProbeHook(unittest.TestCase):
                 async def _drop_cur(self):
                     pass
 
-            async def source(mid):
+            async def source(mid, v=""):
                 return Src()
 
             async def meta(mid):
