@@ -928,7 +928,8 @@ async def lifespan(app):
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
-    app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80)
+    app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80,
+                             upstream=12)
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
     app.state.tmdb = Tmdb(app.state.dc, app.state.db, cfg.data_dir)
@@ -971,9 +972,12 @@ async def lifespan(app):
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
     app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync)
     app.state.dwatch.start()
+    st = app.state.stats
+    dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))
     try:
         yield
     finally:
+        dbkeep.cancel()
         await app.state.dwatch.close()
         await app.state.certs.close()
         await app.state.sync.close()

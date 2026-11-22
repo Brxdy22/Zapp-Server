@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import httpx
+
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.routing import Route
@@ -171,7 +173,7 @@ class Images(unittest.IsolatedAsyncioTestCase):
         return Logos(dc, Path(self.tmp.name), **kw)
 
     async def test_unreachable_is_none_and_backs_off(self):
-        dc = FakeDc(exc=ConnectionError("refused"))
+        dc = FakeDc(exc=httpx.ConnectError("refused"))
         lg = self.mk(dc)
         self.assertIsNone(await lg.get(1))
         self.assertIsNone(await lg.get(2))
@@ -191,6 +193,54 @@ class Images(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(logos.time, "time", return_value=time.time() + logos.MISSING_TTL + 1):
             self.assertIsNotNone(await lg.get(5))
         self.assertEqual(dc.calls, 2)
+
+    async def test_one_timeout_does_not_block_others(self):
+        """dev71: a slow logo (read timeout) waits ERROR_TTL alone; the next logo still goes upstream."""
+        dc = FakeDc(exc=httpx.ReadTimeout("slow"))
+        lg = self.mk(dc)
+        self.assertIsNone(await lg.get(1))
+        self.assertEqual(lg.down_until, 0.0)
+        dc.exc = None
+        self.assertIsNotNone(await lg.get(2))
+        self.assertIsNone(await lg.get(1))  # inside ERROR_TTL: no new ask
+        self.assertEqual(dc.calls, 2)
+        with mock.patch.object(logos.time, "time", return_value=time.time() + logos.ERROR_TTL + 1):
+            self.assertIsNotNone(await lg.get(1))
+
+    async def test_new_logo_404_retried_soon(self):
+        """dev71: Dispatcharr 404s a remote thumbnail it could not fetch in 5 s; asked again after 60 s,
+        then 330 s ..., never held for hours; a hit clears the streak."""
+        dc = FakeDc(status=404)
+        lg = self.mk(dc)
+        now = time.time()
+        self.assertIsNone(await lg.get(37400))
+        self.assertLessEqual(lg.missing[37400] - now, logos.MISS_STEPS[0] + 1)
+        with mock.patch.object(logos.time, "time", return_value=now + 61):
+            self.assertIsNone(await lg.get(37400))
+            self.assertAlmostEqual(lg.missing[37400] - (now + 61), logos.MISS_STEPS[1], delta=1)
+        self.assertEqual(dc.calls, 2)
+        dc.status = 200
+        with mock.patch.object(logos.time, "time", return_value=now + 61 + logos.MISS_STEPS[1] + 1):
+            self.assertIsNotNone(await lg.get(37400))
+        self.assertNotIn(37400, lg.misses)
+        self.assertLessEqual(max(logos.MISS_STEPS), 3600)
+
+    async def test_upstream_limited(self):
+        """dev71: at most `upstream` logo fetches in flight (a burst of new thumbnails)."""
+        live = peak = 0
+
+        class Slow(FakeDc):
+            async def get(self, path, **kw):
+                nonlocal live, peak
+                live += 1
+                peak = max(peak, live)
+                await asyncio.sleep(0.01)
+                live -= 1
+                return await super().get(path)
+
+        lg = self.mk(Slow(), upstream=3)
+        await asyncio.gather(*(lg.get(i) for i in range(12)))
+        self.assertEqual(peak, 3)
 
     async def test_mem_lru(self):
         lg = self.mk(FakeDc(), mem_max=2)

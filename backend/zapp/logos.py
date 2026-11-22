@@ -6,6 +6,8 @@ import logging
 import time
 from pathlib import Path
 
+import httpx
+
 from .body import Lru
 
 log = logging.getLogger(__name__)
@@ -13,9 +15,15 @@ log = logging.getLogger(__name__)
 BOX = (128, 64)  # >= 2x the largest guide slot (44x24), aspect kept
 DISK_TTL = 7 * 86400
 MEM_MAX = 2000  # images kept in memory (LRU)
-MISSING_TTL = 6 * 3600  # "no image" (404 and the like): asked again after this
-ERROR_TTL = 300  # other upstream errors (5xx): asked again after this
-DOWN_RETRY = 10  # upstream unreachable: misses answer "no image" at once for this long
+# "No image" (400/403/404) is asked again after MISS_STEPS[n] s, n = misses in a row (last step repeats).
+# Short first: Dispatcharr answers 404 when it could not fetch a remote logo in time (read timeout 5 s; a
+# thumbnail service that draws on first ask is often slower) and then holds that URL for 300 s, so the second
+# try comes just after that. A logo gone for good costs one cheap 404 an hour.
+MISS_STEPS = (60, 330, 900, 3600)
+MISSING_TTL = MISS_STEPS[-1]  # longest "no image" hold (was 6 h before 0.6-dev71)
+ERROR_TTL = 60  # other upstream errors (5xx, one timed out fetch): asked again after this
+DOWN_RETRY = 10  # upstream unreachable (connect failed): misses answer "no image" at once for this long
+UPSTREAM = 6  # logo fetches to Dispatcharr in flight at once (a burst of new thumbnails swamps the source)
 
 try:
     from PIL import Image
@@ -47,7 +55,7 @@ class Logos:
     """Also used for VOD posters: other subdir, source path and box."""
 
     def __init__(self, dc, data_dir: Path, sub="logos", path="/api/channels/logos/{}/cache/", box=BOX, quality=90,
-                 fetch=None, ttl=DISK_TTL, mem_max=MEM_MAX):
+                 fetch=None, ttl=DISK_TTL, mem_max=MEM_MAX, upstream=UPSTREAM):
         """fetch: optional async (key) -> (status, bytes, content type) instead of Dispatcharr."""
         self.dc = dc
         self.fetch = fetch
@@ -59,9 +67,12 @@ class Logos:
         self.quality = quality
         self.mem = Lru(mem_max)  # lid -> (bytes, content type)
         self.missing = {}  # lid -> time to ask upstream again
+        self.misses = {}  # lid -> "no image" answers in a row (MISS_STEPS)
         self.down_until = 0.0  # Dispatcharr unreachable: no fetch before this
         self.inflight = {}  # lid -> task: one upstream fetch per poster, however many askers
         self.pre = None  # prefetch limiter (made on first use, needs the running loop)
+        self.upstream = upstream
+        self.up = None  # upstream fetch limiter (made on first use)
 
     def _missing(self, lid) -> bool:
         t = self.missing.get(lid)
@@ -100,6 +111,7 @@ class Logos:
         """Settings tab (worker thread): drop memory + disk copies; refetched on demand. Files removed."""
         self.mem.clear()
         self.missing.clear()
+        self.misses.clear()
         n = 0
         try:
             it = list(self.dir.iterdir())
@@ -152,25 +164,39 @@ class Logos:
         if hit is None:
             if time.time() < self.down_until:
                 return None
+            if self.up is None:
+                self.up = asyncio.Semaphore(self.upstream)
             try:
-                if self.fetch:
-                    st, content, ct = await self.fetch(lid)
-                else:
-                    r = await self.dc.get(self.path.format(lid))
-                    st, content, ct = r.status_code, r.content, r.headers.get("content-type", "image/png")
+                async with self.up:
+                    if time.time() < self.down_until:
+                        return None
+                    if self.fetch:
+                        st, content, ct = await self.fetch(lid)
+                    else:
+                        r = await self.dc.get(self.path.format(lid))
+                        st, content, ct = r.status_code, r.content, r.headers.get("content-type", "image/png")
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # unreachable / timeout: "no image" (204), never a 500; never str(e)
                 log.debug("image %s: %s", lid, type(e).__name__)
-                if not self.fetch:  # Dispatcharr down: do not try every logo of the guide one by one
-                    self.down_until = time.time() + DOWN_RETRY
+                if not self.fetch:
+                    if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)):
+                        # Dispatcharr down: do not try every logo of the guide one by one
+                        self.down_until = time.time() + DOWN_RETRY
+                    else:  # one slow / odd answer: only this logo waits, the others still go
+                        self.missing[lid] = time.time() + ERROR_TTL
                 return None
             if st != 200:
                 if st in (400, 403, 404):
-                    self.missing[lid] = time.time() + MISSING_TTL
+                    n = self.misses.get(lid, 0)
+                    self.misses[lid] = n + 1
+                    self.missing[lid] = time.time() + MISS_STEPS[min(n, len(MISS_STEPS) - 1)]
+                    if len(self.misses) > 20000:  # bound: ids only grow
+                        self.misses.clear()
                 elif not self.fetch:  # Dispatcharr 5xx and the like (TMDB: retried on the next ask)
                     self.missing[lid] = time.time() + ERROR_TTL
                 return None
+            self.misses.pop(lid, None)
             hit = await asyncio.to_thread(_shrink, content, ct, self.box, self.quality)
             await asyncio.to_thread(self._disk_put, lid, *hit)
         self.mem.put(lid, hit)

@@ -12,6 +12,7 @@ import functools
 import logging
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -32,7 +33,130 @@ READ_THREADS = 4  # heavy catalog reads in flight at once (one reader connection
 _pool = None
 
 
-class Conn(sqlite3.Connection):
+BUSY_MS = 5000  # main write connection: also used on the event loop, so no longer than the old default
+STATS_BUSY_MS = 10000  # stats / reader connections (worker threads only)
+IDLE_TX = 30.0  # s between tend() checks: a transaction open at two checks in a row is ended
+FAST_FAIL = 0.5  # s: a "locked" faster than this did not wait for a lock (stale snapshot)
+CHECKPOINT_EVERY = 300.0  # s between PASSIVE WAL checkpoints (upkeep())
+
+
+def _locked(e) -> bool:
+    s = str(e).lower()
+    return "locked" in s or "busy" in s
+
+
+class Safe(sqlite3.Connection):
+    """A connection that heals the "stuck transaction" lock (0.6-dev71).
+
+    Python's sqlite3 opens a transaction (BEGIN) before an INSERT/UPDATE/DELETE. When that write gets
+    "database is locked" (another connection writing) and the caller swallows the error without rollback(),
+    the transaction stays open with no write lock; the next SELECT on this connection then pins a read
+    snapshot inside it, and every later write fails at once with SQLITE_BUSY_SNAPSHOT ("database is
+    locked", the busy timeout never waits for it) until someone ends the transaction. The WAL cannot be
+    checkpointed past that snapshot either, so it grows without bound.
+
+    Here a write that fails "locked" while a transaction is open always rolls it back (so nothing is left
+    behind, whatever the caller does with the error). That is safe: had this transaction written anything, it
+    would hold the write lock and could not get "locked", so no pending row is dropped. When the failure was
+    instant (the stale snapshot case, no busy wait) the write is retried once at once; after a real lock wait
+    it is not, so the event loop never waits twice."""
+
+    def _heal(self, e, t0, fn, *a):
+        if not (_locked(e) and self.in_transaction):
+            raise e
+        try:
+            self.rollback()
+        except sqlite3.Error:
+            raise e from None
+        if time.monotonic() - t0 > FAST_FAIL:
+            raise e  # a real lock wait: clean state now, the caller decides
+        log.warning("db: stale transaction ended after %s, retrying once", e)
+        try:
+            return fn(*a)
+        except sqlite3.OperationalError as e2:
+            if _locked(e2) and self.in_transaction:
+                self.rollback()  # never leave the retry's transaction behind either
+            raise
+
+    def execute(self, sql, params=(), /):
+        t0 = time.monotonic()
+        try:
+            return super().execute(sql, params)
+        except sqlite3.OperationalError as e:
+            return self._heal(e, t0, super().execute, sql, params)
+
+    def executemany(self, sql, seq, /):
+        seq = seq if isinstance(seq, (list, tuple)) else list(seq)  # a retry needs the rows again
+        t0 = time.monotonic()
+        try:
+            return super().executemany(sql, seq)
+        except sqlite3.OperationalError as e:
+            return self._heal(e, t0, super().executemany, sql, seq)
+
+
+def tend(conn) -> bool:
+    """Called every IDLE_TX s (upkeep()). A transaction seen open at two calls in a row is most likely one a
+    write path left behind (no commit / rollback after an error): end it with commit(). Commit, not rollback:
+    a read-only one just ends (frees the stale snapshot), and should a real write be in it, nothing is lost.
+    Real write transactions here are short (ms), so two hits 30 s apart are rare and harmless. True when it
+    ended one. No I/O when nothing is open."""
+    if not conn.in_transaction:
+        conn._zapp_tx = False
+        return False
+    if not getattr(conn, "_zapp_tx", False):
+        conn._zapp_tx = True  # first sighting: look again next time
+        return False
+    conn._zapp_tx = False
+    try:
+        conn.commit()
+        log.warning("db: open transaction left behind, committed")
+    except sqlite3.Error as e:
+        log.warning("db: open transaction left behind, rolled back (%s)", e)
+        try:
+            conn.rollback()
+        except sqlite3.Error:
+            pass
+    return True
+
+
+def checkpoint(path) -> tuple:
+    """PASSIVE WAL checkpoint on a short connection of its own (never holds the shared connection's mutex,
+    never waits for readers or writers). -> (busy, wal frames, frames checkpointed)."""
+    c = sqlite3.connect(path, timeout=1)
+    try:
+        return tuple(c.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone())
+    finally:
+        c.close()
+
+
+async def upkeep(conns, path, every=IDLE_TX):
+    """Background task: tend() each (connection, its lock or None) every `every` s (a busy lock = skipped this
+    round); a PASSIVE checkpoint every CHECKPOINT_EVERY s (worker thread). Runs until cancelled; errors are
+    logged, never raised."""
+    last_ck = time.monotonic()
+    while True:
+        await asyncio.sleep(every)
+        for c, lock in conns:
+            if lock is not None and not lock.acquire(blocking=False):
+                continue
+            try:
+                tend(c)
+            except Exception as e:  # never kills the task
+                log.debug("db tend: %s", e)
+            finally:
+                if lock is not None:
+                    lock.release()
+        if time.monotonic() - last_ck >= CHECKPOINT_EVERY:
+            last_ck = time.monotonic()
+            try:
+                busy, frames, done = await asyncio.to_thread(checkpoint, path)
+                if frames > 20000 and done < frames:
+                    log.warning("db: WAL checkpoint behind (%d of %d frames)", done, frames)
+            except Exception as e:
+                log.debug("db checkpoint: %s", e)
+
+
+class Conn(Safe):
     """The write connection, plus per-thread read connections on the same file (reader())."""
 
     def _setup_readers(self, path):
@@ -46,6 +170,7 @@ class Conn(sqlite3.Connection):
         c = getattr(self._local, "c", None)
         if c is None:
             c = sqlite3.connect(self._path, check_same_thread=False)  # closed from close(), any thread
+            c.execute(f"PRAGMA busy_timeout = {STATS_BUSY_MS}")
             c.execute("PRAGMA query_only = 1")
             self._local.c = c
             with self._rlock:
@@ -326,6 +451,7 @@ def connect(data_dir: Path) -> sqlite3.Connection:
     path = data_dir / "zapp.db"
     conn = sqlite3.connect(path, check_same_thread=False, factory=Conn)
     conn._setup_readers(path)
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_MS}")
     conn.execute("PRAGMA journal_mode=WAL")
     migrate(conn)
     return conn

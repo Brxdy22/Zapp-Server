@@ -31,6 +31,7 @@ import hashlib
 import json
 import logging
 import os
+import sqlite3
 import time
 import uuid
 from pathlib import Path
@@ -281,6 +282,18 @@ def build(value: dict | None, ids: list[int] | None, device_id: str, ts: str, re
 
 def compact(value: dict) -> str:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _why(e) -> str:
+    """Short, secret-free reason for the status / log: a SQLite error keeps its message ("database is
+    locked"), an HTTP status its code; anything else only its type (an httpx message may carry a URL)."""
+    if isinstance(e, httpx.TransportError):
+        return "Dispatcharr unreachable"
+    if isinstance(e, sqlite3.Error):
+        return f"{type(e).__name__}: {str(e)[:120]}"
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"HTTP {e.response.status_code}"
+    return type(e).__name__
 
 
 class FavSync:
@@ -535,7 +548,7 @@ class FavSync:
             except Exception as e:
                 self.fails += 1
                 self.state = "error"
-                self.error = "Dispatcharr unreachable" if isinstance(e, httpx.TransportError) else type(e).__name__
+                self.error = _why(e)
                 log.warning("[DSYNC] sync failed: %s", self.error)
                 if self.dirty or push:
                     self.dirty = True
