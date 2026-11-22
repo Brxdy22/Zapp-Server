@@ -11,6 +11,9 @@
 // inside a round a net failure moves to the next source at once (one open per source per round).
 //   hard (decode / unsupported at first start / 4xx): the error at once, no loop.
 // Counts (and the loop) reset after STEADY_MS of smooth playing.
+// Provider 5xx (server 502 reason "upstream", upOf): the server holds that source 2, 5, 15, 30 s (Retry-After);
+// every wait here is at least that long. UP_ROUNDS loop rounds in a row that all end on it: the error (the
+// provider keeps failing), never an endless loop against a broken title.
 
 export const NET = [1000, 3000];
 export const LAST = 6000;
@@ -20,6 +23,13 @@ export const MAX = 8; // quick tries per title before the loop
 export const ROUND_MS = 30000;
 export const STALL_MS = 30000; // waiting this long (not seeking, not paused) after playing = a stall
 export const STEADY_MS = 30000;
+export const UP_ROUNDS = 3;
+
+// server answer {reason: 'upstream', status: 5xx, retry: s} -> {up: status, wait: ms}, else {}
+export function upOf(d) {
+  if (!d || d.reason !== 'upstream' || !(d.status >= 500)) return {};
+  return { up: d.status, wait: Math.min(60, Math.max(0, +d.retry || 0)) * 1000 };
+}
 
 // kind of a failure: {status} HTTP code (0/undefined: none), {net} a network-type error, {code} media error code,
 // {started} it had played already
@@ -42,14 +52,26 @@ export function createRetry() {
     last = false,
     total = 0,
     loop = false,
-    rounds = 0;
-  const go = (delay) => (total++, { act: 'retry', delay });
-  const round = () => ((loop = true), rounds++, { act: 'round', delay: ROUND_MS, n: rounds });
+    rounds = 0,
+    ups = 0; // loop rounds in a row that started on a provider 5xx
+  let wait = 0, // ms the server holds the source (Retry-After)
+    up = 0; // HTTP status of this failure when it was a provider 5xx
+  const go = (delay) => (total++, { act: 'retry', delay: Math.max(delay, wait) });
+  const round = () => {
+    if (up && ++ups > UP_ROUNDS) return { act: 'fail', up }; // the provider keeps failing: say so, stop
+    loop = true;
+    rounds++;
+    return { act: 'round', delay: Math.max(ROUND_MS, wait), n: rounds };
+  };
   return {
     // what to do for a failure of this kind: {act: 'retry', delay} | {act: 'source'} | {act: 'round', delay, n}
-    // | {act: 'fail'} (hard only). 'nosrc': the player asked for the next source and none was left
-    next(kind) {
+    // | {act: 'fail'} (hard, or {up} after UP_ROUNDS provider-5xx rounds). 'nosrc': the player asked for the next source and none was left
+    // opt: upOf(server answer) ({up, wait}): a provider 5xx with the server's hold
+    next(kind, opt = {}) {
       if (kind === 'hard' || !['net', 'nosrc', 'busy', 'load'].includes(kind)) return FAIL;
+      wait = opt.wait || 0;
+      up = opt.up || 0;
+      if (!up) ups = 0;
       if (!loop && total >= MAX) loop = true;
       if (loop) return kind === 'net' ? { act: 'source' } : round();
       if (kind === 'net') return same < NET.length ? go(NET[same++]) : { act: 'source' };
@@ -64,7 +86,7 @@ export function createRetry() {
     },
     // played smoothly for a while (or the user pressed Retry / picked something): fresh counts, loop off
     reset() {
-      same = busy = load = total = rounds = 0;
+      same = busy = load = total = rounds = ups = 0;
       last = loop = false;
     },
     get tries() {

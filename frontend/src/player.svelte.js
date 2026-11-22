@@ -13,7 +13,7 @@ import { TV, zoom } from './tv.js';
 import { startLevel, keepsLevel } from './tvvol.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
-import { wakeAct, WAKE_MS } from './wake.js';
+import { wakeAct, WAKE_MS, bgAct, BG_TICK } from './wake.js';
 import { applyAspect, aspectOf } from './aspect.js';
 import { srcOf, sameSrc } from './srcline.js';
 
@@ -113,7 +113,11 @@ const R = Array.from({ length: N }, () => ({
   wait: 0, // TV: staggered start pending (resumeOthers)
   slow: 0, // cold start timer (watchSlow)
   sp: 0, // source line poll while the "Still trying" note shows (srcPoll)
+  sid: '', // start id: new per user start, kept by rebuilds/retries (server cool-down key)
+  cool: false, // stopped by the server cool-down: started again when the page is visible
+  bg: {}, // background audio watch state (wake.js bgAct)
 }));
+let SID = 0;
 
 // Server-side viewer ids: one per tile per page load
 const PAGE = Math.random().toString(36).slice(2, 10);
@@ -372,6 +376,8 @@ function stopHls(i) {
 function reasonText(why) {
   if (!why?.reason) return '';
   if (why.reason === 'busy') return tt('player.err.busy');
+  if (why.reason === 'limit') return tt('player.err.limit', { max: why.max ?? 2 });
+  if (why.reason === 'cooldown') return tt('player.err.cooldown');
   if (why.reason === 'no data') return tt('player.err.noData');
   return (why.status ? tt('player.err.sourceHttp', { status: why.status }) : tt('player.err.source')) + (why.detail ? `: ${why.detail}` : '');
 }
@@ -426,6 +432,10 @@ export function playIn(i, ch, rebuild = false) {
   applyAspect(video, aspectOf(`ch:${ch.id}`)); // picture shape kept per channel (toolbox)
   T[i].blocked = false;
   T[i].error = '';
+  if (!rebuild || !r.sid) {
+    r.sid = `${PAGE}${i}${(++SID).toString(36)}`;
+    r.cool = false;
+  }
   if (!rebuild) {
     r.tries = 0;
     r.played = false;
@@ -439,7 +449,7 @@ export function playIn(i, ch, rebuild = false) {
   r.wasPaused = false;
   const my = ++r.token;
   r.attempts = 0;
-  const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}${liveQuery(ch.id)}`;
+  const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}&s=${r.sid}${liveQuery(ch.id)}`;
   applyAudio(i);
   if (Hls.isSupported()) {
     const small = i !== P.active;
@@ -471,13 +481,17 @@ export function playIn(i, ch, rebuild = false) {
     h.on(Hls.Events.ERROR, (_, d) => {
       console.warn('hls', `tile ${i + 1}`, d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
       if (!d.fatal || h !== r.hls) return;
-      const why = d.response?.code === 502 ? serverReason(d) : null;
-      // Busy provider: retrying fast only fights for the same slot
-      if (why?.reason === 'busy' || r.tries++ >= 5) {
+      const code = d.response?.code;
+      const why = code === 502 || code === 503 ? serverReason(d) : null;
+      // Busy provider: retrying fast only fights for the same slot. Live limit / cool-down: the server started
+      // nothing; retrying only asks again (the viewer closes a stream or presses Retry)
+      const stop = why?.reason === 'busy' || why?.reason === 'limit' || why?.reason === 'cooldown';
+      if (why?.reason === 'cooldown') r.cool = true;
+      if (stop || r.tries++ >= 5) {
         h.destroy();
         r.hls = null;
-        const code = d.response?.code ? ` (HTTP ${d.response.code})` : '';
-        T[i].error = reasonText(why) || `${d.type}: ${d.details}${code}`;
+        T[i].error = reasonText(why) || `${d.type}: ${d.details}${code ? ` (HTTP ${code})` : ''}`;
+        unslow(i);
         return;
       }
       if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
@@ -779,6 +793,7 @@ function wake(at) {
       v = r.video,
       ch = tile.ch;
     if (!ch || !v) return;
+    if (r.cool && tile.error) return void playIn(i, ch); // held by the server while hidden: fresh start now
     const act = wakeAct(away, v.paused, r.wasPaused ? r.pausedAt : 0, at);
     if (act === 'restart') return playIn(i, ch, true);
     if (act !== 'check') return;
@@ -791,11 +806,50 @@ function wake(at) {
 }
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return void (hiddenAt = Date.now());
+    if (document.hidden) return void ((hiddenAt = Date.now()), bgOn());
+    bgOff();
     const at = hiddenAt;
     hiddenAt = 0;
     wake(at);
   });
   // APK 0.3.3+: onResume after 30 s+ away (detail: ms away), for WebViews that keep the page "visible"
   addEventListener('zappwake', (e) => +e.detail > 0 && wake(Date.now() - e.detail));
+}
+
+// Background audio (web, hidden tab): the sound tile keeps playing on purpose. Chrome throttles a hidden page's
+// timers to once a minute after a few silent minutes, so a stall there never recovered (hls.js polled the playlist
+// once a minute, fetched no segment). A Worker ticks while hidden (its timers are not throttled, its messages run
+// here): a sound tile that should play but has not moved for a while is rebuilt (wake.js bgAct); a fresh hls.js
+// chains its loads on network callbacks. Nothing runs while visible; the worker exists only while hidden.
+let bgw = null;
+function bgOn() {
+  if (bgw || TV || typeof Worker === 'undefined' || !T.some((t, i) => t.ch && R[i].hls)) return;
+  try {
+    const url = URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${BG_TICK})`], { type: 'text/javascript' }));
+    bgw = new Worker(url);
+    URL.revokeObjectURL(url);
+    bgw.onmessage = bgTick;
+  } catch {
+    bgw = null;
+  }
+}
+function bgOff() {
+  if (!bgw) return;
+  bgw.terminate();
+  bgw = null;
+  R.forEach((r) => (r.bg.movedAt = 0));
+}
+function bgTick() {
+  if (!document.hidden) return bgOff();
+  const now = Date.now();
+  T.forEach((tile, i) => {
+    const r = R[i],
+      v = r.video,
+      ch = tile.ch;
+    const on = !!(ch && v && r.hls && i === P.active && !v.muted && !v.paused && !r.wasPaused && !tile.error && !P.off);
+    if (bgAct(r.bg, now, v?.currentTime, on) === 'rebuild') {
+      console.warn('live', `tile ${i + 1}`, 'background stall: rebuilding');
+      playIn(i, ch, true);
+    }
+  });
 }

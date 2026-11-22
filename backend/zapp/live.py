@@ -8,9 +8,10 @@ release on zap/close (POST .../release). With no viewers left the job stops
 GRACE seconds later (timer, not the reaper tick): upstream closed first, then
 ffmpeg. IDLE is the safety net: no segment requests for IDLE
 seconds (paused tab, crashed client) stops it too. Upstream drops are
-reconnected inside the same job with ffmpeg stdin kept open, so segment
-numbers keep counting. A new job starts numbering at epoch seconds so the
-sequence never goes backwards.
+reconnected inside the same job; after data flowed each reconnect starts a new
+ffmpeg run numbered on from the last segment, with an EXT-X-DISCONTINUITY in
+the served playlist (a new stream's timestamps never enter the old run). A new
+job starts numbering at epoch seconds so the sequence never goes backwards.
 """
 import asyncio
 import json
@@ -49,6 +50,20 @@ POLL = 1  # s between silence checks
 PROBE_BYTES = 1 << 19  # bytes read to find the audio codec in the TS PMT
 PROBE_SECS = 3
 AUDIO_COPY = os.environ.get("LIVE_AUDIO_COPY", "0") == "1"
+# Live slot guard: most upstream channels Zapp holds at once (the live provider's real cap; Dispatcharr's own
+# max_streams stays 0 on purpose). A new channel past it gets a clear "limit" answer, nothing running is stopped.
+# Audio-only channels count too; one channel in several tiles is one upstream. 0 = no cap.
+try:
+    MAX_LIVE = max(0, int(os.environ.get("LIVE_MAX_STREAMS", "2")))
+except ValueError:
+    MAX_LIVE = 2
+# Cold-start cool-down: a player start (viewer + start id) whose jobs twice in a row went idle without one segment
+# fetched (a throttled background tab polling playlists only) gets 503 + Retry-After instead of a new Dispatcharr
+# channel each minute. Hold COLD_BASE s, doubling per further miss, COLD_CAP max. A tab that plays never counts.
+COLD_FAILS = 2
+COLD_BASE = 30
+COLD_CAP = 600
+COLD_KEEP = 3600  # forget a start's record this long after its last job
 log = logging.getLogger("zapp.live")
 
 # PMT stream types / DVB descriptor tags
@@ -213,6 +228,16 @@ class Remux:
         self.can_next = True  # until Dispatcharr says we are no admin
         self.reconnecting = False  # between a lost upstream and its next byte (clients show "Reconnecting")
         self.acopy = None  # audio passed through (AAC) or encoded to AAC, set at spawn
+        # Each upstream reconnect after data starts a new ffmpeg run (its own playlist file) numbered on from the
+        # last segment: the new stream's timestamps never enter the old run, the served playlist gets an
+        # EXT-X-DISCONTINUITY there, media sequence keeps counting up.
+        self.next_seq = self.start_seq  # -start_number of the next run
+        self.plist = self.dir / "index.m3u8"  # playlist of the current run
+        self.discs = [self.start_seq]  # first segment of each run (discont_start: the job's first one too)
+        self.past = []  # [(seq, lines)] segments of earlier runs, oldest first
+        self.head = []  # playlist header of the last finished run (served while the next run has none yet)
+        self.served = 0  # segments served (0 = nobody plays it)
+        self.seen: set[str] = set()  # cold-start keys (viewer + start id) that asked for this job
 
     async def start(self):
         self.dir.mkdir(parents=True)
@@ -230,10 +255,10 @@ class Remux:
             "-map", "0:v:0", "-map", f"0:a:{self.audio or 0}?",
             "-c:v", "copy", *audio,
             "-f", "hls", "-hls_time", "2", "-hls_list_size", str(LIST_SIZE),
-            "-start_number", str(self.start_seq),
+            "-start_number", str(self.next_seq),
             "-hls_flags", "delete_segments+omit_endlist+program_date_time+discont_start",
             "-hls_segment_filename", str(self.dir / "%d.ts"),
-            str(self.dir / "index.m3u8"),
+            str(self.plist),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
         )
@@ -294,7 +319,10 @@ class Remux:
                     elif act == "reconnect":
                         log.warning("%s: upstream silent %.0f s, reconnecting", self.name, now - max(opened, self.last_byte))
                         self.quiet_since = self.quiet_since or max(opened, self.last_byte)
-                        await self._kick()  # our silent client never gets a write that would end it
+                        # our silent client never gets a write that would end it; but when it is the channel's only
+                        # client, stopping it tears the Dispatcharr channel down (next open = fresh channel, often
+                        # another stream + a new provider connection): keep it, the reopen joins the same channel
+                        await self._kick(keep_alone=True)
                         return steady
                     elif self.quiet_since is None and now - max(opened, self.last_byte) >= 3 * POLL:
                         self.quiet_since = max(opened, self.last_byte)  # outage clock (next stream)
@@ -343,6 +371,8 @@ class Remux:
                             return
                     else:
                         it = r.aiter_bytes()
+                        if self.proc is not None:
+                            await self._retire()  # reconnect: new run, discontinuity, re-probed audio
                         if self.proc is None:
                             buf = bytearray()
                             t0 = time.time()
@@ -399,6 +429,40 @@ class Remux:
                     self.proc.stdin.close()
                 except Exception as e:  # ffmpeg already gone
                     log.debug("%s: ffmpeg stdin close: %r", self.name, e)
+
+    async def _retire(self):
+        """End the current ffmpeg run before a reconnected upstream is fed (its timestamps belong to a new
+        stream): stdin closed so the last segment and playlist are written, its segments kept as `past`, the next
+        run numbered on after its last segment with a discontinuity there."""
+        p, self.proc = self.proc, None
+        try:
+            p.stdin.close()
+        except Exception:
+            pass
+        try:
+            await asyncio.wait_for(p.wait(), 3)
+        except asyncio.TimeoutError:
+            p.kill()
+            await p.wait()
+        except asyncio.CancelledError:
+            if p.returncode is None:
+                p.kill()
+            raise
+        try:
+            text = self.plist.read_text()
+        except OSError:
+            text = ""
+        head, segs = _parse(text)
+        if head:
+            self.head = head
+        self.past = (self.past + segs)[-LIST_SIZE:]
+        nxt = (self.past[-1][0] + 1) if self.past else self.next_seq
+        self.next_seq = max(nxt, self.next_seq)
+        if self.discs[-1] != self.next_seq:
+            self.discs.append(self.next_seq)
+        self.plist = self.dir / f"r{self.next_seq}.m3u8"
+        self.caught_up = True  # live already: no backlog wait for the new run
+        log.info("%s: new ffmpeg run from segment %d (discontinuity)", self.name, self.next_seq)
 
     def _pick(self, tracks: list) -> int:
         a = self.want_audio
@@ -460,12 +524,18 @@ class Remux:
         if kick:
             await kick
 
-    async def _kick(self):
+    async def _kick(self, keep_alone: bool = False):
         """Dispatcharr notices a closed client only on its next write to it
-        (measured 0.1-5 s). Stop our client by id so its teardown starts now."""
+        (measured 0.1-5 s). Stop our client by id so its teardown starts now.
+        keep_alone (reconnect): skip when only our clients are on the channel, so Dispatcharr keeps the channel
+        (and its provider connection) for the reopen instead of tearing it down."""
         try:
             info = await self.dc.get_json(f"/proxy/ts/status/{self.uuid}", timeout=2)
-            for c in info.get("clients") or []:
+            clients = info.get("clients") or []
+            if keep_alone and clients and all(c.get("user_agent") == self.ua for c in clients):
+                log.info("%s: only client of the channel: kept for the reconnect", self.name)
+                return
+            for c in clients:
                 if c.get("user_agent") == self.ua and c.get("client_id"):
                     await self.dc.post(f"/proxy/ts/stop_client/{self.uuid}", json={"client_id": c["client_id"]}, timeout=2)
         except Exception as e:  # channel already gone (404), no admin rights, ...
@@ -490,46 +560,53 @@ def _seq(seg: list[str]) -> int:
         return -1
 
 
-def _trim(text: str, keep: int, start_seq: int | None = None, min_seq: int | None = None) -> str:
-    """Keep only the newest `keep` segments; bump MEDIA-SEQUENCE to match.
-    Dropped DISCONTINUITY tags bump DISCONTINUITY-SEQUENCE. With discont_start
-    only the job's first segment (start_seq) has one; once ffmpeg itself has
-    deleted it, count it via start_seq so the value never goes back."""
-    lines = text.splitlines()
+def _parse(text: str) -> tuple[list[str], list[tuple[int, list[str]]]]:
+    """ffmpeg playlist -> (header lines, [(seq, segment lines)]). DISCONTINUITY tags are dropped: _compose puts
+    them back from the job's run starts."""
     head, segs, cur = [], [], []
-    for ln in lines:
-        if not ln:
+    for ln in text.splitlines():
+        if not ln or ln == "#EXT-X-DISCONTINUITY" or ln.startswith("#EXT-X-DISCONTINUITY-SEQUENCE"):
             continue
-        if ln.startswith("#") and not segs and not cur and not (ln.startswith(("#EXTINF", "#EXT-X-PROGRAM-DATE-TIME")) or ln == "#EXT-X-DISCONTINUITY"):
+        if ln.startswith("#") and not segs and not cur and not ln.startswith(("#EXTINF", "#EXT-X-PROGRAM-DATE-TIME")):
             head.append(ln)
         elif ln.startswith("#"):
             cur.append(ln)
         else:
-            segs.append(cur + [ln])
+            segs.append((_seq([ln]), cur + [ln]))
             cur = []
+    return head, segs
+
+
+def _compose(text: str, keep: int, discs=(), past=(), head=None, min_seq: int | None = None) -> str:
+    """Served playlist: segments of earlier runs (`past`) + the current run (`text`), newest `keep` only.
+    MEDIA-SEQUENCE = first listed segment; EXT-X-DISCONTINUITY before each run start in `discs`;
+    DISCONTINUITY-SEQUENCE = run starts already dropped off the head, so both only ever count up."""
+    h, segs = _parse(text)
+    h = h or list(head or ())
+    if past:
+        segs = list(past) + [s for s in segs if s[0] > past[-1][0]]
     drop = max(0, len(segs) - keep)
     if min_seq is not None:  # pruned for size: never list deleted files
-        while drop < len(segs) - 1 and _seq(segs[drop]) < min_seq:
+        while drop < len(segs) - 1 and segs[drop][0] < min_seq:
             drop += 1
-    disc = sum("#EXT-X-DISCONTINUITY" in s for s in segs[:drop])
+    segs = segs[drop:]
+    first = segs[0][0] if segs else None
     out = []
-    seq = None
-    for ln in head:
+    for ln in h:
         if ln.startswith("#EXT-X-MEDIA-SEQUENCE:"):
-            seq = int(ln.split(":", 1)[1])
-            ln = f"#EXT-X-MEDIA-SEQUENCE:{seq + drop}"
-        elif ln.startswith("#EXT-X-DISCONTINUITY-SEQUENCE:"):
-            disc += int(ln.split(":", 1)[1])
+            if first is not None:
+                ln = f"#EXT-X-MEDIA-SEQUENCE:{first}"
+            out.append(ln)
+            disc = sum(1 for d in discs if first is not None and d < first)
+            if disc:
+                out.append(f"#EXT-X-DISCONTINUITY-SEQUENCE:{disc}")
             continue
         out.append(ln)
-    if start_seq is not None and seq is not None and seq > start_seq:
-        disc += 1
-    if disc:
-        at = next((k + 1 for k, ln in enumerate(out) if ln.startswith("#EXT-X-MEDIA-SEQUENCE:")), len(out))
-        out.insert(at, f"#EXT-X-DISCONTINUITY-SEQUENCE:{disc}")
-    for seg in segs[drop:]:
-        out.extend(seg)
-    out.extend(cur)  # trailing tags (e.g. ENDLIST)
+    starts = set(discs)
+    for seq, lines in segs:
+        if seq in starts:
+            out.append("#EXT-X-DISCONTINUITY")
+        out.extend(lines)
     return "\n".join(out) + "\n"
 
 
@@ -544,6 +621,16 @@ def _prune(job) -> None:
                 segs.append((int(p.stem), p.stat().st_size, p))
             except (ValueError, OSError):
                 pass
+        past = getattr(job, "past", None)
+        if past:  # earlier runs: their ffmpeg is gone, so their old segments go here once out of the window
+            cur = sum(1 for x in segs if x[0] >= job.discs[-1])
+            extra = len(past) + cur - LIST_SIZE
+            if extra > 0:
+                gone = {seq for seq, _ in past[:extra]}
+                del past[:extra]
+                for x in [x for x in segs if x[0] in gone]:
+                    segs.remove(x)
+                    x[2].unlink(missing_ok=True)
         if sum(x[1] for x in segs) <= SEG_CAP:
             return
         segs.sort(reverse=True)
@@ -573,34 +660,95 @@ class Live:
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
         self.jobs: dict[str, Remux] = {}
         self.busy: dict[str, tuple[float, dict]] = {}
+        self.cold: dict[tuple[str, str], tuple[int, float, float]] = {}  # (uuid, start key) -> (misses, held until, at)
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
         self.reaper = asyncio.create_task(self._reap())
 
-    def _drop(self, job: Remux):
+    def _drop(self, job: Remux, idle: bool = False) -> asyncio.Task:
         """Remove job from the table if it is still the current one; stop it
         in the background (never under the lock, never a newer job)."""
         if self.jobs.get(job.uuid) is job:
             del self.jobs[job.uuid]
         if job.fail and job.fail["reason"] == "busy":
             self.busy[job.uuid] = (time.time(), job.fail)
+        self._note_cold(job, idle)
         t = asyncio.create_task(job.stop())
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
+        return t
+
+    def _note_cold(self, job: Remux, idle: bool):
+        """A job that served segments clears its starts' miss count; one that went idle with none served counts a
+        miss; from COLD_FAILS in a row that start is held (COLD_BASE s, doubling, COLD_CAP max)."""
+        if not job.seen:
+            return
+        now = time.time()
+        for k in job.seen:
+            key = (job.uuid, k)
+            if job.served:
+                self.cold.pop(key, None)
+            elif idle:
+                n = self.cold.get(key, (0, 0.0, 0.0))[0] + 1
+                hold = min(COLD_CAP, COLD_BASE * 2 ** (n - COLD_FAILS)) if n >= COLD_FAILS else 0
+                self.cold[key] = (n, now + hold, now)
+                if hold:
+                    log.warning("%s: idle start %d times without a segment: held %d s", job.name, n, hold)
+
+    def cooldown(self, uuid: str, key: str) -> float:
+        """Seconds this start is still held (0 = may start)."""
+        c = self.cold.get((uuid, key))
+        return max(0.0, c[1] - time.time()) if c else 0.0
 
     async def _reap(self):
+        n = 0
         while True:
             await asyncio.sleep(2)
             now = time.time()
             for job in list(self.jobs.values()):
                 if job.should_stop(now):
+                    idle = job.alive and now - job.last > IDLE
                     if job.alive:
-                        log.info("%s: stopping (no viewers)", job.name)
-                    self._drop(job)
+                        log.info("%s: stopping (%s)", job.name, "idle, no segment requests" if idle else "no viewers")
+                    self._drop(job, idle)
                 else:
                     _prune(job)
+            n += 1
+            if n % 30 == 0 and self.cold:
+                for k, c in list(self.cold.items()):
+                    if now - c[2] > COLD_KEEP:
+                        del self.cold[k]
 
-    async def job(self, uuid: str, name: str = "", audio: int | None = None, lang: str = "") -> Remux:
+    def _leaving(self, j: Remux, now: float) -> bool:
+        """Released by its last viewer, inside GRACE: on its way out."""
+        return j.released is not None and not j.viewers and now - j.anon > IDLE
+
+    async def _room(self, uuid: str) -> dict | None:
+        """Live slot guard (under the lock, only when a new channel would start): None = room, else the "limit"
+        answer. Jobs inside their release grace are stopped now (upstream first) to make room."""
+        if not MAX_LIVE:
+            return None
+        now = time.time()
+        others = [j for j in self.jobs.values() if j.uuid != uuid and j.alive]
+        held = [j for j in others if not self._leaving(j, now)]
+        if len(held) >= MAX_LIVE:
+            log.warning("live limit %d reached: %s refused (%s)", MAX_LIVE, uuid, ", ".join(j.name for j in held))
+            return {"reason": "limit", "max": MAX_LIVE, "detail": ""}
+        leaving = [j for j in others if self._leaving(j, now)]
+        if leaving and len(held) + len(leaving) >= MAX_LIVE:
+            await asyncio.wait({self._drop(j) for j in leaving}, timeout=2)
+        return None
+
+    def _move(self, uuid: str, vid: str):
+        """A viewer id is one player tile: asking for this channel means it left any other one."""
+        for j in list(self.jobs.values()):
+            if j.uuid != uuid and vid in j.viewers:
+                self.release(j.uuid, vid)
+
+    async def job(self, uuid: str, name: str = "", audio: int | None = None, lang: str = "",
+                  guard: bool = False) -> Remux | dict:
+        """The channel's job (started when none runs). guard: a new one must pass the live slot guard, else its
+        "limit" answer (dict) comes back instead."""
         async with self.lock:
             job = self.jobs.get(uuid)
             if job and not job.alive:
@@ -614,6 +762,10 @@ class Live:
                 await job.stop()
                 job = None
             if not job:
+                if guard:
+                    why = await self._room(uuid)
+                    if why:
+                        return why
                 job = Remux(self.dc, uuid, self.root, name, audio, lang)
                 await job.start()
                 self.jobs[uuid] = job
@@ -636,28 +788,40 @@ class Live:
         return job.caught_up
 
     async def playlist(self, uuid: str, vid: str | None = None, name: str = "", audio: int | None = None,
-                       lang: str = "") -> tuple[bytes | None, dict | None]:
-        """(playlist, None) or (None, {"reason": busy|upstream|no data, ...})."""
+                       lang: str = "", start: str = "") -> tuple[bytes | None, dict | None]:
+        """(playlist, None) or (None, {"reason": busy|upstream|no data|limit|cooldown, ...}).
+        start: the player's start id (new per user start, same over its retries/rebuilds), for the cool-down."""
         old = self.jobs.get(uuid)
         if old and not old.alive:
             self._drop(old)  # records a busy failure
+            old = None
         hit = self.busy.get(uuid)
         if hit and time.time() - hit[0] < BUSY_HOLD and uuid not in self.jobs:
             return None, hit[1]
-        job = await self.job(uuid, name, audio, lang)
+        key = f"{vid or ''}|{start}"
+        if old is None:  # a cold start: joining a running job costs no upstream
+            wait = self.cooldown(uuid, key) if self.cold else 0
+            if wait:
+                return None, {"reason": "cooldown", "retry": int(wait) + 1, "detail": ""}
+        if vid and (old is None or vid not in old.viewers):
+            self._move(uuid, vid)
+        job = await self.job(uuid, name, audio, lang, guard=True)
+        if isinstance(job, dict):
+            return None, job
+        job.seen.add(key)
         job.touch_viewer(vid)
-        f = job.dir / "index.m3u8"
         t0 = time.time()
         while time.time() - t0 < WAIT:
+            f = job.plist
             try:
                 text = f.read_text()
                 mtime = f.stat().st_mtime
             except FileNotFoundError:
-                text = ""
-            if text and self._caught_up(job, text):
+                text, mtime = "", 0.0  # between two runs (upstream reconnect): earlier runs' segments
+            if (text or job.past) and self._caught_up(job, text):
                 if time.time() - mtime > 4:  # upstream stall: keep the job, it may recover
                     job.last = time.time()
-                return _trim(text, LIVE_SEGS, job.start_seq, job.min_seq).encode(), None
+                return _compose(text, LIVE_SEGS, job.discs, job.past, job.head, job.min_seq).encode(), None
             if not job.alive:
                 return None, job.fail or {"reason": "no data"}
             await asyncio.sleep(0.2)
@@ -700,7 +864,10 @@ class Live:
         if job.min_seq is not None and seq < job.min_seq:
             return None
         f = job.dir / f"{seq}.ts"
-        return f if f.is_file() else None
+        if not f.is_file():
+            return None
+        job.served += 1
+        return f
 
     async def close(self):
         self.reaper.cancel()

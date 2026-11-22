@@ -25,7 +25,7 @@
   import { t as tt } from './i18n.svelte.js';
   import { VodTracks } from './vodtracks.svelte.js';
   import { applyAspect, aspectOf } from './aspect.js';
-  import { createRetry, kindOf, STALL_MS, STEADY_MS } from './vodretry.js';
+  import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS } from './vodretry.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -195,7 +195,7 @@
         const r = await fetch(`${base}/info?v=${vid}`);
         const d = await r.json().catch(() => ({}));
         if (r.status === 503 && d.reason === 'busy') return my === token && fail('busy');
-        if (!r.ok) throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status });
+        if (!r.ok) throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status, up: upOf(d) });
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
@@ -254,7 +254,8 @@
             if (d.response?.code === 429) return fail('load'); // too many movies converting on the server
             const net = d.type === Hls.ErrorTypes.NETWORK_ERROR;
             fail(kindOf({ status: d.response?.code, net, started: startMs > 0 }), tt(net ? 'vod.err.network' : 'vod.err.generic'),
-              `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`);
+              `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`,
+              d.response?.code === 502 ? upOf(jsonOf(d.networkDetails)) : {});
           });
           h.loadSource(src);
           h.attachMedia(video);
@@ -268,7 +269,7 @@
         }
       });
     } catch (e) {
-      if (my === token) fail(kindOf({ status: e.status, net: e.name === 'TypeError' }), tt('vod.err.start'), e.message);
+      if (my === token) fail(kindOf({ status: e.status, net: e.name === 'TypeError' }), tt('vod.err.start'), e.message, e.up);
     }
   }
 
@@ -279,25 +280,35 @@
   }
 
   // A playback failure: quick retries, then the endless loop (vodretry.js); only a hard error shows. kind: net | busy | load | hard.
-  async function fail(kind, msg = '', detail = '') {
+  // opt: upOf(server 502) = a provider 5xx: every wait is at least the server's hold (Retry-After)
+  async function fail(kind, msg = '', detail = '', opt = {}) {
     if (switching || failTok === token) return;
     const my = (failTok = token);
-    let d = rt.next(kind);
+    let d = rt.next(kind, opt);
     if (d.act === 'source') {
       status = tt('vod.retrying');
       buffering = false;
       if (await srcFail()) return rt.moved(); // the server marked it, the next source plays (reSource)
       if (my !== token) return;
-      d = rt.next('nosrc');
+      d = rt.next('nosrc', opt);
     }
     if (d.act === 'retry') return later(d.delay);
     if (d.act === 'round') return round(d.delay, d.n);
     retrying = false; // hard error: say it at once, no loop
     status = '';
     buffering = false;
-    error = msg || tt('vod.err.generic');
+    error = d.up ? tt('vod.err.provider', { status: d.up }) : msg || tt('vod.err.generic');
     errDetail = detail;
   }
+  // JSON body of a failed hls.js load (its XHR; segments load as arraybuffer, where responseText throws)
+  const jsonOf = (x) => {
+    try {
+      const b = x?.response;
+      return JSON.parse(b instanceof ArrayBuffer ? new TextDecoder().decode(b) : x?.responseText || '');
+    } catch {
+      return null;
+    }
+  };
   // Retry in ms: the old session is released now (no slot held through the wait), then the same mode and
   // tracks reopen at the last spot (a fresh upstream)
   function later(ms) {

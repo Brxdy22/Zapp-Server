@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRetry, kindOf, NET, LAST, BUSY, LOAD, MAX, ROUND_MS } from './vodretry.js';
+import { createRetry, kindOf, upOf, NET, LAST, BUSY, LOAD, MAX, ROUND_MS, UP_ROUNDS } from './vodretry.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 
@@ -102,4 +102,46 @@ test('VodPlayer wiring: releases before reopening, keeps the spot, no timers on 
   assert.match(s, /clearInterval\(retryI\)/); // countdown dropped on teardown (unmount, Back, new pick)
   assert.match(s, /const retry = \(\) => pickMode\(mode\)/); // manual Retry: pickMode resets the counts
   assert.match(s.slice(s.indexOf('async function pickMode('), s.indexOf('const retry =')), /rt\.reset\(\)/);
+});
+
+test('provider 5xx: server hold read from its 502 body, waits respect it', () => {
+  assert.deepEqual(upOf({ reason: 'upstream', status: 500, retry: 5 }), { up: 500, wait: 5000 });
+  assert.deepEqual(upOf({ reason: 'busy', status: 503 }), {});
+  assert.deepEqual(upOf({ error: 'upstream error' }), {});
+  assert.deepEqual(upOf(null), {});
+  const r = createRetry();
+  assert.deepEqual(r.next('net', { up: 500, wait: 2000 }), { act: 'retry', delay: 2000 }); // hold > 1 s rule
+  assert.deepEqual(r.next('net', { up: 500, wait: 1000 }), { act: 'retry', delay: NET[1] }); // rule > hold
+});
+
+test('provider 5xx on every source: a few rounds, then a clear error (no endless hammering)', () => {
+  const r = createRetry();
+  const up = { up: 500, wait: 30000 };
+  let d,
+    rounds = 0;
+  for (let i = 0; i < 100; i++) {
+    d = r.next('net', up);
+    if (d.act === 'source') d = r.next('nosrc', up);
+    if (d.act === 'round') rounds++;
+    if (d.act === 'fail') break;
+  }
+  assert.deepEqual(d, { act: 'fail', up: 500 });
+  assert.ok(rounds >= 1 && rounds <= UP_ROUNDS + 1, String(rounds));
+  // a non-provider failure in between keeps the endless loop
+  const q = createRetry();
+  for (let i = 0; i < 40; i++) {
+    let e = q.next('net', i % 2 ? up : {});
+    if (e.act === 'source') e = q.next('nosrc', i % 2 ? up : {});
+    assert.notEqual(e.act, 'fail');
+  }
+  r.reset();
+  assert.equal(r.next('net', up).act, 'retry');
+});
+
+test('VodPlayer passes the server hold to the retry rules', () => {
+  const v = src('./VodPlayer.svelte');
+  assert.match(v, /upOf\(jsonOf\(d\.networkDetails\)\)/);
+  assert.match(v, /rt\.next\(kind, opt\)/);
+  assert.match(v, /rt\.next\('nosrc', opt\)/);
+  assert.match(v, /vod\.err\.provider/);
 });

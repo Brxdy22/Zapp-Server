@@ -1072,6 +1072,8 @@
     "err": {
       "busy": "Provider busy: all connections are in use. Close another stream, then retry.",
       "noData": "No video from the source. Try again in a moment.",
+      "limit": "Live stream limit reached ({max}). Close another live stream.",
+      "cooldown": "Paused: this tab got no video twice in a row. Press Retry to start again.",
       "source": "Source error",
       "sourceHttp": "Source error (HTTP {status})",
       "load": "Could not load the player. Reload the page.",
@@ -1229,7 +1231,8 @@
       "start": "Could not start playback.",
       "direct": "Direct play failed. Try remux.",
       "load": "Too many movies are converting on the server right now. Retry when one ends.",
-      "code": "Media error {code}"
+      "code": "Media error {code}",
+      "provider": "The provider keeps failing for this title (HTTP {status}). Try again later or pick another source."
     },
     "expand": "Expand",
     "exitAria": "Exit: stop playback",

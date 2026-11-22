@@ -44,7 +44,7 @@ from .stats import Stats
 from .sync import FavSync
 from .dwatch import DWatch
 from .tmdb import IMG_CC, Tmdb
-from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, Vod, ok_viewer
+from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, UpstreamDown, Vod, ok_viewer
 
 _log = logging.getLogger("zapp")
 
@@ -236,10 +236,16 @@ async def live_playlist(request):
         a = None
     al = request.query_params.get("al", "")
     al = al if zsettings._LANG.fullmatch(al) else ""
-    body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"], a, al)
-    request.app.state.stats.note("l:" + ch["uuid"], _pid(request))  # play log row for this profile
+    s = request.query_params.get("s", "")
+    s = s[:32] if s.isalnum() else ""
+    body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"], a, al, s)
     if body is None:
+        if why.get("reason") in ("limit", "cooldown"):  # nothing started upstream: no play log row either
+            return JSONResponse(why, status_code=503, headers={"Cache-Control": "no-store",
+                                                               "Retry-After": str(why.get("retry") or 30)})
+        request.app.state.stats.note("l:" + ch["uuid"], _pid(request))
         return JSONResponse(why, status_code=502, headers={"Cache-Control": "no-store"})
+    request.app.state.stats.note("l:" + ch["uuid"], _pid(request))  # play log row for this profile
     dt = devices.dt_of(request)
     return Response(
         devices.tag_playlist(body, dt) if dt else body, media_type="application/vnd.apple.mpegurl",
@@ -506,6 +512,8 @@ async def vod_info(request):
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
     except SourceBusy as e:
         return _busy(e.account)
+    except UpstreamDown as e:
+        return _held(e)
     except Exception:
         b = _upstream_busy(request.app.state.vod, mid, _vid(request))
         if b is not None:
@@ -534,6 +542,15 @@ def _upstream_busy(vod, mid, v=""):
 def _vid(request) -> str:
     """Player viewer id (?v=): its own session per player, so two players of one title never clash."""
     return ok_viewer(request.query_params.get("v"))
+
+
+def _held(e):
+    """502 while the title's source is held after an upstream 5xx: nothing opened upstream; the player waits
+    Retry-After (2, 5, 15, 30 s), then the same or the next source."""
+    w = max(1, int(-(-e.wait // 1)))  # whole seconds, rounded up
+    return JSONResponse({"error": "provider error", "reason": "upstream", "status": e.status, "retry": w,
+                         "tries": e.fails}, status_code=502,
+                        headers={"Cache-Control": "no-store", "Retry-After": str(w)})
 
 
 def _overloaded(e):
@@ -756,6 +773,8 @@ async def vod_play(request):
         info = await vod.info(mid, v=_vid(request))
     except SourceBusy as e:
         return _busy(e.account)
+    except UpstreamDown as e:
+        return _held(e)
     except Exception:
         b = _upstream_busy(vod, mid, _vid(request))
         if b is not None:
@@ -777,6 +796,8 @@ async def vod_play(request):
         await vod.hls_start(mid, mode, info, warm_seg(request.query_params.get("t")), a, v)
     except Overloaded as e:
         return _overloaded(e)
+    except UpstreamDown as e:
+        return _held(e)
     except Exception:
         b = _upstream_busy(vod, mid, v)
         if b is not None:
@@ -812,6 +833,8 @@ async def vod_segment(request):
         f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a, v)
     except Overloaded as e:
         return _overloaded(e)
+    except UpstreamDown as e:
+        return _held(e)
     except Exception:
         f = None
     if f is None:

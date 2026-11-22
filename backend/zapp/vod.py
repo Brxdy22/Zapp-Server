@@ -75,6 +75,24 @@ class SourceBusy(Exception):
         self.account = account
 
 
+# Upstream 5xx (not a BUSY answer): the title's source is held for DOWN_STEPS[n] s after its n-th failure in a row;
+# inside the hold nothing opens upstream (no ffmpeg restart, no probe): a fast 502 with Retry-After instead.
+DOWN_STEPS = (2, 5, 15, 30)
+DOWN_KEEP = 600  # a hold this old (past its end) is forgotten: the next failure starts the ladder again
+
+
+def down_wait(fails: int) -> int:
+    return DOWN_STEPS[min(max(fails, 1), len(DOWN_STEPS)) - 1]
+
+
+class UpstreamDown(Exception):
+    """The title's source answered 5xx recently: held, try again in `wait` s (or another source)."""
+
+    def __init__(self, status: int, wait: float, fails: int):
+        super().__init__(f"upstream {status}, held {wait:.0f} s")
+        self.status, self.wait, self.fails = status, wait, fails
+
+
 SEG_WAIT = 40  # max wait for one segment (cold start incl. upstream open)
 PROBE_TIMEOUT = 45
 PAGE_SIZE = 60
@@ -444,6 +462,7 @@ class Vod:
         self.picked = None  # set by sources.py: async key -> the account picked by hand (None: auto / order)
         self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
         self.closed_at: dict = {}  # account -> last session close (GAP)
+        self.down: dict = {}  # (title, account) -> [5xx in a row, held until, last status]
         self.lists: dict[str, tuple[float, object]] = {}
         self.lock = asyncio.Lock()
         self.probing: dict = {}  # key -> [generation, future] of the probe running now
@@ -663,10 +682,42 @@ class Vod:
     def busy(self) -> bool:
         return bool(self.sources or self.jobs)
 
+    # ---------- upstream 5xx hold ----------
+    def note_down(self, mid, account, status: int, now: float | None = None):
+        """One more 5xx in a row from the title's source: hold it DOWN_STEPS (2, 5, 15, 30 s)."""
+        now = time.time() if now is None else now
+        k = (mid, account)
+        e = self.down.get(k)
+        n = 1 if e is None or now - e[1] > DOWN_KEEP else e[0] + 1
+        w = down_wait(n)
+        self.down[k] = [n, now + w, status]
+        if len(self.down) > 200:
+            self.down = {a: b for a, b in self.down.items() if now - b[1] <= DOWN_KEEP}
+        log.warning("%s: upstream %s (%d in a row), next open in %d s", mid, status, n, w)
+
+    def held(self, mid, now: float | None = None):
+        """UpstreamDown while the title's current source is held, else None. A dict lookup (empty: nothing)."""
+        if not self.down:
+            return None
+        hit = self.meta.get(mid)
+        e = self.down.get((mid, hit[1].get("account") if hit else None))
+        now = time.time() if now is None else now
+        if e is None or e[1] <= now:
+            return None
+        return UpstreamDown(e[2], e[1] - now, e[0])
+
+    def _up_ok(self, src):
+        if self.down:
+            self.down.pop((src.mid, src.account), None)
+
     # ---------- byte proxy (direct play + the local ffmpeg/ffprobe link) ----------
     async def proxy(self, mid, rng: str | None, viewer: bool, v: str = ""):
         """(status, headers, body iterator) through the session's one upstream.
         viewer=True (browser direct play) counts as client activity."""
+        if self.down and self.held(mid) is not None:
+            if viewer:
+                self.touch(mid, v)
+            return 502, {}, None  # held after a 5xx: never open the failing upstream again inside the hold
         if viewer:
             self.touch(mid, v)
             src = await self.source(mid, v)
@@ -682,7 +733,10 @@ class Vod:
             st = r.status_code
             await src.done(r)
             log.info("%s: upstream %s", src.name, st)
+            if 500 <= st < 600 and st not in BUSY:
+                self.note_down(mid, src.account, st)
             return (st if st in (404, 416) else 502), {}, None
+        self._up_ok(src)
         h = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
         for k in ("content-length", "content-range"):
             if k in r.headers:
@@ -732,6 +786,9 @@ class Vod:
             if hit:
                 self._note(hit)
                 return hit
+        held = self.held(mid)
+        if held is not None:
+            raise held  # the source failed 5xx just now: no probe against it inside the hold
         g = self.gen.get(mid, 0)
         run = self.probing.get(mid)
         if run and run[0] == g:  # same source: share the running probe (an older one is for another source)
@@ -881,6 +938,11 @@ class Vod:
     async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0, v: str = "") -> HlsJob:
         """Job for mode at segment k: reuse the running one when k is close."""
         sk = self._sk(mid, v)
+        if self.down:
+            j = self.jobs.get(sk)
+            held = None if j is not None and j.running else self.held(mid)
+            if held is not None:
+                raise held  # no ffmpeg (re)start against a source that just answered 5xx
         if sk not in self.jobs:
             if mode == "transcode":
                 await self.encoder()  # cap depends on the encoder (probed once)
@@ -920,7 +982,12 @@ class Vod:
                     job.started = 0
                 return f
             if not job.running:
-                return f if f.is_file() else None
+                if f.is_file():
+                    return f
+                held = self.held(mid)
+                if held is not None:
+                    raise held  # ffmpeg died on an upstream 5xx: say so (Retry-After), not a bare 404
+                return None
             if self.jobs.get(job.sk) is not job:
                 return None  # replaced by a newer seek
             await asyncio.sleep(0.15)
