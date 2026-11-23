@@ -19,6 +19,7 @@ import re
 import sqlite3
 import time
 
+from . import remap
 from .body import Body
 from .titles import disp
 from .quality import page as qpage
@@ -90,6 +91,8 @@ class Shows:
         self.forced: dict[int, float] = {}  # sid -> last "Refresh episodes"
         self.forced_any = 0.0
         self.auto: dict[int, float] = {}  # sid -> last automatic refresh of an incomplete list
+        self.keyed: set = set()  # episode ids written to ep_keys this run
+        self.on_relink = None  # main.py: drop Continue watching / History copies after episode marks moved
 
     # ---------- Dispatcharr ----------
     async def _info(self, sid: int):
@@ -163,7 +166,32 @@ class Shows:
         if len(self.infos) > 500:
             self.infos.clear()
         self.infos[sid] = (time.time(), out)
+        self._relink(sid, eps)
         return out
+
+    def _relink(self, sid, eps):
+        """Episode marks of this series under episode ids it no longer lists (made again under new ids) follow
+        the episode with the same season + episode number (remap.episodes). Two small local queries, no request."""
+        try:
+            if remap.episodes(self.db, sid, eps):
+                self.bodies.clear()
+                if self.on_relink:
+                    self.on_relink()
+        except sqlite3.Error as e:
+            log.warning("episode relink of series %s: %s", sid, e)
+
+    def _ep_key(self, e):
+        """ep_keys row (episode id -> series, season, episode) for a played episode: once per id and run."""
+        eid, sid = e.get("id"), e.get("sid")
+        if not sid or eid in self.keyed or e.get("s") is None or not e.get("n"):
+            return
+        try:
+            self.db.execute("INSERT OR REPLACE INTO ep_keys (id, sid, season, ep, at) VALUES (?, ?, ?, ?, ?)",
+                            (eid, sid, e["s"], e["n"], time.time()))
+            self.db.commit()
+            self.keyed.add(eid)
+        except sqlite3.Error as ex:
+            log.debug("ep_keys: %s", ex)
 
     async def episode(self, eid: int):
         """Episode entry (adds sid/sname/account/i), or None."""
@@ -206,6 +234,7 @@ class Shows:
         e = await self.episode(eid)
         if e is None:
             raise RuntimeError("episode not found")
+        self._ep_key(e)
         title = self._title(e)
         name = f"{e['sname']} · {_label(e)}" + (f" · {title}" if title else "")
         return ({"id": f"e{eid}", "uuid": e["uuid"], "name": name, "year": e.get("year"),
@@ -237,11 +266,20 @@ class Shows:
         episode with the same season + episode number (read from the play names); rows without a match drop."""
         try:
             q = self.db.execute
-            r = q("SELECT name FROM plays WHERE sid=? AND name IS NOT NULL ORDER BY id DESC LIMIT 1", (sid,)).fetchone()
-            title = (r[0] if r else "").split(" · ")[0].strip()
-            if not title:
-                return None
-            new = q("SELECT id FROM series WHERE name=? COLLATE NOCASE AND id<>?", (title, sid)).fetchall()
+            new = []
+            try:  # the index build's remap knows it (dev75)
+                new = q("SELECT r.new FROM vod_remap r JOIN series s ON s.id = r.new WHERE r.kind='series' AND "
+                        "r.old=? AND r.new<>?", (sid, sid)).fetchall()
+            except sqlite3.Error:
+                pass
+            title = ""
+            if not new:
+                r = q("SELECT name FROM plays WHERE sid=? AND name IS NOT NULL ORDER BY id DESC LIMIT 1",
+                      (sid,)).fetchone()
+                title = (r[0] if r else "").split(" · ")[0].strip()
+                if not title:
+                    return None
+                new = q("SELECT id FROM series WHERE name=? COLLATE NOCASE AND id<>?", (title, sid)).fetchall()
             if len(new) != 1:
                 return None
             nid = new[0][0]

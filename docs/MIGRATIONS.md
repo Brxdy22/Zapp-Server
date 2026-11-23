@@ -62,6 +62,13 @@ file has not had yet, in order.
 - **Version 9 (`_m9_device_app`, 0.6-dev68 TV app version)** adds the column `devices.app` (TEXT, NULL until
   the TV reports a version through `X-Zapp-App` or its `ZappTV/<v>` user agent). Additive: dev67 (v8 code) on
   a v9 DB logs "newer than this Zapp" and ignores the column (its INSERTs name their columns).
+- **Version 10 (`_m10_remap`, 0.6-dev75 VOD id remap)** adds `vod_remap (kind, old, new, how, at, name, year,
+  tmdb_id)` and `ep_keys (id, sid, season, ep, at)` plus index `plays_sid`; `ep_keys` is seeded from AerioTV
+  progress and the "S1 E2" in resume / plays names. Shapes frozen in `db.py` (`V10_TABLES`). The migration itself
+  is additive, but from dev75 on every index build rewrites user rows (Watch later, liked, resume, plays, History
+  hide marks, Continue watching hide marks, probe badges) from old Dispatcharr VOD ids to new ones (`remap.py`).
+  Rollback to dev74: the tables are ignored and the rewritten rows stay valid (new ids), but the rewrite is one
+  way; to get the exact old rows back, restore the DB backup taken before the first dev75 start.
 
 ## Add a migration
 

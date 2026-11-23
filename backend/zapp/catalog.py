@@ -24,6 +24,7 @@ from collections import Counter
 from datetime import datetime
 
 from . import db as dbm
+from . import remap
 from .body import Body, Lru
 from .search import fold, unaccent
 from .titles import clean, disp
@@ -248,6 +249,9 @@ class Catalog:
         self.fill_fail = 0.0  # TMDB unreachable: next fill run after 10 min
         self.fill_state = {"running": False, "rate": 0.0, "started": None, "fetched": 0}
         self.certs = None  # certs.Certs (main): age ratings ride along with the fill call
+        self.on_remap = []  # callbacks (kind, stats) after the build moved user rows to new ids (main.py: caches)
+        self.daily = None  # dwatch.DWatch.daily (main): the daily rebuild goes through the one sync, only while in use
+        self.remap_stat = None  # last remap stats (log / Settings)
         self._certs = []
         self._fill_stat = (0.0, None)
         self.loop = asyncio.create_task(self._loop())
@@ -270,6 +274,9 @@ class Catalog:
     def ensure(self):
         stale = time.time() - self.built_at > BUILD_TTL or self.recat
         if stale and (self.build_task is None or self.build_task.done()) and time.time() - self.build_fail > 60:
+            if self.ready and not self.recat and self.daily is not None:
+                self.daily(self.k.kind)  # daily safety net: dwatch rebuilds it while Zapp is in use (else later)
+                return
             self.build_task = asyncio.create_task(self._build())
         elif (self.ready and self.tmdb.on and (self.fill_task is None or self.fill_task.done())
               and time.time() - self.fill_fail > 600):
@@ -425,6 +432,7 @@ class Catalog:
                 await run([(p, None, None) for p in range(1, -(-total // 100) + 1)])
             n = len(seen)
             if n:
+                await self._remap(stamp)  # BEFORE the delete: stale rows still hold their name / year / tmdb id
                 self.db.execute(f"DELETE FROM {k.table} WHERE seen < ?", (stamp,))
                 if cats:
                     order = sorted(cats, key=lambda c: (c[1].casefold() == "uncategorized", c[1].casefold(), c[0]))
@@ -447,6 +455,34 @@ class Catalog:
         except Exception as e:
             self.build_fail = time.time()
             log.warning("%s index build failed: %s (retry in 60 s)", k.noun, type(e).__name__)
+
+    async def _remap(self, stamp):
+        """remap.run for this kind: old ids of titles Dispatcharr made again -> their new ids, user rows rewritten.
+        Worker thread on a short connection of its own (the shared write connection, plain test connections:
+        inline). Errors never fail the build: nothing moved, stale rows deleted as before (pending rows kept)."""
+        k = self.k
+        if self.db.in_transaction:
+            self.db.commit()
+        try:
+            path = getattr(self.db, "_path", None)
+            st = (await asyncio.to_thread(remap.run_path, str(path), k.kind, stamp) if path
+                  else remap.run(self.db, k.kind, stamp))
+        except Exception as e:
+            log.warning("%s id remap failed: %s", k.noun, e)
+            return None
+        self.remap_stat = st
+        if st["mapped"] or st["pending"] or st["ambiguous"]:
+            log.info("%s id remap: %d stale, %d moved (tmdb %d, name %d, known %d, rescued %d), %d ambiguous, "
+                     "%d pending, rows %s, %.0f ms (write %.0f ms)", k.noun, st["stale"], st["mapped"], st["tmdb"],
+                     st["name"], st["known"], st["rescued"], st["ambiguous"], st["pending"], st["rows"], st["ms"],
+                     st["tx_ms"])
+        if st["rows"]:
+            for f in self.on_remap:
+                try:
+                    f(k.kind, st)
+                except Exception as e:
+                    log.debug("on_remap: %s", type(e).__name__)
+        return st
 
     # ---------- TMDB fill ----------
     def _meta_row(self, tid, genres, pop, vote, votes, ok, last=None):

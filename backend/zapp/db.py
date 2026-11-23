@@ -397,6 +397,50 @@ def _m9_device_app(conn):
     _add_col(conn, "devices", "app", "TEXT")
 
 
+# v10 tables, frozen here (remap.py uses them; a shipped migration must not change).
+# vod_remap: old Dispatcharr movie / series / episode id -> new id (new NULL = "pending": an unmatched title user rows
+# still point at, kept with its name / year / tmdb id so a later build can still match it). ep_keys: episode id ->
+# (series id, season, episode), for moving episode marks when a series is made again under new ids.
+V10_TABLES = (
+    "CREATE TABLE IF NOT EXISTS vod_remap (kind TEXT NOT NULL, old INTEGER NOT NULL, new INTEGER, how TEXT, at REAL, "
+    "name TEXT, year INTEGER, tmdb_id INTEGER, PRIMARY KEY (kind, old)) WITHOUT ROWID",
+    "CREATE INDEX IF NOT EXISTS vod_remap_new ON vod_remap (kind, new)",
+    "CREATE TABLE IF NOT EXISTS ep_keys (id INTEGER PRIMARY KEY, sid INTEGER, season INTEGER, ep INTEGER, at REAL)",
+    "CREATE INDEX IF NOT EXISTS ep_keys_sid ON ep_keys (sid)",
+)
+EP_SE = r"S(\d{1,3})\s*E(\d{1,4})"  # "Show · S1 E2 · Title" (resume / plays names)
+
+
+def _m10_remap(conn):
+    """0.6-dev75 VOD id remap, additive only: tables vod_remap + ep_keys, index plays (sid). ep_keys is seeded from
+    what is known today: AerioTV progress (season / ep columns), then the "S1 E2" in resume / plays names. The
+    remap itself (rewriting user rows to new ids) runs in the index build, not here. An older Zapp (dev74: v9)
+    logs "newer than this Zapp" and ignores the tables."""
+    import re
+
+    for st in V10_TABLES:
+        conn.execute(st)
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "plays" in have:
+        conn.execute("CREATE INDEX IF NOT EXISTS plays_sid ON plays (sid)")
+    rows = []
+    if "aerio_progress" in have:
+        rows += conn.execute("SELECT item, sid, season, ep FROM aerio_progress WHERE kind = 'episode' AND item IS NOT "
+                             "NULL AND season IS NOT NULL AND ep IS NOT NULL").fetchall()
+    se = re.compile(EP_SE, re.I)
+    for t in ("resume", "plays"):
+        if t not in have:
+            continue
+        for item, sid, name in conn.execute(f"SELECT item, sid, name FROM {t} WHERE kind = 'episode' AND name IS NOT "
+                                            "NULL"):
+            m = se.search(name or "")
+            if m and str(item).isdigit():
+                rows.append((int(item), sid, int(m.group(1)), int(m.group(2))))
+    if rows:
+        conn.executemany("INSERT OR IGNORE INTO ep_keys (id, sid, season, ep, at) VALUES (?, ?, ?, ?, "
+                         "CAST(strftime('%s', 'now') AS REAL))", rows)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -409,6 +453,7 @@ MIGRATIONS = [
     _m7_certs,
     _m8_chancolls,
     _m9_device_app,
+    _m10_remap,
 ]
 VERSION = len(MIGRATIONS)
 

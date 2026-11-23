@@ -105,6 +105,14 @@ class Quality:
         except Exception as e:  # table missing (pre-v6 test DBs)
             log.debug("vod_quality: %s", type(e).__name__)
 
+    def load(self):
+        """Read every row again (after the index build's id remap moved rows to new ids)."""
+        try:
+            self.map = {(k, i): tuple(f.split("|")) for k, i, f in
+                        self.db.execute("SELECT kind, id, flags FROM vod_quality WHERE flags != ''")}
+        except Exception as e:
+            log.debug("vod_quality: %s", type(e).__name__)
+
     def get(self, kind, i) -> tuple:
         return self.map.get((kind, i), ())
 

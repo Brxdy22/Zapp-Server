@@ -133,6 +133,7 @@ class DWatch:
         self.slow = {"acct": 0.0, "vod": 0.0, "ms": 0, "pending": [], "error": ""}  # status (checked at, probe ms)
         self.sfails = 0
         self._slow_task = None
+        self._daily_task = None  # probe after a daily rebuild (daily())
         self._slow_lock = asyncio.Lock()
         self.sigs = {}  # part -> hash of the last check
         self.rev = 0  # channels / guide changed (frontend refetches)
@@ -380,6 +381,19 @@ class DWatch:
         log.info("[DWATCH] rebuild index (Settings): %s", ",".join(started) or "already running")
         return {"started": bool(started)}
 
+    def daily(self, kind) -> bool:
+        """catalog.ensure (BUILD_TTL passed): the daily safety-net rebuild of one kind, through the same entry as
+        a VOD change: only while someone uses Zapp (else the catalog asks again on its next round), then the probe
+        stores what that build sees. True when a build started."""
+        c = self.catalogs.get(kind)
+        if c is None or time.monotonic() - self.active > IDLE or getattr(self.dc, "down_since", None) is not None:
+            return False
+        if not c.reindex():
+            return False
+        log.info("[DWATCH] daily %s index rebuild", kind)
+        self._daily_task = asyncio.create_task(self._rebase([kind]))
+        return True
+
     # --- loop ---
     def start(self):
         if self._task is None:
@@ -416,7 +430,7 @@ class DWatch:
                 await asyncio.sleep(30)
 
     async def close(self):
-        for t in (self._task, self._slow_task):
+        for t in (self._task, self._slow_task, self._daily_task):
             if t and not t.done():
                 t.cancel()
                 try:

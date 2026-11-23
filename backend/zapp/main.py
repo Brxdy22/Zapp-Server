@@ -939,6 +939,22 @@ def _quality_setup(st):
     q.on_change.append(changed)
 
 
+def _remap_setup(st):
+    """dev75 VOD id remap (remap.py, inside each index build): the daily rebuild goes through dwatch (only while
+    Zapp is in use); after a build moved user rows to new ids, the in-memory copies of those rows are dropped."""
+    def moved(kind, stat):
+        st.quality.load()
+        st.playback._changed()
+        st.shelves.changed()
+        if kind == "series":
+            st.shows.bodies.clear()
+
+    st.shows.on_relink = st.playback._changed
+    for cat in (st.catalog, st.series):
+        cat.daily = st.dwatch.daily
+        cat.on_remap.append(moved)
+
+
 @contextlib.asynccontextmanager
 async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
@@ -996,6 +1012,7 @@ async def lifespan(app):
     app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync,
                               app.state.sources, {"movie": app.state.catalog, "series": app.state.series})
     app.state.dwatch.start()
+    _remap_setup(app.state)
     st = app.state.stats
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))
     try:
