@@ -56,6 +56,7 @@
   // Dispatcharr sync (server change watch, dwatch.py): auto | minutes | off. Paired TVs may change it too.
   const DSYNC = ['auto', '1', '5', '15', '60', 'off']; // labels: settings.dsync.m_<v>
   let dsMsg = $state('');
+  let partsOpen = $state(false); // sync details panel (dev77): its chunk + one call only once opened
   async function pickSync(v) {
     dsMsg = '';
     if (!(await setSyncMode(v))) dsMsg = t('settings.dsync.refused');
@@ -386,6 +387,12 @@
               >
             </div>
             <button class="btn" disabled={SY.busy} onclick={syncClick}>{t('settings.dsync.now')}</button>
+          </div>
+          <div class="row">
+            <div class="lbl"><b>{t('settings.dsync.details')}</b><small>{t('settings.dsync.detailsHint')}</small></div>
+            <button class="btn" aria-expanded={partsOpen} onclick={() => (partsOpen = !partsOpen)}
+              >{t(partsOpen ? 'settings.dsync.hide' : 'settings.dsync.show')}</button>
+            {#if partsOpen}{#await import('./SyncParts.svelte') then M}<M.default />{/await}{/if}
           </div>
           {#if dsMsg}<p class="msg bad">{dsMsg}</p>{/if}
         </section>

@@ -36,8 +36,16 @@ export function follow(kind, old, nid, loc = globalThis.location, map = hops) {
   const h = movedHash(loc?.hash, kind, old, nid);
   if (!h) return false; // the route moved on already (another page): nothing to follow
   map.set(`${kind}:${old}`, nid);
+  keepLastEp(kind, old, nid);
   loc.replace(h);
   return true;
+}
+
+// dev77: the lastEp memory of a followed series / episode moves with it (no request; its small chunk loads
+// only on this rare path)
+function keepLastEp(kind, old, nid) {
+  if (kind === 'movie' || !globalThis.localStorage) return;
+  import('./syncfix.js').then((m) => m.lastEpMoved(globalThis.localStorage, kind, old, nid)).catch(() => {});
 }
 
 /** Player: follow the route when it is this title's play route, else (mini player) switch V in place. */
@@ -45,6 +53,7 @@ export function followPlay(kind, old, nid, V, loc = globalThis.location, map = h
   if (follow(kind, old, nid, loc, map)) return true;
   if (!canFollow(kind, old, nid, map) || V.id !== old || V.kind !== kind) return false;
   map.set(`${kind}:${old}`, nid);
+  keepLastEp(kind, old, nid);
   V.id = nid;
   return true;
 }

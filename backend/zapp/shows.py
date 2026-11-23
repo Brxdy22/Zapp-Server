@@ -174,12 +174,25 @@ class Shows:
         """Episode marks of this series under episode ids it no longer lists (made again under new ids) follow
         the episode with the same season + episode number (remap.episodes). Two small local queries, no request."""
         try:
-            if remap.episodes(self.db, sid, eps):
+            m = remap.episodes(self.db, sid, eps)
+            if m:
                 self.bodies.clear()
                 if self.on_relink:
-                    self.on_relink()
+                    self.on_relink(m)
         except sqlite3.Error as e:
             log.warning("episode relink of series %s: %s", sid, e)
+
+    def drop_moved(self, sids):
+        """dev77: series ids Dispatcharr made again (remap): their episode lists, episodes and bodies go, so an
+        old id asks Dispatcharr (404 -> backstop follow) instead of answering from memory for up to INFO_TTL."""
+        sids = set(sids)
+        if not sids:
+            return 0
+        n = sum(1 for s in sids if self.infos.pop(s, None) is not None)
+        for eid in [e for e, v in self.eps.items() if v.get("sid") in sids]:
+            self.eps.pop(eid, None)
+        self.bodies.clear()
+        return n
 
     def _ep_key(self, e):
         """ep_keys row (episode id -> series, season, episode) for a played episode: once per id and run."""

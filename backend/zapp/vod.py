@@ -758,6 +758,23 @@ class Vod:
 
         return r.status_code, h, body()
 
+    def drop_moved(self, keys):
+        """dev77: movie ids (int) / episode keys ('e<id>') Dispatcharr made again (remap): their source pick and
+        probe cache rows go (info then asks Dispatcharr: 404 -> backstop follow). A title playing now keeps them."""
+        live = set(self.owner) | set(self.probing) | {k[0] if isinstance(k, tuple) else k for k in self.sources}
+        keys = [k for k in keys if k not in live]
+        for k in keys:
+            self.meta.pop(k, None)
+        if not keys:
+            return 0
+        want = {f"vodinfo:{k}" for k in keys}  # probe rows are few (titles played): one index range read
+        rows = [(k,) for (k,) in self.db.execute("SELECT key FROM cache WHERE key >= 'vodinfo:' AND key < 'vodinfo;'")
+                if k.split("@", 1)[0] in want]
+        if rows:
+            self.db.executemany("DELETE FROM cache WHERE key = ?", rows)
+            self.db.commit()
+        return len(rows)
+
     # ---------- probe ----------
     def _cached_info(self, mid):
         row = self.db.execute("SELECT value FROM cache WHERE key=?", (f"vodinfo:{mid}",)).fetchone()

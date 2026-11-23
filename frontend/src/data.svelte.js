@@ -240,7 +240,23 @@ function vodGen(v) {
   }
   vRev = v.rev;
   vMv = v.mv ?? 0;
+  // dev77: lastEp keys of ids Dispatcharr made again follow (one POST only when ids moved since this browser's
+  // last look and it holds lastEp keys; else nothing)
+  if (v.mvat && v.mvat !== mvSeen) {
+    mvSeen = v.mvat;
+    let seen = 0;
+    try {
+      seen = +(localStorage.getItem('zapp.remap.at') || 0); // syncfix.SEEN
+    } catch {}
+    if (!(seen >= v.mvat)) // lazy chunk: only when ids moved since this browser's last look
+      import('./syncfix.js').then((m) => m.remapLastEp(v.mvat, localStorage, postJson)).catch(() => {});
+  }
 }
+let mvSeen = 0;
+const postJson = (u, b) =>
+  fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
 
 /** Status from the server's change watch: Dispatcharr's channels / EPG changed -> fresh list + guide */
 function applyDw(dw) {

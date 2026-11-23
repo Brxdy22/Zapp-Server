@@ -239,6 +239,14 @@ class Tmdb:
         self.bodies[key] = (time.time() + ttl, b)
         return b
 
+    def drop_moved(self, mids):
+        """dev77: movie ids Dispatcharr made again (remap): their cached Dispatcharr answer and page body go."""
+        n = 0
+        for i in mids:
+            n += self.dmov.pop(i, None) is not None
+            self.bodies.pop(f"d{i}", None)
+        return n
+
     def _hit(self, key):
         hit = self.bodies.get(key)
         return hit[1] if hit and hit[0] > time.time() else None

@@ -41,6 +41,7 @@
   import { t } from './i18n.svelte.js';
   import { whenIdle } from './similar.js';
   import { tileChips, chipTitle } from './qbadge.js';
+  import { refetchPages, mergePages } from './pages.js';
 
   let {
     id = '',
@@ -233,23 +234,23 @@
     vg = v;
     if (status === 'idle' || items) return; // not fetched yet: the first fetch reads the new list
     if (virtual) {
+      // dev77: page 0 (the total) and every page the window shows now; the rest refetch when scrolled to
       asked.clear();
+      const e = win.b ? Math.floor((win.b - 1) / per) : 0;
+      for (let p = Math.floor(win.a / per); p <= e; p++) if (p) vpage(p);
       return vpage(0);
     }
-    getPage(id, seed, 0, g)
-      .then((j) => {
+    // dev77: every page the row (or View all grid) shows, swapped in at once: a deep grid keeps its depth
+    const last = Math.max(0, page);
+    refetchPages(0, last, (p) => getPage(id, seed, p, g))
+      .then((js) => {
         if (dead || g !== laterGen || v !== vg) return;
+        const add = mergePages(js, keyOf);
         seen.clear();
-        const add = [];
-        for (const c of j.items || []) {
-          const k = keyOf(c);
-          if (c.id == null || seen.has(k)) continue;
-          seen.add(k);
-          add.push(c);
-        }
+        for (const c of add) seen.add(keyOf(c));
         list = add.slice(0, MAX);
-        page = 0;
-        more = !!j.more && list.length < MAX;
+        page = last;
+        more = !!js[js.length - 1]?.more && list.length < MAX;
         status = 'ok';
       })
       .catch(() => {});

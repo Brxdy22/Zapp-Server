@@ -3,6 +3,8 @@ whose caps allow some VOD (main.app middleware); everyone else never reaches thi
 
 1. Title ids in the path (/api/vod/movies/<id>/..., /series/<id>/..., /episodes/<id>/...: details, info, play,
    segments, subs, seasons, release): the title (an episode: its series) must be in the allowed set, else 403.
+   dev77: an old id Dispatcharr made again (404 backstop, vod_remap) whose new id is allowed goes through, so the
+   page / player follows it as for everyone; a new id outside the sets stays 403.
 2. JSON answers of the other VOD paths (shelves, collections, search, Continue watching, watch later, liked,
    played, History, My Zapp /api/playback, person pages, title pages): every card {kind: movie|series|episode,
    id} outside the allowed sets is dropped wherever it sits; person pages filter their two id lists. The
@@ -81,6 +83,33 @@ async def title_ok(state, kind, i, M, S) -> bool:
     return bool(e) and e.get("sid") in S
 
 
+async def moved_ok(state, kind, i, M, S) -> bool:
+    """A refused id that is gone from the index and lives on under an allowed new id (backstop / vod_remap).
+    Movies / series: a primary key read or two; episodes: the backstop's lookup (one cached episode list read).
+    Only on the 403 path of a kid profile."""
+    bs = getattr(state, "backstop", None)
+    if bs is None:
+        return False
+    if kind in ("movies", "series"):
+        k, allowed = ("movie", M) if kind == "movies" else ("series", S)
+        try:
+            if state.db.execute(f"SELECT 1 FROM {'movies' if k == 'movie' else 'series'} WHERE id = ?",
+                                (i,)).fetchone():
+                return False  # still listed: a real refusal
+        except Exception:
+            return False
+        n = bs.lookup(k, i)
+        return n is not None and n != i and n in allowed
+    shows = getattr(state, "shows", None)
+    if shows is None or shows.eps.get(i) is not None:
+        return False  # a known episode of a refused series
+    try:
+        n = await bs.episode(i)
+    except Exception:
+        return False
+    return n is not None and n != i and await title_ok(state, "episodes", n, M, S)
+
+
 async def handle(state, scope, receive, send, call):
     """Serve a kid request on a VOD path through call(scope, receive, send) with the cap applied."""
     path = scope.get("path", "")
@@ -90,7 +119,8 @@ async def handle(state, scope, receive, send, call):
         ce.wake()  # at most once a minute: the ratings backfill catches up while kids use VOD
     M, S = await sets(state, pid)
     m = _ID.match(path)
-    if m and not await title_ok(state, m.group(1), int(m.group(2)), M, S):
+    if m and not (await title_ok(state, m.group(1), int(m.group(2)), M, S)
+                  or await moved_ok(state, m.group(1), int(m.group(2)), M, S)):
         return await kids.forbid(send)
     if m and not path.endswith("/details"):
         return await call(scope, receive, send)  # play / segments / subs / info / seasons: no title cards

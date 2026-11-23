@@ -19,6 +19,7 @@
   import { lift } from './lift.js';
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
+  import { refetchPages, mergePages } from './pages.js';
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ } from './vodfilter.js';
   import { rz, TV } from './tv.js';
@@ -166,7 +167,7 @@
     const vgAt = VG.n;
     // next page only of the list on screen: mid-typing the key is already the new
     // query (its reset is still debounced), its page 2 must not land on the old list
-    if (!reset && (loading || k !== keep.key)) return;
+    if (!reset && (loading || refreshing || k !== keep.key)) return;
     const my = reset ? ++gen : gen;
     if (reset) page = 0;
     loading = true;
@@ -229,16 +230,47 @@
     });
   });
 
-  // dev76: an index build finished (VG.n): the first page again in place (cards stay until it lands); a list
-  // scrolled deeper keeps its cards, the next visit loads fresh (keep.vg)
+  // dev76: an index build finished (VG.n): the first page again in place (cards stay until it lands).
+  // dev77: a list scrolled deeper gets every page it shows again, swapped in at once when all landed (same
+  // length give or take the titles that went: no jump to the top, no shrink to page 1)
   // svelte-ignore state_referenced_locally
   let vgSeen = VG.n;
   $effect(() => {
     const v = VG.n;
     if (v === vgSeen) return;
     vgSeen = v;
-    untrack(() => page <= 1 && !loading && load(true));
+    untrack(() => {
+      if (loading || refreshing) return;
+      if (page <= 1) return load(true);
+      refresh(page);
+    });
   });
+  async function refresh(last) {
+    const k = key;
+    const my = gen;
+    const vgAt = VG.n;
+    refreshing = true; // not rendered: no "Loading" line, the page height stays put
+    try {
+      const ds = await refetchPages(1, last, async (p) => {
+        const r = await fetch(`${K.api}?page=${p}${k ? '&' + k : ''}`);
+        if (!r.ok) throw new Error(r.status);
+        return r.json();
+      });
+      if (my !== gen || k !== key) return;
+      const d = ds[ds.length - 1];
+      items = mergePages(ds, (c) => `${c.kind || ''}:${c.id}`);
+      page = d.page;
+      count = d.count;
+      more = d.more;
+      keep.key = k;
+      keep.vg = vgAt;
+    } catch {
+      // keep what is shown; the next visit loads fresh (keep.vg)
+    } finally {
+      refreshing = false;
+    }
+  }
+  let refreshing = false;
 
   // Next page when the sentinel nears the viewport (load() rearms it after each page)
   let end = null;

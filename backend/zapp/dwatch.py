@@ -18,7 +18,9 @@ The first slow check waits START_DELAY s after start (the catalog's own start de
 acct / vod keep their last applied signal in meta (SIG + part), so the first check after a restart or after idle
 compares with it and catches changes made while Zapp was down or idle. Fast parts: the first check after start
 only takes the hashes (their caches have their own TTLs); after idle they compare with the hashes in memory.
-Settings "Rebuild index" is sync(force=True): the same entry, the same catalog builds.
+Settings "Rebuild index" is sync(force=True): the same entry, the same catalog builds. dev77: the Settings sync
+panel's "Sync now" is sync(now=True): the fast parts now and the slow ones made due now (at most once per
+NOW_GAP s); parts() answers its lazy call (per part: last checked / last changed, remap counts).
 
 Mode (meta "dwatch.mode", Settings > Dispatcharr sync): auto (every AUTO s) | 1 | 5 | 15 | 60 (minutes) | off.
 No Dispatcharr calls while nobody uses Zapp (no /api request for IDLE s) or while it is down; errors back off
@@ -50,6 +52,8 @@ VOD_SETTLE = 120.0  # s between VOD probes while armed / a change is not settled
 VOD_EVERY = 1800.0  # s between VOD probes otherwise (only while Zapp is in use)
 ARM_HOLD = 600.0  # s an account change keeps the VOD probe armed at least (the VOD refresh starts after it)
 START_DELAY = 60.0  # s after start before the first slow check (catalog start delay)
+NOW_GAP = 30.0  # s between two "Sync now" runs of the slow parts (the VOD probe costs Dispatcharr ~0.5 s)
+PANEL = ("ch", "epg", "app", "acct", "movie", "series")  # Settings sync panel rows (dev77)
 PARTS = {  # name -> (fast: every check | slow: own schedule, what a change runs)
     "ch": ("fast", "channels.refresh + guide.refresh"),
     "epg": ("fast", "guide.refresh"),
@@ -142,6 +146,9 @@ class DWatch:
         self.checked = 0.0  # last finished check (ok or not)
         self.ok_at = 0.0  # last successful check: Zapp matches Dispatcharr as of then
         self.changed_at = 0.0  # last change pulled in
+        self.part = {p: [0.0, 0.0] for p in PANEL}  # part -> [last checked, last changed] (Unix s; panel only)
+        self.mv_at = self._mv_at()  # last time a build moved user rows to new ids (web: lastEp keys follow, dev77)
+        self.now_at = 0.0  # monotonic time of the last "Sync now" slow run
         self.error = ""
         self.fails = 0
         self.active = time.monotonic()  # last /api request (main.py middleware)
@@ -157,6 +164,21 @@ class DWatch:
         except Exception:
             row = None
         return row[0] if row and row[0] in MODES else DEFAULT
+
+    def _mv_at(self) -> float:
+        try:
+            r = self.conn.execute("SELECT max(at) FROM vod_remap WHERE new IS NOT NULL").fetchone()
+            return float(r[0] or 0) if r else 0.0
+        except Exception:
+            return 0.0
+
+    def _mark(self, part, changed=False, now=None):
+        now = now or time.time()
+        p = self.part.get(part)
+        if p is not None:
+            p[0] = now
+            if changed:
+                p[1] = now
 
     def _load_sig(self, part):
         try:
@@ -194,7 +216,7 @@ class DWatch:
                 "error": self.error, "rev": self.rev, "every": interval(self.mode),
                 "vod": {"checked": self.slow["vod"], "accounts": self.slow["acct"], "ms": self.slow["ms"],
                         "armed": bool(self.armed), "pending": list(self.slow["pending"]), "error": self.slow["error"],
-                        "rev": self.vrev, "mv": self.vmv}}
+                        "rev": self.vrev, "mv": self.vmv, "mvat": self.mv_at}}
 
     # --- one check ---
     async def _get(self, path) -> bytes:
@@ -215,11 +237,18 @@ class DWatch:
                 self.sigs["epg"] = ep
             if ad is not None:
                 self.sigs["app"] = ad
+            now = time.time()
             if first:
+                for p in ("ch", "epg") + (("app",) if ad is not None else ()):
+                    self._mark(p, now=now)
                 return False
             ch_new = old.get("ch") != ch
             epg_new = ep is not None and old.get("epg") not in (None, ep)
             app_new = ad is not None and ad != self.favs.seen
+            self._mark("ch", ch_new, now)
+            self._mark("epg", epg_new, now)
+            if ad is not None:
+                self._mark("app", app_new, now)
             if ch_new and self.channels is not None:
                 await self.channels.refresh()
             if (ch_new or epg_new) and self.guide is not None:
@@ -254,6 +283,7 @@ class DWatch:
         carries both counters, so open pages refetch on their normal status poll (no request of their own)."""
         if moved:
             self.vmv += 1
+            self.mv_at = time.time()
         else:
             self.vrev += 1
 
@@ -272,6 +302,7 @@ class DWatch:
         sig, self.acct_busy = acct_sig(accts)
         self.slow["acct"] = time.time()
         old = self.stored["acct"]
+        self._mark("acct", sig != old and old is not None)
         if sig != old:
             self._save_sig("acct", sig)
             if old is not None:
@@ -292,6 +323,9 @@ class DWatch:
         sigs = await asyncio.gather(*(self._vprobe(k) for k in self.catalogs))
         self.slow["ms"] = round((time.perf_counter() - t0) * 1000)
         self.slow["vod"] = time.time()
+        for k, s in zip(self.catalogs, sigs):
+            if s is not None:
+                self._mark(k, now=self.slow["vod"])
         return {k: s for k, s in zip(self.catalogs, sigs) if s is not None}
 
     def _local(self, kind, sig) -> bool:
@@ -324,6 +358,7 @@ class DWatch:
                 if self.catalogs[k].reindex():
                     st[k] = cur[k]
                     started.append(k)
+                    self._mark(k, True)
             diff = [k for k in diff if k not in started]  # a build already runs: try again next probe
             log.info("[DWATCH] VOD changed: rebuilding %s (probe %d ms)", ",".join(started) or "-", self.slow["ms"])
         if st != self.stored["vod"]:
@@ -374,10 +409,16 @@ class DWatch:
             self._save_sig("vod", st)
             self.due["vod"] = time.monotonic() + VOD_EVERY
 
-    async def sync(self, parts="all", force=False) -> dict:
+    async def sync(self, parts="all", force=False, now=False) -> dict:
         """The one sync entry. force (Settings "Rebuild index"): rebuild the movie + series index now and refresh
         channels + guide on their next request; then probe to store what the build sees. Without force: one
-        check of the fast parts now and the slow ones when due."""
+        check of the fast parts now and the slow ones when due. now (Settings sync panel "Sync now"): the slow
+        parts are due now too (accounts, VOD probe; a VOD change still settles), at most once per NOW_GAP s."""
+        if now and not force and parts == "all":
+            t = time.monotonic()
+            if t - self.now_at >= NOW_GAP or not self.now_at:
+                self.now_at = t
+                self.due = {k: min(v, t) for k, v in self.due.items()}
         if not force:
             st = await self.run_once()
             if parts == "all" and self._slow_due():
@@ -392,6 +433,30 @@ class DWatch:
             self._slow_task = asyncio.create_task(self._rebase(started))
         log.info("[DWATCH] rebuild index (Settings): %s", ",".join(started) or "already running")
         return {"started": bool(started)}
+
+    def parts(self, db=None) -> dict:
+        """Settings sync panel (one lazy call when it opens): per part [last checked, last changed] (Unix s, 0 =
+        not yet since start), the VOD probe / remap state. db: a read connection for two small counts."""
+        out = {"parts": {p: {"checked": v[0], "changed": v[1]} for p, v in self.part.items()
+                         if p not in ("movie", "series") or p in self.catalogs},
+               "state": self.status()}
+        rm = {}
+        for k, c in self.catalogs.items():
+            s = getattr(c, "remap_stat", None) or {}
+            rm[k] = {x: s.get(x) for x in ("at", "stale", "mapped", "pending", "ambiguous", "nomatch", "ms")} if s else None
+            if s.get("mapped") and (s.get("at") or 0) > out["parts"][k]["changed"]:
+                out["parts"][k]["changed"] = s["at"]  # a build (Rebuild index, daily) moved ids: a change too
+            out["parts"][k]["built"] = getattr(c, "built_at", 0.0)
+            out["parts"][k]["building"] = bool(getattr(c, "build_task", None) and not c.build_task.done())
+        out["remap"] = rm
+        try:
+            q = (db or self.conn).execute(
+                "SELECT kind, sum(new IS NULL), sum(new IS NOT NULL) FROM vod_remap GROUP BY kind").fetchall()
+            out["titles"] = {k: {"pending": p or 0, "moved": m or 0} for k, p, m in q}
+        except Exception:
+            out["titles"] = {}
+        out["mvat"] = self.mv_at
+        return out
 
     def daily(self, kind) -> bool:
         """catalog.ensure (BUILD_TTL passed): the daily safety-net rebuild of one kind, through the same entry as

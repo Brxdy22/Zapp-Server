@@ -1,4 +1,5 @@
 import { sfx } from './profiles.svelte.js';
+export { refetchPages, mergePages } from './pages.js'; // main bundle: Movies + Shelf share it (dev77)
 // VOD player state shared by App, the title pages and the (lazy) player.
 // id + kind ('movie' | 'episode'): title playing (full page on its
 // #/vod/<kind>/<id>/play route, else the floating mini player); back: the

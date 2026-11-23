@@ -417,6 +417,8 @@ def run(conn, kind, stamp, rescue=None) -> dict:
         conn.rollback()
         raise
     st["mapped"] = len(mapping)
+    st["ids"] = list(mapping)  # old ids that moved (main.py drops their cached answers; not shown anywhere)
+    st["at"] = time.time()
     st["ms"] = round((time.perf_counter() - t0) * 1000, 1)
     st["tx_ms"] = round((time.perf_counter() - t1) * 1000, 1)
     return st

@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, kids, kidvod, profiles, srcinfo, state, tvrows
+from . import auth, config, db, devices, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -202,6 +202,46 @@ async def sync_mode(request):
         return JSONResponse({"error": "bad mode"}, status_code=400)
     return JSONResponse({**request.app.state.sync.status(), "dw": request.app.state.dwatch.status()},
                         headers={"Cache-Control": "no-store"})
+
+
+async def sync_parts(request):
+    """Settings sync panel (dev77; one lazy call when it opens, never polled elsewhere). GET: per part (channels,
+    EPG, App Data, accounts, movies, series) last checked / last changed, remap counts, pending titles. POST:
+    "Sync now" = dwatch.sync(now=True) (the same entry as Rebuild index: fast parts now, slow parts due now),
+    then the same answer (the slow parts finish in the background; the panel asks again)."""
+    w = request.app.state.dwatch
+    if request.method == "POST":
+        await w.sync(now=True)
+    return JSONResponse(await db.run(_parts, request.app.state), headers={"Cache-Control": "no-store"})
+
+
+def _parts(st):
+    return st.dwatch.parts(db.reader(st.db))  # read pool connection (two small counts off the loop)
+
+
+REMAP_MAX = 500  # ids per kind in one POST /api/vod/remap
+
+
+async def vod_remap(request):
+    """POST {"movie": [ids], "series": [ids], "episode": [ids]} -> {kind: {"old": new}} for the ids Dispatcharr
+    made again (vod_remap walk). The web asks only when the status says ids moved after its last look (dw.vod.mvat)
+    and it keeps ids of its own (lastEp in localStorage): zero requests otherwise."""
+    d = await _small_json(request, 64 * 1024)
+    if not isinstance(d, dict):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    out = {}
+    conn = request.app.state.db
+    for k in ("movie", "series", "episode"):
+        ids = d.get(k) or []
+        if not isinstance(ids, list) or len(ids) > REMAP_MAX or not all(type(i) is int for i in ids):
+            return JSONResponse({"error": "bad ids"}, status_code=400)
+        m = {}
+        for i in set(ids):
+            n = remap.resolve(conn, k, i)
+            if n is not None and n != i:
+                m[str(i)] = n
+        out[k] = m
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
 async def _channel(request):
@@ -973,6 +1013,18 @@ def _remap_setup(st):
         except RuntimeError:
             st.playback.remap_aerio()
 
+    def forget(kind, ids):  # dev77: cached answers of the old ids go (an old link then follows via the backstop)
+        try:
+            if kind == "movie":
+                st.tmdb.drop_moved(ids)
+                st.vod.drop_moved(ids)
+            elif kind == "series":
+                st.shows.drop_moved(ids)
+            else:
+                st.vod.drop_moved([f"e{i}" for i in ids])
+        except Exception as e:
+            logging.getLogger("zapp").warning("remap cache drop %s: %s", kind, type(e).__name__)
+
     def moved(kind, stat):
         st.quality.load()
         aerio()
@@ -980,11 +1032,14 @@ def _remap_setup(st):
         st.shelves.changed()
         if kind == "series":
             st.shows.bodies.clear()
+        forget(kind, stat.get("ids") or ())
         st.dwatch.vod_built(moved=True)
 
-    def relinked():
+    def relinked(mapping=None):
         aerio()
         st.playback._changed()
+        if mapping:
+            forget("episode", list(mapping))
         st.dwatch.vod_built(moved=True)
 
     st.shows.on_relink = relinked
@@ -1001,7 +1056,7 @@ async def lifespan(app):
     app.state.channels = Channels(app.state.dc, app.state.db)
     app.state.hidden = Hidden(app.state.db)
     app.state.chancolls = ChanColls(app.state.db)
-    app.state.channels.on_remap = app.state.hidden.reload
+    app.state.channels.on_remap = lambda: (app.state.hidden.reload(), app.state.chancolls.reload())
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
@@ -1033,7 +1088,7 @@ async def lifespan(app):
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
-    app.state.kids = app.state.hidden.kids = kids.Kids(app.state.db)
+    app.state.kids = app.state.hidden.kids = app.state.channels.kids = kids.Kids(app.state.db)
     app.state.kids.prune(set(app.state.auth.meta))
     app.state.certs = Certs(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
     app.state.catalog.certs = app.state.series.certs = app.state.tmdb.certs = app.state.shows.certs = app.state.certs
@@ -1167,6 +1222,8 @@ app = Starlette(
         Route("/api/favourites/{cid:int}", favourite, methods=["PUT", "DELETE"]),
         Route("/api/sync", sync_status, methods=["GET", "POST"]),
         Route("/api/sync/mode", sync_mode, methods=["PUT"]),
+        Route("/api/sync/parts", sync_parts, methods=["GET", "POST"]),
+        Route("/api/vod/remap", vod_remap, methods=["POST"]),
         Route("/api/reminders", reminders, methods=["GET", "POST"]),
         Route("/api/live/{cid:int}/index.m3u8", live_playlist),
         Route("/api/live/{cid:int}/{seq:int}.ts", live_segment),
