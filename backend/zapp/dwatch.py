@@ -1,13 +1,24 @@
-"""Dispatcharr change watch: picks up changes made on the Dispatcharr server (channels, EPG, App Data
-favourites / AerioTV progress) within seconds, and runs the heavy sync only when something changed.
+"""Dispatcharr change watch: ONE sync between Dispatcharr and Zapp. Picks up changes made on the Dispatcharr
+server within seconds (channels, EPG, App Data) or minutes (M3U accounts, VOD titles) and runs the heavy work
+only for the part that changed.
 
-One server-side loop for every viewer. Each check is three small GETs (one SQL query each on Dispatcharr):
-  /api/channels/channels/summary/   effective id, uuid, name, number, group, logo, EPG of every channel (~70 KB)
-  /api/epg/sources/                 updated_at / status per EPG source (~1 KB)
-  App Data value (sync.FavSync.peek) favourites + AerioTV progress
-A changed hash runs the matching heavy part: the full channel list + groups (channels.refresh) and the guide
-grid (guide.refresh) for channels / EPG, the favourites merge (FavSync.run) for App Data. The first check
-after start only takes the hashes (the caches have their own TTLs).
+Part registry (PARTS): name -> how often it looks, what its signal is, what a change runs.
+  fast parts, every check (auto: every AUTO s), under the check lock (also the browser's POST /api/sync):
+    ch    /api/channels/channels/summary/  hash (~70 KB)      -> channels.refresh + guide.refresh
+    epg   /api/epg/sources/ state hash (~1 KB)                -> guide.refresh
+    app   App Data value (sync.FavSync.peek)                  -> FavSync.run (favourites, AerioTV progress)
+  slow parts, only from the loop (never on a request), in their own task so a check never waits for them:
+    acct  /api/m3u/accounts/ hash of (id, status, updated_at, is_active, limits), every ACCT_EVERY s
+          -> feeds sources.py its limits / hosts (no own polling then) and arms the VOD probe
+    vod   (count, newest id) of movies and series: page_size=1, ordering=-created_at (two tiny GETs whose cost
+          is Dispatcharr's count query, ~0.2-0.35 s each). Armed (account change): every VOD_SETTLE s until the
+          accounts are not busy and two probes in a row match (settled), then the changed kind is rebuilt
+          (catalog.reindex). Unarmed: every VOD_EVERY s while Zapp is in use.
+The first slow check waits START_DELAY s after start (the catalog's own start delay): no extra startup fetch.
+acct / vod keep their last applied signal in meta (SIG + part), so the first check after a restart or after idle
+compares with it and catches changes made while Zapp was down or idle. Fast parts: the first check after start
+only takes the hashes (their caches have their own TTLs); after idle they compare with the hashes in memory.
+Settings "Rebuild index" is sync(force=True): the same entry, the same catalog builds.
 
 Mode (meta "dwatch.mode", Settings > Dispatcharr sync): auto (every AUTO s) | 1 | 5 | 15 | 60 (minutes) | off.
 No Dispatcharr calls while nobody uses Zapp (no /api request for IDLE s) or while it is down; errors back off
@@ -30,6 +41,22 @@ BACKOFF_MAX = 300.0
 TIMEOUT = httpx.Timeout(10, connect=5)
 EPG_BUSY = ("fetching", "parsing", "pending", "downloading")
 KEY = "dwatch.mode"
+SIG = "dwatch.sig."  # meta key prefix: last applied signal of a slow part (acct, vod)
+ACCTS = "/api/m3u/accounts/"
+ACCT_EVERY = 60.0  # s between account checks (~0.25 s / ~550 KB on Dispatcharr, mostly channel groups)
+ACCT_BUSY = ("fetching", "parsing")
+VOD_PATHS = {"movie": "/api/vod/movies/", "series": "/api/vod/series/"}
+VOD_SETTLE = 120.0  # s between VOD probes while armed / a change is not settled yet
+VOD_EVERY = 1800.0  # s between VOD probes otherwise (only while Zapp is in use)
+ARM_HOLD = 600.0  # s an account change keeps the VOD probe armed at least (the VOD refresh starts after it)
+START_DELAY = 60.0  # s after start before the first slow check (catalog start delay)
+PARTS = {  # name -> (fast: every check | slow: own schedule, what a change runs)
+    "ch": ("fast", "channels.refresh + guide.refresh"),
+    "epg": ("fast", "guide.refresh"),
+    "app": ("fast", "FavSync.run"),
+    "acct": ("slow", "sources limits + arm vod"),
+    "vod": ("slow", "catalog.reindex of the changed kind"),
+}
 
 
 def interval(mode: str) -> float | None:
@@ -64,14 +91,49 @@ def epg_sig(sources) -> str | None:
     return _h(json.dumps(sorted(rows, key=str)).encode())
 
 
+def acct_sig(accts) -> tuple:
+    """(hash of the M3U accounts' state, busy: one is refreshing). Viewer counts and messages are left out."""
+    rows, busy = [], False
+    for a in accts if isinstance(accts, list) else ():
+        if not isinstance(a, dict):
+            continue
+        busy = busy or str(a.get("status") or "").lower() in ACCT_BUSY
+        profs = sorted((p.get("id"), p.get("is_active"), p.get("max_streams"))
+                       for p in a.get("profiles") or () if isinstance(p, dict))
+        rows.append((a.get("id"), a.get("status"), a.get("updated_at"), a.get("is_active"), a.get("max_streams"),
+                     a.get("enable_vod"), profs))
+    return _h(json.dumps(sorted(rows, key=str), default=str).encode()), busy
+
+
+def vod_sig(d) -> list | None:
+    """[count, newest id] of a VOD list answer (page_size=1, newest first); None if unusable."""
+    if not isinstance(d, dict) or not isinstance(d.get("count"), int):
+        return None
+    res = d.get("results") or [{}]
+    return [d["count"], res[0].get("id") if isinstance(res[0], dict) else None]
+
+
 class DWatch:
-    def __init__(self, dc, conn, channels=None, guide=None, sync=None):
+    def __init__(self, dc, conn, channels=None, guide=None, sync=None, sources=None, catalogs=None):
         self.dc = dc
         self.conn = conn
         self.channels = channels
         self.guide = guide
-        self.sync = sync
+        self.favs = sync  # sync.FavSync (App Data part)
+        self.sources = sources  # sources.Sources: account limits / hosts come from the acct part
+        self.catalogs = catalogs or {}  # kind -> catalog.Catalog (vod part)
         self.mode = self._load()
+        self.stored = {p: self._load_sig(p) for p in ("acct", "vod")}  # last applied slow signals
+        if not isinstance(self.stored["vod"], dict):
+            self.stored["vod"] = {}
+        self.due = {"acct": time.monotonic() + START_DELAY, "vod": time.monotonic() + START_DELAY}
+        self.armed = 0.0  # monotonic time the VOD probe was armed (0 = not armed)
+        self.prev = None  # last VOD probe {kind: [count, newest id]}
+        self.acct_busy = False
+        self.slow = {"acct": 0.0, "vod": 0.0, "ms": 0, "pending": [], "error": ""}  # status (checked at, probe ms)
+        self.sfails = 0
+        self._slow_task = None
+        self._slow_lock = asyncio.Lock()
         self.sigs = {}  # part -> hash of the last check
         self.rev = 0  # channels / guide changed (frontend refetches)
         self.checked = 0.0  # last finished check (ok or not)
@@ -92,6 +154,18 @@ class DWatch:
         except Exception:
             row = None
         return row[0] if row and row[0] in MODES else DEFAULT
+
+    def _load_sig(self, part):
+        try:
+            row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (SIG + part,)).fetchone()
+            return json.loads(row[0]) if row else None
+        except Exception:
+            return None
+
+    def _save_sig(self, part, value):
+        self.stored[part] = value
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (SIG + part, json.dumps(value)))
+        self.conn.commit()
 
     def set_mode(self, mode: str) -> bool:
         if mode not in MODES:
@@ -114,7 +188,9 @@ class DWatch:
     def status(self) -> dict:
         st = "off" if self.mode == "off" else "error" if self.fails else "ok" if self.ok_at else "idle"
         return {"mode": self.mode, "state": st, "checked": self.checked, "ok": self.ok_at, "changed": self.changed_at,
-                "error": self.error, "rev": self.rev, "every": interval(self.mode)}
+                "error": self.error, "rev": self.rev, "every": interval(self.mode),
+                "vod": {"checked": self.slow["vod"], "accounts": self.slow["acct"], "ms": self.slow["ms"],
+                        "armed": bool(self.armed), "pending": list(self.slow["pending"]), "error": self.slow["error"]}}
 
     # --- one check ---
     async def _get(self, path) -> bytes:
@@ -127,7 +203,7 @@ class DWatch:
         async with self._lock:
             ch = _h(await self._get("/api/channels/channels/summary/"))
             ep = epg_sig(json.loads(await self._get("/api/epg/sources/")))
-            ad = await self.sync.peek() if self.sync is not None else None
+            ad = await self.favs.peek() if self.favs is not None else None
             first = not self.sigs
             old = dict(self.sigs)
             self.sigs["ch"] = ch
@@ -139,13 +215,13 @@ class DWatch:
                 return False
             ch_new = old.get("ch") != ch
             epg_new = ep is not None and old.get("epg") not in (None, ep)
-            app_new = ad is not None and ad != self.sync.seen
+            app_new = ad is not None and ad != self.favs.seen
             if ch_new and self.channels is not None:
                 await self.channels.refresh()
             if (ch_new or epg_new) and self.guide is not None:
                 await self.guide.refresh()
             if app_new:
-                await self.sync.run()
+                await self.favs.run()
             if ch_new or epg_new:
                 self.rev += 1
             if ch_new or epg_new or app_new:
@@ -167,6 +243,142 @@ class DWatch:
                 log.warning("[DWATCH] check failed (%d): %s", self.fails, self.error)
         self.checked = time.time()
         return self.status()
+
+    # --- slow parts: M3U accounts + VOD titles (loop only, own task) ---
+    def arm(self):
+        """Something hints at a VOD change (an account changed; later: a details 404): probe soon, settle."""
+        self.armed = time.monotonic()
+        self.prev = None  # an older probe does not count towards settling
+        self.due["vod"] = min(self.due["vod"], time.monotonic() + 1)
+
+    async def acct_part(self):
+        """Account check: feeds sources.py and arms the VOD probe on a change (also one made while away)."""
+        accts = json.loads(await self._get(ACCTS))
+        if self.sources is not None:
+            self.sources.take(accts)
+        sig, self.acct_busy = acct_sig(accts)
+        self.slow["acct"] = time.time()
+        old = self.stored["acct"]
+        if sig != old:
+            self._save_sig("acct", sig)
+            if old is not None:
+                log.info("[DWATCH] M3U accounts changed%s: VOD probe armed", " (refreshing)" if self.acct_busy else "")
+                self.arm()
+
+    async def _vprobe(self, kind):
+        r = await self.dc.get(VOD_PATHS[kind], params={"page": 1, "page_size": 1, "ordering": "-created_at"},
+                              timeout=TIMEOUT)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return vod_sig(r.json())
+
+    async def probe(self) -> dict:
+        """{kind: [count, newest id]} of the kinds Dispatcharr answers for."""
+        t0 = time.perf_counter()
+        sigs = await asyncio.gather(*(self._vprobe(k) for k in self.catalogs))
+        self.slow["ms"] = round((time.perf_counter() - t0) * 1000)
+        self.slow["vod"] = time.time()
+        return {k: s for k, s in zip(self.catalogs, sigs) if s is not None}
+
+    def _local(self, kind, sig) -> bool:
+        """No stored signal yet (first dev74 start): does the built index already match Dispatcharr?"""
+        c = self.catalogs[kind]
+        if not c.ready:
+            return True  # not built yet: the catalog's own start build covers it
+        try:
+            t = c.k.table
+            n, has = c.db.execute(f"SELECT (SELECT count(*) FROM {t}), EXISTS(SELECT 1 FROM {t} WHERE id = ?)",
+                                  (sig[1],)).fetchone()
+            return n == sig[0] and bool(has)
+        except Exception:
+            return False
+
+    async def vod_part(self) -> list:
+        """VOD probe + settle; rebuilds the kinds whose signal changed once settled. Returns the kinds started."""
+        cur = await self.probe()
+        st = dict(self.stored["vod"])
+        for k, s in cur.items():
+            if k not in st and self._local(k, s):
+                st[k] = s  # baseline
+        diff = [k for k, s in cur.items() if st.get(k) != s]
+        now = time.monotonic()
+        settled = self.prev == cur and not self.acct_busy
+        self.prev = cur
+        started = []
+        if diff and settled:
+            for k in diff:
+                if self.catalogs[k].reindex():
+                    st[k] = cur[k]
+                    started.append(k)
+            diff = [k for k in diff if k not in started]  # a build already runs: try again next probe
+            log.info("[DWATCH] VOD changed: rebuilding %s (probe %d ms)", ",".join(started) or "-", self.slow["ms"])
+        if st != self.stored["vod"]:
+            self._save_sig("vod", st)
+        self.slow["pending"] = diff
+        if self.armed and settled and not diff and now - self.armed >= ARM_HOLD:
+            self.armed = 0.0
+        self.due["vod"] = now + (VOD_SETTLE if diff or self.armed else VOD_EVERY)
+        return started
+
+    async def slow_once(self, every=AUTO):
+        """The due slow parts, one after the other (accounts first: they arm the probe)."""
+        async with self._slow_lock:
+            try:
+                for name, part in (("acct", self.acct_part), ("vod", self.vod_part)):
+                    if time.monotonic() >= self.due[name]:
+                        if name == "acct":
+                            self.due["acct"] = time.monotonic() + max(ACCT_EVERY, every)
+                        await part()
+                self.sfails, self.slow["error"] = 0, ""
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.sfails += 1
+                self.slow["error"] = type(e).__name__
+                wait = min(VOD_EVERY, ACCT_EVERY * 2 ** min(self.sfails, 6))
+                for name in self.due:
+                    self.due[name] = max(self.due[name], time.monotonic() + wait)
+                if self.sfails in (1, 5) or self.sfails % 50 == 0:
+                    log.warning("[DWATCH] slow check failed (%d): %s", self.sfails, self.slow["error"])
+
+    def _slow_due(self) -> bool:
+        now = time.monotonic()
+        return any(now >= t for t in self.due.values()) and (self._slow_task is None or self._slow_task.done())
+
+    async def _rebase(self, kinds):
+        """After a forced rebuild: the probe now is what that build sees (no second build for it)."""
+        async with self._slow_lock:
+            try:
+                cur = await self.probe()
+            except Exception as e:
+                log.info("[DWATCH] probe after rebuild: %s", type(e).__name__)
+                return
+            st = dict(self.stored["vod"])
+            st.update({k: s for k, s in cur.items() if k in kinds})
+            self.prev = cur
+            self.slow["pending"] = [k for k in self.slow["pending"] if k not in kinds]
+            self._save_sig("vod", st)
+            self.due["vod"] = time.monotonic() + VOD_EVERY
+
+    async def sync(self, parts="all", force=False) -> dict:
+        """The one sync entry. force (Settings "Rebuild index"): rebuild the movie + series index now and refresh
+        channels + guide on their next request; then probe to store what the build sees. Without force: one
+        check of the fast parts now and the slow ones when due."""
+        if not force:
+            st = await self.run_once()
+            if parts == "all" and self._slow_due():
+                self._slow_task = asyncio.create_task(self.slow_once(interval(self.mode) or AUTO))
+            return st
+        started = [k for k, c in self.catalogs.items() if c.reindex()]
+        if self.channels is not None:
+            self.channels.fetched = 0  # stale: next request answers from cache and refreshes in the background
+        if self.guide is not None:
+            self.guide.fetched = 0
+        if started and self.dc.down_since is None:
+            self._slow_task = asyncio.create_task(self._rebase(started))
+        log.info("[DWATCH] rebuild index (Settings): %s", ",".join(started) or "already running")
+        return {"started": bool(started)}
 
     # --- loop ---
     def start(self):
@@ -194,6 +406,8 @@ class DWatch:
                     await self._sleep(self._next - now)
                     continue
                 await self.run_once()
+                if not self.fails and self._slow_due():  # Dispatcharr answers: accounts / VOD when due
+                    self._slow_task = asyncio.create_task(self.slow_once(every))
                 self._next = time.monotonic() + backoff(every, self.fails)
             except asyncio.CancelledError:
                 raise
@@ -202,9 +416,10 @@ class DWatch:
                 await asyncio.sleep(30)
 
     async def close(self):
-        if self._task and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):
-                pass
+        for t in (self._task, self._slow_task):
+            if t and not t.done():
+                t.cancel()
+                try:
+                    await t
+                except (asyncio.CancelledError, Exception):
+                    pass

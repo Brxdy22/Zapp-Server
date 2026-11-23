@@ -993,7 +993,8 @@ async def lifespan(app):
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
-    app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync)
+    app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync,
+                              app.state.sources, {"movie": app.state.catalog, "series": app.state.series})
     app.state.dwatch.start()
     st = app.state.stats
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))

@@ -29,7 +29,8 @@ EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
 ORDER_MAX = 50  # account ids kept in providerOrder
 FAIL_TTL = 900  # a failed source is skipped this long for that title
 LIST_TTL = 900
-ACCT_TTL = 600  # account limits (max_streams) re-read in the background this often
+ACCT_TTL = 600  # account limits (max_streams) re-read in the background this often (dwatch off / idle)
+FED_FRESH = 150  # s a change-watch account read answers the providers list
 SRC_TTL = 60  # provider lists: short, so a provider that just got a title shows up soon
 MAX_BODY = 256
 
@@ -102,6 +103,8 @@ class Sources:
         self.limits: dict = {}  # account id -> max streams (0 / missing: no limit known)
         self.acct_at = 0.0  # last accounts read (limits)
         self.acct_task = None
+        self.provs = None  # providers list of the change watch's last account read
+        self.fed_at = 0.0
 
     # ---------- state ----------
     def order(self) -> list:
@@ -342,15 +345,25 @@ class Sources:
         return bool(ha) and ha == hb
 
     async def accounts(self) -> list:
-        """Active M3U accounts for Settings > Providers: [{id, name}] (Dispatcharr priority order)."""
+        """Active M3U accounts for Settings > Providers: [{id, name}] (Dispatcharr priority order).
+        Answered from the change watch's last account read (dwatch.py) while that is fresh."""
+        if self.provs is not None and time.time() - self.fed_at < FED_FRESH:
+            return self.provs
         try:
             accts = await asyncio.wait_for(self.dc.get_json("/api/m3u/accounts/"), 15)
         except Exception:
             self.acct_at = time.time() - ACCT_TTL + 30  # limits: try again soon (startup before login)
             return []
+        return self.take(accts, fed=False)
+
+    def take(self, accts, fed=True) -> list:
+        """Limits, hosts and the providers list from an /api/m3u/accounts/ answer. fed: the change watch's read
+        (every minute while Zapp is in use), so limit() needs no own read then."""
         self.acct_at = time.time()
         out = []
         for a in accts if isinstance(accts, list) else ():
+            if not isinstance(a, dict):
+                continue
             # VOD comes from Xtream Codes accounts only (Dispatcharr imports no VOD from plain M3U)
             if a.get("id") and a.get("server_url"):
                 self.hosts[a["id"]] = (urlsplit(str(a["server_url"])).hostname or "").lower()
@@ -360,7 +373,10 @@ class Sources:
                 out.append({"id": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80],
                             "priority": a.get("priority") or 0})
         out.sort(key=lambda a: -a["priority"])
-        return [{"id": a["id"], "name": a["name"]} for a in out]
+        provs = [{"id": a["id"], "name": a["name"]} for a in out]
+        if fed:
+            self.provs, self.fed_at = provs, time.time()
+        return provs
 
 
 def _slots(a: dict) -> int:

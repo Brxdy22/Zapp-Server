@@ -359,7 +359,9 @@ class Catalog:
         stamp = t0
         try:
             async def fetch(n, extra=None, size=100):
-                params = {"page": n, "page_size": size, "ordering": "id", **(extra or {})}
+                # created_at: Dispatcharr ignores "id" (not an ordering field) and pages by name; new titles land
+                # on the last pages, so a re-import running meanwhile shifts fewer pages
+                params = {"page": n, "page_size": size, "ordering": "created_at", **(extra or {})}
                 for attempt in range(3):
                     r = await self.dc.get(k.path, params=params)
                     if r.status_code == 404:

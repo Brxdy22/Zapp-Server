@@ -126,9 +126,13 @@ def layout_key(tab):
 
 # ---------- Data/Server actions (Settings tab) ----------
 async def reindex(state, pid=1) -> dict:
-    """Rebuild the movie + series index now and refresh channels + guide on their next request."""
+    """Rebuild the movie + series index now and refresh channels + guide on their next request: the Dispatcharr
+    sync's own entry (dwatch.sync, force), so rebuild = sync."""
+    w = getattr(state, "dwatch", None)
+    if w is not None:
+        return await w.sync(force=True)
     started = [c.reindex() for c in (state.catalog, state.series)]
-    state.channels.fetched = 0  # stale: next request answers from cache and refreshes in the background
+    state.channels.fetched = 0
     state.guide.fetched = 0
     return {"started": any(started)}
 
