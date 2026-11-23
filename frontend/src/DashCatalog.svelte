@@ -17,6 +17,8 @@
   import { t, tp } from './i18n.svelte.js';
   import WideRow from './WideRow.svelte';
   import GenreTiles from './GenreTiles.svelte';
+  import { untrack } from 'svelte';
+  import { emptyState } from './setup.js';
   import { epCode, contProg, shortDur, liveProg, topByKind, wallPosters, boxLink } from './catrows.js';
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
@@ -40,7 +42,9 @@
       if (dead || document.hidden) return;
       ctl = new AbortController();
       try {
-        const pop = !d?.popular || Date.now() - popAt > POP_EVERY;
+        // untrack: this part runs inside the effect; reading d here made every answer restart the poll at
+        // once (dev73 fix: a /api/playback request storm, ~250/s, instead of one per POLL)
+        const pop = !untrack(() => d)?.popular || Date.now() - popAt > POP_EVERY;
         const r = await fetch(pop ? '/api/playback?pop=1' + q : '/api/playback' + (q && '?' + q.slice(1)), { signal: ctl.signal });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const j = await r.json();
@@ -183,6 +187,8 @@
   let heatHover = $state(null);
 
   const cat = $derived(d?.catalog || {});
+  // dev73 friendly empty state (fresh install / nothing in Dispatcharr yet): null, 'building' or 'empty'
+  const blank = $derived(emptyState(d));
   const pctOf = (a, b) => (b ? Math.round((100 * a) / b) : 0);
   const built = $derived(d?.index?.movies?.built_at);
 
@@ -365,6 +371,12 @@
   {#if err && !d}<p class="muted">{t('dash.cat.statsOff', { error: err })}</p>{/if}
   {#if !d}
     {#if !err}<div class="skel" aria-busy="true"></div>{/if}
+  {:else if blank}
+    <section class="blank" aria-live="polite">
+      <h2>{t(blank === 'building' ? 'dash.cat.blank.buildTitle' : 'dash.cat.blank.title')}</h2>
+      <p>{t(blank === 'building' ? 'dash.cat.blank.buildText' : 'dash.cat.blank.text')}</p>
+      {#if blank === 'empty'}<p><a href="#/dashboard/server">{t('dash.cat.blank.check')}</a></p>{/if}
+    </section>
   {:else}
     <BoxGrid {L} body={box} link={boxLink} />
   {/if}
@@ -593,6 +605,26 @@
      (the hero itself stays at most 620 px tall) */
   .cat {
     max-width: none;
+  }
+  .blank {
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 28px 22px;
+    margin: 8px 0;
+    text-align: center;
+  }
+  .blank h2 {
+    margin: 0 0 8px;
+    font-size: 20px;
+  }
+  .blank p {
+    margin: 6px auto 0;
+    max-width: 52ch;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .blank a {
+    color: var(--accent);
   }
   .skel {
     height: 300px;

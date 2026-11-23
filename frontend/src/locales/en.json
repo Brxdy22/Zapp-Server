@@ -972,7 +972,57 @@
       "noPlays": "No plays yet",
       "heatAriaPeak": "Watch time by weekday and hour, peak {peak}",
       "heatAria": "Watch time by weekday and hour",
-      "indexAgo": "index {ago}"
+      "indexAgo": "index {ago}",
+      "blank": {
+        "title": "Nothing to watch yet",
+        "text": "Zapp shows the channels, movies and series from Dispatcharr. Once Dispatcharr has some, they show up here on their own.",
+        "check": "Open the setup check",
+        "buildTitle": "Getting your library ready",
+        "buildText": "Zapp is reading the catalogue from Dispatcharr. This page fills in by itself."
+      }
+    },
+    "setup": {
+      "title": "Setup check",
+      "allOk": "All set",
+      "dc": "Dispatcharr reachable",
+      "auth": "Dispatcharr login",
+      "tmdb": "TMDB key (optional)",
+      "channels": "Channels",
+      "st": {
+        "ok": "OK",
+        "bad": "Problem",
+        "wait": "Not checked yet",
+        "opt": "Off"
+      },
+      "hint": {
+        "dcUnset": "Set DISPATCHARR_URL, DISPATCHARR_USER and DISPATCHARR_PASS for Zapp, then restart it.",
+        "dcDown": "Zapp cannot reach Dispatcharr. Check that it runs and that DISPATCHARR_URL is right.",
+        "authBad": "Dispatcharr refused the login. Check DISPATCHARR_USER and DISPATCHARR_PASS.",
+        "tmdbOff": "Optional: set TMDB_KEY for plots, cast and more artwork.",
+        "chNone": "Dispatcharr has no channels yet. Add an M3U account and channels there.",
+        "chWait": "Loading the channel list…"
+      }
+    },
+    "tips": {
+      "title": "Getting started",
+      "hideAll": "Hide tips",
+      "dismiss": "Got it",
+      "dismissOne": "Dismiss tip: {name}",
+      "live": {
+        "title": "Live TV",
+        "text": "Pick a channel to watch. The guide shows what is on now and next.",
+        "go": "Open Live"
+      },
+      "mine": {
+        "title": "My Zapp",
+        "text": "Favourites, Watch later and what you watched, all in one place.",
+        "go": "Open My Zapp"
+      },
+      "settings": {
+        "title": "Make it yours",
+        "text": "Profiles, kids mode, theme and player options live in Settings.",
+        "go": "Open Settings"
+      }
     }
   },
   "layout": {

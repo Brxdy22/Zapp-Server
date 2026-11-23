@@ -19,6 +19,8 @@ import threading
 import time
 from pathlib import Path
 
+import httpx
+
 from . import TV_APP, __version__
 from . import db as dbm
 from .profiles import DEFAULT
@@ -382,6 +384,9 @@ class Stats:
         async def run():
             try:
                 v = await fn() if inspect.iscoroutinefunction(fn) else await asyncio.to_thread(fn)
+            except httpx.HTTPError as e:  # Dispatcharr down / refusing: one line, not a traceback per retry
+                log.warning("stats %s: %s", name, type(e).__name__)
+                v = (self.pieces.get(name) or (0, None))[1]
             except Exception:
                 log.exception("stats %s", name)
                 v = (self.pieces.get(name) or (0, None))[1]
@@ -495,6 +500,20 @@ class Stats:
         d = getattr(self.s, "devices", None)
         return {"app": TV_APP, "devices": d.apps() if d is not None else []}
 
+    def _setup(self, dc, channels):
+        """Setup check card (Server tab): from state already in memory, no extra upstream call.
+        reach: Dispatcharr answered (not down); auth: service login accepted (None = not tried yet);
+        tmdb: optional key set; channels: count Zapp has (None = list not loaded yet)."""
+        c = self.s.dc
+        down = getattr(c, "down_since", None) is not None
+        ok = bool(dc and dc.get("ok"))
+        auth = getattr(c, "auth_ok", None)
+        tm = getattr(self.s, "tmdb", None)
+        conf = bool(getattr(c, "configured", True))
+        reach = conf and (ok or not down)
+        return {"configured": conf, "reach": reach, "auth": True if ok else auth if reach else None,
+                "tmdb": bool(tm and tm.on), "channels": channels}
+
     async def response_body(self, scope=DEFAULT) -> bytes:
         """scope: profile id or "all" (the usage numbers; everything else is shared)."""
         at, body = self.body.get(scope) or (0.0, None)
@@ -524,6 +543,7 @@ class Stats:
             "usage": p.get(f"use:{scope}"),
             "usage_profile": scope,
             "tv": self._tv(),
+            "setup": self._setup(dc, catalog["channels"]),
         }
         body = json.dumps(out, separators=(",", ":")).encode()
         if len(self.body) > 20:

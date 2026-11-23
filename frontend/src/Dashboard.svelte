@@ -11,6 +11,8 @@
   import LayoutBar from './LayoutBar.svelte';
   import { TV } from './tv.js';
   import CatSearch from './CatSearch.svelte';
+  import { sfx } from './profiles.svelte.js';
+  import { setupRows, tipsKey, tipsLeft } from './setup.js';
 
   // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All; all: View all page of its new|pop row
   let { tab = 'catalog', svc = null, all = null } = $props();
@@ -76,6 +78,18 @@
   const n = (x) => (x == null ? '–' : x.toLocaleString());
   const href = (p) =>
     p.kind === 'live' ? `#/live/${p.id}` : p.kind === 'movie' ? `#/vod/movie/${p.id}` : null;
+
+  // dev73 setup check card: from the polled /api/stats "setup" (no request of its own)
+  const setup = $derived(setupRows(s?.setup));
+  // dev73 tips strip: localStorage only; its chunk loads only while a tip is left for this profile
+  const readTips = () => {
+    try {
+      return tipsLeft(localStorage.getItem(tipsKey(sfx)));
+    } catch {
+      return [];
+    }
+  };
+  let tips = $state(readTips());
 
   const sys = $derived(s?.system || {});
   const dc = $derived(s?.dispatcharr);
@@ -195,6 +209,10 @@
   </header>
 
   {#if tab === 'catalog'}<CatSearch />{/if}
+
+  {#if tab === 'catalog' && !svc && tips.length}
+    {#await import('./Tips.svelte') then M}<M.default ondone={() => (tips = [])} />{/await}
+  {/if}
 
   {#if tab === 'catalog' && svcNames.length}
     <nav class="subtabs" data-nav-row aria-label={t('dash.services')} bind:this={subBar}>
@@ -504,12 +522,89 @@
             {:else if id === 'about'}{@render bAbout()}{/if}
     {/snippet}
 
+    {#if setup}
+      <section class="setup" class:good={setup.ok} aria-label={t('dash.setup.title')}>
+        <h2>{t('dash.setup.title')}{#if setup.ok}<span class="pill on">{t('dash.setup.allOk')}</span>{/if}</h2>
+        <ul>
+          {#each setup.rows as r (r.id)}
+            <li class={r.st}>
+              <i aria-hidden="true"></i>
+              <span class="sl">{t(`dash.setup.${r.id}`)}</span>
+              <span class="sv">{r.id === 'channels' && r.n != null ? n(r.n) : t(`dash.setup.st.${r.st}`)}</span>
+              {#if r.hint}<span class="sh">{t(`dash.setup.hint.${r.hint}`)}</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
     <BoxGrid L={srv} head={boxHead} body={boxBody} />
   {/if}
   {/if}
 </div>
 
 <style>
+  .setup {
+    background: var(--surface);
+    border-radius: var(--radius);
+    padding: 10px 14px;
+    margin: 0 0 10px;
+  }
+  .setup h2 {
+    font-size: 15px;
+    margin: 0 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .setup ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 4px 18px;
+  }
+  .setup.good ul {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
+  .setup li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+    font-size: 14px;
+  }
+  .setup li i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: none;
+  }
+  .setup li.ok i {
+    background: #3fb950;
+  }
+  .setup li.bad i {
+    background: #ff7a7a;
+  }
+  .setup li.opt i {
+    background: transparent;
+    box-shadow: inset 0 0 0 2px var(--muted);
+  }
+  .setup .sv {
+    color: var(--muted);
+    margin-left: auto;
+  }
+  .setup li.bad .sv {
+    color: #ff7a7a;
+  }
+  .setup .sh {
+    flex-basis: 100%;
+    color: var(--muted);
+    font-size: 13px;
+    padding-left: 17px;
+  }
   .dash {
     height: 100%;
     overflow-y: auto;

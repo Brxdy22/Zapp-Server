@@ -75,6 +75,10 @@ class Dispatcharr:
         self.down_since = None  # epoch s of the first failed call, None = reachable
         self._probe_lock = asyncio.Lock()
         self._probed = 0.0
+        # setup check (Server tab): URL + service login set, and the last service login outcome
+        # (None = not tried yet, True = token ok, False = Dispatcharr refused the login)
+        self.configured = bool(url and user and password)
+        self.auth_ok = None
         self.http = httpx.AsyncClient(base_url=url, timeout=httpx.Timeout(30, connect=10),
                                       transport=_Track(self, transport or httpx.AsyncHTTPTransport()))
 
@@ -97,10 +101,13 @@ class Dispatcharr:
         r = await self.http.post(
             "/api/accounts/token/", json={"username": self._user, "password": self._pass}
         )
+        if r.status_code in (400, 401, 403):
+            self.auth_ok = False
         r.raise_for_status()
         data = r.json()
         self._access, self._refresh = data["access"], data["refresh"]
         self._exp = _jwt_exp(self._access)
+        self.auth_ok = True
 
     async def user_login(self, username: str, password: str, client_ip: str | None = None) -> dict:
         """Check a person's Dispatcharr login (web login page). -> {"uid", "username", "level"}; raises
@@ -171,6 +178,7 @@ class Dispatcharr:
                 self._access = data["access"]
                 self._refresh = data.get("refresh", self._refresh)
                 self._exp = _jwt_exp(self._access)
+                self.auth_ok = True
                 return
         await self._login()
 
