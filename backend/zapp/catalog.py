@@ -250,6 +250,7 @@ class Catalog:
         self.fill_state = {"running": False, "rate": 0.0, "started": None, "fetched": 0}
         self.certs = None  # certs.Certs (main): age ratings ride along with the fill call
         self.on_remap = []  # callbacks (kind, stats) after the build moved user rows to new ids (main.py: caches)
+        self.on_built = []  # callbacks () after a build stored its rows (main.py: dwatch.vod_built, web + TV refetch)
         self.daily = None  # dwatch.DWatch.daily (main): the daily rebuild goes through the one sync, only while in use
         self.remap_stat = None  # last remap stats (log / Settings)
         self._certs = []
@@ -446,6 +447,11 @@ class Catalog:
                 self.db.commit()
                 self._bump(True)
                 self.recat = False
+                for f in self.on_built:
+                    try:
+                        f()
+                    except Exception as e:
+                        log.debug("on_built: %s", type(e).__name__)
             log.info("%s index: %d titles, %d categories, %d calls in %.1f s",
                      k.noun, n, len(cats or ()), calls, time.time() - t0)
             if self.tmdb.on and (self.fill_task is None or self.fill_task.done()):

@@ -1,11 +1,13 @@
 <script module>
   // Shared page cache for /api/vod/shelf: key id|seed|page -> {t, p: Promise}. 5 min TTL, in-flight
   // requests shared (two boxes or a remount never ask twice), failures dropped so a retry refetches.
+  import { VG } from './vod.svelte.js';
   const TTL = 300000;
   const cache = new Map();
-  // later / liked: the key carries the list generation, so a change there misses the cache
+  // later / liked: the key carries the list generation, so a change there misses the cache; VG.n (dev76): a
+  // finished index build misses it too (ids Dispatcharr dropped vanish from the rows)
   export function getPage(id, seed, page, gen = 0) {
-    const k = `${id}|${seed ?? ''}|${page}|${gen}`;
+    const k = `${id}|${seed ?? ''}|${page}|${gen}|${VG.n}`;
     const c = cache.get(k);
     if (c && Date.now() - c.t < TTL) return c.p;
     const q = new URLSearchParams({ id, page: String(page) });
@@ -219,16 +221,24 @@
   }
 
   // list changed: page 0 again in place (old tiles stay until it lands, no skeleton flash)
+  // dev76: the same in place after an index build (VG.n), for every server row
   let laterGen = 0;
+  // svelte-ignore state_referenced_locally
+  let vg = VG.n;
   $effect(() => {
-    if (!isLater) return;
-    const g = lst.gen;
-    if (g === laterGen) return;
+    const v = VG.n;
+    const g = isLater ? lst.gen : laterGen;
+    if (g === laterGen && v === vg) return;
     laterGen = g;
-    if (status === 'idle') return; // not fetched yet: the first fetch reads the new list
+    vg = v;
+    if (status === 'idle' || items) return; // not fetched yet: the first fetch reads the new list
+    if (virtual) {
+      asked.clear();
+      return vpage(0);
+    }
     getPage(id, seed, 0, g)
       .then((j) => {
-        if (dead || g !== laterGen) return;
+        if (dead || g !== laterGen || v !== vg) return;
         seen.clear();
         const add = [];
         for (const c of j.items || []) {

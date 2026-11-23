@@ -36,7 +36,7 @@ function contSet() {
 const seriesEps = (id) =>
   fetch(`/api/vod/series/${id}/details`)
     .then((r) => (r.ok ? r.json() : null))
-    .then((d) => (d?.seasons || []).flatMap((s) => (s.eps || []).map((e) => ({ kind: 'episode', id: e.id, sid: id }))));
+    .then((d) => (d?.seasons || []).flatMap((s) => (s.eps || []).map((e) => ({ kind: 'episode', id: e.id, sid: d.id ?? id }))));
 
 /** el: the focused / clicked link (menu anchor, focus comes back to it). kind 'movie' | 'series'. */
 export async function openTitle(el, kind, id) {

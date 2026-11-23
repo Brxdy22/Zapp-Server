@@ -137,6 +137,8 @@ class DWatch:
         self._slow_lock = asyncio.Lock()
         self.sigs = {}  # part -> hash of the last check
         self.rev = 0  # channels / guide changed (frontend refetches)
+        self.vrev = 0  # a movie / series index build finished (web + TV refetch lists and rows: stale ids vanish)
+        self.vmv = 0  # a build (or an episode relink) moved user rows to new ids (saved marks reload)
         self.checked = 0.0  # last finished check (ok or not)
         self.ok_at = 0.0  # last successful check: Zapp matches Dispatcharr as of then
         self.changed_at = 0.0  # last change pulled in
@@ -191,7 +193,8 @@ class DWatch:
         return {"mode": self.mode, "state": st, "checked": self.checked, "ok": self.ok_at, "changed": self.changed_at,
                 "error": self.error, "rev": self.rev, "every": interval(self.mode),
                 "vod": {"checked": self.slow["vod"], "accounts": self.slow["acct"], "ms": self.slow["ms"],
-                        "armed": bool(self.armed), "pending": list(self.slow["pending"]), "error": self.slow["error"]}}
+                        "armed": bool(self.armed), "pending": list(self.slow["pending"]), "error": self.slow["error"],
+                        "rev": self.vrev, "mv": self.vmv}}
 
     # --- one check ---
     async def _get(self, path) -> bytes:
@@ -246,8 +249,17 @@ class DWatch:
         return self.status()
 
     # --- slow parts: M3U accounts + VOD titles (loop only, own task) ---
+    def vod_built(self, moved=False):
+        """catalog / shows hooks (main.py): an index build finished (moved: user rows got new ids). The status
+        carries both counters, so open pages refetch on their normal status poll (no request of their own)."""
+        if moved:
+            self.vmv += 1
+        else:
+            self.vrev += 1
+
     def arm(self):
-        """Something hints at a VOD change (an account changed; later: a details 404): probe soon, settle."""
+        """Something hints at a VOD change (an account changed; a details / play 404, backstop.py): probe soon,
+        settle."""
         self.armed = time.monotonic()
         self.prev = None  # an older probe does not count towards settling
         self.due["vod"] = min(self.due["vod"], time.monotonic() + 1)

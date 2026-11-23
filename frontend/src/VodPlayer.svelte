@@ -26,6 +26,7 @@
   import { VodTracks } from './vodtracks.svelte.js';
   import { applyAspect, aspectOf } from './aspect.js';
   import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS } from './vodretry.js';
+  import { followPlay } from './moved.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -195,6 +196,8 @@
         const r = await fetch(`${base}/info?v=${vid}`);
         const d = await r.json().catch(() => ({}));
         if (r.status === 503 && d.reason === 'busy') return my === token && fail('busy');
+        // dev76: Dispatcharr made the title again under a new id (server vod_remap): play that one instead
+        if (r.status === 404 && my === token && followPlay(kind, id, d.moved, V)) return;
         if (!r.ok) throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status, up: upOf(d) });
         if (my !== token) return;
         info = d;

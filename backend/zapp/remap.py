@@ -485,3 +485,70 @@ def episodes(conn, sid, eps) -> dict:
         raise
     log.info("series %s: %d episode ids moved to the new episode list (%s)", sid, len(mapping), rows)
     return mapping
+
+
+# ---------- read side (0.6-dev76): the 404 backstop and AerioTV progress ----------
+HOPS = 8  # chains stay one hop (record()); a longer walk is cut here, a cycle never loops
+
+
+def resolve(conn, kind, old):
+    """Current id of a title Dispatcharr made again: vod_remap old -> new (walked, cycle safe), or None. Movies /
+    series: the last id of the walk that is in the index now (a later hop not built yet is skipped). Episodes have
+    no index: the end of the walk. A few primary key reads; only on a 404 path."""
+    path, cur = [], old
+    for _ in range(HOPS):
+        r = _q(conn, "SELECT new FROM vod_remap WHERE kind = ? AND old = ? AND new IS NOT NULL", kind, cur)
+        if not r or r[0][0] == cur or r[0][0] == old or r[0][0] in path:
+            break
+        cur = r[0][0]
+        path.append(cur)
+    t = TABLE.get(kind)
+    if not t:
+        return path[-1] if path else None
+    for i in reversed(path):
+        if _q(conn, f"SELECT 1 FROM {t} WHERE id = ?", i):
+            return i
+    return None
+
+
+def _walk(m, i):
+    seen = {i}
+    for _ in range(HOPS):
+        n = m.get(i)
+        if n is None or n in seen:
+            break
+        seen.add(n)
+        i = n
+    return i
+
+
+def aerio(conn, rows, eps=None):
+    """AerioTV progress rows (kind, item, sid, season, ep, pos, dur, updated, done) with the ids Zapp knows now:
+    vod_remap for movies, series (sid) and episodes; an episode id still unknown follows its season + episode in
+    the series' episode list when eps(sid) has one in memory ({(season, ep): id}, never a request). Only Zapp's
+    local copy (aerio_progress) gets these ids: AerioTV's App Data is never written. Newer rows win a clash."""
+    if not rows:
+        return rows
+    m = {k: dict(_q(conn, "SELECT old, new FROM vod_remap WHERE kind = ? AND new IS NOT NULL", k))
+         for k in ("movie", "series", "episode")}
+    if not any(m.values()) and eps is None:
+        return rows
+    out, lists = [], {}
+    for r in rows:
+        kind, item, sid, season, ep = r[:5]
+        if kind == "movie":
+            item = _walk(m["movie"], item)
+        elif kind == "episode":
+            sid = _walk(m["series"], sid) if sid is not None else sid
+            ni = _walk(m["episode"], item)
+            if ni == item and eps is not None and sid is not None and season is not None and ep is not None:
+                if sid not in lists:
+                    b = eps(sid)
+                    lists[sid] = (b, set(b.values())) if b else None
+                hit = lists[sid]
+                if hit and item not in hit[1]:
+                    ni = hit[0].get((season, ep), item)
+            item = ni
+        out.append((kind, item, sid, season, ep, *r[5:]))
+    out.sort(key=lambda r: r[7] or 0)  # INSERT OR REPLACE: the newest row of a clash lands last
+    return out

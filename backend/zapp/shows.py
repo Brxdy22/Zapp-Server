@@ -20,6 +20,7 @@ import sqlite3
 import time
 
 from . import remap
+from .backstop import Gone
 from .body import Body
 from .titles import disp
 from .quality import page as qpage
@@ -233,7 +234,7 @@ class Shows:
         """(movie-like dict, relation) for vod.Source."""
         e = await self.episode(eid)
         if e is None:
-            raise RuntimeError("episode not found")
+            raise Gone("episode not found")
         self._ep_key(e)
         title = self._title(e)
         name = f"{e['sname']} · {_label(e)}" + (f" · {title}" if title else "")

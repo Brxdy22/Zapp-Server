@@ -43,6 +43,7 @@ from .history import History, REMOVE_MAX
 from .stats import Stats
 from .sync import FavSync
 from .dwatch import DWatch
+from .backstop import Backstop, is404
 from .tmdb import IMG_CC, Tmdb
 from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, UpstreamDown, Vod, ok_viewer
 
@@ -503,6 +504,21 @@ def _key(request):
     return pp["mid"] if "mid" in pp else f"e{pp['eid']}"
 
 
+def _moved(n):
+    """404 backstop answer (backstop.py): the title lives on under id n (the player follows it), else plain 404."""
+    return JSONResponse({"error": "not found", **({"moved": n} if n is not None else {})}, status_code=404,
+                        headers={"Cache-Control": "no-store"})
+
+
+async def _gone(request, mid):
+    """A Dispatcharr 404 for info / play: the title's new id (vod_remap, episodes also by season + episode),
+    else the VOD probe is armed (rate limited) and the answer is a plain 404."""
+    bs = request.app.state.backstop
+    if isinstance(mid, str):
+        return _moved(await bs.episode(int(mid[1:])))
+    return _moved(bs.find("movie", mid))
+
+
 async def vod_info(request):
     mid = _key(request)
     try:
@@ -514,7 +530,9 @@ async def vod_info(request):
         return _busy(e.account)
     except UpstreamDown as e:
         return _held(e)
-    except Exception:
+    except Exception as e:
+        if is404(e):
+            return await _gone(request, mid)
         b = _upstream_busy(request.app.state.vod, mid, _vid(request))
         if b is not None:
             return _busy(b)  # every source refused: no free connection (not a broken title)
@@ -692,24 +710,29 @@ def _down(cat, cid):
     return JSONResponse({"error": "dispatcharr unavailable", "basic": cat.card(cid)}, status_code=502)
 
 
-async def vod_details(request):
+async def _details(request, kind, i, get, cat):
+    """Title page body. A Dispatcharr 404 asks the backstop: a new id (vod_remap) serves that title's body (its
+    "id" differs: the page follows it, no second request); none: VOD probe armed (rate limited), 404."""
     try:
-        b = await request.app.state.tmdb.details(request.path_params["mid"])
+        b = await get(i)
+        if b is None:
+            n = request.app.state.backstop.find(kind, i)
+            b = await get(n) if n is not None else None
     except Exception:
-        return _down(request.app.state.catalog, request.path_params["mid"])
+        return _down(cat, i)
     if b is None:
-        raise HTTPException(404)
+        return JSONResponse({"error": "not found"}, status_code=404, headers={"Cache-Control": "no-store"})
     return b.response(request, PAGE_CC)
+
+
+async def vod_details(request):
+    st = request.app.state
+    return await _details(request, "movie", request.path_params["mid"], st.tmdb.details, st.catalog)
 
 
 async def series_details(request):
-    try:
-        b = await request.app.state.shows.details(request.path_params["sid"])
-    except Exception:
-        return _down(request.app.state.series, request.path_params["sid"])
-    if b is None:
-        raise HTTPException(404)
-    return b.response(request, PAGE_CC)
+    st = request.app.state
+    return await _details(request, "series", request.path_params["sid"], st.shows.details, st.series)
 
 
 async def series_refresh(request):
@@ -775,7 +798,9 @@ async def vod_play(request):
         return _busy(e.account)
     except UpstreamDown as e:
         return _held(e)
-    except Exception:
+    except Exception as e:
+        if is404(e):
+            return await _gone(request, mid)
         b = _upstream_busy(vod, mid, _vid(request))
         if b is not None:
             return _busy(b)
@@ -942,17 +967,31 @@ def _quality_setup(st):
 def _remap_setup(st):
     """dev75 VOD id remap (remap.py, inside each index build): the daily rebuild goes through dwatch (only while
     Zapp is in use); after a build moved user rows to new ids, the in-memory copies of those rows are dropped."""
+    def aerio():  # AerioTV progress copy follows (dev76; App Data never written), off the loop
+        try:
+            asyncio.get_running_loop().run_in_executor(None, st.playback.remap_aerio)
+        except RuntimeError:
+            st.playback.remap_aerio()
+
     def moved(kind, stat):
         st.quality.load()
+        aerio()
         st.playback._changed()
         st.shelves.changed()
         if kind == "series":
             st.shows.bodies.clear()
+        st.dwatch.vod_built(moved=True)
 
-    st.shows.on_relink = st.playback._changed
+    def relinked():
+        aerio()
+        st.playback._changed()
+        st.dwatch.vod_built(moved=True)
+
+    st.shows.on_relink = relinked
     for cat in (st.catalog, st.series):
         cat.daily = st.dwatch.daily
         cat.on_remap.append(moved)
+        cat.on_built.append(st.dwatch.vod_built)
 
 
 @contextlib.asynccontextmanager
@@ -1012,6 +1051,7 @@ async def lifespan(app):
     app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync,
                               app.state.sources, {"movie": app.state.catalog, "series": app.state.series})
     app.state.dwatch.start()
+    app.state.backstop = Backstop(app.state.db, app.state.dwatch, app.state.shows)
     _remap_setup(app.state)
     st = app.state.stats
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))

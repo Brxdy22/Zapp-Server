@@ -35,6 +35,7 @@ import time
 
 from .titles import disp
 from . import db as dbm
+from . import remap
 from .profiles import DEFAULT, layout_prefix
 
 log = logging.getLogger("zapp.playback")
@@ -447,11 +448,49 @@ class Playback:
         self.marks_memo = {}
         self.hist_memo = {}
 
-    def set_aerio(self, rows):
-        """Replace the AerioTV progress rows (worker thread; sync.progress_of rows). They count for the default
-        profile only (_merged)."""
+    def _eps_of(self, sid):
+        """{(season, ep): episode id} of series sid from the episode list shows.py holds in memory (expired too:
+        ids only), else None. Never a request (remap.aerio)."""
+        sh = getattr(self.s, "shows", None)
+        hit = sh.infos.get(sid) if sh is not None else None
+        return {(e["s"], e["n"]): e["id"] for e in hit[1]["eps"]} if hit else None
+
+    def _aerio_ids(self, rows):
+        """AerioTV rows with the ids Zapp knows now (remap.aerio): stale ids of titles Dispatcharr made again
+        follow vod_remap. stats.dblock held."""
+        try:
+            return remap.aerio(self.st.conn, rows, self._eps_of)
+        except (sqlite3.Error, KeyError, TypeError) as e:
+            log.warning("AerioTV progress remap: %s", e)
+            return rows
+
+    def remap_aerio(self) -> bool:
+        """After a build / episode relink moved ids: Zapp's copy of AerioTV progress follows (worker thread).
+        AerioTV's App Data is never written; its next changed pull is remapped again (set_aerio). True = changed."""
         with self.st.dblock:
             c = self.st.conn
+            try:
+                cur = c.execute("SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress"
+                                ).fetchall()
+            except sqlite3.Error:
+                return False
+            new = self._aerio_ids(cur)
+            if sorted(new, key=repr) == sorted(cur, key=repr):
+                return False
+            c.execute("DELETE FROM aerio_progress")
+            c.executemany("INSERT OR REPLACE INTO aerio_progress (kind, item, sid, season, ep, pos, dur, updated, done) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", new)
+            c.commit()
+        self._changed()
+        return True
+
+    def set_aerio(self, rows):
+        """Replace the AerioTV progress rows (worker thread; sync.progress_of rows). They count for the default
+        profile only (_merged). Ids Dispatcharr replaced are mapped to the new ones here (remap.aerio, Zapp's
+        copy only)."""
+        with self.st.dblock:
+            c = self.st.conn
+            rows = self._aerio_ids(list(rows))
             c.execute("DELETE FROM aerio_progress")
             c.executemany("INSERT OR REPLACE INTO aerio_progress (kind, item, sid, season, ep, pos, dur, updated, done) "
                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)

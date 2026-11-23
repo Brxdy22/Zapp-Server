@@ -1,4 +1,4 @@
-import { loadPlayed } from './vod.svelte.js';
+import { loadPlayed, VG } from './vod.svelte.js';
 import { t } from './i18n.svelte.js';
 import { toggled } from './chancoll.js';
 import { remSync } from './reminders.svelte.js';
@@ -228,9 +228,24 @@ async function syncNow(method = 'POST') {
   }
 }
 
+// VOD index builds / id moves seen in the status (dw.vod.rev / .mv; -1 = not seen yet, the first one is the base)
+let vRev = -1;
+let vMv = -1;
+function vodGen(v) {
+  if (!v || v.rev == null) return;
+  if (vRev !== -1 && v.rev !== vRev) VG.n++;
+  if (vMv !== -1 && v.mv !== vMv) {
+    VG.mv++;
+    loadPlayed(true);
+  }
+  vRev = v.rev;
+  vMv = v.mv ?? 0;
+}
+
 /** Status from the server's change watch: Dispatcharr's channels / EPG changed -> fresh list + guide */
 function applyDw(dw) {
   S.dw = dw;
+  vodGen(dw.vod);
   if (dwRev !== -1 && dw.rev !== dwRev) {
     if (started) {
       loadChannels().catch(() => {});

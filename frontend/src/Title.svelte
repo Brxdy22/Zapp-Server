@@ -1,13 +1,17 @@
 <script module>
-  // Title page details by '<kind>:<id>' (this session): revisits render at once
+  // Title page details by '<kind>:<id>' (this session): revisits render at once. Dropped after an index build
+  // (VG.n, dev76), so a title Dispatcharr dropped or replaced is asked again.
   const cache = new Map();
+  let cacheGen = 0;
 </script>
 
 <script>
   // Movie / series title page (own lazy chunk): backdrop, poster, facts, plot,
   // Play, cast row; series add seasons + episodes (own lazy chunk). Renders
   // the grid card data first (seed), details fill in.
-  import { V, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock, SRC } from './vod.svelte.js';
+  import { V, VG, seed, play, back, lastEp, PL, loadPlayed, resumeAt, clock, SRC } from './vod.svelte.js';
+  import { follow } from './moved.js';
+  import { untrack } from 'svelte';
   import { LT, loadLater, toggleLater } from './later.svelte.js';
   import { LK, loadLiked, toggleLiked } from './liked.svelte.js';
   import { markWatched, hideCont, openActs, isWatched } from './watch.svelte.js';
@@ -22,6 +26,10 @@
   const series = kind === 'series';
   // svelte-ignore state_referenced_locally
   const ck = `${kind}:${id}`;
+  if (cacheGen !== VG.n) {
+    cache.clear();
+    cacheGen = VG.n;
+  }
 
   let d = $state.raw(cache.get(ck) ?? null);
   let err = $state(0); // 0 | 404 | 1 (other)
@@ -33,7 +41,11 @@
 
   $effect(() => {
     tries;
-    if (cache.has(ck)) return;
+    if (cache.has(ck)) {
+      const c = cache.get(ck); // an old id visited again this session: straight on to its new id
+      if (c.id !== id && Number.isInteger(c.id)) untrack(() => follow(kind, id, c.id));
+      return;
+    }
     let alive = true;
     fetch(`/api/vod/${series ? 'series' : 'movies'}/${id}/details`)
       .then(async (r) => {
@@ -46,8 +58,15 @@
         err = 0;
         if (!alive) return;
         cache.set(ck, x);
-        if (!seed.has(ck)) seed.set(ck, { id, name: x.name, year: x.year, poster: x.poster });
+        // dev76: the server answered with the title's new id (Dispatcharr made it again): the route follows it,
+        // the page remounts on the new id from this cache (no second request, never a "not found" flash)
+        const nk = x.id !== id && Number.isInteger(x.id) ? `${kind}:${x.id}` : '';
+        if (nk) cache.set(nk, x);
+        const sd = { id: x.id ?? id, name: x.name, year: x.year, poster: x.poster };
+        if (!seed.has(ck)) seed.set(ck, sd);
+        if (nk && !seed.has(nk)) seed.set(nk, sd);
         d = x;
+        if (nk) follow(kind, id, x.id);
       })
       .catch((e) => alive && (err = e === 404 ? 404 : 1));
     return () => (alive = false);

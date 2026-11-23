@@ -3,9 +3,19 @@
 // back to 0, the played marks follow) and POST /api/vod/continue/hide (out of Continue watching, resume spot
 // kept, back once played again). The played marks (PL) change at once (optimistic), then reload.
 // AM: the one open action menu (ActMenu.svelte, lazy, mounted by App): anchor element + items.
-import { PL, loadPlayed } from './vod.svelte.js';
+import { untrack } from 'svelte';
+import { PL, loadPlayed, VG } from './vod.svelte.js';
 
 export const CW = $state({ n: 0 }); // bumps on a change: Continue watching lists reload
+// dev76: an index build finished or moved ids (VG): mounted Continue watching lists reload (stale cards go)
+$effect.root(() => {
+  let g = VG.n + VG.mv * 1e6;
+  $effect(() => {
+    const x = VG.n + VG.mv * 1e6;
+    if (x !== g) untrack(() => CW.n++);
+    g = x;
+  });
+});
 export const AM = $state({ anchor: null, back: null, items: [], n: 0 });
 
 const post = (url, body) =>

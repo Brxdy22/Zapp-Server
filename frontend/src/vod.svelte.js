@@ -6,6 +6,12 @@ import { sfx } from './profiles.svelte.js';
 // adding an entry.
 export const V = $state({ id: null, kind: 'movie', back: false });
 
+// VOD index generation (dev76, server dwatch status "vod"): n bumps when a movie / series index build finished
+// (lists, rows and title pages refetch: ids Dispatcharr dropped vanish), mv when a build moved saved marks to new
+// ids (Watch later, liked, played marks, Continue watching reload). Fed by data.svelte.js from the status poll it
+// makes anyway: no request of its own.
+export const VG = $state({ n: 0, mv: 0 });
+
 // Grid card data by 'movie:<id>' / 'series:<id>': the title page renders it
 // at once while the details request runs.
 export const seed = new Map();

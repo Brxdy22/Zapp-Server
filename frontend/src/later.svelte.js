@@ -3,6 +3,9 @@
 // never on app load. Toggles are optimistic: the set flips at once, requests for one title run in order,
 // a failed one flips back. .gen bumps after each server change so the matching Shelf row (id "later" /
 // "liked") refetches without a page reload.
+import { untrack } from 'svelte';
+import { VG } from './vod.svelte.js';
+
 export function titleList(base) {
   let ids = $state.raw(new Set()); // 'kind:id'
   let ready = $state(false);
@@ -66,6 +69,21 @@ export function titleList(base) {
     p.finally(() => chain.get(k) === p && chain.delete(k));
     return on;
   }
+
+  // dev76: the server moved saved titles to new ids (VG.mv): a set already fetched comes again, rows refetch
+  function reload() {
+    if (!ready && !loading) return; // never used yet: the first use reads the new ids
+    loading = null;
+    load().then(() => gen++);
+  }
+  $effect.root(() => {
+    let mv = VG.mv;
+    $effect(() => {
+      const m = VG.mv;
+      if (m !== mv) untrack(reload);
+      mv = m;
+    });
+  });
 
   return { store, load, toggle };
 }

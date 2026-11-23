@@ -6,7 +6,7 @@
     series: { api: '/api/vod/series', q: '?kind=series', hash: '#/series', ss: 'zapp.series', noun: 'series', page: 'series' },
   };
   for (const k of Object.values(KINDS)) {
-    k.keep = { key: null, items: [], count: 0, more: false, page: 0, idx: true };
+    k.keep = { key: null, items: [], count: 0, more: false, page: 0, idx: true, vg: 0 };
     k.genres = null;
     k.cats = null;
   }
@@ -15,7 +15,7 @@
 
 <script>
   import { untrack, tick } from 'svelte';
-  import { seed, PL, loadPlayed } from './vod.svelte.js';
+  import { seed, PL, loadPlayed, VG } from './vod.svelte.js';
   import { lift } from './lift.js';
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
@@ -163,6 +163,7 @@
 
   async function load(reset) {
     const k = key;
+    const vgAt = VG.n;
     // next page only of the list on screen: mid-typing the key is already the new
     // query (its reset is still debounced), its page 2 must not land on the old list
     if (!reset && (loading || k !== keep.key)) return;
@@ -181,6 +182,7 @@
       idx = !!d.index;
       items = reset ? d.items : [...items, ...d.items];
       keep.key = k;
+      keep.vg = vgAt;
     } catch {
       if (my === gen) error = t('vodfilter.error', { noun });
     } finally {
@@ -210,7 +212,7 @@
       if (first) {
         first = false;
         // scroll depth on Back: App's scrollkeep (needs these kept items to be tall enough)
-        if (keep.key === k && keep.items.length) ({ items, count, more, page, idx } = keep);
+        if (keep.key === k && keep.items.length && keep.vg === VG.n) ({ items, count, more, page, idx } = keep);
         else load(true);
         return;
       }
@@ -225,6 +227,17 @@
       instant = false;
       return () => clearTimeout(tmr);
     });
+  });
+
+  // dev76: an index build finished (VG.n): the first page again in place (cards stay until it lands); a list
+  // scrolled deeper keeps its cards, the next visit loads fresh (keep.vg)
+  // svelte-ignore state_referenced_locally
+  let vgSeen = VG.n;
+  $effect(() => {
+    const v = VG.n;
+    if (v === vgSeen) return;
+    vgSeen = v;
+    untrack(() => page <= 1 && !loading && load(true));
   });
 
   // Next page when the sentinel nears the viewport (load() rearms it after each page)
