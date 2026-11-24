@@ -94,6 +94,11 @@ class UpstreamDown(Exception):
 
 
 SEG_WAIT = 40  # max wait for one segment (cold start incl. upstream open)
+FIRST_WAIT = 20  # dev78: a new job with no first segment this long, whose upstream sent nothing
+FIRST_SILENT = 15  # for this long (wedged, not just slow: a slow one keeps its progress), is restarted once
+STALL = 8  # dev78: an open upstream response silent this long is reopened at the byte it stopped on
+STALL_REOPENS = 3  # ... this many times in a row, then the response ends (ffmpeg reconnects or the job fails)
+STALL_OK = 1 << 20  # bytes after a reopen that count as flowing again (the reopen count starts over)
 PROBE_TIMEOUT = 45
 PAGE_SIZE = 60
 LIST_TTL = 900
@@ -173,6 +178,8 @@ class Source:
         self.closed = False
         self.lock = asyncio.Lock()
         self.opens = 0
+        self.rx = 0  # dev78: bytes in from upstream (all responses), and when the last ones came
+        self.rx_at = 0.0
 
     async def _drop_cur(self):
         r, self.cur = self.cur, None
@@ -268,6 +275,16 @@ def actual_of(stats, sid):
     return None
 
 
+def range_of(rng: str | None) -> tuple[int | None, str]:
+    """'bytes=A-' / 'bytes=A-B' -> (A, 'B' or ''); no header -> (0, ''); a suffix or odd range -> (None, '')."""
+    if not rng:
+        return 0, ""
+    a, _, b = rng.strip().removeprefix("bytes=").partition("-")
+    if not a.isdigit() or (b and not b.isdigit()) or "," in rng:
+        return None, ""
+    return int(a), b
+
+
 def gap_wait(closed: dict, account, now: float, same=None, gap: float = GAP) -> float:
     """Seconds to wait before a new session on `account`: GAP after the last close on it (or on an account of the
     same provider: same(a, b)). closed: {account: closed at}."""
@@ -294,8 +311,11 @@ class HlsJob:
         self.paused = False
         self.task = None
         self.started = time.time()
+        self.rx0 = getattr(src, "rx", 0)  # dev78: upstream bytes at start (first segment log: how fast the source sends)
         self.err = b""
         self.stopping = False
+        self.retried = False  # dev78: already restarted once for a missing first segment
+        self.next = None  # dev78: the job that replaced this one on that restart
 
     def _cmd(self, enc: str) -> list[str]:
         url = f"http://127.0.0.1:{self.vod.port}/api/vod/src/{self.mid}?k={self.vod.key}"
@@ -743,18 +763,54 @@ class Vod:
                 h[k.title()] = r.headers[k]
         h["Content-Type"] = VIDEO_TYPES.get(src.ext) or r.headers.get("content-type", "application/octet-stream")
 
+        first, last = range_of(rng)
+
         async def body():
-            n = 0
+            # dev78 stall guard: an open upstream response that sends no byte for STALL s (Dispatcharr can wedge the
+            # newest response of a quick range hop, e.g. ffmpeg's mkv header -> seek point) is reopened at the
+            # byte it stopped on, up to STALL_REOPENS times in a row. Waiting on our own reader (ffmpeg paused,
+            # browser not pulling) never counts: the timer only runs while we wait for upstream.
+            cur, sent, n, again, mark = r, 0, 0, 0, 0
+            wait = STALL if first is not None else None  # a suffix / odd range: no byte offset to reopen at
+            it = cur.aiter_raw(CHUNK)
             try:
-                async for chunk in r.aiter_raw(CHUNK):
+                while True:
+                    try:
+                        async with asyncio.timeout(wait):
+                            chunk = await anext(it)
+                    except StopAsyncIteration:
+                        break
+                    except TimeoutError:
+                        if again >= STALL_REOPENS or src.closed or src.cur is not cur:
+                            log.warning("%s: upstream stalled %d s at byte %d, giving up", src.name, STALL, first + sent)
+                            break
+                        again += 1
+                        log.info("%s: upstream stalled %d s at byte %d, reopening (%d/%d)", src.name, STALL,
+                                 first + sent, again, STALL_REOPENS)
+                        nr = await src.open(f"bytes={first + sent}-{last}")
+                        if nr is None:
+                            break
+                        if nr.status_code not in (200, 206):
+                            await src.done(nr)
+                            if 500 <= nr.status_code < 600 and nr.status_code not in BUSY:
+                                self.note_down(mid, src.account, nr.status_code)
+                            break
+                        cur, mark = nr, sent
+                        it = cur.aiter_raw(CHUNK)
+                        continue
+                    sent += len(chunk)
+                    src.rx += len(chunk)
+                    src.rx_at = time.time()
                     n += 1
+                    if again and sent - mark > STALL_OK:
+                        again = 0  # flowing again: a later stall gets fresh reopens
                     if viewer and not n & 15:
                         self.seen[sk] = time.time()
                     yield chunk
             except (httpx.HTTPError, RuntimeError):
                 pass  # closed by a newer request or a stop
             finally:
-                await src.done(r)
+                await src.done(cur)
 
         return r.status_code, h, body()
 
@@ -994,10 +1050,22 @@ class Vod:
         t0 = time.time()
         while time.time() - t0 < SEG_WAIT:
             if f.is_file():
-                if job.started and k == job.start:
-                    log.info("%s: first segment %d after %.1f s", job.src.name, k, time.time() - job.started)
+                if job.started:
+                    dt = time.time() - job.started
+                    log.info("%s: first segment %d after %.1f s (upstream %.0f KB/s)", job.src.name, k, dt,
+                             (job.src.rx - job.rx0) / 1024 / max(dt, 0.1))
                     job.started = 0
                 return f
+            if job.next is not None:  # restarted for a missing first segment (by this or another waiter)
+                cur = self.jobs.get(job.sk)
+                if cur is job.next:
+                    job = cur  # follow it
+                    f = job.dir / f"{k}.ts"
+                    continue
+                if cur is not job:
+                    return None  # replaced by a newer seek meanwhile
+                await asyncio.sleep(0.15)  # the restart is under way
+                continue
             if not job.running:
                 if f.is_file():
                     return f
@@ -1007,8 +1075,36 @@ class Vod:
                 return None
             if self.jobs.get(job.sk) is not job:
                 return None  # replaced by a newer seek
+            if (job.started and not job.retried and time.time() - job.started > FIRST_WAIT
+                    and time.time() - max(job.started, job.src.rx_at) > FIRST_SILENT and job.produced() < job.start):
+                await self._restart(job)
+                continue
             await asyncio.sleep(0.15)
+        if job.started and job.produced() < job.start:
+            dt = time.time() - job.started
+            log.warning("%s: no first segment %d in %.0f s%s, upstream %.0f KB in (%.0f KB/s)", job.src.name, job.start,
+                        dt, " (after a restart)" if job.retried else "", (job.src.rx - job.rx0) / 1024,
+                        (job.src.rx - job.rx0) / 1024 / max(dt, 1))
         return None
+
+    async def _restart(self, job: HlsJob) -> HlsJob | None:
+        """dev78: a fresh job whose first segment did not come in FIRST_WAIT s (ffmpeg running, upstream wedged):
+        one new ffmpeg at the same spot over a fresh upstream open. None when it is not the current job any more."""
+        async with self.lock:
+            job.retried = True  # once per start, whatever happens here
+            if self.jobs.get(job.sk) is not job or job.src.closed or not job.running:
+                return None
+            log.warning("%s: no first segment %d in %.0f s, restarting ffmpeg", job.src.name, job.start,
+                        time.time() - job.started)
+            new = HlsJob(self, job.src, job.mode, job.info, job.start, job.audio, job.sk)
+            new.retried = True
+            new.req = job.req
+            job.next = new  # other waiters follow it (they wait while the old one stops)
+            await job.src._drop_cur()  # upstream first
+            await job.stop()
+            self.jobs[job.sk] = new
+            await new.run()
+            return new
 
     async def subs(self, mid, i: int, offset: int = 0, jid: str = "", v: str = "") -> dict:
         """New complete WebVTT cue blocks of text subtitle i from the current job, read from byte

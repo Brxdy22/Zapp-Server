@@ -23,6 +23,7 @@ export const MAX = 8; // quick tries per title before the loop
 export const ROUND_MS = 30000;
 export const STALL_MS = 30000; // waiting this long (not seeking, not paused) after playing = a stall
 export const STEADY_MS = 30000;
+export const START_MS = 75000; // dev78: no first frame this long after a start (still "Starting"): a failure (retry, then the error)
 export const UP_ROUNDS = 3;
 
 // server answer {reason: 'upstream', status: 5xx, retry: s} -> {up: status, wait: ms}, else {}

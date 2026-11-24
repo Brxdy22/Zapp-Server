@@ -25,7 +25,7 @@
   import { t as tt } from './i18n.svelte.js';
   import { VodTracks } from './vodtracks.svelte.js';
   import { applyAspect, aspectOf } from './aspect.js';
-  import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS } from './vodretry.js';
+  import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS, START_MS } from './vodretry.js';
   import { followPlay } from './moved.js';
 
   let { id, kind = 'movie', full = true } = $props();
@@ -80,6 +80,7 @@
   let retryT = 0;
   let retryI = 0; // loop round countdown (1 s, only while a round waits)
   let stallT = 0;
+  let startT = 0; // dev78: start watchdog (no first frame in START_MS: never an endless "Starting")
   let retrying = false; // a retry runs: "Retrying…" until it plays
   let failTok = -1; // token of the stream whose failure is being handled (one at a time)
   let lastPos = 0; // last real playing spot (s): the retry's start point
@@ -173,6 +174,7 @@
     clearTimeout(retryT);
     clearInterval(retryI);
     clearTimeout(stallT);
+    clearTimeout(startT);
     steadyAt = 0;
     tr.detach();
     hls?.destroy();
@@ -191,6 +193,9 @@
     startMs = 0;
     status = tt(retrying ? 'vod.retrying' : info ? 'vod.starting' : 'vod.probing');
     t0 = performance.now();
+    startT = setTimeout(() => {
+      if (my === token && !startMs && video && !video.paused) fail('net', tt('vod.err.start'), 'no first frame');
+    }, START_MS);
     try {
       if (!info) {
         const r = await fetch(`${base}/info?v=${vid}`);
@@ -879,6 +884,7 @@
         status = '';
         retrying = false;
         clearTimeout(stallT);
+        clearTimeout(startT);
         steadyAt = performance.now();
         if (!startMs) startMs = Math.round(performance.now() - t0);
         if (srcOn) checkActual();

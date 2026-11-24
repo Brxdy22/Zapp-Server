@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRetry, kindOf, upOf, NET, LAST, BUSY, LOAD, MAX, ROUND_MS, UP_ROUNDS } from './vodretry.js';
+import { createRetry, kindOf, upOf, NET, LAST, BUSY, LOAD, MAX, ROUND_MS, UP_ROUNDS, START_MS } from './vodretry.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 
@@ -144,4 +144,14 @@ test('VodPlayer passes the server hold to the retry rules', () => {
   assert.match(v, /rt\.next\(kind, opt\)/);
   assert.match(v, /rt\.next\('nosrc', opt\)/);
   assert.match(v, /vod\.err\.provider/);
+});
+
+test('dev78 start watchdog: no endless Starting', () => {
+  // longer than the server's own first segment rescue (stall reopen 8 s x3, job restart at 20 s, 40 s segment wait)
+  assert.ok(START_MS >= 60000 && START_MS <= 120000);
+  const v = src('./VodPlayer.svelte');
+  assert.match(v, /startT = setTimeout\(/);
+  assert.match(v, /!startMs && video && !video\.paused\) fail\('net', tt\('vod\.err\.start'\)/);
+  assert.match(v, /clearTimeout\(startT\);\n    steadyAt = 0;/); // teardown
+  assert.match(v, /clearTimeout\(startT\);\n        steadyAt = performance\.now\(\);/); // onplaying
 });
