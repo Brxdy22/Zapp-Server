@@ -477,6 +477,9 @@
   .star {
     color: #f5c518;
   }
+  :global(html.light) .star {
+    color: #935400;
+  }
   .seen {
     color: var(--accent);
   }

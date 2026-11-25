@@ -10,14 +10,14 @@ export const ZAPP_PATH =
 
 /** --accent per preset ('' = built-in blue): [dark theme, light theme]. Keep in step with accent.css / App.svelte. */
 export const ACCENT_HEX = {
-  '': ['#4cc3ff', '#0071aa'],
-  teal: ['#2dd4bf', '#0f766e'],
+  '': ['#4cc3ff', '#00699e'],
+  teal: ['#2dd4bf', '#0e7068'],
   green: ['#4ade80', '#137333'],
-  amber: ['#fbbf24', '#985700'],
-  orange: ['#fb923c', '#b93d0b'],
-  red: ['#f87171', '#c62828'],
+  amber: ['#fbbf24', '#935400'],
+  orange: ['#fb923c', '#b23b0b'],
+  red: ['#f87777', '#bf2727'],
   pink: ['#f472b6', '#b8175a'],
-  violet: ['#a78bfa', '#6d28d9'],
+  violet: ['#a88dfa', '#6d28d9'],
 };
 
 export const accentHex = (accent, light) => (ACCENT_HEX[accent] || ACCENT_HEX[''])[light ? 1 : 0];

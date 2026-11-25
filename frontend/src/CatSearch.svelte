@@ -284,9 +284,11 @@
     font: inherit;
     font-size: 14px;
   }
+  /* inset 2px ring (border + shadow): the 1px border colour alone was too thin to see (S6) */
   input:focus {
     outline: none;
     border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   .panel {
     position: absolute;

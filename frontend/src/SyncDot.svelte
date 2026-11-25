@@ -161,6 +161,9 @@
   .bad .txt {
     color: #f85149;
   }
+  :global(html.light) .bad .txt {
+    color: #bf2727; /* 4.5:1+ on the light rail */
+  }
   .dot {
     width: 8px;
     height: 8px;

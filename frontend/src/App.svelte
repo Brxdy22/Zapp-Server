@@ -256,7 +256,7 @@
     --border: #d9dde3;
     --text: #15181c;
     --muted: #5c636d;
-    --accent: #0071aa; /* 4.5:1+ on bg, panel and hover (WCAG AA small text) */
+    --accent: #00699e; /* 4.5:1+ on bg, panel, hover, block and block-hover (WCAG AA small text) */
     --accent-soft: rgba(0, 119, 179, 0.12);
     --on-accent: #ffffff;
     --panel: #f0f2f5;

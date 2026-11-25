@@ -87,6 +87,9 @@
     color: #ff7a7a;
     font-size: 13px;
   }
+  :global(html.light) .err {
+    color: #bf2727; /* 4.5:1+ on the light surfaces */
+  }
   @media (max-width: 500px) {
     .hint {
       display: none;

@@ -604,8 +604,16 @@
     background-color: var(--hover);
   }
   .years select:focus {
-    outline: none; /* like the pills: no ring on click; the filled background shows it is active */
     background-color: var(--hover);
+  }
+  /* like the pills: no ring on a mouse click (the filled background shows it is active); keyboard / D-pad gets
+     the inset ring (S6: it had none) */
+  .years select:focus:not(:focus-visible) {
+    outline: none;
+  }
+  .years select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
   .ftoggle {
     display: none;

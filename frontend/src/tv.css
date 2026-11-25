@@ -120,6 +120,11 @@ html.tv .grid:focus .sel {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
+/* ...an empty grid (no channels / no cell picked yet) rings itself, so focus is never invisible (S6) */
+html.tv .grid:focus-visible:not(:has(.sel)) {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
 /* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
 html.tv .grid .sel {
   transition: none;

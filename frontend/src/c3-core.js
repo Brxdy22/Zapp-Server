@@ -9,9 +9,9 @@ export const SWATCH = {
   green: '#4ade80',
   amber: '#fbbf24',
   orange: '#fb923c',
-  red: '#f87171',
+  red: '#f87777',
   pink: '#f472b6',
-  violet: '#a78bfa',
+  violet: '#a88dfa',
 };
 
 // ---------- recent channels ----------

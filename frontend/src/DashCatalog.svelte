@@ -647,6 +647,9 @@
   .bad {
     color: #ff7a7a;
   }
+  :global(html.light) .bad {
+    color: #bf2727; /* 4.5:1+ on the light surfaces */
+  }
 
   /* ---------- hero ---------- */
   .hero {

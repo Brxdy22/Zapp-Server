@@ -257,9 +257,9 @@
     --line: #d9dde3;
     --field: #e9ecf1;
     --muted: #5c636d;
-    --accent: #0077b3;
+    --accent: #00699e;
     --on-accent: #fff;
-    --bad: #c62828;
+    --bad: #bf2727;
   }
 
   @media (min-width: 900px) {

@@ -80,7 +80,7 @@
     --pbg: #f4f5f7;
     --ptext: #15181c;
     --pmuted: #5c636d;
-    --pacc: #0071aa;
+    --pacc: #00699e;
   }
 
   .overlay {

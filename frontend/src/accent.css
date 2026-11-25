@@ -1,5 +1,5 @@
 /* Accent presets (Settings > Accent colour): <html data-accent="...">, set by c3.svelte.js. No attribute = the
- * built-in blue in App.svelte. Every value meets WCAG AA (4.5:1) for small text on --bg, --panel and --hover
+ * built-in blue in App.svelte. Every value meets WCAG AA (4.5:1) for small text on --bg, --panel, --hover, --block and --block-hover
  * and for --on-accent on the accent, in both themes. Keep the list in step with c3-core.js ACCENTS. */
 :root[data-accent='teal'] {
   --accent: #2dd4bf;
@@ -22,8 +22,8 @@
   --on-accent: #2a1100;
 }
 :root[data-accent='red'] {
-  --accent: #f87171;
-  --accent-soft: rgba(248,113,113, 0.14);
+  --accent: #f87777;
+  --accent-soft: rgba(248,119,119, 0.14);
   --on-accent: #2a0707;
 }
 :root[data-accent='pink'] {
@@ -32,14 +32,14 @@
   --on-accent: #2b0a1c;
 }
 :root[data-accent='violet'] {
-  --accent: #a78bfa;
-  --accent-soft: rgba(167,139,250, 0.14);
+  --accent: #a88dfa;
+  --accent-soft: rgba(168,141,250, 0.14);
   --on-accent: #1a0f33;
 }
 /* light theme (Settings > Layout > Theme): html.light */
 html.light[data-accent='teal'] {
-  --accent: #0f766e;
-  --accent-soft: rgba(15,118,110, 0.12);
+  --accent: #0e7068;
+  --accent-soft: rgba(14,112,104, 0.12);
   --on-accent: #ffffff;
 }
 html.light[data-accent='green'] {
@@ -48,18 +48,18 @@ html.light[data-accent='green'] {
   --on-accent: #ffffff;
 }
 html.light[data-accent='amber'] {
-  --accent: #985700;
-  --accent-soft: rgba(152,87,0, 0.12);
+  --accent: #935400;
+  --accent-soft: rgba(147,84,0, 0.12);
   --on-accent: #ffffff;
 }
 html.light[data-accent='orange'] {
-  --accent: #b93d0b;
-  --accent-soft: rgba(185,61,11, 0.12);
+  --accent: #b23b0b;
+  --accent-soft: rgba(178,59,11, 0.12);
   --on-accent: #ffffff;
 }
 html.light[data-accent='red'] {
-  --accent: #c62828;
-  --accent-soft: rgba(198,40,40, 0.12);
+  --accent: #bf2727;
+  --accent-soft: rgba(191,39,39, 0.12);
   --on-accent: #ffffff;
 }
 html.light[data-accent='pink'] {

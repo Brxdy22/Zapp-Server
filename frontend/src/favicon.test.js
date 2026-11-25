@@ -40,7 +40,7 @@ test('valid SVG data URI in the accent colour for every preset and theme', () =>
     }
   }
   assert.equal(accentHex('nope', false), '#4cc3ff');
-  assert.equal(accentHex(undefined, true), '#0071aa');
+  assert.equal(accentHex(undefined, true), '#00699e');
 });
 
 test('static favicon.svg = same art in the default accent', () => {
@@ -59,7 +59,7 @@ test('setFavicon sets the link href, skips repeats', () => {
     setFavicon('teal', false);
     assert.equal(link.n, 1);
     setFavicon('teal', true);
-    assert.equal(link.href, favUri('#0f766e'));
+    assert.equal(link.href, favUri('#0e7068'));
     setFavicon('', false);
     assert.equal(link.href, favUri('#4cc3ff'));
     assert.equal(link.n, 3);

@@ -328,10 +328,10 @@
 
     {#snippet bCpuRam()}
       {#if sys.cpu != null}
-        {@render meter('CPU', sys.cpu, 100, `${sys.cpu}%${sys.cpu_zapp != null ? ` · Zapp ${sys.cpu_zapp}%` : ''}`)}
+        {@render meter(t('dash.cpu'), sys.cpu, 100, `${sys.cpu}%${sys.cpu_zapp != null ? ` · Zapp ${sys.cpu_zapp}%` : ''}`)}
       {/if}
       {#if sys.ram}
-        {@render meter('RAM', sys.ram.used, sys.ram.total,
+        {@render meter(t('dash.ram'), sys.ram.used, sys.ram.total,
           `${bytes(sys.ram.used)} / ${bytes(sys.ram.total)}${sys.ram_zapp != null ? ` · Zapp ${bytes(sys.ram_zapp)}` : ''}`)}
       {/if}
     {/snippet}
@@ -350,7 +350,7 @@
 
     {#snippet bGpu()}
       {#each sys.gpu || [] as g, i (i)}
-        {@render meter(`GPU ${g.name}`, g.util, 100,
+        {@render meter(t('dash.gpuName', { name: g.name }), g.util, 100,
           t('dash.gpuLine', { util: g.util ?? '–', enc: g.enc ?? '–', dec: g.dec ?? '–', temp: g.temp ?? '–' }))}
         {@render meter(t('dash.gpuMem'), g.mem_used, g.mem_total, `${n(g.mem_used)} / ${n(g.mem_total)} MiB`)}
       {:else}
@@ -735,13 +735,13 @@
     text-decoration: none;
   }
   :global(html.light) .pill.tvold {
-    color: #a65c00;
+    color: #935400;
   }
   .tvapps b.old {
     color: #ffb74d;
   }
   :global(html.light) .tvapps b.old {
-    color: #a65c00;
+    color: #935400;
   }
   .pill {
     font-size: 12px;
@@ -757,6 +757,13 @@
   }
   .pill.down {
     color: #ff7a7a;
+  }
+  /* light theme: 4.5:1+ on the light surfaces (S6 contrast) */
+  :global(html.light) .setup li.bad .sv,
+  :global(html.light) .err,
+  :global(html.light) .bad,
+  :global(html.light) .pill.down {
+    color: #bf2727;
   }
   .kpis.two {
     grid-template-columns: repeat(2, 1fr);

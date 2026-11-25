@@ -303,7 +303,7 @@
   /* light theme (Settings > Layout > Theme): html.light */
   :global(html.light) .btn.danger,
   :global(html.light) .msg.bad {
-    color: #c62828;
+    color: #bf2727;
   }
 
 </style>
