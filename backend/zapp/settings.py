@@ -26,6 +26,8 @@ DEFAULTS = {
     "theme": "dark",  # UI theme: "dark" (default) or "light"
     "audioLang": "",  # preferred audio language (ISO 639 code), "" = source default
     "subLang": "",  # subtitles: "" off, "on" any track, or an ISO 639 code
+    "trailers": True,  # dev81: title page trailer autoplay (web); kid profiles never
+    "trailersTv": False,  # dev81: same on TV (html.tv), opt-in (second decoder + YouTube page on small devices)
 }
 _LANG = re.compile(r"[a-z]{2,3}")
 _OK = {
@@ -39,6 +41,8 @@ _OK = {
     "theme": lambda v: v in ("dark", "light"),
     "audioLang": lambda v: v == "" or (type(v) is str and bool(_LANG.fullmatch(v))),
     "subLang": lambda v: v in ("", "on") or (type(v) is str and bool(_LANG.fullmatch(v))),
+    "trailers": lambda v: type(v) is bool,
+    "trailersTv": lambda v: type(v) is bool,
 }
 MAX_BODY = 4096
 

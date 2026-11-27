@@ -5,6 +5,7 @@ whose caps allow some VOD (main.app middleware); everyone else never reaches thi
    segments, subs, seasons, release): the title (an episode: its series) must be in the allowed set, else 403.
    dev77: an old id Dispatcharr made again (404 backstop, vod_remap) whose new id is allowed goes through, so the
    page / player follows it as for everyone; a new id outside the sets stays 403.
+   Title page bodies lose "trailer" (dev81: kids never get trailers).
 2. JSON answers of the other VOD paths (shelves, collections, search, Continue watching, watch later, liked,
    played, History, My Zapp /api/playback, person pages, title pages): every card {kind: movie|series|episode,
    id} outside the allowed sets is dropped wherever it sits; person pages filter their two id lists. The
@@ -148,6 +149,8 @@ async def handle(state, scope, receive, send, call):
             try:
                 o = json.loads(body)
                 o = person_cut(o, M, S) if person else cut(o, ok)
+                if m and isinstance(o, dict):
+                    o.pop("trailer", None)  # dev81: no trailers on a kid profile (title page body)
                 body = json.dumps(o, ensure_ascii=False, separators=(",", ":")).encode()
             except ValueError:
                 pass

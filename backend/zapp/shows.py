@@ -24,6 +24,7 @@ from .backstop import Gone
 from .body import Body
 from .titles import disp
 from .quality import page as qpage
+from .trailer import of_props
 from .tmdb import CAST_MAX, TV_TTL, _num, _tid, _year
 
 log = logging.getLogger("zapp.shows")
@@ -157,7 +158,7 @@ class Shows:
             "genre": d.get("genre") or "", "rating": _num(d.get("rating")), "tmdb_id": _tid(d.get("tmdb_id")),
             "account": acct, "cover": _tmdb_file((d.get("cover") or {}).get("url")),
             "backdrop": _tmdb_file(bd[0] if isinstance(bd, list) and bd else bd if isinstance(bd, str) else ""),
-            "release": cp.get("releaseDate") or "", "eps": eps,
+            "release": cp.get("releaseDate") or "", "eps": eps, "trailer": of_props(cp),
         }
         for i, e in enumerate(eps):
             self.eps[e["id"]] = {**e, "sid": sid, "sname": out["name"], "year": out["year"], "account": acct,
@@ -492,6 +493,8 @@ class Shows:
             "categories": self.catalog.cats_of(sid) if self.catalog else [],
             "seasons": seasons, "episodes": len(info["eps"]),
         }
+        if info.get("trailer"):  # dev81: trailer id Dispatcharr stores (no request)
+            out["trailer"] = info["trailer"]
         disp(out, raw=True)  # display title + badge; raw for the title page's small source line
         qual = getattr(self.tmdb, "qual", None)
         if qual is not None:  # probe badges of the episode played last (per source)

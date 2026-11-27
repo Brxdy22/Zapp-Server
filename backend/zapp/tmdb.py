@@ -21,6 +21,7 @@ from .body import Body
 from .titles import disp
 from .quality import page as qpage
 from .logos import Logos
+from .trailer import of_props
 
 log = logging.getLogger("zapp.tmdb")
 
@@ -285,6 +286,9 @@ class Tmdb:
             "backdrop": t.get("backdrop"), "cast": t.get("cast") or [], "directors": t.get("directors") or [],
             "tmdb": bool(t), "categories": self.catalog.cats_of(mid) if self.catalog else [],
         }
+        tr = of_props(m.get("custom_properties"))  # dev81: trailer id Dispatcharr stores (no request)
+        if tr:
+            out["trailer"] = tr
         if self.colls is not None and tid:  # collection chip + row: local index only (one PK read)
             try:
                 c = await dbm.run(self.colls.of_tmdb, tid)

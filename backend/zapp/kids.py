@@ -61,7 +61,7 @@ _NS = {"Cache-Control": "no-store"}
 # Paths a kid profile may never use (prefix), and ones it may only read (GET/HEAD).
 # /api/playback (My Zapp rows) stays: profiles.scope_param keeps a kid on its own profile (no ?profile=all).
 DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pair/approve", "/api/stats",
-        "/api/dashboard/", "/api/vod/fill", "/api/auth/sessions")
+        "/api/dashboard/", "/api/vod/fill", "/api/auth/sessions", "/api/vod/trailer")
 READ_ONLY = ("/api/settings", "/api/sync", "/api/profiles", "/api/hidden", "/api/sources")
 ALLOW = ("/api/profiles/switch", "/api/profiles/pin/check")
 VOD = ("/api/vod/", "/api/history")
