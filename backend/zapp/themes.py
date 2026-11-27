@@ -19,6 +19,7 @@ query at a lower weight; the expanded one decides membership (with the old title
 (almost) nothing gets one typo pass: unknown words are swapped for close terms of the index vocabulary.
 """
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -32,7 +33,7 @@ from pathlib import Path
 from . import db as dbm
 from .body import Lru
 from .playback import _img
-from .search import fold
+from .search import APOS, fold, fold_fts, fold_split, qforms
 from .trend import Trend
 
 log = logging.getLogger("zapp.themes")
@@ -109,6 +110,13 @@ def _q(term: str) -> str:
     return '"' + term.replace('"', '""') + '"'
 
 
+def _ptok(t: str) -> str:
+    """people_fts prefix term of one folded word; 'obrien' also as the phrase 'o brien'* (raw "O'Brien")."""
+    if len(t) >= 4 and t[0] in "odl" and t[1].isalpha():
+        return f'({_q(t)}* OR "{t[0]} {t[1:]}"*)'
+    return _q(t) + "*"
+
+
 def _forms(tok: str):
     """A typed word and its simple plural/singular forms (no stemmer: it breaks as-you-type prefixes)."""
     out = [tok]
@@ -136,18 +144,32 @@ def _segments(toks, syn):
 
 class Plan:
     """One query's FTS expressions: exact (words as typed, full weight) and wide (expanded + prefix: membership)."""
-    __slots__ = ("fq", "exact", "wide", "terms", "fixed")
+    __slots__ = ("fq", "exact", "wide", "terms", "fixed", "forms")
 
-    def __init__(self, fq, exact, wide, terms, fixed=()):
+    def __init__(self, fq, exact, wide, terms, fixed=(), forms=None):
         self.fq, self.exact, self.wide, self.terms, self.fixed = fq, exact, wide, terms, fixed
+        self.forms = forms or (fq,)  # search.qforms: fq + its apostrophe variants (title LIKE / tiers on each)
 
 
 def plan(q: str, expand=True, prefix=True, fix=None):
     """Plan for query q (None: nothing searchable). fix: {word: [close vocabulary terms]} from the typo pass.
-    terms: every folded word/phrase that may have matched (for the 'why' chip)."""
-    fq = fold(q)
-    if not fq:
+    terms: every folded word/phrase that may have matched (for the 'why' chip). A query with apostrophe variants
+    (search.qforms: "don't" -> dont / don t) ORs one expression per form."""
+    forms = qforms(q)
+    if not forms:
         return None
+    parts = [_plan1(f, expand, prefix, fix) for f in forms]
+    if len(parts) == 1:
+        exact, wide, terms = parts[0]
+    else:
+        exact = " OR ".join(f"({x[0]})" for x in parts)
+        wide = " OR ".join(f"({x[1]})" for x in parts)
+        terms = tuple(dict.fromkeys(t for x in parts for t in x[2]))
+    return Plan(forms[0], exact, wide, terms, tuple(fix or ()), forms)
+
+
+def _plan1(fq, expand, prefix, fix):
+    """(exact, wide, terms) FTS expressions of one folded form."""
     toks = fq.split()
     keep = [t for t in toks if t not in STOP]
     toks = keep or toks
@@ -175,7 +197,7 @@ def plan(q: str, expand=True, prefix=True, fix=None):
         terms.append(seg)
         exact.append(f"({e})")
         wide.append("(" + " OR ".join(dict.fromkeys(w)) + ")")
-    return Plan(fq, " AND ".join(exact), " AND ".join(wide), tuple(dict.fromkeys(terms)), tuple(fix or ()))
+    return " AND ".join(exact), " AND ".join(wide), tuple(dict.fromkeys(terms))
 
 
 def _osa(a, b, d):
@@ -218,6 +240,12 @@ def _genres(g):
 
 def _sig(cols):
     return zlib.crc32("\x1f".join(cols).encode())
+
+
+# bumped when the text folding of the title FTS docs changes: every title's sig changes, so the next sync
+# rewrites the whole movies_fts / series_fts once (the normal index sync, no migration). v1: dev80.1 apostrophes
+FOLD_V = "f1"
+_APOS = frozenset(APOS)
 
 
 class Themes:
@@ -311,7 +339,7 @@ class Themes:
             (TK[kind],))
         for r in rows:
             mid = r[0]
-            s = _sig(str(x) for x in r[1:])
+            s = _sig(itertools.chain((FOLD_V,), (str(x) for x in r[1:])))
             if old.pop(mid, None) == s:
                 continue
             _, fname, name, year, genres, dgenres, alt, kw, ppl, coll, plot = r
@@ -321,9 +349,11 @@ class Themes:
                     names = [p[1] for p in json.loads(ppl)]
                 except (ValueError, TypeError, IndexError):
                     pass
-            yield mid, (fname or fold(name), fold((alt or "").replace("|", " , ")), fold(coll or ""),
-                        fold((kw or "").replace("|", " , ")), fold(" , ".join(names)), _genres(genres) or _genres(dgenres),
-                        _year_meta(year), fold(plot or "")), s
+            # fname is the stored fold(name); a name with an apostrophe is folded here (+ its split words, fold_fts)
+            title = fold_fts(name) if name and not _APOS.isdisjoint(name) else (fname or fold(name))
+            yield mid, (title, fold_fts((alt or "").replace("|", " , ")), fold_fts(coll or ""),
+                        fold_fts((kw or "").replace("|", " , ")), fold_fts(" , ".join(names)),
+                        _genres(genres) or _genres(dgenres), _year_meta(year), fold_fts(plot or "")), s
 
     def _people(self, rd, old):
         """(person id, cols, sig) of changed people: cast/crew of the library titles, n = titles (SQL json_each)."""
@@ -431,7 +461,7 @@ class Themes:
             parts = groups[name]
             if len(parts) < COLL_MIN:
                 continue
-            base = re.sub(r"[^a-z0-9]+", "-", fold(name)).strip("-") or "c"
+            base = re.sub(r"[^a-z0-9]+", "-", fold_split(name)).strip("-") or "c"  # slug as before dev80.1
             key = base
             if key in keys:  # two names, one slug (rare: they differ in punctuation / case only): the later one by
                 key = f"{base}-{zlib.crc32(name.encode()) & 0xFFFFFF:06x}"  # name gets a suffix fixed per name
@@ -520,10 +550,11 @@ class Themes:
 
     def plan_for(self, kind, q, rd=None):
         """Plan of q for kind (typo pass when the plain one matches under 3 titles), cached per index gen."""
-        fq = fold(q)
-        if not fq or not self.ready(kind):
+        forms = qforms(q)
+        if not forms or not self.ready(kind):
             return None
-        key = (kind, fq, self.gen)
+        fq = forms[0]
+        key = (kind, forms, self.gen)
         hit = self.plans.get(key)
         if hit is not None:
             return hit or None
@@ -557,7 +588,7 @@ class Themes:
         p = self.plan_for(kind, q, rd)
         if p is None:
             return None
-        key = (kind, p.fq, self.gen, cat.gen if cat else 0, cat.built_at if cat else 0)
+        key = (kind, p.forms, self.gen, cat.gen if cat else 0, cat.built_at if cat else 0)
         hit = self.lists.get(key)
         if hit is not None:
             return hit
@@ -570,25 +601,26 @@ class Themes:
         except sqlite3.OperationalError as e:
             log.info("theme query: %s", e)
             wide, exact = {}, {}
-        e = p.fq.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        like = [r[0] for r in rd.execute(f"SELECT id FROM {table} WHERE fname LIKE ? ESCAPE '\\'", (f"%{e}%",))]
+        es = [f.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") for f in p.forms]
+        cond = " OR ".join(["fname LIKE ? ESCAPE '\\'"] * len(es))
+        like = [r[0] for r in rd.execute(f"SELECT id FROM {table} WHERE {cond}", [f"%{e}%" for e in es])]
         ids = list(wide.keys() | set(like))
         rows = []
         for i in range(0, len(ids), 5000):
             part = json.dumps(ids[i:i + 5000])
             rows += rd.execute(f"SELECT id, fname, sname, pop FROM {table} WHERE id IN (SELECT value FROM json_each(?))",
                                (part,)).fetchall()
-        fq, wq = p.fq, " " + p.fq
-        heads = (fq, "the " + fq, "a " + fq, "an " + fq)
+        fq, wq, more = p.fq, " " + p.fq, p.forms[1:]  # more: apostrophe variants (usually none)
+        heads = tuple(h + f for f in p.forms for h in ("", "the ", "a ", "an "))
         out = []
         for mid, fn, sn, pop in rows:
             fn = fn or ""
             pop = pop or 0.0
             if fn.startswith(heads):
                 tier = 0
-            elif wq in " " + fn:
+            elif wq in " " + fn or more and any(" " + f in " " + fn for f in more):
                 tier = 1
-            elif fq in fn:
+            elif fq in fn or more and any(f in fn for f in more):
                 tier = 2
             else:
                 tier = 3 if mid in exact else 4
@@ -651,11 +683,14 @@ class Themes:
 
     def people(self, q, n=6, rd=None):
         """(total, top people) whose name matches q (word prefixes), most library titles first."""
-        fq = fold(q)
-        if not fq or not self.indexed.get("movie") and not self.indexed.get("series"):
+        forms = qforms(q)
+        if not forms or not self.indexed.get("movie") and not self.indexed.get("series"):
             return 0, []
-        toks = [t for t in fq.split() if t]
-        m = " AND ".join(_q(t) + "*" for t in toks)
+        fq = forms[0]
+        # people_fts holds raw names (FTS splits "O'Brien" into o + brien): a folded word that may be an elided name
+        # ("obrien", "donofrio") also tries its split; apostrophe variants of the query OR'd
+        m = " OR ".join("(" + " AND ".join(_ptok(t) for t in f.split()) + ")" for f in forms) if len(forms) > 1 \
+            else " AND ".join(_ptok(t) for t in fq.split())
         rd = rd or dbm.reader(self.db)
         try:
             rows = rd.execute("SELECT rowid, name, CAST(n AS INTEGER) c, photo, dept FROM people_fts "
@@ -663,7 +698,7 @@ class Themes:
         except sqlite3.OperationalError:
             return 0, []
         # whole-name prefix first ("tom h" -> Tom Hanks before Hanks Tomson), then library titles
-        rows.sort(key=lambda r: (not fold(r[1]).startswith(fq), -r[2]))
+        rows.sort(key=lambda r: (not fold(r[1]).startswith(forms), -r[2]))
         return len(rows), [{"id": r[0], "name": r[1], "n": r[2], "dept": r[4] or "",
                             "photo": _img("profile", r[3])}
                            for r in rows[:n]]

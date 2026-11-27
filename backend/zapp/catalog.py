@@ -26,7 +26,7 @@ from datetime import datetime
 from . import db as dbm
 from . import remap
 from .body import Body, Lru
-from .search import fold, unaccent
+from .search import fold, qforms, unaccent
 from .titles import clean, disp
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
@@ -683,9 +683,14 @@ class Catalog:
         else:
             ranked = None
         if rk is None and q:  # accent/case-free on fname; a punctuation-only query falls back to the raw name
-            fq = fold(q)
-            where.append(f"{'fname' if fq else 'name'} LIKE ? ESCAPE '\\'")
-            args.append(self._like(fq or q))
+            fs = qforms(q)  # usually one form; apostrophe variants ("don't" / "don t" / "dont") OR'd
+            if fs:
+                where.append("(" + " OR ".join(["fname LIKE ? ESCAPE '\\'"] * len(fs)) + ")" if len(fs) > 1
+                             else "fname LIKE ? ESCAPE '\\'")
+                args += [self._like(f) for f in fs]
+            else:
+                where.append("name LIKE ? ESCAPE '\\'")
+                args.append(self._like(q))
         # dev80: the query alone (+ the kid cap), for the "more matches hidden by your filters" hint
         qw, qa = (list(where[1:]), list(args[1:])) if category else (list(where), list(args))
         if rk is not None and sort == "relevance":
