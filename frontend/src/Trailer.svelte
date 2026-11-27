@@ -7,8 +7,10 @@
   // the page removes this component (iframe gone = silence at once, decoder freed). Never writes zapp.volume.
   // dev87: Pause / Play button (a user pause stays: no resume when back in view). While it plays, the page's
   // details fade after IDLE_MS idle (onhush(true)); listeners on the hero only while playing and not paused.
+  // dev94: the frame shows whole (16:9, letterboxed) at the hero top; this component sits in the page's buttons
+  // row, Pause / Mute first; the details first fade FIRST_MS after the video really plays.
   import { YT, embedUrl, level, parse, cmd, LISTEN, PLAYING, blocked, SOUND_WAIT, autoResume } from './trailer.js';
-  import { idleClock, idleAct, idleTick, hush, IDLE_MS } from './trailer.js';
+  import { idleClock, idleAct, idleTick, hush, IDLE_MS, FIRST_MS } from './trailer.js';
   import { t } from './i18n.svelte.js';
   import { TRK } from './trgate.js';
   import { TV } from './tv.js';
@@ -167,7 +169,7 @@
     if (!hero) return;
     const info = hero.querySelector('.info');
     const now = () => performance.now();
-    const c = idleClock(now());
+    const c = idleClock(now(), FIRST_MS);
     let hover = false;
     let hold = false;
     let cur = false;
@@ -204,7 +206,7 @@
     document.addEventListener('scroll', act, oc);
     document.addEventListener('wheel', act, o);
     document.addEventListener('keydown', act, oc);
-    tm = setTimeout(tick, IDLE_MS);
+    tm = setTimeout(tick, FIRST_MS);
     return () => {
       clearTimeout(tm);
       hero.removeEventListener('pointermove', act, o);
@@ -265,12 +267,20 @@
 </div>
 
 <style>
+  /* dev94: the whole frame, never cropped: a 16:9 box --trh high (Title.svelte), centred at the hero top
+     (containing block: the hero's .inner), under the shade and the details; Pause / Mute join the buttons row */
   .tr {
     position: absolute;
-    inset: 0;
+    top: 0;
+    left: 50%;
+    z-index: -2;
+    height: var(--trh, 56.25vw);
+    aspect-ratio: 16 / 9;
+    max-width: 100%;
+    transform: translateX(-50%);
     overflow: hidden;
     pointer-events: none;
-    container-type: size;
+    background: #000;
     opacity: 0;
     transition: opacity 0.35s;
   }
@@ -279,42 +289,36 @@
   }
   iframe {
     position: absolute;
-    top: 50%;
-    left: 50%;
+    inset: 0;
     width: 100%;
     height: 100%;
-    /* cover the hero like the backdrop (object-fit: cover), a little larger: YouTube's corner overlays cropped */
-    width: max(100cqw, 177.78cqh);
-    height: max(100cqh, 56.25cqw);
-    transform: translate(-50%, -50%) scale(1.12);
     border: 0;
     pointer-events: none;
   }
+  /* the two buttons are items of the page's buttons row (first: Pause, Mute) */
   .trctl {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    z-index: 3;
-    display: flex;
-    gap: 10px;
+    display: contents;
   }
   .trbtn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
-    min-width: 48px;
-    height: 48px;
-    padding: 0 12px;
+    box-sizing: border-box;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 14px;
     color: var(--text);
-    background: color-mix(in srgb, var(--surface) 70%, transparent);
-    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--text) 14%, transparent);
+    border: 0;
     border-radius: 999px;
     font: inherit;
-    font-size: 0.95rem;
     font-weight: 600;
     cursor: pointer;
-    backdrop-filter: blur(6px);
+  }
+  .trpause {
+    padding: 0;
+    width: 44px;
   }
   .trbtn.hot {
     background: var(--accent);
@@ -325,8 +329,8 @@
     filter: brightness(1.1);
   }
   .trbtn svg {
-    width: 24px;
-    height: 24px;
+    width: 20px;
+    height: 20px;
     fill: none;
     stroke: currentColor;
     stroke-width: 2;

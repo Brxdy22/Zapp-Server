@@ -309,14 +309,10 @@
 
 <div class="page">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (TV: focus into the hero scrolls to the top) -->
-  <section class="hero" class:hush={trHush && trShow} onfocusin={TV ? heroTop : undefined}>
+  <!-- dev94: trail = trailer on: the whole 16:9 frame at the top (contain, letterbox), buttons in a row under it -->
+  <section class="hero" class:trail={trShow} class:hush={trHush && trShow} onfocusin={TV ? heroTop : undefined}>
     {#if d?.backdrop}
       <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} onerror={() => (bgBad = true)} />
-    {/if}
-    {#if trShow}
-      {#await import('./Trailer.svelte') then M}
-        <M.default id={trId} onend={trEnd} onhush={(h) => (trHush = h)} />
-      {/await}
     {/if}
     <div class="shade"></div>
     <button class="back" onclick={() => back(series ? '#/series' : '#/movies')} aria-label={t('title.back')}>
@@ -350,58 +346,64 @@
             {#if err !== 404}<button class="retry" onclick={() => tries++}>{t('player.retry')}</button>{/if}
           </p>
         {/if}
-        <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into the episodes) -->
-        <div class="actions" data-nav-list onkeydown={TV && series ? actDown : undefined}>
-          <button class="play" data-nav-first onclick={() => playMain()} disabled={series && !eps.length}>
-            <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
-            {playText}
+      </div>
+      <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into the episodes) -->
+      <div class="actions" data-nav-list onkeydown={TV && series ? actDown : undefined}>
+        <!-- the trailer's Pause / Mute lead the row (its frame is placed at the hero top by CSS) -->
+        {#if trShow}
+          {#await import('./Trailer.svelte') then M}
+            <M.default id={trId} onend={trEnd} onhush={(h) => (trHush = h)} />
+          {/await}
+        {/if}
+        <button class="play" data-nav-first onclick={() => playMain()} disabled={series && !eps.length}>
+          <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
+          {playText}
+        </button>
+        {#if at || playing}
+          <button class="play ghost" onclick={() => playMain(true)} title={t('title.fromStartTip')}>
+            <svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>
+            {t('title.fromStart')}
           </button>
-          {#if at || playing}
-            <button class="play ghost" onclick={() => playMain(true)} title={t('title.fromStartTip')}>
-              <svg viewBox="0 0 24 24"><path d="M5 5h2.5v14H5zM19 5L9 12l10 7z" /></svg>
-              {t('title.fromStart')}
-            </button>
-          {/if}
-          <button class="play ghost later" onclick={() => toggleLater(kind, id)} aria-pressed={later}
-            aria-label={t('title.later')} title={later ? t('title.laterRemove') : t('title.laterSave')}>
-            <span class="lt" class:off={later}>{t('title.laterAdd')}</span>
-            <span class="lt" class:off={!later}>{t('title.laterIn')}</span>
+        {/if}
+        <button class="play ghost later" onclick={() => toggleLater(kind, id)} aria-pressed={later}
+          aria-label={t('title.later')} title={later ? t('title.laterRemove') : t('title.laterSave')}>
+          <span class="lt" class:off={later}>{t('title.laterAdd')}</span>
+          <span class="lt" class:off={!later}>{t('title.laterIn')}</span>
+        </button>
+        <button class="play ghost like" class:on={liked} onclick={() => toggleLiked(kind, id)} aria-pressed={liked}
+          aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
+        </button>
+        {#if trCan}
+          <button class="play ghost trailer" onclick={trToggle}
+            title={trShow ? t('title.trailerStop') : t('title.trailerTip')}>
+            {#if trShow}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10v12H7z" /></svg>
+            {:else}
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9l5 3-5 3z" /></svg>
+            {/if}
+            {trShow ? t('title.trailerStop') : t('title.trailer')}
           </button>
-          <button class="play ghost like" class:on={liked} onclick={() => toggleLiked(kind, id)} aria-pressed={liked}
-            aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
+        {/if}
+        {#if !series || eps.length || d}
+          <button class="play ghost more" onclick={more} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
           </button>
-          {#if trCan}
-            <button class="play ghost trailer" onclick={trToggle}
-              title={trShow ? t('title.trailerStop') : t('title.trailerTip')}>
-              {#if trShow}
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10v12H7z" /></svg>
-              {:else}
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9l5 3-5 3z" /></svg>
-              {/if}
-              {trShow ? t('title.trailerStop') : t('title.trailer')}
-            </button>
-          {/if}
-          {#if !series || eps.length || d}
-            <button class="play ghost more" onclick={more} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
-            </button>
-          {/if}
-          {#if series && d && !eps.length}<span class="muted">{t('title.noEps')}</span>{/if}
-          {#if rf}<span class="muted" role="status">{rf}</span>{/if}
-          {#if srcBase && d}
-            {#await import('./SourcePick.svelte') then M}
-              {#key srcBase}<M.default base={srcBase} page onpick={srcPick} />{/key}
-            {/await}
-          {/if}
-        </div>
-        {#if d?.directors?.length}
-          <p class="crew">
-            {series ? t('title.createdBy') : tp('title.directors', d.directors.length)}
-            {#each d.directors as p, i}{#if i},&nbsp;{/if}<a href={`#/vod/person/${p.id}`}>{p.name}</a>{/each}
-          </p>
+        {/if}
+        {#if series && d && !eps.length}<span class="muted">{t('title.noEps')}</span>{/if}
+        {#if rf}<span class="muted" role="status">{rf}</span>{/if}
+        {#if srcBase && d}
+          {#await import('./SourcePick.svelte') then M}
+            {#key srcBase}<M.default base={srcBase} page onpick={srcPick} />{/key}
+          {/await}
         {/if}
       </div>
+      {#if d?.directors?.length}
+        <p class="crew">
+          {series ? t('title.createdBy') : tp('title.directors', d.directors.length)}
+          {#each d.directors as p, i}{#if i},&nbsp;{/if}<a href={`#/vod/person/${p.id}`}>{p.name}</a>{/each}
+        </p>
+      {/if}
     </div>
   </section>
 
@@ -459,6 +461,11 @@
     display: flex;
     align-items: flex-end;
     overflow: hidden;
+    isolation: isolate;
+    container-type: inline-size;
+    /* dev94: trailer frame height: full 16:9 of the hero width, capped so the buttons row under it fits on
+       screen (--vh: 1dvh, TV divides it by its zoom in tv.css) */
+    --trh: min(56.25cqw, calc(100 * var(--vh, 1dvh) - 112px));
   }
   .bg {
     position: absolute;
@@ -488,29 +495,94 @@
     transition: opacity 0.6s;
   }
   /* dev87: trailer playing + idle: the details fade (opacity / transform only: no layout move, still in the
-     a11y tree; focus on one brings all back), the buttons row stays */
-  .info > :not(.actions),
-  .poster {
+     a11y tree; focus on one brings all back). dev94: the buttons row sits under the frame, never hides */
+  .info,
+  .poster,
+  .shade,
+  .back {
     transition:
       opacity 0.6s,
       transform 0.6s;
   }
-  .hero.hush .info > :not(.actions),
+  .hero.hush .info,
   .hero.hush .poster {
     opacity: 0;
     transform: translateY(12px);
     pointer-events: none;
   }
-  .hero.hush .shade::after {
-    opacity: 0.3;
+  .hero.hush .shade,
+  .hero.hush .back {
+    opacity: 0;
+  }
+  .hero.hush .back {
+    pointer-events: none;
+  }
+  /* dev94 trail: the whole YouTube frame (Trailer.svelte .tr: 16:9, height --trh, centred) over a black band
+     (the backdrop, contained, until the video is in), details over it bottom-left, buttons + crew under it */
+  .hero.trail {
+    display: block;
+    min-height: 0;
+  }
+  .hero.trail .bg {
+    inset: 0 0 auto;
+    height: var(--trh);
+    z-index: -3;
+    object-fit: contain;
+    background: #000;
+  }
+  .hero.trail .shade {
+    inset: 0 0 auto;
+    height: var(--trh);
+    z-index: -1;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.7) 0%, transparent 45%);
+  }
+  .hero.trail .shade::after {
+    background: linear-gradient(to right, rgb(0 0 0 / 0.6) 0%, transparent 55%);
+  }
+  .hero.trail .inner {
+    grid-template-rows: var(--trh) auto auto;
+    padding: 0 40px 20px;
+    max-width: none;
+  }
+  .hero.trail .poster {
+    display: none;
+  }
+  .hero.trail .info {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    align-self: end;
+    max-width: 900px;
+    padding-bottom: 20px;
+    color: #fff;
+  }
+  .hero.trail .info :is(.facts, .tagline, .muted) {
+    color: rgb(255 255 255 / 0.75);
+  }
+  .hero.trail .plot {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .hero.trail .actions {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin-top: 14px;
+  }
+  .hero.trail .crew {
+    grid-row: 3;
+    grid-column: 1 / -1;
   }
   @media (prefers-reduced-motion: reduce) {
-    .info > :not(.actions),
+    .info,
     .poster,
+    .shade,
+    .back,
     .shade::after {
       transition: none;
     }
-    .hero.hush .info > :not(.actions),
+    .hero.hush .info,
     .hero.hush .poster {
       transform: none;
     }
@@ -536,16 +608,24 @@
   .back:hover {
     background: var(--hover);
   }
+  /* poster left over all rows; details, buttons, crew stacked on the right (dev94: buttons + crew out of
+     .info so the trailer layout can move them under the frame) */
   .inner {
     position: relative;
-    display: flex;
-    align-items: flex-end;
-    gap: 28px;
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    align-items: end;
+    column-gap: 28px;
     padding: 72px 40px 28px;
     max-width: 1200px;
   }
+  .info,
+  .actions,
+  .crew {
+    grid-column: 2;
+  }
   .poster {
-    flex: none;
+    grid-row: 1 / span 3;
     width: 200px;
     aspect-ratio: 2 / 3;
     border-radius: 10px;
@@ -839,13 +919,48 @@
       min-height: 0;
     }
     .inner {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 16px;
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: start;
       padding: 64px 16px 20px;
     }
+    .info,
+    .actions,
+    .crew {
+      grid-column: 1;
+      justify-self: stretch;
+    }
     .poster {
+      grid-row: auto;
       width: 140px;
+      margin-bottom: 16px;
+    }
+    /* trail on a phone: frame on top, buttons, then the details under them (no room over the video), shown */
+    .hero.trail .inner {
+      grid-template-rows: var(--trh) auto auto auto;
+      padding: 0 16px 20px;
+    }
+    .hero.trail .actions {
+      grid-row: 2;
+    }
+    .hero.trail .info {
+      grid-row: 3;
+      align-self: start;
+      padding: 14px 0 0;
+      color: inherit;
+    }
+    .hero.trail .info :is(.facts, .tagline, .muted) {
+      color: var(--muted);
+    }
+    .hero.trail .crew {
+      grid-row: 4;
+    }
+    .hero.trail .shade {
+      display: none;
+    }
+    .hero.hush .info {
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
     }
     .cast,
     .similar {

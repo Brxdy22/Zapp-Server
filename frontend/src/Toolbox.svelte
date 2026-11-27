@@ -224,12 +224,20 @@
     {/if}
 
     <section>
-      <b>{t('tools.aspect')}</b>
-      <div class="row">
-        <!-- dev93: one OK press steps through every shape (TV: focus stays on this button) -->
-        <button class="wide" onclick={() => pickAspect(nextMode(aspect))}>{t('tools.aspectNext', { mode: t(`tools.mode.${nextMode(aspect)}`) })}</button>
+      <div class="head">
+        <b>{t('tools.aspect')}</b>
+        <!-- dev93: one OK press steps through every shape (TV: focus stays on this button); dev94: a small cycle
+             icon on the title row, not a wide bar -->
+        <button
+          class="cyc"
+          onclick={() => pickAspect(nextMode(aspect))}
+          aria-label={t('tools.aspectNext', { mode: t(`tools.mode.${nextMode(aspect)}`) })}
+          title={t('tools.aspectNext', { mode: t(`tools.mode.${nextMode(aspect)}`) })}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3M18 3v4h-4M6 21v-4h4" /></svg>
+        </button>
       </div>
-      <div class="row">
+      <div class="row chips" style="--n:3">
         {#each MODES as m (m)}
           <button aria-pressed={aspect === m} onclick={() => pickAspect(m)}>{t(`tools.mode.${m}`)}</button>
         {/each}
@@ -240,7 +248,7 @@
     {#if vod}
       <section>
         <b>{t('tools.speed')}</b>
-        <div class="row">
+        <div class="row chips" style="--n:3">
           {#each SPEEDS as x (x)}
             <button aria-pressed={speed === x} onclick={() => pickSpeed(x)}>{x}×</button>
           {/each}
@@ -271,7 +279,7 @@
 
     <section>
       <b>{t('tools.sleep')}</b>
-      <div class="row">
+      <div class="row chips" style="--n:{SLEEPS.length}">
         {#each SLEEPS as n (n)}
           <button aria-pressed={n === 0 ? !SLEEP.at : false} onclick={() => setSleep(n)}>{n ? t('tools.sleepMin', { n }) : t('tools.sleepOff')}</button>
         {/each}
@@ -282,7 +290,7 @@
     {#if nightOk()}
       <section>
         <b>{t('tools.night')}</b>
-        <div class="row">
+        <div class="row chips" style="--n:{PRESETS.length}">
           {#each PRESETS as p (p)}
             <button aria-pressed={night === p} onclick={() => pickNight(p)}>{t(`tools.nightP.${p}`)}</button>
           {/each}
@@ -389,6 +397,54 @@
   }
   .row button.wide {
     flex: 1;
+  }
+  /* dev94: equal chips, one even grid per section (Picture / Speed 3 x 2, Sleep / Night one row) */
+  .row.chips {
+    display: grid;
+    grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr));
+  }
+  .row.chips button {
+    min-height: 32px;
+    padding: 6px 4px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .cyc {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.1);
+    color: inherit;
+    cursor: pointer;
+  }
+  .cyc:hover,
+  .cyc:focus-visible {
+    background: rgba(255, 255, 255, 0.2);
+    outline: none;
+  }
+  .cyc:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent, #4c8dff);
+  }
+  .cyc svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
   .row button:hover,
   .row button:focus-visible {

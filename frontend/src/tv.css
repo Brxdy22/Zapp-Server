@@ -473,3 +473,8 @@ html.tv .trmute.hot:focus-visible,
 html.tv .trpause.hot:focus-visible {
   outline-color: var(--text);
 }
+
+/* Title trailer frame height (dev94, Title.svelte --trh): viewport units scale with the zoom, so divide */
+html.tv .hero {
+  --vh: calc(1dvh / var(--tvzoom, 1));
+}

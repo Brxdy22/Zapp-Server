@@ -62,8 +62,11 @@ export const autoResume = (st) => !!(st && st.ours && !st.user);
 // Details auto-hide (dev87): while the trailer plays, the hero text fades after IDLE_MS without activity (mouse,
 // touch, key / D-pad, focus, scroll); the buttons row stays. One clock per playing trailer, activity throttled.
 export const IDLE_MS = 4000;
+// dev94: the first fade comes FIRST_MS after the video really plays (not a full IDLE_MS); later ones IDLE_MS
+export const FIRST_MS = 1800;
 export const THROTTLE_MS = 200;
-export const idleClock = (now) => ({ last: now, idle: false });
+/** first: ms until the first idle (default IDLE_MS): the clock starts as if IDLE_MS - first already passed */
+export const idleClock = (now, first = IDLE_MS) => ({ last: now - (IDLE_MS - first), idle: false });
 /** Activity at now: true = counted (the clock restarted); throttled while awake, always counted when idle */
 export function idleAct(c, now) {
   if (!c.idle && now - c.last < THROTTLE_MS) return false;

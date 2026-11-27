@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gate, ready, manualOk, okId, lookOk } from './trgate.js';
 import { embedUrl, level, parse, cmd, LISTEN, blocked, SOUND_WAIT, YT, autoResume } from './trailer.js';
-import { idleClock, idleAct, idleTick, hush, IDLE_MS, THROTTLE_MS } from './trailer.js';
+import { idleClock, idleAct, idleTick, hush, IDLE_MS, THROTTLE_MS, FIRST_MS } from './trailer.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const ID = 'dQw4w9WgXcQ';
@@ -173,7 +173,7 @@ test('Trailer.svelte (dev87): Pause button, user pause kept, hide listeners only
   assert.doesNotMatch(s, /requestAnimationFrame/); // no per-frame work
   const T = src('./Title.svelte');
   assert.match(T, /class:hush=\{trHush && trShow\}/);
-  assert.match(T, /\.hero\.hush \.info > :not\(\.actions\)/); // buttons row never hides
+  assert.match(T, /\.hero\.hush \.info,\s*\.hero\.hush \.poster \{/); // dev94: buttons row is outside .info, never hides
   assert.match(T, /prefers-reduced-motion: reduce/);
   const en = JSON.parse(src('./locales/en.json'));
   assert.ok(en.title.trailerPauseTip && en.title.trailerPlayTip);

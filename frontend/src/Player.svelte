@@ -833,6 +833,10 @@
   .trk:focus-within {
     opacity: 1;
   }
+  /* dev94: an open track menu / toolbox (fixed panels in this box) paints over the seek bar (z 4) */
+  .trk:focus-within {
+    z-index: 5;
+  }
   .grab span {
     width: 40px;
     height: 4px;
