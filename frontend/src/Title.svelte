@@ -210,6 +210,7 @@
   let trMan = $state(false); // Trailer button: play now (with sound)
   let trBad = $state(false); // YouTube refused it (embed off / gone): button hidden
   let trReady = $state(false); // autoplay wait done
+  let trHush = $state(false); // dev87: trailer playing + idle -> details faded (Trailer.svelte decides)
   const trEnv = $derived({
     kid: !!kidOf(),
     vod: V.id != null,
@@ -306,13 +307,13 @@
 
 <div class="page">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (TV: focus into the hero scrolls to the top) -->
-  <section class="hero" onfocusin={TV ? heroTop : undefined}>
+  <section class="hero" class:hush={trHush && trShow} onfocusin={TV ? heroTop : undefined}>
     {#if d?.backdrop}
       <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
     {/if}
     {#if trShow}
       {#await import('./Trailer.svelte') then M}
-        <M.default id={trId} onend={trEnd} />
+        <M.default id={trId} onend={trEnd} onhush={(h) => (trHush = h)} />
       {/await}
     {/if}
     <div class="shade"></div>
@@ -470,12 +471,47 @@
   .bg.on {
     opacity: 1;
   }
-  .shade {
+  .shade,
+  .shade::after {
     position: absolute;
     inset: 0;
-    background:
-      linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 35%, transparent 75%),
-      linear-gradient(to right, color-mix(in srgb, var(--bg) 85%, transparent) 0%, transparent 65%);
+  }
+  .shade {
+    background: linear-gradient(to top, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 35%, transparent 75%);
+  }
+  /* the left shade (under the text) lifts with the details; the bottom one stays under the buttons */
+  .shade::after {
+    content: '';
+    background: linear-gradient(to right, color-mix(in srgb, var(--bg) 85%, transparent) 0%, transparent 65%);
+    transition: opacity 0.6s;
+  }
+  /* dev87: trailer playing + idle: the details fade (opacity / transform only: no layout move, still in the
+     a11y tree; focus on one brings all back), the buttons row stays */
+  .info > :not(.actions),
+  .poster {
+    transition:
+      opacity 0.6s,
+      transform 0.6s;
+  }
+  .hero.hush .info > :not(.actions),
+  .hero.hush .poster {
+    opacity: 0;
+    transform: translateY(12px);
+    pointer-events: none;
+  }
+  .hero.hush .shade::after {
+    opacity: 0.3;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .info > :not(.actions),
+    .poster,
+    .shade::after {
+      transition: none;
+    }
+    .hero.hush .info > :not(.actions),
+    .hero.hush .poster {
+      transform: none;
+    }
   }
   .back {
     position: absolute;

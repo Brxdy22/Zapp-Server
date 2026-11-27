@@ -457,7 +457,8 @@ html.tv .player:not(.tvfs) .tiles.mvtv .err p {
   pointer-events: none;
 }
 
-/* Title trailer Unmute button (accent fill, dev84): the ring is the text colour, an accent ring would vanish */
-html.tv .trmute.hot:focus-visible {
+/* Title trailer Unmute / Play buttons (accent fill, dev84/dev87): the ring is the text colour, an accent ring would vanish */
+html.tv .trmute.hot:focus-visible,
+html.tv .trpause.hot:focus-visible {
   outline-color: var(--text);
 }

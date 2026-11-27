@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gate, ready, manualOk, okId } from './trgate.js';
-import { embedUrl, level, parse, cmd, LISTEN, blocked, SOUND_WAIT, YT } from './trailer.js';
+import { embedUrl, level, parse, cmd, LISTEN, blocked, SOUND_WAIT, YT, autoResume } from './trailer.js';
+import { idleClock, idleAct, idleTick, hush, IDLE_MS, THROTTLE_MS } from './trailer.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const ID = 'dQw4w9WgXcQ';
@@ -125,4 +126,55 @@ test('TV (dev84): opt-in button, inert iframe skipped by the D-pad, visible ring
   assert.match(nav, /!el\.closest\('\[inert\], \[aria-hidden="true"\]'\)/); // tvnav skips the iframe layer
   assert.match(src('./tv.css'), /html\.tv \.trmute\.hot:focus-visible/);
   assert.doesNotMatch(src('./Trailer.svelte'), /data-nav-first|autofocus/); // never the default focus
+});
+
+test('blocked / autoResume (dev87): a user pause is never "sound blocked" and never auto-resumed', () => {
+  const st = { muted: false, ours: false, user: true, played: false, state: 2, ready: true, waited: 9999 };
+  assert.equal(blocked(st), false);
+  assert.equal(blocked({ ...st, user: false }), true);
+  assert.equal(autoResume({ ours: true, user: false }), true); // we paused it out of view: back in view plays
+  assert.equal(autoResume({ ours: true, user: true }), false); // the user paused: stays paused
+  assert.equal(autoResume({ ours: false, user: false }), false);
+  assert.equal(autoResume(null), false);
+});
+
+test('idle clock (dev87): idle after IDLE_MS, activity throttled while awake, always wakes when idle', () => {
+  const c = idleClock(1000);
+  assert.equal(c.idle, false);
+  assert.equal(idleTick(c, 1000 + IDLE_MS - 500), 500); // check again in 500 ms
+  assert.equal(idleAct(c, 1000 + THROTTLE_MS - 1), false); // throttled: the clock is not reset
+  assert.equal(c.last, 1000);
+  assert.equal(idleAct(c, 3000), true); // counted: restarts the wait
+  assert.equal(idleTick(c, 1000 + IDLE_MS), 2000); // the old deadline passed, the new one not yet
+  assert.equal(c.idle, false);
+  assert.equal(idleTick(c, 3000 + IDLE_MS), 0);
+  assert.equal(c.idle, true);
+  assert.equal(idleAct(c, 3000 + IDLE_MS + 1), true); // idle: even an instant move wakes it
+  assert.equal(c.idle, false);
+});
+
+test('hush (dev87): hide only while playing + idle, never on hover or focus on a hidden detail', () => {
+  const s = { playing: true, idle: true, hover: false, hold: false };
+  assert.equal(hush(s), true);
+  for (const [k, v] of [['playing', false], ['idle', false], ['hover', true], ['hold', true]])
+    assert.equal(hush({ ...s, [k]: v }), false, k);
+  assert.equal(hush(null), false);
+});
+
+test('Trailer.svelte (dev87): Pause button, user pause kept, hide listeners only while playing and removed', () => {
+  const s = src('./Trailer.svelte');
+  // the name says what OK does next (the TV focus label reads it): Pause trailer / Play trailer
+  assert.match(s, /class="trbtn trpause"[\s\S]*?aria-label=\{t\(paused \? 'title\.trailerPlayTip' : 'title\.trailerPauseTip'\)\}/);
+  assert.match(s, /if \(!on \|\| paused \|\| !onhush\) return;/);
+  for (const ev of ['pointermove', 'pointerdown', 'focusin', 'focusout', 'scroll', 'keydown']) {
+    assert.match(s, new RegExp(`addEventListener\\('${ev}'`), ev);
+    assert.match(s, new RegExp(`removeEventListener\\('${ev}'`), ev);
+  }
+  assert.doesNotMatch(s, /requestAnimationFrame/); // no per-frame work
+  const T = src('./Title.svelte');
+  assert.match(T, /class:hush=\{trHush && trShow\}/);
+  assert.match(T, /\.hero\.hush \.info > :not\(\.actions\)/); // buttons row never hides
+  assert.match(T, /prefers-reduced-motion: reduce/);
+  const en = JSON.parse(src('./locales/en.json'));
+  assert.ok(en.title.trailerPauseTip && en.title.trailerPlayTip);
 });
