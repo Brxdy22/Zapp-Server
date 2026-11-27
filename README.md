@@ -102,8 +102,10 @@ Keep secrets such as `TMDB_KEY` and the password in an env file, not in the comp
 
 ```yaml
     tmpfs:
-      - /data/tmp:size=512m,uid=1000
+      - /data/tmp:size=2560m,uid=1000
 ```
+
+**Live rewind:** the seek bar goes back up to `LIVE_DVR_SECONDS` (default `600` = 10 min) on a playing channel. The segments are kept on the tmpfs, never re-read from the provider. Each channel gets a share of the tmpfs: its size, minus up to 256 MB kept for movies, split over `LIVE_MAX_STREAMS` (default 2) + 1 channels. A channel that would need more loses its oldest minutes. 10 minutes at 5-10 Mbit/s is 375-750 MB per channel, so give 2 live channels about 2.5 GB (`size=2560m`). With 512 MB, each channel gets 128 MB (about 3 minutes at 5 Mbit/s). RAM is used only while channels play. `LIVE_CHANNEL_MB` sets the per-channel cap directly.
 
 **GPU transcode:** movie transcodes use NVENC (`h264_nvenc`) when an NVIDIA GPU is passed to the container and works, else libx264. See the commented `deploy:` block in `docker-compose.example.yml`.
 

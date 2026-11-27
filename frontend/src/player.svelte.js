@@ -396,7 +396,11 @@ function serverReason(d) {
 // Live delay preset (Settings tab), read at each channel start
 const LIVE_SYNC = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).sync;
 const LIVE_MAX = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).max;
-const BACK_ACTIVE = 60; // s of played video kept for instant rewind (older parts reload from the server window)
+// s of played video kept for instant rewind. Older parts of the server window (LIVE_DVR_SECONDS, 10 min) reload
+// from Zapp's tmpfs on a seek (no upstream cost): a window-sized back buffer would hold ~400-700 MB of media in
+// the browser (over Chrome's source buffer quota, too much for a 1 GB TV stick). The seek bar range follows the
+// playlist (liveWin), so it grows with the window by itself.
+const BACK_ACTIVE = 60;
 // Muted (multiview) tiles: TV keeps less buffer (memory of a 1 GB stick, decoder feed), the web as before
 const MUTED = TV ? { ahead: 10, back: 4 } : { ahead: 20, back: 10 };
 

@@ -16,18 +16,34 @@ job starts numbering at epoch seconds so the sequence never goes backwards.
 import asyncio
 import json
 import logging
+import math
 import os
 import shutil
 import time
 import uuid as uuidlib
 from pathlib import Path
 
-# Live window = rewind range of the seek bar. 60 x ~2 s segments ~= 120 s.
-# Disk: one copy per channel on the shared tmpfs; SEG_CAP bounds it for
-# high-bitrate channels (oldest segments go first, window shrinks to fit).
-LIVE_SEGS = 59  # segments served to clients (~118 s); hls.js still sits ~12 s behind the edge
-LIST_SIZE = 60  # segments ffmpeg keeps in its playlist (>= LIVE_SEGS)
-SEG_CAP = 110 << 20  # max bytes of segments kept per channel (4 channels fit a 512 MB tmpfs)
+# Live window = rewind range of the seek bar (DVR). LIVE_DVR_SECONDS (default 600 = 10 min, 60..7200) of
+# ~2 s segments behind the player's live point; + 20 s for the live sync (hls.js sits 8-18 s behind the newest
+# segment) and the seek bar's pad from the oldest one. One copy per channel on the shared tmpfs, never an extra
+# upstream connection. Disk/RAM: each channel is capped (Live.cap: tmpfs size minus a VOD reserve, split over
+# the live slots + one leaving channel; LIVE_CHANNEL_MB overrides). A channel over its cap loses its oldest
+# segments (the window shrinks to fit), so a runaway bitrate never fills the tmpfs.
+def _env_int(name: str, dflt: int, lo: int, hi: int) -> int:
+    try:
+        v = int(os.environ.get(name, "") or dflt)
+    except ValueError:
+        v = dflt
+    return min(hi, max(lo, v))
+
+
+SEG_SECS = 2  # -hls_time
+DVR_SECONDS = _env_int("LIVE_DVR_SECONDS", 600, 60, 7200)
+LIVE_SEGS = math.ceil((DVR_SECONDS + 20) / SEG_SECS)  # segments served to clients
+LIST_SIZE = LIVE_SEGS + 1  # segments ffmpeg keeps in its playlist (>= LIVE_SEGS)
+SEG_CAP = 110 << 20  # per-channel cap when the tmp dir size is unknown (old default: 4 channels in 512 MB)
+CAP_MIN = 64 << 20  # never cap a channel below this (~100 s at 5 Mbit/s)
+VOD_RESERVE = 256 << 20  # tmpfs share kept for VOD remux segments (at most a quarter of the tmpfs)
 IDLE = 20  # no segment requests this long = nobody is playing
 GRACE = 1.5  # after the last viewer released (quick zap back / reload reuses the job)
 VIEWER_TTL = 30  # viewer with no playlist request this long is dropped
@@ -212,7 +228,7 @@ class Remux:
         self.started = self.last = time.time()
         self.start_seq = int(self.started)
         self.caught_up = False
-        self.min_seq = None  # oldest segment left after a SEG_CAP prune
+        self.min_seq = None  # oldest segment left after a cap prune
         self.proc = None
         self.pump = None
         self.fail = None  # {"reason": ...} once the job died for a known reason
@@ -513,14 +529,17 @@ class Remux:
             self.pump.cancel()
             await asyncio.wait({self.pump}, timeout=1)
         kick = asyncio.create_task(self._kick()) if self.connected else None
-        if self.proc and self.proc.returncode is None:
-            self.proc.terminate()
-            try:
-                await asyncio.wait_for(self.proc.wait(), 1)
-            except asyncio.TimeoutError:
-                self.proc.kill()
-                await self.proc.wait()
-        await asyncio.to_thread(shutil.rmtree, self.dir, True)
+        try:
+            if self.proc and self.proc.returncode is None:
+                self.proc.terminate()
+                try:
+                    await asyncio.wait_for(self.proc.wait(), 1)
+                except asyncio.TimeoutError:
+                    self.proc.kill()
+                    await self.proc.wait()
+        finally:
+            # segments always go with the job (tmpfs = RAM), even if ffmpeg teardown failed
+            await asyncio.to_thread(shutil.rmtree, self.dir, True)
         if kick:
             await kick
 
@@ -610,8 +629,23 @@ def _compose(text: str, keep: int, discs=(), past=(), head=None, min_seq: int | 
     return "\n".join(out) + "\n"
 
 
-def _prune(job) -> None:
-    """Free the oldest segments once a channel holds more than SEG_CAP. Files
+def channel_cap(total: int | None, max_live: int, env_mb: str | None = None) -> int:
+    """Per-channel segment bytes: LIVE_CHANNEL_MB if set, else the tmp dir size (total) minus the VOD reserve,
+    split over the live slots + one channel on its way out (a zap overlaps them); no live cap (0) counts 4."""
+    try:
+        mb = int(env_mb or 0)
+    except ValueError:
+        mb = 0
+    if mb > 0:
+        return mb << 20
+    if not total:
+        return SEG_CAP
+    budget = total - min(VOD_RESERVE, total // 4)
+    return max(CAP_MIN, budget // ((max_live or 4) + 1))
+
+
+def _prune(job, cap: int = SEG_CAP) -> None:
+    """Free the oldest segments once a channel holds more than cap. Files
     are emptied, not deleted: ffmpeg still deletes them itself later (no
     "failed to delete" noise); min_seq hides them from playlists/requests."""
     try:
@@ -631,13 +665,13 @@ def _prune(job) -> None:
                 for x in [x for x in segs if x[0] in gone]:
                     segs.remove(x)
                     x[2].unlink(missing_ok=True)
-        if sum(x[1] for x in segs) <= SEG_CAP:
+        if sum(x[1] for x in segs) <= cap:
             return
         segs.sort(reverse=True)
         total = 0
         for k, (_, size, _) in enumerate(segs):
             total += size
-            if total > SEG_CAP and k:
+            if total > cap and k:
                 job.min_seq = segs[k - 1][0]
                 for _, sz, q in segs[k:]:
                     if sz:
@@ -663,7 +697,22 @@ class Live:
         self.cold: dict[tuple[str, str], tuple[int, float, float]] = {}  # (uuid, start key) -> (misses, held until, at)
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
+        try:
+            total = shutil.disk_usage(self.root).total
+        except OSError:
+            total = 0
+        self.cap = channel_cap(total, MAX_LIVE, os.environ.get("LIVE_CHANNEL_MB"))
+        self.budget = total - min(VOD_RESERVE, total // 4) if total else 0
+        log.info("live window %d s (%d segments), cap %d MB per channel (tmp %d MB, %d live slots)",
+                 DVR_SECONDS, LIVE_SEGS, self.cap >> 20, total >> 20, MAX_LIVE)
         self.reaper = asyncio.create_task(self._reap())
+
+    def cap_now(self) -> int:
+        """Per-channel cap; more running jobs than the slots planned for (no live cap): split the budget."""
+        n = len(self.jobs)
+        if self.budget and n * self.cap > self.budget:
+            return max(CAP_MIN, self.budget // n)
+        return self.cap
 
     def _drop(self, job: Remux, idle: bool = False) -> asyncio.Task:
         """Remove job from the table if it is still the current one; stop it
@@ -705,6 +754,7 @@ class Live:
         while True:
             await asyncio.sleep(2)
             now = time.time()
+            cap = self.cap_now()
             for job in list(self.jobs.values()):
                 if job.should_stop(now):
                     idle = job.alive and now - job.last > IDLE
@@ -712,7 +762,7 @@ class Live:
                         log.info("%s: stopping (%s)", job.name, "idle, no segment requests" if idle else "no viewers")
                     self._drop(job, idle)
                 else:
-                    _prune(job)
+                    _prune(job, cap)
             n += 1
             if n % 30 == 0 and self.cold:
                 for k, c in list(self.cold.items()):

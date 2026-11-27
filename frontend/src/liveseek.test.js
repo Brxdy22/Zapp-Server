@@ -58,3 +58,19 @@ test('Live dock tile shows the window seek bar (LIVE button), lifted over the na
   assert.match(sb, /class:lift/);
   assert.match(sb, /onclick=\{live\}/); // go live
 });
+
+test('dev80.3: seek bar range = the served playlist (grows with LIVE_DVR_SECONDS), back buffer stays bounded', () => {
+  const p = src('./player.svelte.js');
+  assert.match(p, /const start = f\?\.length \? f\[0\]\.start/); // oldest listed segment
+  assert.match(p, /const BACK_ACTIVE = 60;/); // older parts reload from the server window, not held in the browser
+  assert.doesNotMatch(p, /backBufferLength: Infinity/);
+});
+
+test('dev80.3: 9 min back in a 10 min window is a rewind, not clamped', () => {
+  // window ~620 s of segments, live point 12 s behind the newest
+  const start = 0,
+    live = 608;
+  assert.equal(liveTarget(live - 540, start, live), live - 540);
+  assert.deepEqual(seekAct(live - 540, start, live), { dvr: true, to: null });
+  assert.deepEqual(seekAct(live - 700, start, live), { dvr: true, to: EDGE_PAD });
+});

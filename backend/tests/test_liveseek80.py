@@ -19,8 +19,8 @@ class LiveWindow(unittest.TestCase):
         self.assertGreaterEqual(window - safe_sync - pad, 60)
         self.assertLessEqual(live.LIVE_SEGS, live.LIST_SIZE)
 
-    def test_budget_unchanged(self):
-        # same tmpfs budget as before: 4 channels x SEG_CAP fit 512 MB
+    def test_fallback_cap_fits_old_tmpfs(self):
+        # tmp size unknown: the old per-channel cap (4 channels fit 512 MB)
         self.assertEqual(live.SEG_CAP, 110 << 20)
         self.assertLessEqual(4 * live.SEG_CAP, 512 << 20)
 
