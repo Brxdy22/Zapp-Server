@@ -20,7 +20,7 @@ services:
     volumes:
       - zapp-data:/data
     tmpfs:
-      - /data/tmp:size=512m,uid=1000  # live + movie segments in RAM
+      - /data/tmp:size=2560m,uid=1000  # live + movie segments in RAM (10 min live rewind for 2 channels)
     # Optional: NVIDIA GPU for movie transcodes (NVENC); without it libx264 is used
     # deploy:
     #   resources:

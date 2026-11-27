@@ -16,6 +16,7 @@ import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotli
 import { wakeAct, WAKE_MS, bgAct, BG_TICK } from './wake.js';
 import { applyAspect, aspectOf } from './aspect.js';
 import { srcOf, sameSrc } from './srcline.js';
+import { liveTarget, seekAct } from './liveseek.js';
 
 let Hls = null;
 let hlsP = null;
@@ -227,7 +228,10 @@ export function attach(i, el) {
   };
   window.zappJumps = () => console.table(window.__zj || []);
   el.addEventListener('timeupdate', () => (lastT = el.currentTime));
-  el.addEventListener('seeking', () => Math.abs(el.currentTime - lastT) > 1 && note('seeking'));
+  el.addEventListener('seeking', () => {
+    if (Math.abs(el.currentTime - lastT) > 1) note('seeking');
+    onSeek(i);
+  });
   el.addEventListener('waiting', () => note('waiting'));
   el.addEventListener('emptied', () => note('emptied'));
   // captions/subtitles the player exposes: off unless the viewer turned them on for this channel (livesubs.js)
@@ -392,7 +396,11 @@ function serverReason(d) {
 // Live delay preset (Settings tab), read at each channel start
 const LIVE_SYNC = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).sync;
 const LIVE_MAX = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).max;
-const BACK_ACTIVE = 60; // s of played video kept for instant rewind (older parts reload from the server window)
+// s of played video kept for instant rewind. Older parts of the server window (LIVE_DVR_SECONDS, 10 min) reload
+// from Zapp's tmpfs on a seek (no upstream cost): a window-sized back buffer would hold ~400-700 MB of media in
+// the browser (over Chrome's source buffer quota, too much for a 1 GB TV stick). The seek bar range follows the
+// playlist (liveWin), so it grows with the window by itself.
+const BACK_ACTIVE = 60;
 // Muted (multiview) tiles: TV keeps less buffer (memory of a 1 GB stick, decoder feed), the web as before
 const MUTED = TV ? { ahead: 10, back: 4 } : { ahead: 20, back: 10 };
 
@@ -721,8 +729,7 @@ function setDvr(r, on) {
   r.dvr = on;
   if (r.hls) r.hls.config.liveMaxLatencyDuration = on ? 1e6 : LIVE_MAX(); // no snap back to live while rewound
 }
-export function liveState() {
-  const r = R[P.active];
+function liveWin(r) {
   const v = r.video;
   const s = v?.seekable;
   if (!s?.length) return null;
@@ -733,10 +740,28 @@ export function liveState() {
   const f = d?.fragments;
   const start = f?.length ? f[0].start : s.start(0);
   const end = f?.length ? d.edge : s.end(s.length - 1);
-  const live = Math.max(start, Math.min(end, r.hls?.liveSyncPosition ?? end - LIVE_SYNC()));
+  return { start, live: Math.max(start, Math.min(end, h?.liveSyncPosition ?? end - LIVE_SYNC())) };
+}
+export function liveState() {
+  const r = R[P.active];
+  const w = liveWin(r);
+  if (!w) return null;
+  const v = r.video;
   const cur = v.currentTime;
-  if (r.dvr && cur >= live - 0.5 && !v.seeking) setDvr(r, false); // caught up (or hls.js jumped)
-  return { start, live, cur, dvr: r.dvr };
+  if (r.dvr && cur >= w.live - 0.5 && !v.seeking) setDvr(r, false); // caught up (or hls.js jumped)
+  return { start: w.start, live: w.live, cur, dvr: r.dvr };
+}
+// Any seek on a tile ('seeking' event: native controls bar, media keys, PiP window, the seek bar): behind the
+// live point = rewound, so hls.js stops pulling it back to live; before the window = its oldest safe spot.
+// Once per seek, never per frame. Native HLS (no hls.js) handles its own window.
+function onSeek(i) {
+  const r = R[i];
+  if (!r.hls) return;
+  const w = liveWin(r);
+  if (!w) return;
+  const a = seekAct(r.video.currentTime, w.start, w.live);
+  if (a.dvr !== r.dvr) setDvr(r, a.dvr);
+  if (a.to != null) r.video.currentTime = a.to;
 }
 export function goLive() {
   const r = R[P.active];
@@ -749,9 +774,10 @@ export function seekLive(t) {
   const r = R[P.active];
   const st = liveState();
   if (!st) return;
-  if (t >= st.live - 1) return goLive();
+  const to = liveTarget(t, st.start, st.live);
+  if (to == null) return goLive();
   setDvr(r, true);
-  r.video.currentTime = Math.max(st.start + 0.5, t);
+  r.video.currentTime = to;
 }
 
 // Live page dock target. On destroy, move the player out synchronously so the

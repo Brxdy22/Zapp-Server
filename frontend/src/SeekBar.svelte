@@ -11,7 +11,8 @@
   const step = $derived(S.skipStep); // Settings tab value, shared with the VOD player
   const nextStep = () => setSetting('skipStep', STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]);
 
-  let { tv = false, on = false } = $props();
+  // lift: Live dock tile, sits above the native <video controls> bar
+  let { tv = false, on = false, lift = false } = $props();
 
   let el;
   let track;
@@ -153,7 +154,7 @@
   }
 </script>
 
-<div class="seek" class:vis class:tv bind:this={el}>
+<div class="seek" class:vis class:tv class:lift bind:this={el}>
   <button class:jump={tv} onclick={() => skip(-step)} aria-label={t('player.seek.back', { n: step })} title={t('player.seek.backShort', { n: step })}>
     <svg viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5" /></svg>{#if tv}{step}s{/if}
   </button>
@@ -204,6 +205,10 @@
   .seek.vis {
     opacity: 1;
     pointer-events: auto;
+  }
+  .seek.lift {
+    bottom: 44px;
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
   }
   button {
     flex: none;
