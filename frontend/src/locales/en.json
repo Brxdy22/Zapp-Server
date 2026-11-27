@@ -48,7 +48,11 @@
       "skipHint": "Seconds per skip in movies, episodes and live rewind.",
       "skipAria": "Skip step in seconds",
       "autoNext": "Autoplay next episode",
-      "autoNextHint": "Short countdown at the end of an episode."
+      "autoNextHint": "Short countdown at the end of an episode.",
+      "trailers": "Trailers on title pages",
+      "trailersHint": "Movie and series pages play the trailer behind the title, with sound at your player volume. Never on kid profiles. Trailers load from YouTube: your device address is visible to Google.",
+      "trailersTv": "Trailers on TV",
+      "trailersTvHint": "Same on the TV app (off by default: small TV sticks have little memory)."
     },
     "layout": {
       "title": "Layout / UI",
@@ -1169,6 +1173,12 @@
     "viewAll": "View all"
   },
   "title": {
+    "trailer": "Trailer",
+    "trailerTip": "Play the trailer here, with sound",
+    "trailerStop": "Stop trailer",
+    "trailerMute": "Mute trailer",
+    "trailerUnmute": "Unmute",
+    "trailerMuteShort": "Mute",
     "notFoundSeries": "Series not found.",
     "notFoundMovie": "Movie not found.",
     "error": "Could not load details.",

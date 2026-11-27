@@ -277,6 +277,12 @@
           <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
           {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
         </div>
+        {#each ['trailers', 'trailersTv'] as k (k)}
+          <div class="row">
+            <div class="lbl"><b>{t(`settings.player.${k}`)}</b><small>{t(`settings.player.${k}Hint`)}</small></div>
+            {@render toggle(S[k], () => setSetting(k, !S[k]), t(`settings.player.${k}`))}
+          </div>
+        {/each}
         {#each [['audioLang', 'audio', [['', 'audioAuto']]], ['subLang', 'subs', [['', 'subsOff'], ['on', 'subsAny']]]] as [k, n, fixed] (k)}
           <div class="row">
             <div class="lbl"><b>{t(`tracks.settings.${n}`)}</b><small>{t(`tracks.settings.${n}Hint`)}</small></div>

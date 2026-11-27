@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gate, manualOk, okId } from './trgate.js';
+import { embedUrl, level, parse, cmd, LISTEN, blocked, SOUND_WAIT, YT } from './trailer.js';
+
+const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+const ID = 'dQw4w9WgXcQ';
+const base = { id: ID, on: true, kid: false, reduced: false, saveData: false, vod: false, live: false, hidden: false, stopped: false };
+
+test('okId: 11-char YouTube ids only', () => {
+  assert.equal(okId(ID), true);
+  for (const x of ['', 'short', ID + 'x', 'dQw4w9WgXc!', null, 5, undefined]) assert.equal(okId(x), false);
+});
+
+test('gate: every condition blocks autoplay', () => {
+  assert.equal(gate(base), true);
+  for (const [k, v] of [['id', ''], ['on', false], ['kid', true], ['reduced', true], ['saveData', true], ['vod', true], ['live', true], ['hidden', true], ['stopped', true]])
+    assert.equal(gate({ ...base, [k]: v }), false, k);
+  assert.equal(gate(null), false);
+});
+
+test('manualOk: Trailer button ignores the setting and reduced motion, never kids or over a playing title', () => {
+  assert.equal(manualOk({ ...base, on: false, reduced: true, stopped: true }), true);
+  for (const k of ['kid', 'vod', 'live', 'hidden']) assert.equal(manualOk({ ...base, [k]: true }), false, k);
+  assert.equal(manualOk({ ...base, id: 'x' }), false);
+});
+
+test('embedUrl: nocookie host, no controls, loop, JS API with origin, sound or muted', () => {
+  const u = new URL(embedUrl(ID, 'https://zapp.example', false));
+  assert.equal(u.origin, YT);
+  assert.equal(u.pathname, `/embed/${ID}`);
+  const q = Object.fromEntries(u.searchParams);
+  assert.equal(q.autoplay, '1');
+  assert.equal(q.mute, '0');
+  assert.equal(q.controls, '0');
+  assert.equal(q.disablekb, '1');
+  assert.equal(q.fs, '0');
+  assert.equal(q.loop, '1');
+  assert.equal(q.playlist, ID);
+  assert.equal(q.enablejsapi, '1');
+  assert.equal(q.origin, 'https://zapp.example');
+  assert.equal(new URL(embedUrl(ID, 'https://z', true)).searchParams.get('mute'), '1');
+});
+
+test('level: saved web level, never full; TV 100', () => {
+  assert.deepEqual(level(false, { volume: 0.3, muted: false }), { vol: 30, muted: false });
+  assert.deepEqual(level(false, { volume: 0.3, muted: true }), { vol: 30, muted: true });
+  assert.deepEqual(level(false, null), { vol: 50, muted: false }); // nothing saved: half, like the players
+  assert.deepEqual(level(false, { volume: 'x' }), { vol: 50, muted: false });
+  assert.deepEqual(level(false, { volume: 7 }), { vol: 100, muted: false }); // clamped junk
+  assert.deepEqual(level(false, { volume: 0 }), { vol: 1, muted: true });
+  assert.deepEqual(level(true, { volume: 0.2, muted: true }), { vol: 100, muted: false });
+});
+
+test('parse: YouTube widget messages, junk ignored', () => {
+  assert.deepEqual(parse('{"event":"onReady","id":1}'), { ev: 'ready' });
+  assert.deepEqual(parse('{"event":"onStateChange","info":1}'), { ev: 'state', v: 1 });
+  assert.deepEqual(parse('{"event":"infoDelivery","info":{"playerState":2,"currentTime":3}}'), { ev: 'state', v: 2 });
+  assert.equal(parse('{"event":"infoDelivery","info":{"currentTime":3}}'), null);
+  assert.deepEqual(parse({ event: 'onError', info: 150 }), { ev: 'error', v: 150 });
+  for (const x of ['', 'x', '{bad', null, 5, '[1]', '{"event":"other"}', '{' + 'x'.repeat(30000)]) assert.equal(parse(x), null);
+});
+
+test('cmd / LISTEN: widget command JSON', () => {
+  assert.deepEqual(JSON.parse(cmd('setVolume', [30])), { event: 'command', func: 'setVolume', args: [30], id: 1, channel: 'widget' });
+  assert.deepEqual(JSON.parse(cmd('mute')).args, []);
+  assert.equal(JSON.parse(LISTEN).event, 'listening');
+});
+
+test('blocked: browser refused sound -> muted fallback', () => {
+  const st = { muted: false, ours: false, played: false, ready: true, state: -1, waited: SOUND_WAIT };
+  assert.equal(blocked(st), true); // still unstarted after the wait
+  assert.equal(blocked({ ...st, state: 5 }), true); // cued
+  assert.equal(blocked({ ...st, state: 2, waited: 0 }), true); // paused by the browser at once
+  assert.equal(blocked({ ...st, waited: SOUND_WAIT - 1 }), false);
+  assert.equal(blocked({ ...st, state: 3 }), false); // buffering: wait
+  assert.equal(blocked({ ...st, state: 1 }), false);
+  assert.equal(blocked({ ...st, muted: true }), false); // already muted
+  assert.equal(blocked({ ...st, ours: true, state: 2 }), false); // we paused it (out of view)
+  assert.equal(blocked({ ...st, played: true, state: 2 }), false); // played with sound before
+  assert.equal(blocked({ ...st, ready: false }), false);
+});
+
+test('Trailer.svelte: inert layer, safe iframe, never writes zapp.volume', () => {
+  const s = src('./Trailer.svelte');
+  assert.match(s, /class="tr"[^>]*inert aria-hidden="true"/);
+  assert.match(s, /sandbox="allow-scripts allow-same-origin"/);
+  assert.match(s, /referrerpolicy="strict-origin-when-cross-origin"/);
+  assert.match(s, /tabindex="-1"/);
+  assert.match(s, /pointer-events: none/);
+  assert.doesNotMatch(s, /setItem/);
+  assert.match(s, /e\.origin !== YT/);
+});
+
+test('Title.svelte: trailer chunk lazy, Play stops it, kid + settings gate', () => {
+  const s = src('./Title.svelte');
+  assert.match(s, /\{#await import\('\.\/Trailer\.svelte'\)/);
+  assert.doesNotMatch(s, /from '\.\/trailer\.js'/); // only the tiny gate in the Title chunk
+  assert.match(s, /function playMain[^}]*trStop = true/);
+  assert.match(s, /kid: !!kidOf\(\)/);
+  assert.match(s, /on: ST\.trailers/);
+});

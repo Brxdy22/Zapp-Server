@@ -9,7 +9,9 @@ import { isAdmin } from './access.js';
 const KEY = 'zapp.settings';
 export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false, accent: '', theme: 'dark',
   // Track language prefs (tracks.js): '' = stream default / subtitles off
-  audioLang: '', subLang: '' };
+  audioLang: '', subLang: '',
+  // Title page trailers (dev82): web on, TV opt-in; kid profiles never (Title.svelte)
+  trailers: true, trailersTv: false };
 const LANG = /^[a-z]{2,3}$/;
 const OK = {
   audioLang: (v) => v === '' || (typeof v === 'string' && LANG.test(v)),
@@ -21,6 +23,8 @@ const OK = {
   guideWide: (v) => typeof v === 'boolean',
   accent: (v) => ACCENTS.includes(v),
   theme: (v) => v === 'dark' || v === 'light',
+  trailers: (v) => typeof v === 'boolean',
+  trailersTv: (v) => typeof v === 'boolean',
 };
 // hls.js live numbers per latency preset: sync = seconds behind the newest segment, max = jump back past it
 export const LATENCY = { low: { sync: 8, max: 14 }, normal: { sync: 12, max: 20 }, safe: { sync: 18, max: 30 } };

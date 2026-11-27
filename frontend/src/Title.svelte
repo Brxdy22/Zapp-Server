@@ -20,6 +20,10 @@
   import { collHref, collUrl, collTiles, getColl } from './coll.js';
   import { TV } from './tv.js';
   import { pageChips, chipTitle } from './qbadge.js';
+  import { S as ST } from './settings.svelte.js';
+  import { P as LP } from './player.svelte.js';
+  import { kidOf } from './profiles.svelte.js';
+  import { gate, manualOk } from './trgate.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -139,6 +143,7 @@
   // in progress (played marks: Zapp + AerioTV): Resume at the saved spot, Play from start beside it
   const at = $derived(target && !playing ? resumeAt(target.kind, target.id) : 0);
   function playMain(fromStart = false) {
+    trStop = true; // the trailer goes before the title starts
     if (target) play(target.kind, target.id, fromStart);
   }
   // More: watched / unwatched (movie, or every episode of the series), out of Continue watching
@@ -192,6 +197,56 @@
       : undefined,
   );
 
+  // Trailer (dev82): YouTube id in the details (Dispatcharr), played in the hero behind the shade (Trailer.svelte,
+  // lazy chunk). Autoplay with sound ~1.5 s after the backdrop is in and the browser is idle, when the setting
+  // is on for this device, not a kid profile, no reduced motion / data saver, nothing playing (VOD or live).
+  // Play / Resume / Stop / an error / a VOD or live start end it for this page visit; the Trailer button starts
+  // it with sound. Off, kid or no id: no timer, no chunk, no listener.
+  const trId = $derived(d?.trailer || '');
+  let trStop = $state(false); // no more autoplay on this visit
+  let trMan = $state(false); // Trailer button: play now (with sound)
+  let trBad = $state(false); // YouTube refused it (embed off / gone): button hidden
+  let trReady = $state(false); // autoplay wait done
+  const trBase = $derived({
+    id: trId,
+    kid: !!kidOf(),
+    vod: V.id != null,
+    live: !LP.off && !LP.paused,
+    hidden: false,
+  });
+  const trAuto = $derived(
+    !TV &&
+      !trBad &&
+      gate({
+        ...trBase,
+        on: ST.trailers,
+        reduced: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+        saveData: !!navigator.connection?.saveData,
+        stopped: trStop,
+      }),
+  );
+  const trCan = $derived(!TV && !trBad && manualOk(trBase)); // Trailer button shown
+  $effect(() => {
+    if (!trAuto || trReady || !(bgOn || !d?.backdrop)) return;
+    let stop = () => {};
+    const tm = setTimeout(() => (stop = whenIdle(() => (trReady = true), 1000)), 1500);
+    return () => (clearTimeout(tm), stop());
+  });
+  const trShow = $derived(trCan && (trMan || (trAuto && trReady)));
+  $effect(() => {
+    if (trBase.vod || trBase.live) untrack(() => (trReady || trMan) && trEnd('busy')); // no comeback when it stops
+  });
+  function trEnd(why) {
+    trMan = false;
+    trStop = true;
+    if (why === 'error') trBad = true;
+  }
+  function trToggle() {
+    if (trShow) return trEnd('user');
+    trStop = false;
+    trMan = true;
+  }
+
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
   const name = $derived(d?.name ?? s?.name ?? fb?.name ?? '');
   const year = $derived(d?.year ?? s?.year ?? fb?.year);
@@ -241,6 +296,11 @@
   <section class="hero" onfocusin={TV ? heroTop : undefined}>
     {#if d?.backdrop}
       <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
+    {/if}
+    {#if trShow}
+      {#await import('./Trailer.svelte') then M}
+        <M.default id={trId} onend={trEnd} />
+      {/await}
     {/if}
     <div class="shade"></div>
     <button class="back" onclick={() => back(series ? '#/series' : '#/movies')} aria-label={t('title.back')}>
@@ -295,6 +355,17 @@
             aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
           </button>
+          {#if trCan}
+            <button class="play ghost trailer" onclick={trToggle}
+              title={trShow ? t('title.trailerStop') : t('title.trailerTip')}>
+              {#if trShow}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 6h10v12H7z" /></svg>
+              {:else}
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M10 9l5 3-5 3z" /></svg>
+              {/if}
+              {trShow ? t('title.trailerStop') : t('title.trailer')}
+            </button>
+          {/if}
           {#if !series || eps.length || d}
             <button class="play ghost more" onclick={more} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
