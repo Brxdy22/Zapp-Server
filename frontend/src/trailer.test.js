@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gate, ready, manualOk, okId } from './trgate.js';
+import { gate, ready, manualOk, okId, lookOk } from './trgate.js';
 import { embedUrl, level, parse, cmd, LISTEN, blocked, SOUND_WAIT, YT, autoResume } from './trailer.js';
 import { idleClock, idleAct, idleTick, hush, IDLE_MS, THROTTLE_MS } from './trailer.js';
 
@@ -16,7 +16,7 @@ test('okId: 11-char YouTube ids only', () => {
 
 test('gate: every condition blocks autoplay', () => {
   assert.equal(gate(base), true);
-  for (const [k, v] of [['id', ''], ['on', false], ['kid', true], ['reduced', true], ['saveData', true], ['vod', true], ['live', true], ['hidden', true], ['stopped', true]])
+  for (const [k, v] of [['id', ''], ['on', false], ['kid', true], ['saveData', true], ['vod', true], ['live', true], ['hidden', true], ['stopped', true]])
     assert.equal(gate({ ...base, [k]: v }), false, k);
   assert.equal(gate(null), false);
 });
@@ -103,17 +103,17 @@ test('Title.svelte: trailer chunk lazy, Play stops it, kid + settings gate', () 
   assert.match(s, /on: TV \? ST\.trailersTv : ST\.trailers/); // dev84: TV opt-in
 });
 
-test('ready (dev83): TMDB lookup only when autoplay would run', () => {
+test('ready (dev83): autoplay state without the id', () => {
   const { id, ...env } = base;
   assert.equal(ready(env), true);
-  for (const k of ['kid', 'reduced', 'saveData', 'vod', 'live', 'hidden', 'stopped']) assert.equal(ready({ ...env, [k]: true }), false, k);
+  for (const k of ['kid', 'saveData', 'vod', 'live', 'hidden', 'stopped']) assert.equal(ready({ ...env, [k]: true }), false, k);
   assert.equal(ready({ ...env, on: false }), false);
   assert.equal(gate({ ...env, id: 'x' }), false); // still needs an id to play
 });
 
 test('Title.svelte (dev83): fallback asks once per title, only with TMDB data and no stored id', () => {
   const s = src('./Title.svelte');
-  assert.match(s, /if \(trId \|\| !d\?\.tmdb \|\| !d\.tmdb_id \|\| trFound\.has\(ck\) \|\| !ready\(trEnv\)\) return;/);
+  assert.match(s, /if \(trId \|\| !d\?\.tmdb \|\| !d\.tmdb_id \|\| trFound\.has\(ck\) \|\| !lookOk\(trEnv\)\) return;/);
   assert.match(s, /\/api\/vod\/trailer\?kind=/);
   assert.match(s, /whenIdle\(\(\) =>\s*fetch\(q\)/);
 });
@@ -177,4 +177,34 @@ test('Trailer.svelte (dev87): Pause button, user pause kept, hide listeners only
   assert.match(T, /prefers-reduced-motion: reduce/);
   const en = JSON.parse(src('./locales/en.json'));
   assert.ok(en.title.trailerPauseTip && en.title.trailerPlayTip);
+});
+
+test('dev89: reduced motion no longer blocks autoplay (the Trailers setting decides)', () => {
+  assert.equal(gate({ ...base, reduced: true }), true);
+  assert.doesNotMatch(src('./Title.svelte'), /matchMedia\('\(prefers-reduced-motion/);
+});
+
+test('lookOk (dev89): TMDB lookup whenever trailers are on, not only when autoplay would run now', () => {
+  const { id, ...env } = base;
+  for (const k of ['vod', 'live', 'stopped', 'reduced']) assert.equal(lookOk({ ...env, [k]: true }), true, k);
+  for (const k of ['kid', 'saveData', 'hidden']) assert.equal(lookOk({ ...env, [k]: true }), false, k);
+  assert.equal(lookOk({ ...env, on: false }), false); // trailers off: zero cost
+  assert.equal(lookOk(null), false);
+});
+
+test('Title.svelte (dev89): movies and series share one trailer path', () => {
+  const s = src('./Title.svelte');
+  assert.match(s, /\/api\/vod\/trailer\?kind=\$\{series \? 'series' : 'movie'\}&tmdb=\$\{d\.tmdb_id\}/);
+  assert.match(s, /const trId = \$derived\(d\?\.trailer \|\| trFb\)/); // stored id for both kinds
+  assert.doesNotMatch(s, /trAuto = \$derived\([^)]*series/); // autoplay gate has no kind condition
+  assert.doesNotMatch(s, /trCan = \$derived\([^)]*series/);
+  // a live tile counts only while it really plays; a failed backdrop does not hold the trailer back
+  assert.match(s, /live: !LP\.off && !LP\.paused && !!LP\.ch && !LT_\[LP\.active\]\?\.error/);
+  assert.match(s, /onerror=\{\(\) => \(bgBad = true\)\}/);
+  assert.match(s, /!\(bgOn \|\| bgBad \|\| !d\?\.backdrop\)/);
+});
+
+test('player (dev89): an emptied live element updates P.paused (load() fires no pause event)', () => {
+  const s = src('./player.svelte.js');
+  assert.match(s, /addEventListener\('emptied', \(\) => \{\s*unstall\(\);[^}]*if \(i === P\.active\) P\.paused = el\.paused;/);
 });

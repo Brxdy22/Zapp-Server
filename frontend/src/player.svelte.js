@@ -267,7 +267,12 @@ export function attach(i, el) {
     unstall();
     unslow(i);
   });
-  el.addEventListener('emptied', unstall);
+  el.addEventListener('emptied', () => {
+    unstall();
+    // dev89: a stop / fatal error empties the element (load(): paused turns true with no 'pause' event), so
+    // P.paused would stay false and the page would think live still plays (title page trailers never started)
+    if (i === P.active) P.paused = el.paused;
+  });
   el.addEventListener('pause', () => {
     unstall();
     r.wasPaused = true;

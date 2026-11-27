@@ -23,9 +23,9 @@
   import { TV } from './tv.js';
   import { pageChips, chipTitle } from './qbadge.js';
   import { S as ST } from './settings.svelte.js';
-  import { P as LP } from './player.svelte.js';
+  import { P as LP, T as LT_ } from './player.svelte.js';
   import { kidOf } from './profiles.svelte.js';
-  import { gate, ready, manualOk } from './trgate.js';
+  import { gate, lookOk, manualOk } from './trgate.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -41,6 +41,7 @@
   let err = $state(0); // 0 | 404 | 1 (other)
   const error = $derived(!err ? '' : err === 404 ? t(series ? 'title.notFoundSeries' : 'title.notFoundMovie') : t('title.error'));
   let bgOn = $state(false);
+  let bgBad = $state(false); // dev89: backdrop failed to load: the trailer does not wait for it
   const s = seed.get(ck);
   let fb = $state.raw(null); // index card (name, year, poster) the server sends with a failed details answer
   let tries = $state(0); // Retry re-runs the fetch
@@ -200,8 +201,8 @@
   );
 
   // Trailer (dev82): YouTube id in the details (Dispatcharr), played in the hero behind the shade (Trailer.svelte,
-  // lazy chunk). Autoplay with sound ~1.5 s after the backdrop is in and the browser is idle, when the setting
-  // is on for this device, not a kid profile, no reduced motion / data saver, nothing playing (VOD or live).
+  // lazy chunk). Autoplay with sound ~1.5 s after the backdrop is in (or failed) and the browser is idle, when
+  // the setting is on for this device, not a kid profile, no data saver, nothing playing (VOD or live).
   // Play / Resume / Stop / an error / a VOD or live start end it for this page visit; the Trailer button starts
   // it with sound. Off, kid or no id: no timer, no chunk, no listener.
   let trFb = $state(trFound.get(ck) || ''); // dev83: TMDB /videos answer (no stored id)
@@ -214,18 +215,19 @@
   const trEnv = $derived({
     kid: !!kidOf(),
     vod: V.id != null,
-    live: !LP.off && !LP.paused,
+    // dev89: live counts only while a tile really plays (a stopped / failed tile no longer holds trailers off)
+    live: !LP.off && !LP.paused && !!LP.ch && !LT_[LP.active]?.error,
     hidden: false,
     on: TV ? ST.trailersTv : ST.trailers, // dev84: TV opt-in (Settings > Trailers on TV)
-    reduced: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
     saveData: !!navigator.connection?.saveData,
     stopped: trStop,
   });
   const trBase = $derived({ ...trEnv, id: trId });
   const trAuto = $derived(!trBad && gate(trBase));
-  // No stored id: TMDB /videos once the page settled, only when it would autoplay (TMDB data on the page)
+  // No stored id: TMDB /videos once the page settled (TMDB data on the page). dev89: whenever trailers are on for
+  // this device (lookOk), not only when it would autoplay now: movies (few stored ids) lost the trailer otherwise
   $effect(() => {
-    if (trId || !d?.tmdb || !d.tmdb_id || trFound.has(ck) || !ready(trEnv)) return;
+    if (trId || !d?.tmdb || !d.tmdb_id || trFound.has(ck) || !lookOk(trEnv)) return;
     const q = `/api/vod/trailer?kind=${series ? 'series' : 'movie'}&tmdb=${d.tmdb_id}`;
     const stop = whenIdle(() =>
       fetch(q)
@@ -241,7 +243,7 @@
   });
   const trCan = $derived(!trBad && (!TV || ST.trailersTv) && manualOk(trBase)); // Trailer button shown (TV: opted in)
   $effect(() => {
-    if (!trAuto || trReady || !(bgOn || !d?.backdrop)) return;
+    if (!trAuto || trReady || !(bgOn || bgBad || !d?.backdrop)) return;
     let stop = () => {};
     const tm = setTimeout(() => (stop = whenIdle(() => (trReady = true), 1000)), 1500);
     return () => (clearTimeout(tm), stop());
@@ -309,7 +311,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions (TV: focus into the hero scrolls to the top) -->
   <section class="hero" class:hush={trHush && trShow} onfocusin={TV ? heroTop : undefined}>
     {#if d?.backdrop}
-      <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} />
+      <img class="bg" class:on={bgOn} src={img('backdrop', d.backdrop)} alt="" decoding="async" fetchpriority="high" onload={() => (bgOn = true)} onerror={() => (bgBad = true)} />
     {/if}
     {#if trShow}
       {#await import('./Trailer.svelte') then M}
