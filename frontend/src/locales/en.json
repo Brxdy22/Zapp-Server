@@ -1117,6 +1117,8 @@
     "unmute": "Unmute",
     "mute": "Mute",
     "volume": "Volume",
+    "fullscreen": "Fullscreen",
+    "fullscreenKey": "Fullscreen (F)",
     "closeEsc": "Close (Esc)",
     "chUp": "Channel up",
     "chDown": "Channel down",

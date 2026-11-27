@@ -1,18 +1,21 @@
 <script>
-  // Live DVR bar for the mini player. Shown on hover / focus / tap of its
-  // tile; polls the live window (2 Hz) only while shown.
+  // Live DVR bar of the web player (docked Live tile and mini player), at the bottom edge of the tile. Hides
+  // itself after IDLE_MS without activity (idle.js: one timer, passive listeners on the tile, removed on
+  // destroy); the cursor hides with it. Polls the live window (2 Hz) only while shown.
+  // dock: the docked Live tile; the bar replaces the native <video controls> there (play, sound, full screen;
+  // native full screen keeps the browser's own controls, Player.svelte).
   // tv: TV control bar row (TvBar.svelte): shown with the bar (on), in flow, track display only (the
-  // remote uses the jump / live buttons), jump buttons carry their time.
-  import { liveState, seekLive, goLive } from './player.svelte.js';
+  // remote uses the jump / live buttons), jump buttons carry their time. TvBar owns its own hide timer.
+  import { P, T, liveState, seekLive, goLive, togglePlay, setMuted, setVolume } from './player.svelte.js';
   import { S, setSetting } from './settings.svelte.js';
   import { t } from './i18n.svelte.js';
+  import { idler } from './idle.js';
 
   const STEPS = [10, 15, 20, 30];
   const step = $derived(S.skipStep); // Settings tab value, shared with the VOD player
   const nextStep = () => setSetting('skipStep', STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]);
 
-  // lift: Live dock tile, sits above the native <video controls> bar
-  let { tv = false, on = false, lift = false } = $props();
+  let { tv = false, on = false, dock = false, onfull = null } = $props();
 
   let el;
   let track;
@@ -20,55 +23,72 @@
   const vis = $derived(tv ? on : shown);
   let st = $state(null); // { start, live, cur, dvr }
   let drag = $state(null); // preview time while dragging
+  const muted = $derived(P.muted || !!T[P.active]?.autoMuted);
 
-  // Visibility from the parent tile: hover, keyboard focus, touch tap
+  // Auto-hide (web): activity on the tile shows the bar, holds keep it up
+  const CTRL = '.seek, .trk, .exit, .grab, .thead, .chip';
+  let ix = null;
   $effect(() => {
     if (tv) return;
     const tile = el.parentElement;
-    let hideT = 0;
-    let hover = false;
-    const hideIn = (ms) => {
-      clearTimeout(hideT);
-      hideT = setTimeout(() => {
-        if (!hover && !drag && !tile.contains(document.activeElement)) shown = false;
-      }, ms);
-    };
-    const enter = (e) => {
-      if (e.pointerType === 'touch') return;
-      hover = true;
-      clearTimeout(hideT);
-      shown = true;
-    };
+    const video = tile.querySelector('video');
+    const i = idler((v) => {
+      shown = v;
+      tile.classList.toggle('idle', !v); // cursor and the tile's other overlays (Player.svelte)
+    });
+    ix = i;
+    const o = { passive: true };
+    const move = (e) => e.pointerType !== 'touch' && i.poke();
+    const down = () => i.poke();
+    const over = (e) => e.pointerType !== 'touch' && i.hold('hover', !!e.target.closest?.(CTRL));
     const leave = (e) => {
       if (e.pointerType === 'touch') return;
-      hover = false;
-      hideIn(1200);
+      i.hold('hover', false);
+      i.soon(1200);
     };
-    const down = (e) => {
-      if (e.pointerType !== 'touch') return;
-      shown = true;
-      hideIn(3000);
+    // keys on the player or the page itself (player keys: space, m, arrows, f)
+    const key = (e) => {
+      const k = e.target;
+      if (tile.contains(k) || k === document.body || k === document.documentElement) i.poke();
     };
-    const fin = () => {
-      clearTimeout(hideT);
-      shown = true;
+    const fin = (e) => {
+      i.poke();
+      if (el.contains(e.target) && e.target.matches?.(':focus-visible')) i.hold('focus', true);
     };
     const fout = (e) => {
-      if (!tile.contains(e.relatedTarget)) hideIn(1200);
+      if (!el.contains(e.relatedTarget)) i.hold('focus', false);
     };
-    tile.addEventListener('pointerenter', enter);
-    tile.addEventListener('pointerleave', leave);
-    tile.addEventListener('pointerdown', down);
+    const sk = () => i.hold('seek', true);
+    const sd = () => i.hold('seek', false);
+    tile.addEventListener('pointermove', move, o);
+    tile.addEventListener('pointerdown', down, o);
+    tile.addEventListener('pointerover', over, o);
+    tile.addEventListener('pointerleave', leave, o);
     tile.addEventListener('focusin', fin);
     tile.addEventListener('focusout', fout);
+    addEventListener('keydown', key, o);
+    video?.addEventListener('seeking', sk, o);
+    video?.addEventListener('seeked', sd, o);
+    i.poke(); // shown on start, then hides
     return () => {
-      clearTimeout(hideT);
-      tile.removeEventListener('pointerenter', enter);
-      tile.removeEventListener('pointerleave', leave);
-      tile.removeEventListener('pointerdown', down);
+      i.dispose();
+      ix = null;
+      tile.classList.remove('idle');
+      tile.removeEventListener('pointermove', move, o);
+      tile.removeEventListener('pointerdown', down, o);
+      tile.removeEventListener('pointerover', over, o);
+      tile.removeEventListener('pointerleave', leave, o);
       tile.removeEventListener('focusin', fin);
       tile.removeEventListener('focusout', fout);
+      removeEventListener('keydown', key, o);
+      video?.removeEventListener('seeking', sk, o);
+      video?.removeEventListener('seeked', sd, o);
     };
+  });
+  // paused: stays up (like the VOD player)
+  $effect(() => {
+    const p = P.paused;
+    if (!tv) ix?.hold('paused', p);
   });
 
   // Poll only while shown; assign only on visible change (0.1 s)
@@ -122,6 +142,7 @@
     let raf = 0;
     let lx = e.clientX;
     drag = at(lx);
+    ix?.hold('drag', true);
     const move = (m) => {
       if (m.pointerId !== id) return;
       lx = m.clientX;
@@ -135,6 +156,7 @@
       cancelAnimationFrame(raf);
       const t = at(lx);
       drag = null;
+      ix?.hold('drag', false);
       if (m.type === 'pointerup') seekLive(t);
       poll();
     };
@@ -154,10 +176,7 @@
   }
 </script>
 
-<div class="seek" class:vis class:tv class:lift bind:this={el}>
-  <button class:jump={tv} onclick={() => skip(-step)} aria-label={t('player.seek.back', { n: step })} title={t('player.seek.backShort', { n: step })}>
-    <svg viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5" /></svg>{#if tv}{step}s{/if}
-  </button>
+<div class="seek" class:vis class:tv class:dock bind:this={el}>
   <div
     class="track"
     bind:this={track}
@@ -175,6 +194,14 @@
     <div class="rail"><div class="fill" style:transform={`scaleX(${pct / 100})`}></div></div>
     <div class="thumb" style:left={`${pct}%`}></div>
   </div>
+  {#if dock}
+    <button onclick={togglePlay} aria-label={P.paused ? t('player.play') : t('player.pause')} title={P.paused ? t('player.play') : t('player.pause')}>
+      <svg viewBox="0 0 24 24" class="solid"><path d={P.paused ? 'M7 5l12 7-12 7z' : 'M7 5h4v14H7zM13 5h4v14h-4z'} /></svg>
+    </button>
+  {/if}
+  <button class="bk" class:jump={tv} onclick={() => skip(-step)} aria-label={t('player.seek.back', { n: step })} title={t('player.seek.backShort', { n: step })}>
+    <svg viewBox="0 0 24 24"><path d="M11 7l-5 5 5 5M18 7l-5 5 5 5" /></svg>{#if tv}{step}s{/if}
+  </button>
   <span class="time">{atLive ? '' : `-${fmt(behind)}`}</span>
   <button class:jump={tv} onclick={() => skip(step)} aria-label={t('player.seek.fwd', { n: step })} title={t('player.seek.fwdShort', { n: step })} disabled={atLive}>
     {#if tv}{step}s{/if}<svg viewBox="0 0 24 24"><path d="M6 7l5 5-5 5M13 7l5 5-5 5" /></svg>
@@ -183,6 +210,17 @@
   <button class="live" class:on={atLive} onclick={live} aria-label={atLive ? t('player.seek.atLive') : t('player.seek.toLive')} title={t('player.seek.toLiveKey')}>
     <i></i>{t('player.seek.live')}
   </button>
+  {#if dock}
+    <button class="mute" onclick={() => setMuted(!muted)} aria-label={muted ? t('player.unmute') : t('player.mute')} title={muted ? t('player.unmute') : t('player.mute')}>
+      <svg viewBox="0 0 24 24"><path d={muted ? 'M4 9h4l5-4v14l-5-4H4zM17 9l5 6M22 9l-5 6' : 'M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8'} /></svg>
+    </button>
+    <input class="vol" type="range" min="0" max="1" step="0.05" value={muted ? 0 : P.volume} oninput={(e) => setVolume(+e.currentTarget.value)} aria-label={t('player.volume')} />
+    {#if onfull}
+      <button class="fsb" onclick={onfull} aria-label={t('player.fullscreen')} title={t('player.fullscreenKey')}>
+        <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+      </button>
+    {/if}
+  {/if}
 </div>
 
 <style>
@@ -200,15 +238,69 @@
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.15s;
+    transition: opacity 0.2s;
   }
   .seek.vis {
     opacity: 1;
     pointer-events: auto;
+    transition-duration: 0.1s; /* shows fast, fades out slower */
   }
-  .seek.lift {
-    bottom: 44px;
+  /* Live dock tile: the only control bar there (no native controls), bottom edge; the track gets its own
+     full-width row over the buttons (a narrow tile keeps a usable timeline) */
+  .seek.dock {
+    flex-wrap: wrap;
+    gap: 0 4px;
+    padding: 20px 8px 2px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
     text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+  }
+  .dock .track {
+    flex-basis: 100%;
+  }
+  /* mini player / TV row: back, track, time, forward (the track comes first in the DOM for the dock rows) */
+  .seek:not(.dock) .bk {
+    order: -1;
+  }
+  .dock .time {
+    order: 1;
+    min-width: 0;
+    padding-left: 4px;
+  }
+  .dock .mute {
+    order: 2;
+    margin-left: auto;
+  }
+  .dock .vol,
+  .dock .fsb {
+    order: 2;
+  }
+  .dock button {
+    width: 32px;
+    height: 32px;
+    font-size: 0.75rem;
+  }
+  .dock svg {
+    width: 18px;
+    height: 18px;
+  }
+  svg.solid {
+    fill: currentColor;
+    stroke: none;
+  }
+  .dock .step,
+  .dock .live {
+    width: auto;
+  }
+  .vol {
+    flex: none;
+    width: 72px;
+    accent-color: var(--accent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .seek,
+    .seek.vis {
+      transition: none;
+    }
   }
   button {
     flex: none;
@@ -346,7 +438,8 @@
   }
   @media (max-width: 700px) {
     .step,
-    .time {
+    .time,
+    .vol {
       display: none;
     }
   }

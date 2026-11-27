@@ -49,14 +49,18 @@ test('player: every seek goes through onSeek, the bar uses the same rules', () =
   assert.match(p, /liveMaxLatencyDuration = on \? 1e6 : LIVE_MAX\(\)/);
 });
 
-test('Live dock tile shows the window seek bar (LIVE button), lifted over the native controls', () => {
+test('dev86: Live dock tile seek bar at the bottom edge is its control bar (no native controls outside full screen)', () => {
   const pl = src('./Player.svelte');
-  assert.match(pl, /\{#if act && t\.ch && !t\.error && !TV\}\s*<!--[\s\S]*?-->\s*<SeekBar lift=\{docked\} \/>/);
-  assert.match(pl, /\.docked video:not\(:fullscreen\)::-webkit-media-controls-timeline/);
+  assert.match(pl, /\{#if act && t\.ch && !t\.error && !TV\}\s*<!--[\s\S]*?-->\s*<SeekBar dock=\{docked\} onfull=\{fullscreen\} \/>/);
+  assert.match(pl, /controls=\{act && !!t\.ch && !TV && !!fsEl && fsEl === videos\[i\]\}/);
+  assert.doesNotMatch(pl, /webkit-media-controls-timeline/);
   const sb = src('./SeekBar.svelte');
-  assert.match(sb, /lift = false/);
-  assert.match(sb, /class:lift/);
+  assert.doesNotMatch(sb, /lift/);
+  assert.match(sb, /dock = false/);
+  assert.match(sb, /bottom: 0;/);
   assert.match(sb, /onclick=\{live\}/); // go live
+  assert.match(sb, /onclick=\{togglePlay\}/);
+  assert.match(sb, /prefers-reduced-motion/);
 });
 
 test('dev80.3: seek bar range = the served playlist (grows with LIVE_DVR_SECONDS), back buffer stays bounded', () => {

@@ -173,6 +173,26 @@
     return true;
   }
 
+  // Native full screen (web): the video element alone, with the browser's own controls (outside it the Zapp
+  // seek bar is the control bar, SeekBar.svelte). One listener for the player.
+  let fsEl = $state(null);
+  $effect(() => {
+    if (TV) return;
+    const on = () => (fsEl = document.fullscreenElement ?? null);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  });
+  // Docked tile without native controls: a mouse click plays / pauses, a double click is full screen
+  // (touch: a tap only brings up the bar). Native full screen: the browser's own handling.
+  function vidClick(e, i) {
+    if (TV || fsEl || !docked || multi || i !== P.active || !T[i].ch || e.pointerType !== 'mouse') return;
+    togglePlay();
+  }
+  function vidDbl(i) {
+    if (TV || fsEl || i !== P.active || !T[i].ch) return;
+    fullscreen();
+  }
+
   function fullscreen() {
     if (TV) return P.ch && toFull(!P.full);
     const v = activeVideo();
@@ -438,7 +458,7 @@
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} controls={docked && act && !!t.ch && !TV} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
+        <video bind:this={videos[i]} controls={act && !!t.ch && !TV && !!fsEl && fsEl === videos[i]} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
         {#if docked && !t.ch}
           <!-- Empty tile: what to do next (web: this tile becomes the target, then a guide channel) -->
           <div class="empty" class:target={multi && act}>
@@ -487,9 +507,9 @@
           <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}{#await import('./Toolbox.svelte') then M}<M.default live look="overlay" video={activeVideo} hls={activeHls} akey={() => `ch:${T[P.active].ch?.id}`} />{/await}</span>
         {/if}
         {#if act && t.ch && !t.error && !TV}
-          <!-- docked: above the native controls (their timeline spans the whole media time, hidden where the
-               browser allows; a seek there still counts as a rewind: player.svelte.js onSeek) -->
-          <SeekBar lift={docked} />
+          <!-- bottom edge, auto-hides; docked: the tile's control bar (no native controls outside native full
+               screen, whose seeks still count as a rewind: player.svelte.js onSeek) -->
+          <SeekBar dock={docked} onfull={fullscreen} />
         {/if}
         {#if t.error}
           <div class="err" role="alert">
@@ -670,16 +690,24 @@
   .docked video {
     max-height: var(--dock-h, 55vh);
   }
-  /* Chromium: the native timeline spans the whole media time (0:00 .. hours) while only the live window is
-     there; the docked tile's SeekBar shows the window. Native full screen keeps the timeline (no SeekBar there). */
-  .docked video:not(:fullscreen)::-webkit-media-controls-timeline {
-    display: none;
+  /* Idle (SeekBar.svelte auto-hide): the cursor and the tile's overlays go with the bar; a focused one stays */
+  .screen:global(.idle),
+  .screen:global(.idle) video {
+    cursor: none;
   }
-  .docked video:not(:fullscreen)::-webkit-media-controls-current-time-display {
-    display: none;
+  .screen:global(.idle) .grab:not(:focus-visible),
+  .screen:global(.idle) .exit:not(:focus-visible),
+  .screen:global(.idle) .trk:not(:focus-within),
+  .screen:global(.idle) .thead:not(:focus-within) {
+    opacity: 0;
   }
-  .docked video:not(:fullscreen)::-webkit-media-controls-time-remaining-display {
-    display: none;
+  @media (prefers-reduced-motion: reduce) {
+    .grab,
+    .exit,
+    .trk,
+    .thead {
+      transition: none;
+    }
   }
   .head {
     display: flex;
