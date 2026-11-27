@@ -486,8 +486,10 @@
           <!-- audio/subtitle menu (lazy chunk) -->
           <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}{#await import('./Toolbox.svelte') then M}<M.default live look="overlay" video={activeVideo} hls={activeHls} akey={() => `ch:${T[P.active].ch?.id}`} />{/await}</span>
         {/if}
-        {#if !docked && act && t.ch && !t.error && !TV}
-          <SeekBar />
+        {#if act && t.ch && !t.error && !TV}
+          <!-- docked: above the native controls (their timeline spans the whole media time, hidden where the
+               browser allows; a seek there still counts as a rewind: player.svelte.js onSeek) -->
+          <SeekBar lift={docked} />
         {/if}
         {#if t.error}
           <div class="err" role="alert">
@@ -667,6 +669,17 @@
   }
   .docked video {
     max-height: var(--dock-h, 55vh);
+  }
+  /* Chromium: the native timeline spans the whole media time (0:00 .. hours) while only the live window is
+     there; the docked tile's SeekBar shows the window. Native full screen keeps the timeline (no SeekBar there). */
+  .docked video:not(:fullscreen)::-webkit-media-controls-timeline {
+    display: none;
+  }
+  .docked video:not(:fullscreen)::-webkit-media-controls-current-time-display {
+    display: none;
+  }
+  .docked video:not(:fullscreen)::-webkit-media-controls-time-remaining-display {
+    display: none;
   }
   .head {
     display: flex;
