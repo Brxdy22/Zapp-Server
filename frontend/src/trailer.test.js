@@ -99,7 +99,7 @@ test('Title.svelte: trailer chunk lazy, Play stops it, kid + settings gate', () 
   assert.doesNotMatch(s, /from '\.\/trailer\.js'/); // only the tiny gate in the Title chunk
   assert.match(s, /function playMain[^}]*trStop = true/);
   assert.match(s, /kid: !!kidOf\(\)/);
-  assert.match(s, /on: ST\.trailers/);
+  assert.match(s, /on: TV \? ST\.trailersTv : ST\.trailers/); // dev84: TV opt-in
 });
 
 test('ready (dev83): TMDB lookup only when autoplay would run', () => {
@@ -112,7 +112,17 @@ test('ready (dev83): TMDB lookup only when autoplay would run', () => {
 
 test('Title.svelte (dev83): fallback asks once per title, only with TMDB data and no stored id', () => {
   const s = src('./Title.svelte');
-  assert.match(s, /if \(TV \|\| trId \|\| !d\?\.tmdb \|\| !d\.tmdb_id \|\| trFound\.has\(ck\) \|\| !ready\(trEnv\)\) return;/);
+  assert.match(s, /if \(trId \|\| !d\?\.tmdb \|\| !d\.tmdb_id \|\| trFound\.has\(ck\) \|\| !ready\(trEnv\)\) return;/);
   assert.match(s, /\/api\/vod\/trailer\?kind=/);
   assert.match(s, /whenIdle\(\(\) =>\s*fetch\(q\)/);
+});
+
+test('TV (dev84): opt-in button, inert iframe skipped by the D-pad, visible ring on the Unmute button', () => {
+  const s = src('./Title.svelte');
+  assert.match(s, /trCan = \$derived\(!trBad && \(!TV \|\| ST\.trailersTv\) && manualOk/);
+  assert.doesNotMatch(s, /!TV && !trBad/);
+  const nav = src('./tvnav.js');
+  assert.match(nav, /!el\.closest\('\[inert\], \[aria-hidden="true"\]'\)/); // tvnav skips the iframe layer
+  assert.match(src('./tv.css'), /html\.tv \.trmute\.hot:focus-visible/);
+  assert.doesNotMatch(src('./Trailer.svelte'), /data-nav-first|autofocus/); // never the default focus
 });

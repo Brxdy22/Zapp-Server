@@ -140,7 +140,7 @@
   ></iframe>
 </div>
 <button
-  class="mute"
+  class="trmute"
   class:hot={muted}
   onclick={toggle}
   aria-pressed={muted}
@@ -182,7 +182,7 @@
     border: 0;
     pointer-events: none;
   }
-  .mute {
+  .trmute {
     position: absolute;
     top: 16px;
     right: 16px;
@@ -204,15 +204,15 @@
     cursor: pointer;
     backdrop-filter: blur(6px);
   }
-  .mute.hot {
+  .trmute.hot {
     background: var(--accent);
     border-color: transparent;
     color: var(--on-accent);
   }
-  .mute:hover {
+  .trmute:hover {
     filter: brightness(1.1);
   }
-  .mute svg {
+  .trmute svg {
     width: 24px;
     height: 24px;
     fill: none;

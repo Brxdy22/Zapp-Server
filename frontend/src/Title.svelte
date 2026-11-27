@@ -215,16 +215,16 @@
     vod: V.id != null,
     live: !LP.off && !LP.paused,
     hidden: false,
-    on: ST.trailers,
+    on: TV ? ST.trailersTv : ST.trailers, // dev84: TV opt-in (Settings > Trailers on TV)
     reduced: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
     saveData: !!navigator.connection?.saveData,
     stopped: trStop,
   });
   const trBase = $derived({ ...trEnv, id: trId });
-  const trAuto = $derived(!TV && !trBad && gate(trBase));
+  const trAuto = $derived(!trBad && gate(trBase));
   // No stored id: TMDB /videos once the page settled, only when it would autoplay (TMDB data on the page)
   $effect(() => {
-    if (TV || trId || !d?.tmdb || !d.tmdb_id || trFound.has(ck) || !ready(trEnv)) return;
+    if (trId || !d?.tmdb || !d.tmdb_id || trFound.has(ck) || !ready(trEnv)) return;
     const q = `/api/vod/trailer?kind=${series ? 'series' : 'movie'}&tmdb=${d.tmdb_id}`;
     const stop = whenIdle(() =>
       fetch(q)
@@ -238,7 +238,7 @@
     );
     return stop;
   });
-  const trCan = $derived(!TV && !trBad && manualOk(trBase)); // Trailer button shown
+  const trCan = $derived(!trBad && (!TV || ST.trailersTv) && manualOk(trBase)); // Trailer button shown (TV: opted in)
   $effect(() => {
     if (!trAuto || trReady || !(bgOn || !d?.backdrop)) return;
     let stop = () => {};
