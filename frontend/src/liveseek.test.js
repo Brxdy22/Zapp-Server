@@ -52,7 +52,8 @@ test('player: every seek goes through onSeek, the bar uses the same rules', () =
 test('dev86: Live dock tile seek bar at the bottom edge is its control bar (no native controls outside full screen)', () => {
   const pl = src('./Player.svelte');
   assert.match(pl, /\{#if act && t\.ch && !t\.error && !TV\}\s*<!--[\s\S]*?-->\s*<SeekBar dock=\{docked\} onfull=\{fullscreen\} \/>/);
-  assert.match(pl, /controls=\{act && !!t\.ch && !TV && !!fsEl && fsEl === videos\[i\]\}/);
+  assert.doesNotMatch(pl, /<video[^>]*controls/); // dev90: no native controls, full screen = the stage with the Zapp bar
+  assert.match(pl, /st\?\.requestFullscreen/);
   assert.doesNotMatch(pl, /webkit-media-controls-timeline/);
   const sb = src('./SeekBar.svelte');
   assert.doesNotMatch(sb, /lift/);

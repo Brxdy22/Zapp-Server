@@ -173,8 +173,8 @@
     return true;
   }
 
-  // Native full screen (web): the video element alone, with the browser's own controls (outside it the Zapp
-  // seek bar is the control bar, SeekBar.svelte). One listener for the player.
+  // Full screen (web, dev90): the stage (video + the Zapp seek bar, SeekBar.svelte); no native controls anywhere. (was: bare video)
+  // One listener for the player.
   let fsEl = $state(null);
   $effect(() => {
     if (TV) return;
@@ -185,11 +185,11 @@
   // Docked tile without native controls: a mouse click plays / pauses, a double click is full screen
   // (touch: a tap only brings up the bar). Native full screen: the browser's own handling.
   function vidClick(e, i) {
-    if (TV || fsEl || !docked || multi || i !== P.active || !T[i].ch || e.pointerType !== 'mouse') return;
+    if (TV || !docked || multi || i !== P.active || !T[i].ch || e.pointerType !== 'mouse') return;
     togglePlay();
   }
   function vidDbl(i) {
-    if (TV || fsEl || i !== P.active || !T[i].ch) return;
+    if (TV || i !== P.active || !T[i].ch) return;
     fullscreen();
   }
 
@@ -197,7 +197,10 @@
     if (TV) return P.ch && toFull(!P.full);
     const v = activeVideo();
     if (!v) return;
+    // dev90: the stage (video + Zapp seek bar + menus), not the bare video: the browser's own old controls are gone
+    const st = stages[P.active];
     if (document.fullscreenElement) document.exitFullscreen?.();
+    else if (st?.requestFullscreen) st.requestFullscreen().catch(() => v.requestFullscreen?.().catch(() => {}));
     else if (v.requestFullscreen) v.requestFullscreen().catch(() => {});
     else v.webkitEnterFullscreen?.(); // iOS Safari
   }
@@ -458,7 +461,7 @@
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} controls={act && !!t.ch && !TV && !!fsEl && fsEl === videos[i]} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
+        <video bind:this={videos[i]} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
         {#if docked && !t.ch}
           <!-- Empty tile: what to do next (web: this tile becomes the target, then a guide channel) -->
           <div class="empty" class:target={multi && act}>
@@ -577,6 +580,15 @@
   }
   .four video {
     max-height: calc(var(--dock-h, 55vh) / 2 - 2px);
+  }
+  .screen:fullscreen {
+    background: #000;
+  }
+  .screen:fullscreen video {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    object-fit: contain;
   }
   .screen[hidden] {
     display: none;
