@@ -1,6 +1,8 @@
 // One query cleanup for every search field: the Dashboard search box (CatSearch) and the Movies / Series grids.
 // Same rule as the backend (search.clean_q): whitespace runs -> one space, trimmed, at most MAX_Q chars. Matching
-// itself is server-side through search.fold (case, accents, ' vs ’ and punctuation never decide a match).
+// itself is server-side through search.fold / search.qforms (case, accents, punctuation never decide a match; dev80.1:
+// apostrophes in any spelling are dropped, so "Dont" = "Don't" = "Don’t", "OBrien" = "O'Brien"). Keep the query's
+// apostrophes as typed here: the backend uses them ("don't" also tries "don t").
 export const MAX_Q = 100;
 export const normQ = (s) => String(s ?? '').trim().replace(/\s+/g, ' ').slice(0, MAX_Q);
 

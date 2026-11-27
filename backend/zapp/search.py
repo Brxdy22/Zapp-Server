@@ -23,6 +23,20 @@ WORD = re.compile(r"\w+")
 
 # Latin letters NFKD does not split (no combining mark): plain-letter spelling
 LATIN_X = str.maketrans({"æ": "ae", "œ": "oe", "ø": "o", "ł": "l", "đ": "d", "ð": "d", "þ": "th", "ħ": "h", "ı": "i"})
+# dev80.1: apostrophes in every spelling keyboards / providers use (straight, curly, modifier letters, backtick,
+# acute, prime, fullwidth). fold() drops them ("Don't" -> "dont", "O'Brien" -> "obrien"); fold_split() is the
+# pre-dev80.1 rule (they split words: "don t"), still used for query variants and stable collection slugs.
+APOS = "'’‘‛ʼʻʹ`´′＇"
+_APOS_RE = re.compile(f"[{APOS}]")
+_AND_N = re.compile(f"(?<=\\w)[{APOS}][nN](?:[{APOS}]|(?!\\w))")  # "Rock'n'Roll" / "Rock'n Roll": 'n' is a word
+_DROP = {**LATIN_X, **{ord(c): None for c in APOS}}
+_SPLIT = {**LATIN_X, **{ord(c): " " for c in APOS}}
+# old-style query words split off an apostrophe ("don t", "mary s", "o brien"): joined back by qforms()
+CLITIC_AFTER = frozenset(("s", "t", "d", "m", "ll", "re", "ve"))
+CLITIC_BEFORE = frozenset(("o", "d", "l"))
+# a query's LAST word is often half typed ("the man in t..."): it joins only as the t of a n't word, or (s, d, m,
+# ll, re, ve) after a word of 3+ letters ("mary s" -> "marys"; "i m" stays: "im" would match half the library)
+NT = frozenset("don can won isn aren wasn weren didn doesn hasn haven hadn couldn wouldn shouldn ain mustn needn".split())
 
 
 def _latin(c) -> bool:
@@ -48,14 +62,79 @@ def unaccent(s: str) -> str:
 
 
 def fold(s: str) -> str:
-    """Lower case, accents dropped, punctuation runs -> one space ('Télé-Ciné 5' -> 'tele cine 5').
+    """Lower case, accents dropped, apostrophes dropped, other punctuation runs -> one space
+    ('Télé-Ciné 5' -> 'tele cine 5', "Don’t Stop" -> 'dont stop', "O'Brien" -> 'obrien').
     NFKD; combining marks dropped only after a Latin letter, so other scripts stay intact (NFC again).
     Used on both sides (titles once at index time, the query per call) so they always agree."""
     s = s or ""
     if s.isascii():  # fast path: most titles
+        s = s.lower()
+        if "'" in s or "`" in s:
+            s = _AND_N.sub(" n ", s).replace("'", "").replace("`", "")
+        return " ".join(WORD.findall(s))
+    return _fold_u(_AND_N.sub(" n ", s), _DROP)
+
+
+def fold_split(s: str) -> str:
+    """The pre-dev80.1 fold: apostrophes split words like other punctuation ("Don't" -> 'don t')."""
+    s = s or ""
+    if s.isascii():
         return " ".join(WORD.findall(s.lower()))
+    return _fold_u(s, _SPLIT)
+
+
+def fold_fts(s: str) -> str:
+    """fold() for a theme-index (FTS) column, plus the split words of its apostrophe words ("O'Brien" ->
+    'obrien o brien'): word searches that matched the old index ('brien') still match. No apostrophe: fold(s)."""
+    f = fold(s)
+    if not s or not _APOS_RE.search(s):
+        return f
+    have = set(f.split())
+    extra = [w for w in dict.fromkeys(fold_split(s).split()) if w not in have]
+    return f + " " + " ".join(extra) if extra else f
+
+
+def _join_clitics(fs: str) -> str:
+    """'don t stop' -> 'dont stop', 'mary s house' -> 'marys house', 'o brien' -> 'obrien', 'don t' -> 'dont' (an
+    old-style query: the apostrophe typed as a space). A last word joins only by the NT rule above ('the man in t' stays)."""
+    toks = fs.split()
+    if len(toks) < 2:
+        return fs
+    out = []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        last = i == len(toks) - 1
+        if out and t in CLITIC_AFTER and (not last or (out[-1] in NT if t == "t" else len(out[-1]) >= 3)):
+            out[-1] += t  # "i d do" -> "id do"; a leading "d" ("d artagnan") joins forward below
+        elif t in CLITIC_BEFORE and i + 1 < len(toks):
+            out.append(t + toks[i + 1])
+            i += 1
+        else:
+            out.append(t)
+        i += 1
+    return " ".join(out)
+
+
+def qforms(q: str) -> tuple:
+    """Folded forms a query matches on (first = fold(q), the main one): + the split fold when it typed an apostrophe
+    (matches a title index built before dev80.1), + clitics joined ('don t' -> 'dont'). Usually just (fold(q),)."""
+    f = fold(q)
+    if not f:
+        return ()
+    out = [f]
+    sp = fold_split(q) if _APOS_RE.search(q) else f
+    if sp != f:
+        out.append(sp)
+    j = _join_clitics(sp)
+    if j not in out:
+        out.append(j)
+    return tuple(out)
+
+
+def _fold_u(s: str, table) -> str:
     out, base = [], ""
-    for c in unicodedata.normalize("NFKD", s.casefold().translate(LATIN_X)):
+    for c in unicodedata.normalize("NFKD", s.casefold().translate(table)):
         if unicodedata.combining(c):
             if base and _latin(base):
                 continue
@@ -96,7 +175,9 @@ class Search:
     def channels(self, data, q: str):
         """(total, top channels) for query q. Rank: number exact, name prefix, number prefix,
         word start, anywhere; list order (channel number) within a rank."""
-        fq = fold(q)
+        fs = qforms(q)
+        fq = fs[0] if fs else ""
+        more = fs[1:]  # apostrophe variants (usually none): best rank of any form
         num = q.strip().replace(",", ".")
         isnum = bool(re.fullmatch(r"\d+(\.\d+)?", num))
         if not fq and not isnum:
@@ -115,6 +196,11 @@ class Search:
             elif fq and fq in fn:
                 r = 4
             else:
+                r = 5
+            if more and r > 1:
+                for f in more:
+                    r = min(r, 1 if fn.startswith(f) else 3 if " " + f in " " + fn else 4 if f in fn else 5)
+            if r == 5:
                 continue
             hits.append((r, i, c))
         hits.sort(key=lambda h: (h[0], h[1]))
@@ -160,22 +246,26 @@ class Search:
         """(total, top titles) of one Catalog for query q: fname (folded name) LIKE the folded query,
         escaped like Catalog.list. Rank: prefix (also after a leading article), word start, anywhere;
         a query with punctuation ('100%') puts titles holding it as typed first."""
-        fq = fold(q)
-        if not cat.ready or not fq:
+        fs = qforms(q)
+        if not cat.ready or not fs:
             return 0, []
         t, rd = cat.k.table, cat.rd()
-        e = self._esc(fq)
-        any_ = f"%{e}%"
-        total = rd.execute(f"SELECT COUNT(*) FROM {t} WHERE fname LIKE ? ESCAPE '\\'", (any_,)).fetchone()[0]
+        es = [self._esc(f) for f in fs]
+        like = "fname LIKE ? ESCAPE '\\'"
+        where = " OR ".join([like] * len(es))  # one form unless the query has apostrophe variants (qforms)
+        anys = [f"%{e}%" for e in es]
+        total = rd.execute(f"SELECT COUNT(*) FROM {t} WHERE {where}", anys).fetchone()[0]
         if not total:
             return 0, []
         raw = any(not (c.isalnum() or c.isspace() or c == "_") for c in q)
-        rank = ("(CASE WHEN fname LIKE ? ESCAPE '\\' OR fname LIKE ? ESCAPE '\\' OR fname LIKE ? ESCAPE '\\' "
-                "OR fname LIKE ? ESCAPE '\\' THEN 0 WHEN fname LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END)")
+        heads = [p for e in es for p in (f"{e}%", f"the {e}%", f"a {e}%", f"an {e}%")]
+        starts = [f"% {e}%" for e in es]
+        rank = (f"(CASE WHEN {' OR '.join([like] * len(heads))} THEN 0 WHEN {' OR '.join([like] * len(starts))} "
+                "THEN 1 ELSE 2 END)")
         first = "name NOT LIKE ? ESCAPE '\\', " if raw else ""
-        args = [any_] + ([f"%{self._esc(q)}%"] if raw else []) + [f"{e}%", f"the {e}%", f"a {e}%", f"an {e}%", f"% {e}%", TOP]
+        args = anys + ([f"%{self._esc(q)}%"] if raw else []) + heads + starts + [TOP]
         rows = rd.execute(
-            f"SELECT {cat._ccols()} FROM {t} WHERE fname LIKE ? ESCAPE '\\' "
+            f"SELECT {cat._ccols()} FROM {t} WHERE {where} "
             f"ORDER BY {first}{rank}, pop DESC, sname, id LIMIT ?",
             args).fetchall()
         return total, [{"kind": x["kind"], "id": x["id"], "name": x["name"], "year": x["year"], "poster": x["poster"]}

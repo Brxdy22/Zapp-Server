@@ -14,6 +14,13 @@ test('normQ: one cleanup for every search field (backend search.clean_q)', () =>
   assert.equal(normQ('x'.repeat(300)).length, MAX_Q);
 });
 
+test('normQ: dev80.1 apostrophe spellings reach the server as typed (it folds Dont = Don\'t = Don’t)', () => {
+  for (const q of ["Don't Stop", 'Don’t Stop', 'Donʼt Stop', 'Dont Stop', "O'Brien", "Rock 'n' Roll"]) {
+    assert.equal(normQ(`  ${q} `), q);
+  }
+  assert.equal(normQ("don't   stop"), "don't stop");
+});
+
 test('hiddenBy: matches the grid filters hide', () => {
   assert.equal(hiddenBy({ count: 0, all: 1 }), 1);
   assert.equal(hiddenBy({ count: 2, all: 5 }), 3);
