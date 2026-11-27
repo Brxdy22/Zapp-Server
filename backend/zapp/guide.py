@@ -5,6 +5,12 @@ Fetches -1 h..+26 h once; requests inside that span are trimmed from the cache, 
 each trimmed window is encoded + gzipped once per minute (Body).
 Later days (dev58 day pills): one Dispatcharr fetch per asked range, kept in memory only (LRU,
 30 min TTL, stale served on error), one fetch at a time, never written to SQLite.
+dev91 (S7) per-source EPG time offset: Settings key epgOffsets {EPG source id: minutes}. self.data / chunks stay
+as Dispatcharr sent them; view() shifts a channel's programmes by its EPG source's offset ONCE per data object
+and offsets version (cached), so every /api/guide body (grid, now/next, TV) and /api/reminders (chan_off) see
+the same times. No offsets set: view() is the data itself, no extra work or request. With offsets set the fetch
+range grows by the largest offset (the shifted window stays covered) and one /api/epg/epgdata/ map
+(EPG data id -> source) is read, cached SRC_TTL.
 """
 import asyncio
 import datetime as dt
@@ -24,6 +30,8 @@ BACK_H = 26  # a chunk may start this far back (today's local midnight)
 DAYS = 8  # a chunk must end within now + DAYS days
 CHUNK_TTL = 1800
 ALIGN = 15  # chunk start minutes step (half / quarter hour time zones)
+OFF_MAX = 720  # dev91: EPG offset minutes, -720..+720 (settings.fix_offsets)
+SRC_TTL = 6 * 3600  # EPG data id -> source map, read again after this (or on refresh: EPG changed)
 
 
 def _iso(t: dt.datetime) -> str:
@@ -93,6 +101,49 @@ def chunk_window(start, hours, now: dt.datetime):
     return lo, _iso(e)
 
 
+def _plus(s: str, sec: int) -> str:
+    return _iso(dt.datetime.fromisoformat(s[:-1] + "+00:00") + dt.timedelta(seconds=sec))
+
+
+def shift(data, cid_off):
+    """data with each channel in cid_off ({channel id str: minutes}) moved by its minutes; others shared as is.
+    Times are UTC instants, so a DST change day is plain arithmetic (the browser's local clock does the rest).
+    Programme times repeat a lot (hour / half hour starts): each distinct (time, offset) is converted once."""
+    if not cid_off:
+        return data
+    out = dict(data)
+    memo = {}
+    iso = dt.datetime.fromisoformat
+    for cid, m in cid_off.items():
+        progs = data.get(cid)
+        if not progs or not m:
+            continue
+        d = dt.timedelta(minutes=m)
+        mm = memo.setdefault(m, {})
+
+        def mv(t):
+            r = mm.get(t)
+            if r is None:
+                r = mm[t] = (iso(t[:-1]) + d).isoformat() + "Z"  # naive UTC: "YYYY-MM-DDTHH:MM:SS" + Z
+            return r
+
+        out[cid] = [{**p, "start": mv(p["start"]), "end": mv(p["end"])} for p in progs]
+    return out
+
+
+def chan_offsets(chans, src_of, offsets):
+    """{channel id str: minutes} for channels whose EPG source has a non-zero offset. chans: channel rows (epg =
+    Dispatcharr EPG data id), src_of: {EPG data id: source id}, offsets: {source id str: minutes}."""
+    if not offsets or not src_of:
+        return {}
+    out = {}
+    for c in chans:
+        m = offsets.get(str(src_of.get(c.get("epg"))))
+        if m:
+            out[str(c["id"])] = m
+    return out
+
+
 def _window(data, lo, hi, only=None):
     """Programmes overlapping lo..hi; only: channel ids (str) a kid profile may see, None = all."""
     res = {}
@@ -103,6 +154,11 @@ def _window(data, lo, hi, only=None):
         if keep:
             res[cid] = keep
     return Body({"start": lo, "end": hi, "channels": res})
+
+
+def pad_of(offs) -> int:
+    """Largest offset in minutes (the extra fetch range on each side), 0 = none."""
+    return max((abs(v) for v in offs.values()), default=0) if offs else 0
 
 
 class Guide:
@@ -122,8 +178,94 @@ class Guide:
         self.cbodies = Lru(16)  # (lo, hi, only) -> (data, Body)
         self.clock = asyncio.Lock()  # one Dispatcharr chunk fetch at a time (parallel EPG asks hurt)
         self.cfail = {}  # (lo, hi) -> no retry before (time)
+        self.offsets = {}  # dev91: {EPG source id str: minutes}, non-zero only (settings epgOffsets)
+        self.over = 0  # offsets version: bumps on every change (view / chan_off caches)
+        self.src_of = None  # {EPG data id: source id}, read only while an offset is set
+        self.src_at = 0.0
+        self.slock = asyncio.Lock()
+        self.stask = None  # background source map read
+        self.views = Lru(12)  # id(data) -> (data, chan_off dict, shifted)
+        self.coff = (None, -1, None, {})  # (channels data, over, src map, {channel id: minutes})
+
+    def set_offsets(self, offs):
+        """New epgOffsets (already clean). Caches drop at once; the base data is refetched in the background
+        when the fetch range must grow (stale served meanwhile, shifted by the new offsets)."""
+        offs = {str(k): int(v) for k, v in (offs or {}).items() if v}
+        if offs == self.offsets:
+            return
+        grow = pad_of(offs) > pad_of(self.offsets)
+        self.offsets = offs
+        self.over += 1
+        self.memo = {}
+        self.cbodies.clear()
+        self.views.clear()
+        if grow:
+            self.chunks.clear()  # later days fetched again with the wider range
+            if self.data is not None:
+                self.fetched = min(self.fetched, time.time() - TTL - 1)  # background refresh, never blocking
+        if offs and self.src_of is None and (self.stask is None or self.stask.done()):
+            try:
+                self.stask = asyncio.get_running_loop().create_task(self._read_src())  # warm: guide open stays quick
+            except RuntimeError:
+                pass  # no loop (tests): read on first use
+
+    async def _read_src(self):
+        async with self.slock:
+            if self.src_of is not None and time.time() - self.src_at <= SRC_TTL:
+                return  # read while we waited
+            try:
+                rows = await self.dc.get_json("/api/epg/epgdata/")
+                self.src_of = {r["id"]: r.get("epg_source") for r in rows if isinstance(r, dict) and "id" in r}
+                self.src_at = time.time()
+            except Exception as e:
+                log.warning("EPG source map read failed: %s", e)
+                self.src_at = time.time() - SRC_TTL + 60  # retry in a minute
+
+    async def _srcmap(self):
+        """{EPG data id: EPG source id}; only while an offset is set. First read awaited (one at a time), later
+        ones in the background (old map served). A failed read keeps the old map (or none: no shift)."""
+        if not self.offsets:
+            return None
+        if self.src_of is None:
+            await self._read_src()
+        elif time.time() - self.src_at > SRC_TTL and (self.stask is None or self.stask.done()):
+            self.stask = asyncio.create_task(self._read_src())
+        return self.src_of
+
+    async def chan_off(self):
+        """{channel id str: minutes} of channels with a non-zero offset ({} when none: no work). The same dict
+        object while channels, offsets and the source map stay (view() caches on it)."""
+        if not self.offsets:
+            return {}
+        src = await self._srcmap()
+        chans = await self.channels.get()
+        key = (chans, self.over, src)
+        hit = self.coff
+        if hit[0] is chans and hit[1] == self.over and hit[2] is src:
+            return hit[3]
+        m = chan_offsets(chans["channels"], src, self.offsets)
+        self.coff = (*key, m)
+        return m
+
+    async def view(self, data):
+        """data shifted by the offsets, once per data object and channel offsets (cached)."""
+        if not self.offsets or not data:
+            return data
+        cid_off = await self.chan_off()
+        if not cid_off:
+            return data
+        k = id(data)
+        hit = self.views.get(k)
+        if hit and hit[0] is data and hit[1] is cid_off:
+            return hit[2]
+        v = await asyncio.to_thread(shift, data, cid_off)
+        self.views.put(k, (data, cid_off, v))
+        return v
 
     async def _fetch_range(self, lo: str, hi: str):
+        pad = pad_of(self.offsets)  # shifted programmes must still cover lo..hi
+        if pad:
+            lo, hi = _plus(lo, -pad * 60), _plus(hi, pad * 60)
         r = await self.dc.get("/api/epg/grid/", params={"start": lo, "end": hi}, timeout=120)
         r.raise_for_status()
         chans = (await self.channels.get())["channels"]
@@ -151,6 +293,11 @@ class Guide:
         self.conn.commit()
         self.data, self.fetched, self.memo = data, now, {}
         self.span = self._next_span
+        if self.offsets:
+            try:
+                await self.view(data)  # dev91: shift once here, not on the next guide open
+            except Exception as e:
+                log.warning("guide offset view failed: %s", e)
 
     async def refresh(self):
         """Fetch now (channels or EPG changed on Dispatcharr, dwatch.py); errors raise to the caller."""
@@ -159,6 +306,7 @@ class Guide:
         self.chunks.clear()  # Dispatcharr EPG changed: later days fetched again on ask
         self.cbodies.clear()
         self.cfail = {}
+        self.src_at = 0.0  # EPG sources may have changed: map read again (when an offset is set)
 
     async def _background(self):
         try:
@@ -193,7 +341,8 @@ class Guide:
 
     async def body(self, hours: int, only=None) -> Body:
         """now-1 h..now+hours. only: a kid profile's channel ids (frozenset of str), None = all."""
-        data = await self._get_data()
+        base = await self._get_data()
+        data = await self.view(base)
         # Window to the minute: one encode + gzip per minute, shared by all clients
         now = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
         lo, hi = _iso(now - dt.timedelta(hours=1)), _iso(now + dt.timedelta(hours=hours))
@@ -202,7 +351,7 @@ class Guide:
         if hit and hit[0] is data:
             return hit[1]
         b = await asyncio.to_thread(_window, data, lo, hi, only)
-        if self.data is data:
+        if self.data is base:
             if len(self.memo) > 16:
                 self.memo = {}
             self.memo[k] = (data, b)
@@ -239,6 +388,7 @@ class Guide:
         """A chunk (chunk_window): trimmed from the base data when it covers lo..hi, else fetched."""
         base = await self._get_data()
         data = base if self.span[0] and self.span[0] <= lo and hi <= self.span[1] else await self._chunk(lo, hi)
+        data = await self.view(data)
         k = (lo, hi, only)
         hit = self.cbodies.get(k)
         if hit and hit[0] is data:

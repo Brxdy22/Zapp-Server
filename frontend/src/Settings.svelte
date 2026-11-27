@@ -295,6 +295,8 @@
         {/each}
       </section>
       {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
+      <!-- dev91: EPG time offset per source (web only: TVs may not change settings) -->
+      {#if shows(who, 'epgoff')}{#if !TV}{#await lazy(import('./EpgOffset.svelte'), 'epgoff') then M}<M.default />{/await}{/if}{/if}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
       </div>

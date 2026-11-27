@@ -190,9 +190,39 @@ async def reminders(request):
             return JSONResponse({"error": "bad body"}, status_code=400)
         now = time.time()
         rows = [r for r in (rem_row(x, now) for x in add) if r is not None]
+        off = await _rem_off(request.app.state)
+        if off:  # guide times (shifted) -> source times: stored + synced to AerioTV as Dispatcharr has them
+            rows = [_rem_shift(r, -off.get(str(r[0]), 0)) for r in rows]
+            dele = [_key_shift(k, off) for k in dele]
         s.edit_rems(rows, dele)
         s.changed()  # Dispatcharr push, debounced (no-op when sync is off)
-    return JSONResponse({"rows": s.rems(), "rev": s.rem_rev}, headers={"Cache-Control": "no-store"})
+    off = await _rem_off(request.app.state)
+    rows = s.rems()
+    if off:  # source times -> the guide's shifted times (offset changes apply to old reminders too)
+        rows = [_rem_shift(r, off.get(str(r[0]), 0)) for r in rows]
+    return JSONResponse({"rows": rows, "rev": s.rem_rev}, headers={"Cache-Control": "no-store"})
+
+
+async def _rem_off(st):
+    """{channel id str: minutes} of channels with an EPG offset ({} when none or no guide)."""
+    g = getattr(st, "guide", None)
+    if g is None or not g.offsets:
+        return {}
+    try:
+        return await g.chan_off()
+    except Exception:
+        return {}
+
+
+def _rem_shift(r, m):
+    return [r[0], r[1] + m * 60, r[2] + m * 60, *r[3:]] if m else r
+
+
+def _key_shift(k, off):
+    """"ch:start" (guide time) -> the stored key (source time)."""
+    ch, _, st = k.partition(":")
+    m = off.get(ch, 0)
+    return f"{ch}:{int(st) - m * 60}" if m and st.isdigit() else k
 
 
 async def sync_mode(request):
@@ -1124,6 +1154,7 @@ async def lifespan(app):
     app.state.sync = FavSync(app.state.dc, app.state.db, backup_dir=cfg.data_dir / "backups")
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
+    _apply_offsets(app.state, app.state.settings.get()["settings"]["epgOffsets"])  # dev91 EPG offsets
     app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync,
                               app.state.sources, {"movie": app.state.catalog, "series": app.state.series})
     app.state.dwatch.start()
@@ -1207,8 +1238,38 @@ async def settings_get_put(request):
             v = request.app.state.vod
             on = {s.mid for s in list(v.sources.values())}
             v.meta = {k: x for k, x in v.meta.items() if k in on}  # what plays now keeps its source
-        return JSONResponse(s.put(patch) if patch else s.get(), headers=h)
+        out = s.put(patch) if patch else s.get()
+        if "epgOffsets" in patch:
+            _apply_offsets(request.app.state, out["settings"]["epgOffsets"])
+        return JSONResponse(out, headers=h)
     return JSONResponse(s.get(), headers=h)
+
+
+def _apply_offsets(st, offs):
+    """dev91: Settings epgOffsets -> the guide (shift once, guide.py) and the reminders' keep-until slack (a
+    reminder of a show moved later must not drop when its source-time end passes)."""
+    g = getattr(st, "guide", None)
+    if g is not None:
+        g.set_offsets(offs)
+    sy = getattr(st, "sync", None)
+    if sy is not None:
+        sy.rem_slack = max([0, *offs.values()]) * 60
+
+
+async def epg_sources(request):
+    """GET /api/settings/epg-sources (Settings > EPG time offset): Dispatcharr's EPG sources (id, name, type) with
+    their offset in minutes (0 = none). Web only (devices.DENY), names come from Dispatcharr at run time."""
+    st = request.app.state
+    offs = st.settings.get()["settings"]["epgOffsets"]
+    try:
+        rows = await st.dc.get_json("/api/epg/sources/")
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    out = [{"id": r["id"], "name": str(r.get("name") or r["id"]), "type": str(r.get("source_type") or ""),
+            "offset": offs.get(str(r["id"]), 0)}
+           for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict) and isinstance(r.get("id"), int)]
+    out.sort(key=lambda r: (r["name"].lower(), r["id"]))
+    return JSONResponse({"sources": out, "max": zsettings.OFF_MAX}, headers={"Cache-Control": "no-store"})
 
 
 async def settings_action(request):
@@ -1237,6 +1298,7 @@ app = Starlette(
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),
         Route("/api/settings/action/{name}", settings_action, methods=["POST"]),
+        Route("/api/settings/epg-sources", epg_sources),
         Route("/api/channels", channels),
         Route("/api/guide", guide),
         Route("/api/favourites", favourites),

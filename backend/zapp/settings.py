@@ -28,7 +28,27 @@ DEFAULTS = {
     "subLang": "",  # subtitles: "" off, "on" any track, or an ISO 639 code
     "trailers": True,  # dev81: title page trailer autoplay (web); kid profiles never
     "trailersTv": False,  # dev81: same on TV (html.tv), opt-in (second decoder + YouTube page on small devices)
+    "epgOffsets": {},  # dev91: {EPG source id (str): minutes -720..720}, guide times shifted per source (guide.py)
 }
+OFF_MAX = 720  # same as guide.OFF_MAX and frontend/src/epgoff.js MAX
+OFF_KEYS = 64  # EPG sources kept in epgOffsets
+_SRC_ID = re.compile(r"[0-9]{1,12}")
+
+
+def ok_offsets(v) -> bool:
+    """{source id (digits): int minutes}; any int is accepted here and clamped by fix_offsets."""
+    return (isinstance(v, dict) and len(v) <= OFF_KEYS
+            and all(isinstance(k, str) and _SRC_ID.fullmatch(k) and type(x) is int for k, x in v.items()))
+
+
+def fix_offsets(v) -> dict:
+    """Clamp to -OFF_MAX..OFF_MAX, drop zeros (0 = no change, the default)."""
+    out = {}
+    for k, x in v.items():
+        x = max(-OFF_MAX, min(OFF_MAX, x))
+        if x:
+            out[k] = x
+    return out
 _LANG = re.compile(r"[a-z]{2,3}")
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
@@ -43,7 +63,9 @@ _OK = {
     "subLang": lambda v: v in ("", "on") or (type(v) is str and bool(_LANG.fullmatch(v))),
     "trailers": lambda v: type(v) is bool,
     "trailersTv": lambda v: type(v) is bool,
+    "epgOffsets": ok_offsets,
 }
+_FIX = {"epgOffsets": fix_offsets}  # applied after the check (clean, stored)
 MAX_BODY = 4096
 
 
@@ -57,7 +79,7 @@ def clean(raw) -> dict | None:
             continue  # newer/older frontend: ignore
         if not _OK[k](v):
             return None
-        out[k] = v
+        out[k] = _FIX[k](v) if k in _FIX else v
     return out
 
 
@@ -75,7 +97,7 @@ class Settings:
             except ValueError:
                 continue
             if k in _OK and _OK[k](v):
-                out[k] = v
+                out[k] = _FIX[k](v) if k in _FIX else v
         return out
 
     def get(self) -> dict:

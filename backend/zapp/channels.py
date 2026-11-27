@@ -134,6 +134,9 @@ class Channels:
                 "logo_id": c.get("effective_logo_id", c.get("logo_id")),
                 "tvg_id": c.get("effective_tvg_id", c.get("tvg_id")),
             }
+            e = c.get("effective_epg_data_id", c.get("epg_data_id"))
+            if e is not None:
+                row["epg"] = e  # dev91: EPG data id -> its EPG source's time offset (guide.py); absent = none
             if c.get("is_adult"):
                 row["adult"] = True  # Dispatcharr's adult flag: never in a kid profile (dev65); absent = not adult
             catchup(row, c)

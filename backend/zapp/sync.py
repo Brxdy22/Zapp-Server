@@ -320,6 +320,7 @@ class FavSync:
         self.prog_rev = 0  # bumps when pulled progress changed (frontend refetches played marks)
         self.seen = None  # hash of the value as last read (peek / dwatch.py)
         self.rem_rev = 0  # bumps when the reminders changed (browsers / TVs refetch /api/reminders)
+        self.rem_slack = 0  # dev91: seconds a reminder is kept past its source-time end (largest EPG offset ahead)
         self.device_id = self._meta("aerio.deviceId")
         if not self.device_id:
             self.device_id = str(uuid.uuid4()).upper()
@@ -362,13 +363,13 @@ class FavSync:
     def rems(self) -> list:
         raw = self._meta("rem.rows")
         try:
-            return rems_clean(json.loads(raw), time.time()) if raw else []
+            return rems_clean(json.loads(raw), time.time() - self.rem_slack) if raw else []
         except ValueError:
             return []
 
     def set_rems(self, rows):
         """Store the list; any change bumps rem_rev (status "rem": the profile's other devices refetch)."""
-        rows = rems_clean(rows, time.time())
+        rows = rems_clean(rows, time.time() - self.rem_slack)
         if rows == self.rems():
             return rows
         self._set_meta("rem.rows", json.dumps(rows, separators=(",", ":"), ensure_ascii=False))
@@ -476,8 +477,9 @@ class FavSync:
             log.warning("[DSYNC] malformed %s reminders, left alone", self.key)
         else:
             rrows, readable = rv
-            rkeys = [rem_key(r) for r in rrows if r[2] > now]
-            rems = self.set_rems(merge_rems(self.rem_base() if readable else None, self.rems(), rrows, now))
+            cut = now - self.rem_slack  # same keep-until as rems() (no push loop over kept rows)
+            rkeys = [rem_key(r) for r in rrows if r[2] > cut]
+            rems = self.set_rems(merge_rems(self.rem_base() if readable else None, self.rems(), rrows, cut))
         self.last_pull = now
         fav_same = result is None or result == remote
         rem_same = rems is None or [rem_key(r) for r in rems] == rkeys

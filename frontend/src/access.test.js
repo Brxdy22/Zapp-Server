@@ -26,6 +26,7 @@ test('Settings hides every admin section behind shows(who, ...)', () => {
   const gate = {
     profiles: "import('./ProfilesSettings.svelte')",
     providers: "import('./ProviderOrder.svelte')",
+    epgoff: "import('./EpgOffset.svelte')",
     data: "act('reindex'",
     backup: '<StateIO />',
     devices: "import('./Devices.svelte')",
