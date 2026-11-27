@@ -1181,6 +1181,8 @@
     "trailerMute": "Mute trailer",
     "trailerUnmute": "Unmute",
     "trailerMuteShort": "Mute",
+    "trailerPauseTip": "Pause trailer",
+    "trailerPlayTip": "Play trailer",
     "notFoundSeries": "Series not found.",
     "notFoundMovie": "Movie not found.",
     "error": "Could not load details.",

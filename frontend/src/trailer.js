@@ -51,6 +51,35 @@ export const PLAYING = 1;
  *  once, or still not playing SOUND_WAIT after ready (unstarted / cued; buffering waits). */
 export const SOUND_WAIT = 2500;
 export function blocked(st) {
-  if (!st || st.muted || st.ours || st.played) return false;
+  if (!st || st.muted || st.ours || st.user || st.played) return false;
   return st.state === 2 || (!!st.ready && st.waited >= SOUND_WAIT && st.state !== PLAYING && st.state !== 3);
 }
+
+// Pause (dev87): st.user = the user paused it. Back in view resumes only what we paused (out of view), never a
+// user pause; Play by the user clears both.
+export const autoResume = (st) => !!(st && st.ours && !st.user);
+
+// Details auto-hide (dev87): while the trailer plays, the hero text fades after IDLE_MS without activity (mouse,
+// touch, key / D-pad, focus, scroll); the buttons row stays. One clock per playing trailer, activity throttled.
+export const IDLE_MS = 4000;
+export const THROTTLE_MS = 200;
+export const idleClock = (now) => ({ last: now, idle: false });
+/** Activity at now: true = counted (the clock restarted); throttled while awake, always counted when idle */
+export function idleAct(c, now) {
+  if (!c.idle && now - c.last < THROTTLE_MS) return false;
+  c.last = now;
+  c.idle = false;
+  return true;
+}
+/** Timer check at now: ms left until idle (> 0: check again then), 0 = idle now */
+export function idleTick(c, now) {
+  const left = c.last + IDLE_MS - now;
+  if (left <= 0) {
+    c.idle = true;
+    return 0;
+  }
+  return left;
+}
+/** Hide the details? s: { playing (trailer on screen, not paused), idle, hover (mouse on the details),
+ *  hold (focus on a detail that would hide: a genre / crew link) } */
+export const hush = (s) => !!(s && s.playing && s.idle && !s.hover && !s.hold);

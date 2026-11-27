@@ -5,12 +5,16 @@
   // zapp.volume, TV 100); the browser refusing sound -> muted + Unmute shown. One big Mute / Unmute button.
   // Out of view (< 30 % of the hero) -> paused, back -> plays. Tab hidden / page hidden -> onend('hidden') and
   // the page removes this component (iframe gone = silence at once, decoder freed). Never writes zapp.volume.
-  import { YT, embedUrl, level, parse, cmd, LISTEN, PLAYING, blocked, SOUND_WAIT } from './trailer.js';
+  // dev87: Pause / Play button (a user pause stays: no resume when back in view). While it plays, the page's
+  // details fade after IDLE_MS idle (onhush(true)); listeners on the hero only while playing and not paused.
+  import { YT, embedUrl, level, parse, cmd, LISTEN, PLAYING, blocked, SOUND_WAIT, autoResume } from './trailer.js';
+  import { idleClock, idleAct, idleTick, hush, IDLE_MS } from './trailer.js';
   import { t } from './i18n.svelte.js';
   import { TV } from './tv.js';
 
-  // id: YouTube id; sound: start with sound (false = start muted); onstate(playing); onend(reason)
-  let { id, sound = true, onstate, onend } = $props();
+  // id: YouTube id; sound: start with sound (false = start muted); onstate(playing); onend(reason);
+  // onhush(hide): hide the page's details now (idle while playing) or show them again
+  let { id, sound = true, onstate, onend, onhush } = $props();
 
   const readVol = () => {
     try {
@@ -28,8 +32,9 @@
   // svelte-ignore state_referenced_locally
   const src = embedUrl(id, location.origin, m0);
   let on = $state(false); // playing (iframe faded in)
+  let paused = $state(false); // the user paused it
   let box, frame;
-  const st = { muted: m0, ours: false, played: false, state: null, ready: false, waited: 0 };
+  const st = { muted: m0, ours: false, user: false, played: false, state: null, ready: false, waited: 0 };
   let readyAt = 0;
 
   const post = (m) => frame?.contentWindow?.postMessage(m, YT);
@@ -46,14 +51,20 @@
     else {
       st.played = true; // a tap: the browser allows sound now
       soundOn();
-      run('playVideo');
+      if (!paused) run('playVideo');
     }
+  }
+  function pauseToggle() {
+    paused = !paused;
+    st.user = paused;
+    st.ours = false;
+    run(paused ? 'pauseVideo' : 'playVideo');
   }
   function fallback() {
     muted = true;
     st.muted = true;
     run('mute');
-    run('playVideo');
+    if (!st.user) run('playVideo');
   }
 
   $effect(() => {
@@ -78,7 +89,7 @@
         readyAt = Date.now();
         if (muted) run('mute');
         else soundOn();
-        run('playVideo');
+        run(st.user ? 'pauseVideo' : 'playVideo');
         if (!muted) waitT = setTimeout(check, SOUND_WAIT + 50);
       } else if (m.ev === 'state') {
         if (m.v === st.state) return;
@@ -86,12 +97,13 @@
         if (m.v === PLAYING) {
           if (!st.muted) st.played = true;
           st.ours = false;
+          if (st.user) run('pauseVideo'); // paused before the player was ready (autoplay=1 started it)
           if (!on) {
             on = true;
             onstate?.(true);
           }
         } else if (m.v === 0) {
-          run('playVideo'); // loop (playlist=id loops too; this covers a missed restart)
+          if (!st.user) run('playVideo'); // loop (playlist=id loops too; this covers a missed restart)
         } else if (blocked({ ...st, waited: 0 })) fallback();
       } else if (m.ev === 'error') onend?.('error');
     };
@@ -108,9 +120,13 @@
         ([e]) => {
           if (!st.ready) return;
           if (e.intersectionRatio < 0.3) {
+            if (st.user) return; // already paused by the user: stays theirs
             st.ours = true;
             run('pauseVideo');
-          } else if (st.ours) run('playVideo');
+          } else if (autoResume(st)) {
+            st.ours = false;
+            run('playVideo');
+          }
         },
         { threshold: [0, 0.3] },
       );
@@ -126,6 +142,66 @@
       if (on) onstate?.(false);
     };
   });
+
+  // Details auto-hide: only while it plays and the user has not paused it (paused / stopped = details shown)
+  $effect(() => {
+    if (!on || paused || !onhush) return;
+    const hero = box?.closest('.hero');
+    if (!hero) return;
+    const info = hero.querySelector('.info');
+    const now = () => performance.now();
+    const c = idleClock(now());
+    let hover = false;
+    let hold = false;
+    let cur = false;
+    let tm = 0;
+    const sync = () => {
+      const h = hush({ playing: true, idle: c.idle, hover, hold });
+      if (h !== cur) onhush((cur = h));
+    };
+    const tick = () => {
+      const left = idleTick(c, now());
+      tm = left ? setTimeout(tick, left) : 0;
+      sync();
+    };
+    const act = () => {
+      if (!idleAct(c, now())) return;
+      if (!tm) tm = setTimeout(tick, IDLE_MS);
+      sync();
+    };
+    // focus on a detail that would hide (genre / crew link) keeps them shown; the buttons stay visible anyway
+    const held = (el) => !!el && hero.contains(el) && !el.closest('.actions, .trctl, .back');
+    const fin = (e) => ((hold = held(e.target)), act(), sync());
+    const fout = (e) => ((hold = held(e.relatedTarget)), sync());
+    const ein = (e) => e.pointerType === 'mouse' && ((hover = true), act(), sync());
+    const eout = (e) => e.pointerType === 'mouse' && ((hover = false), act(), sync());
+    const o = { passive: true };
+    const oc = { passive: true, capture: true };
+    hero.addEventListener('pointermove', act, o);
+    hero.addEventListener('pointerdown', act, o);
+    hero.addEventListener('focusin', fin);
+    hero.addEventListener('focusout', fout);
+    info?.addEventListener('pointerenter', ein, o);
+    info?.addEventListener('pointerleave', eout, o);
+    // scroll: capture on the document catches any scroller (the page box on wide screens, the window on phones)
+    document.addEventListener('scroll', act, oc);
+    document.addEventListener('wheel', act, o);
+    document.addEventListener('keydown', act, oc);
+    tm = setTimeout(tick, IDLE_MS);
+    return () => {
+      clearTimeout(tm);
+      hero.removeEventListener('pointermove', act, o);
+      hero.removeEventListener('pointerdown', act, o);
+      hero.removeEventListener('focusin', fin);
+      hero.removeEventListener('focusout', fout);
+      info?.removeEventListener('pointerenter', ein, o);
+      info?.removeEventListener('pointerleave', eout, o);
+      document.removeEventListener('scroll', act, oc);
+      document.removeEventListener('wheel', act, o);
+      document.removeEventListener('keydown', act, oc);
+      if (cur) onhush(false);
+    };
+  });
 </script>
 
 <div class="tr" class:on bind:this={box} inert aria-hidden="true">
@@ -139,8 +215,22 @@
     sandbox="allow-scripts allow-same-origin"
   ></iframe>
 </div>
+<div class="trctl">
 <button
-  class="trmute"
+  class="trbtn trpause"
+  class:hot={paused}
+  onclick={pauseToggle}
+  aria-label={t(paused ? 'title.trailerPlayTip' : 'title.trailerPauseTip')}
+  title={t(paused ? 'title.trailerPlayTip' : 'title.trailerPauseTip')}
+>
+  {#if paused}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" /></svg>
+  {:else}
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+  {/if}
+</button>
+<button
+  class="trbtn trmute"
   class:hot={muted}
   onclick={toggle}
   aria-pressed={muted}
@@ -155,6 +245,7 @@
     <span>{t('title.trailerMuteShort')}</span>
   {/if}
 </button>
+</div>
 
 <style>
   .tr {
@@ -182,11 +273,15 @@
     border: 0;
     pointer-events: none;
   }
-  .trmute {
+  .trctl {
     position: absolute;
     top: 16px;
     right: 16px;
     z-index: 3;
+    display: flex;
+    gap: 10px;
+  }
+  .trbtn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -204,15 +299,15 @@
     cursor: pointer;
     backdrop-filter: blur(6px);
   }
-  .trmute.hot {
+  .trbtn.hot {
     background: var(--accent);
     border-color: transparent;
     color: var(--on-accent);
   }
-  .trmute:hover {
+  .trbtn:hover {
     filter: brightness(1.1);
   }
-  .trmute svg {
+  .trbtn svg {
     width: 24px;
     height: 24px;
     fill: none;
