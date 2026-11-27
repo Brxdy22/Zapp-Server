@@ -62,7 +62,7 @@ _NS = {"Cache-Control": "no-store"}
 # /api/playback (My Zapp rows) stays: profiles.scope_param keeps a kid on its own profile (no ?profile=all).
 DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pair/approve", "/api/stats",
         "/api/dashboard/", "/api/vod/fill", "/api/auth/sessions", "/api/vod/trailer",
-        "/api/dvr/status")
+        "/api/dvr/status", "/api/dvr/guard")
 READ_ONLY = ("/api/settings", "/api/sync", "/api/profiles", "/api/hidden", "/api/sources")
 ALLOW = ("/api/profiles/switch", "/api/profiles/pin/check", "/api/profiles/prefs")  # prefs: own player prefs (dev93)
 VOD = ("/api/vod/", "/api/history")

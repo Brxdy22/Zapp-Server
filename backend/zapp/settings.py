@@ -29,7 +29,12 @@ DEFAULTS = {
     "trailers": True,  # dev81: title page trailer autoplay (web); kid profiles never
     "trailersTv": False,  # dev81: same on TV (html.tv), opt-in (second decoder + YouTube page on small devices)
     "epgOffsets": {},  # dev91: {EPG source id (str): minutes -720..720}, guide times shifted per source (guide.py)
+    "dvrGuard": True,  # dev96: DVR slot guard watchdog on (S2: log only, dvrslots.py)
+    # dev96: {Dispatcharr M3U account id (str): real provider slots 1..SLOT_MAX}; an account not listed uses
+    # Dispatcharr's max_streams (0 there = no limit known)
+    "dvrSlots": {"5": 2, "21": 2, "32": 2},
 }
+SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
 OFF_MAX = 720  # same as guide.OFF_MAX and frontend/src/epgoff.js MAX
 OFF_KEYS = 64  # EPG sources kept in epgOffsets
 _SRC_ID = re.compile(r"[0-9]{1,12}")
@@ -49,6 +54,24 @@ def fix_offsets(v) -> dict:
         if x:
             out[k] = x
     return out
+
+
+def ok_slots(v) -> bool:
+    """{account id (digits): int}; clamped by fix_slots."""
+    return (isinstance(v, dict) and len(v) <= OFF_KEYS
+            and all(isinstance(k, str) and _SRC_ID.fullmatch(k) and type(x) is int for k, x in v.items()))
+
+
+def fix_slots(v) -> dict:
+    """Clamp to 0..SLOT_MAX, drop zeros (0 = not set: Dispatcharr's max_streams counts)."""
+    out = {}
+    for k, x in v.items():
+        x = max(0, min(SLOT_MAX, x))
+        if x:
+            out[k] = x
+    return out
+
+
 _LANG = re.compile(r"[a-z]{2,3}")
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
@@ -64,8 +87,10 @@ _OK = {
     "trailers": lambda v: type(v) is bool,
     "trailersTv": lambda v: type(v) is bool,
     "epgOffsets": ok_offsets,
+    "dvrGuard": lambda v: type(v) is bool,
+    "dvrSlots": ok_slots,
 }
-_FIX = {"epgOffsets": fix_offsets}  # applied after the check (clean, stored)
+_FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots}  # applied after the check (clean, stored)
 MAX_BODY = 4096
 
 

@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
+from . import auth, config, db, devices, dvr, dvrslots, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -114,6 +114,38 @@ async def dvr_status(request):
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
     return JSONResponse(b, headers={"Cache-Control": "no-store"})
+
+
+async def dvr_guard(request):
+    """dev96 DVR slot guard (dvrslots.py, dry run): GET -> {on, lead, slots, usage, upcoming, decisions}. Kids: 403
+    (kids DENY). Reads only; nothing is written to Dispatcharr."""
+    g = getattr(request.app.state, "dvrguard", None)
+    if g is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    try:
+        b = await g.snapshot()
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    return JSONResponse(b, headers={"Cache-Control": "no-store"})
+
+
+async def dvr_guard_check(request):
+    """POST {ch, start, end[, id]} (Unix s) -> the guard verdict {ok, shared, account, used, limit, overlaps,
+    reason, channel, viewers} for that window (S3's schedule dialog). Kids: 403."""
+    g = getattr(request.app.state, "dvrguard", None)
+    if g is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    d = await _small_json(request, 1024)
+    d = d if isinstance(d, dict) else {}
+    ch, start, end, rid = d.get("ch"), d.get("start"), d.get("end"), d.get("id")
+    if not (_posint(ch) and _posint(start) and _posint(end) and start < end <= start + 86400
+            and (rid is None or _posint(rid))):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    try:
+        v = await g.check(ch, start, end, rid)
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    return JSONResponse(v, headers={"Cache-Control": "no-store"})
 
 
 _kid_only = {}  # pid -> (channel view, frozenset of its channel ids as str)
@@ -1186,12 +1218,16 @@ async def lifespan(app):
     app.state.dwatch.start()
     app.state.backstop = Backstop(app.state.db, app.state.dwatch, app.state.shows)
     _remap_setup(app.state)
+    app.state.dvrguard = dvrslots.Guard(app.state.dc, app.state.dvr, app.state.live, app.state.sources,
+                                        app.state.settings, app.state.channels, app.state.srcinfo)
+    app.state.dvrguard.start()  # dev96 T-90 s watchdog, log only
     st = app.state.stats
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))
     try:
         yield
     finally:
         dbkeep.cancel()
+        await app.state.dvrguard.close()
         await app.state.dwatch.close()
         await app.state.certs.close()
         await app.state.sync.close()
@@ -1322,6 +1358,8 @@ app = Starlette(
         Route("/api/stats", stats),
         Route("/api/dvr/recordings", dvr_recordings),
         Route("/api/dvr/status", dvr_status),
+        Route("/api/dvr/guard", dvr_guard),
+        Route("/api/dvr/guard/check", dvr_guard_check, methods=["POST"]),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),

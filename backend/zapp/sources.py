@@ -101,6 +101,7 @@ class Sources:
         vod.reroute = self.reroute
         self.hosts: dict = {}  # account id -> provider server host (from accounts())
         self.limits: dict = {}  # account id -> max streams (0 / missing: no limit known)
+        self.p2a: dict = {}  # M3U profile id -> account id (dev96 DVR guard: /proxy/ts/status names profiles)
         self.acct_at = 0.0  # last accounts read (limits)
         self.acct_task = None
         self.provs = None  # providers list of the change watch's last account read
@@ -369,6 +370,9 @@ class Sources:
                 self.hosts[a["id"]] = (urlsplit(str(a["server_url"])).hostname or "").lower()
             if a.get("id"):
                 self.limits[a["id"]] = _slots(a)
+                for p in a.get("profiles") or ():
+                    if isinstance(p, dict) and p.get("id"):
+                        self.p2a[p["id"]] = a["id"]
             if a.get("id") and a.get("is_active", True) and a.get("account_type", "XC") == "XC":
                 out.append({"id": a["id"], "name": str(a.get("name") or f"#{a['id']}")[:80],
                             "priority": a.get("priority") or 0})
