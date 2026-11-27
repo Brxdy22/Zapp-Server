@@ -7,6 +7,7 @@
   import { t, tp } from './i18n.svelte.js';
   import { buildRows, totalOf, whyChip } from './searchrows.js';
   import { TV } from './tv.js';
+  import { normQ } from './searchq.js';
 
   const MIN = 2;
   const WAIT = 180;
@@ -61,7 +62,7 @@
     }
   }
   function oninput() {
-    const text = q.trim().replace(/\s+/g, ' ');
+    const text = normQ(q); // same cleanup as the Movies / Series grids (searchq.js)
     stop();
     if (text.length < MIN) {
       busy = false;

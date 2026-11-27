@@ -690,6 +690,11 @@
     "fillingTip": "Genres and popularity come in slowly in the background",
     "loading": "Loading…",
     "none": "No {noun}.",
+    "hidden": {
+      "one": "{count} more match hidden by your filters",
+      "other": "{count} more matches hidden by your filters"
+    },
+    "searchAll": "Search all {noun}",
     "error": "Could not load {noun}.",
     "count": {
       "movies": {

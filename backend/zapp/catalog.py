@@ -686,6 +686,11 @@ class Catalog:
             fq = fold(q)
             where.append(f"{'fname' if fq else 'name'} LIKE ? ESCAPE '\\'")
             args.append(self._like(fq or q))
+        # dev80: the query alone (+ the kid cap), for the "more matches hidden by your filters" hint
+        qw, qa = (list(where[1:]), list(args[1:])) if category else (list(where), list(args))
+        if rk is not None and sort == "relevance":
+            qw.append("id IN (SELECT value FROM json_each(?))")
+            qa.append(ranked)
         if year_from:
             where.append("year >= ?")
             args.append(year_from)
@@ -707,6 +712,8 @@ class Catalog:
         if cap:  # kid profile: US age rating 1..cap only (vod_cert, kind + rank index); unrated never shows
             where.append("tmdb_id IN (SELECT tmdb_id FROM vod_cert WHERE kind = ? AND rank BETWEEN 1 AND ?)")
             args += [k.kind, cap]
+            qw.append(where[-1])
+            qa += [k.kind, cap]
         if ws in WATCH:
             ids = "SELECT CAST(key AS INTEGER) FROM json_each(?)"
             # series done = finished episodes reach its episode count (unknown count: never done)
@@ -722,11 +729,19 @@ class Catalog:
         order = k.sorts.get(sort) or k.sorts["year"]
         cols = f"id, uuid, name, year, rating, tmdb_id, poster, {k.extra}"
         if ranked is not None and sort == "relevance":  # rank order: the position in the ranked id list
-            sub = f"(SELECT {cols} FROM {k.table}{w}) m JOIN json_each(?) zr ON zr.value = m.id"
-            count = (rd.execute(f"SELECT COUNT(*) FROM {sub}", args + [ranked]).fetchone()[0] if where
-                     else len(rk[1]))
-            rows = rd.execute(f"SELECT m.* FROM {sub} ORDER BY zr.key LIMIT ? OFFSET ?",
-                              args + [ranked, PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
+            # dev80: filters -> the passing ids (IN list: one ephemeral index), kept in rank order in Python, then
+            # only this page's rows. The old JOIN json_each was quadratic with a category on: "christmas" (2.4k
+            # matches) took 8 s, a common word minutes.
+            order = rk[1]
+            if where:
+                ok = {r[0] for r in rd.execute(f"SELECT id FROM {k.table}{w} AND id IN (SELECT value FROM json_each(?))",
+                                               args + [ranked])}
+                order = [i for i in order if i in ok]
+            count = len(order)
+            pg = order[(page - 1) * PAGE_SIZE:page * PAGE_SIZE]
+            got = {r[0]: r for r in rd.execute(f"SELECT {cols} FROM {k.table} WHERE id IN (SELECT value FROM json_each(?))",
+                                               (json.dumps(pg),))} if pg else {}
+            rows = [got[i] for i in pg if i in got]
         elif sort == "trending":
             count = rd.execute(f"SELECT COUNT(*) FROM {k.table}{w}", args).fetchone()[0]
             rows = self._trending(rd, cols, where, args, (page - 1) * PAGE_SIZE)
@@ -737,10 +752,19 @@ class Catalog:
                 args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
         items = [disp({"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
                        "poster": r[6], k.out: r[7]}) for r in rows]
+        # dev80: a search with filters on (category, years, rating, genres, watch status, collection) also counts
+        # every match of the query alone: titles the filters hide get a hint + "Search all" (the Dashboard search
+        # box never filters, so the same query found more there). One COUNT, only for a query with filters on.
+        alln = None
+        if q and qw and (category or year_from or year_to or min_rating or genres or tmdb or coll or ws in WATCH):
+            alln = rd.execute(f"SELECT COUNT(*) FROM {k.table} WHERE " + " AND ".join(qw), qa).fetchone()[0]
         if self.qual is not None and self.qual.map:
             for c in items:
                 self.qual.apply(c, k.kind, c["id"])
-        b = Body({"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True})
+        out = {"count": count, "page": page, "more": page * PAGE_SIZE < count, "items": items, "index": True}
+        if alln is not None and alln > count:
+            out["all"] = alln
+        b = Body(out)
         b.pids = tuple(i["poster"] for i in items if i["poster"])
         return self._keep(gen, key, b)
 

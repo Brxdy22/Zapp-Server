@@ -19,6 +19,7 @@
   import { lift } from './lift.js';
   import ContCards from './ContCards.svelte';
   import { endWatch } from './endwatch.js';
+  import { normQ, hiddenBy, searchAll } from './searchq.js';
   import { refetchPages, mergePages } from './pages.js';
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ } from './vodfilter.js';
@@ -46,7 +47,7 @@
   let dsort = savedSort(K.page);
   function fromHash() {
     const o = readHash();
-    if (!o.q.trim()) o.sort = sortForQuery(o.sort, false, false, dsort); // Best match needs a query
+    if (!normQ(o.q)) o.sort = sortForQuery(o.sort, false, false, dsort); // Best match needs a query
     return o;
   }
   function readHash() {
@@ -76,9 +77,9 @@
 
   const f = $state(fromHash());
   // a new search starts at Best match (theme search rank); clearing it goes back to the default sort
-  let hadQ = !!f.q.trim();
+  let hadQ = !!normQ(f.q);
   $effect(() => {
-    const has = !!f.q.trim();
+    const has = !!normQ(f.q);
     untrack(() => {
       if (has !== hadQ) f.sort = sortForQuery(f.sort, hadQ, has, dsort);
       hadQ = has;
@@ -86,6 +87,7 @@
   });
   let items = $state.raw([]);
   let count = $state(0);
+  let hid = $state(0); // dev80: query matches the filters hide (the Dashboard search box shows them)
   let more = $state(false);
   let loading = $state(false);
   let error = $state('');
@@ -108,7 +110,7 @@
   function api() {
     const p = new URLSearchParams();
     refineApi(p, f);
-    if (f.q.trim()) p.set('q', f.q.trim());
+    if (normQ(f.q)) p.set('q', normQ(f.q));
     if (f.c) p.set('category', f.c);
     if (yr(f.yf)) p.set('year_from', yr(f.yf));
     if (yr(f.yt)) p.set('year_to', yr(f.yt));
@@ -120,7 +122,7 @@
   function hashQ() {
     const p = new URLSearchParams();
     refineHash(p, f, dsort);
-    if (f.q.trim()) p.set('q', f.q.trim());
+    if (normQ(f.q)) p.set('q', normQ(f.q));
     if (f.c) p.set('c', f.c);
     if (yr(f.yf)) p.set('yf', yr(f.yf));
     if (yr(f.yt)) p.set('yt', yr(f.yt));
@@ -179,6 +181,7 @@
       if (my !== gen) return;
       page = d.page;
       count = d.count;
+      hid = hiddenBy(d);
       more = d.more;
       idx = !!d.index;
       items = reset ? d.items : [...items, ...d.items];
@@ -213,7 +216,7 @@
       if (first) {
         first = false;
         // scroll depth on Back: App's scrollkeep (needs these kept items to be tall enough)
-        if (keep.key === k && keep.items.length && keep.vg === VG.n) ({ items, count, more, page, idx } = keep);
+        if (keep.key === k && keep.items.length && keep.vg === VG.n) ({ items, count, more, page, idx, hid = 0 } = keep);
         else load(true);
         return;
       }
@@ -261,6 +264,7 @@
       items = mergePages(ds, (c) => `${c.kind || ''}:${c.id}`);
       page = d.page;
       count = d.count;
+      hid = hiddenBy(d);
       more = d.more;
       keep.key = k;
       keep.vg = vgAt;
@@ -332,7 +336,7 @@
     return () => (window.cancelIdleCallback || clearTimeout)(id);
   });
 
-  $effect(() => () => Object.assign(keep, { items, count, more, page, idx }));
+  $effect(() => () => Object.assign(keep, { items, count, more, page, idx, hid }));
 
   function toggleGenre(name) {
     f.g = f.g.includes(name) ? f.g.filter((x) => x !== name) : [...f.g, name];
@@ -399,14 +403,15 @@
 <svelte:window onclick={(e) => gOpen && !e.target.closest?.('.genres') && (gOpen = false)} />
 
 {#if Menu && menuAt}
-  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} hasQ={!!f.q.trim()} onset={setRefine} onclose={closeMenu} />
+  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} hasQ={!!normQ(f.q)} onset={setRefine} onclose={closeMenu} />
 {/if}
 
 <div class="vod" bind:this={box}>
   <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into Continue watching) -->
   <header onkeydown={TV ? cwDown : undefined}>
     <div class="top">
-      <input type="search" placeholder={t('vodfilter.search', { noun })} bind:value={f.q} aria-label={t('vodfilter.search', { noun })} />
+      <input type="search" placeholder={t('vodfilter.search', { noun })} bind:value={f.q} aria-label={t('vodfilter.search', { noun })}
+        autocomplete="off" spellcheck="false" />
       <div class="pills">
         <button
           class="pill"
@@ -500,10 +505,12 @@
       {count ? tp(`vodfilter.count.${K.noun}`, count, { count: count.toLocaleString() }) : ''}
       {#if !idx}<span> · {t('vodfilter.building')}</span>{/if}
       {#if filling}<span title={t('vodfilter.fillingTip')}> · {filling}</span>{/if}
+      {#if hid && normQ(f.q)}<span class="hid" role="status">{count ? ' · ' : ''}{tp('vodfilter.hidden', hid, { count: hid.toLocaleString() })}
+          <button type="button" class="all" onclick={() => { instant = true; searchAll(f); }}>{t('vodfilter.searchAll', { noun })}</button></span>{/if}
     </div>
   </header>
 
-  {#if !f.q.trim() && !active && !f.c}<ContCards kind={movies ? 'movie' : 'episode'} />{/if}
+  {#if !normQ(f.q) && !active && !f.c}<ContCards kind={movies ? 'movie' : 'episode'} />{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: up into Continue watching, down waits for the next page) -->
   <div class="grid" data-nav-list use:lift onkeydown={TV ? gridKey : undefined}>
@@ -522,7 +529,7 @@
   </div>
   {#if error}<p class="msg">{error}</p>{/if}
   {#if loading}<p class="msg">{t('vodfilter.loading')}</p>{/if}
-  {#if !loading && !items.length && !error}<p class="msg">{t('vodfilter.none', { noun })}</p>{/if}
+  {#if !loading && !items.length && !error && !hid}<p class="msg">{t('vodfilter.none', { noun })}</p>{/if}
   <div bind:this={sentinel} class="sentinel"></div>
 </div>
 
@@ -760,6 +767,19 @@
   }
   .count {
     flex-basis: 100%;
+  }
+  .hid .all {
+    margin-left: 6px;
+    padding: 2px 10px;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+  }
+  .hid .all:hover {
+    background-color: var(--accent-soft);
   }
   .cats {
     flex-basis: 100%;

@@ -28,7 +28,7 @@ from .guide import Guide
 from . import guide as guide_mod
 from .live import Live
 from .logos import Logos
-from .search import Search
+from .search import Search, clean_q
 from .themes import Themes
 from . import settings as zsettings
 from .settings import Settings
@@ -377,7 +377,7 @@ async def _vod_list(request, kind):
     """Movies/Series grid: local index (sort/filter/search in SQL); straight
     from Dispatcharr (search + year order only) until the first index build ends."""
     q = request.query_params
-    search = (q.get("q") or q.get("search") or "").strip()[:100]
+    search = clean_q(q.get("q") or q.get("search") or "")  # same cleanup as the Dashboard search box
     try:
         page = max(1, min(100000, int(q.get("page", 1))))
     except ValueError:

@@ -66,6 +66,13 @@ def fold(s: str) -> str:
     return " ".join(unicodedata.normalize("NFC", "".join(out)).split())
 
 
+def clean_q(q) -> str:
+    """The one query cleanup of every search field (Dashboard search box, Movies / Series grids): whitespace
+    runs -> one space, trimmed, at most MAX_Q chars. Matching itself always goes through fold() (titles and
+    query alike), so case, accents, apostrophes (' or ’) and punctuation never decide a match."""
+    return " ".join((q or "").split())[:MAX_Q]
+
+
 def _numstr(n):
     if n is None:
         return ""
@@ -176,7 +183,7 @@ class Search:
 
     async def body(self, q: str, pid=None, vod=True) -> Body:
         """vod False (a kid profile without Movies / Series): channels only."""
-        q = " ".join((q or "").split())[:MAX_Q]
+        q = clean_q(q)
         st = self.state
         data = None
         if len(q) >= MIN_Q:
