@@ -63,7 +63,7 @@ _NS = {"Cache-Control": "no-store"}
 DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pair/approve", "/api/stats",
         "/api/dashboard/", "/api/vod/fill", "/api/auth/sessions", "/api/vod/trailer")
 READ_ONLY = ("/api/settings", "/api/sync", "/api/profiles", "/api/hidden", "/api/sources")
-ALLOW = ("/api/profiles/switch", "/api/profiles/pin/check")
+ALLOW = ("/api/profiles/switch", "/api/profiles/pin/check", "/api/profiles/prefs")  # prefs: own player prefs (dev93)
 VOD = ("/api/vod/", "/api/history")
 MOVIE_PATHS = ("/api/vod/movies",)
 SERIES_PATHS = ("/api/vod/series", "/api/vod/episodes")

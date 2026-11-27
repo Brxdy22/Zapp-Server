@@ -12,9 +12,21 @@ export function tileChips(c, max = TILE_MAX) {
   return qs.slice(0, max);
 }
 
+// dev93: info badges next to the quality chips, i18n keys (badge.*): "subs" = the server's probe saw a text subtitle
+// track (card sb: 1; only titles played before have a probe), "new" = added within 14 days and not part of the
+// first import (card nw: 1, playback.is_new: index data, nothing fetched per card). Cheap: two field reads.
+/** Info badge keys of a card, in order. tag: the shelf already says "Just added" (no second "New"). */
+export function infoChips(c) {
+  if (!c) return [];
+  const out = [];
+  if (c.nw && c.tag !== 'Just added') out.push('new');
+  if (c.sb) out.push('subs');
+  return out;
+}
+
 /** Title page chips: details qa (probe), else the name flag of the details or the seed card. */
 export function pageChips(d, s) {
-  if (Array.isArray(d?.qa) && d.qa.length) return d.qa.slice(0, 3);
+  if (Array.isArray(d?.qa) && d.qa.length) return d.qa.slice(0, 4); // dev93: + SUB
   const q = d?.q ?? s?.q;
   return q ? [q] : [];
 }

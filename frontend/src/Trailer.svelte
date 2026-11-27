@@ -12,6 +12,7 @@
   import { t } from './i18n.svelte.js';
   import { TRK } from './trgate.js';
   import { TV } from './tv.js';
+  import { holdAwake } from './tvawake.js';
 
   // id: YouTube id; sound: start with sound (false = start muted); onstate(playing); onend(reason);
   // onhush(hide): hide the page's details now (idle while playing) or show them again
@@ -34,6 +35,11 @@
   const src = embedUrl(id, location.origin, m0);
   let on = $state(false); // playing (iframe faded in)
   let paused = $state(false); // the user paused it
+  // dev93: the TV screen stays on while the trailer plays (iframe: no media events reach the page); off on unmount
+  $effect(() => {
+    holdAwake('trailer', on && !paused);
+    return () => holdAwake('trailer', false);
+  });
   let box, frame;
   const st = { muted: m0, ours: false, user: false, played: false, state: null, ready: false, waited: 0 };
   let readyAt = 0;

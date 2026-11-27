@@ -494,7 +494,7 @@ _ADMIN_ALL = ("/api/settings/action/", "/api/devices", "/api/state/")
 _OPEN_ACTIONS = ("/api/settings/action/clear-continue", "/api/settings/action/clear-history")
 
 
-_OPEN_PROFILE = ("/api/profiles/switch", "/api/profiles/pin/check")  # kids.py: every signed-in user
+_OPEN_PROFILE = ("/api/profiles/switch", "/api/profiles/pin/check", "/api/profiles/prefs")  # every signed-in user (prefs: own profile)
 
 
 def admin_only(path: str, method: str) -> bool:

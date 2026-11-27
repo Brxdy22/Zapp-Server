@@ -2,7 +2,7 @@
   // Player toolbox (live and VOD players, TV bar too). Lazy chunk next to the track menu. One button; the
   // panel holds stream info (refreshed every 2 s only while open: no timer, no request when closed), picture
   // shape (kept per channel / for VOD, aspect.js), VOD speed and subtitle delay, sleep timer, Go live, and an
-  // optional night mode (WebAudio compressor, off by default). Esc / Back closes back to the button.
+  // optional night mode (WebAudio compressor, off by default; dev93: Subtle / Balanced / Night, saved per profile). Esc / Back closes back to the button.
   // VOD: subtitles (Off + the title's text tracks, vod.ctl = VodTracks.ctl, same as the track menu) so
   // the D-pad reaches them from here too; the delay row shows while one is on.
   import { tick } from 'svelte';
@@ -10,10 +10,11 @@
   import { label, subChoices } from './tracks.js';
   import { zoom, unzoom } from './tv.js';
   import { P, T, liveState, goLive } from './player.svelte.js';
-  import { MODES, aspectOf, setAspect } from './aspect.js';
+  import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
   import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
-  import { nightOk, nightOn, setNight } from './night.js';
+  import { nightOk, nightOf, setNight, PRESETS } from './night.js';
+  import { nightPref, saveNight } from './nightpref.js';
 
   // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl}
   let { live = false, video, hls = () => null, akey, vod = null, look = 'bar' } = $props();
@@ -25,7 +26,7 @@
   let aspect = $state('fit');
   let speed = $state(1);
   let delay = $state(0);
-  let night = $state(false);
+  let night = $state('off'); // dev93: preset (saved per profile)
   let btn;
   let panel = $state();
   let pos = $state('');
@@ -40,7 +41,7 @@
     const v = video();
     aspect = aspectOf(akey());
     speed = v?.playbackRate || 1;
-    night = nightOn(v);
+    night = nightOn0(v);
     if (vod?.ctl) {
       const d = await vod.ctl.load();
       subs = subChoices(d?.subs, d?.subCur);
@@ -159,6 +160,7 @@
   function pickSpeed(x) {
     const v = video();
     if (!v) return;
+    v.preservesPitch = true; // dev93: said, not left to the browser default (0.5x speech stays natural)
     v.defaultPlaybackRate = v.playbackRate = speed = x; // default: kept over a new src (source / mode switch)
   }
   async function pickSub(id) {
@@ -170,7 +172,9 @@
   }
   const subName = (c) => (c.off ? t('tracks.off') : label(c.track, locale()) || t('tracks.track', { n: c.id + 1 }));
   const moveDelay = (by) => sub && (delay = sub.setSubDelay(video(), delay + by));
-  const pickNight = () => setNight(video(), !night) && (night = !night);
+  // the element's own preset when it has a graph, else the profile's (a start before the first tap runs untouched)
+  const nightOn0 = (v) => (nightOf(v) !== 'off' ? nightOf(v) : nightPref());
+  const pickNight = (p) => setNight(video(), p) && ((night = p), saveNight(p));
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
 
@@ -221,6 +225,10 @@
 
     <section>
       <b>{t('tools.aspect')}</b>
+      <div class="row">
+        <!-- dev93: one OK press steps through every shape (TV: focus stays on this button) -->
+        <button class="wide" onclick={() => pickAspect(nextMode(aspect))}>{t('tools.aspectNext', { mode: t(`tools.mode.${nextMode(aspect)}`) })}</button>
+      </div>
       <div class="row">
         {#each MODES as m (m)}
           <button aria-pressed={aspect === m} onclick={() => pickAspect(m)}>{t(`tools.mode.${m}`)}</button>
@@ -275,7 +283,9 @@
       <section>
         <b>{t('tools.night')}</b>
         <div class="row">
-          <button class="wide" aria-pressed={night} onclick={pickNight}>{t(night ? 'tools.on' : 'tools.off')}</button>
+          {#each PRESETS as p (p)}
+            <button aria-pressed={night === p} onclick={() => pickNight(p)}>{t(`tools.nightP.${p}`)}</button>
+          {/each}
         </div>
         <p class="hint">{t('tools.nightHint')}</p>
       </section>

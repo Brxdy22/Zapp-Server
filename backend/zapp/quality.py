@@ -11,7 +11,10 @@ series (a series takes the flags of its episode played last: badges are per sour
 All rows are kept in memory (small: one per played title); cards read it with a dict lookup, no query.
 
 Cards: tile chips `qs` (max 2: 4K + DV or HDR), only when the probe adds something to the name flag `q`
-(old clients / the APK keep reading `q`). Title page: `qa` (4K, DV / HDR10 / HLG, 5.1 / 7.1).
+(old clients / the APK keep reading `q`). Title page: `qa` (4K, DV / HDR10 / HLG, 5.1 / 7.1, SUB).
+dev93: flag SUB = the probe saw at least one text subtitle track (the ones the player can show); cards carry it
+as `sb: 1` (the "Subs" tile badge), apart from the 2 quality chips. Positive only, like the rest: a title never
+played has no probe, so no badge.
 """
 import json
 import logging
@@ -20,7 +23,7 @@ import time
 log = logging.getLogger("zapp.quality")
 
 TILE_MAX = 2
-ORDER = ("4K", "DV", "HDR10", "HLG", "7.1", "5.1")
+ORDER = ("4K", "DV", "HDR10", "HLG", "7.1", "5.1", "SUB")
 
 
 def is_dovi(stream: dict) -> bool:
@@ -71,6 +74,8 @@ def flags(info: dict) -> list:
         out.add("7.1")
     elif ch >= 6:
         out.add("5.1")
+    if any(isinstance(t, dict) and t.get("text") for t in ((info.get("tracks") or {}).get("subs") or ())):
+        out.add("SUB")
     return [f for f in ORDER if f in out]
 
 
@@ -91,6 +96,8 @@ def page(fl, q=None) -> list:
     out = ["4K"] if (q == "4K" or "4K" in fl) else []
     out += [next(f for f in ("DV", "HDR10", "HLG") if f in fl)] if any(f in fl for f in ("DV", "HDR10", "HLG")) else []
     out += [next(f for f in ("7.1", "5.1") if f in fl)] if any(f in fl for f in ("7.1", "5.1")) else []
+    if "SUB" in fl:
+        out.append("SUB")
     return out
 
 
@@ -123,6 +130,8 @@ class Quality:
             qs = tile(fl, card.get("q"))
             if qs and qs != ([card["q"]] if card.get("q") else []):
                 card["qs"] = qs
+            if "SUB" in fl:
+                card["sb"] = 1
         return card
 
     def put(self, kind: str, i: int, fl, probed=None, notify=True) -> bool:

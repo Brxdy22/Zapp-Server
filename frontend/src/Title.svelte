@@ -325,7 +325,7 @@
     <div class="inner">
       <div class="poster">{#if poster}<img src={poster} alt="" decoding="async" />{/if}</div>
       <div class="info">
-        <h1 title={d?.raw || undefined}>{name}{#each pageChips(d, s) as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}</h1>
+        <h1 title={d?.raw || undefined}>{name}{#each pageChips(d, s) as x}<span class="qb" title={x === 'SUB' ? t('badge.subsLong') : chipTitle(x)}>{x === 'SUB' ? t('badge.subs') : x}</span>{/each}</h1>
         <div class="facts">
           {#each facts as f, i}{#if i}<span class="dot">·</span>{/if}<span class:cert={f === d?.cert}>{f}</span>{/each}
           {#if rating}<span class="dot">·</span><span class="star">★ {rating}</span>{/if}

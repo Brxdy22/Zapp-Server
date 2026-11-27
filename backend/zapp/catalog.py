@@ -28,7 +28,7 @@ from . import remap
 from .body import Body, Lru
 from .search import APOS, fold, qforms, unaccent
 from .titles import clean, disp
-from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
+from .playback import _img, card_tag, is_new, recent_cutoff, slide, tmdb_text
 
 log = logging.getLogger("zapp.catalog")
 
@@ -752,7 +752,7 @@ class Catalog:
                 args += [marks, marks]
         w = (" WHERE " + " AND ".join(where)) if where else ""
         order = k.sorts.get(sort) or k.sorts["year"]
-        cols = f"id, uuid, name, year, rating, tmdb_id, poster, {k.extra}"
+        cols = f"id, uuid, name, year, rating, tmdb_id, poster, {k.extra}, added"
         if ranked is not None and sort == "relevance":  # rank order: the position in the ranked id list
             # dev80: filters -> the passing ids (IN list: one ephemeral index), kept in rank order in Python, then
             # only this page's rows. The old JOIN json_each was quadratic with a category on: "christmas" (2.4k
@@ -777,6 +777,12 @@ class Catalog:
                 args + [PAGE_SIZE, (page - 1) * PAGE_SIZE]).fetchall()
         items = [disp({"id": r[0], "uuid": r[1], "name": r[2], "year": r[3], "rating": r[4], "tmdb_id": r[5],
                        "poster": r[6], k.out: r[7]}) for r in rows]
+        # dev93: "New" badge (added lately, not the first import: playback.recent_cutoff, MIN on the added index)
+        cut = recent_cutoff(rd.execute(f"SELECT MIN(added) FROM {k.table}").fetchone()[0]) if rows else None
+        if cut is not None:
+            for it, r in zip(items, rows):
+                if is_new(r[8], cut):
+                    it["nw"] = 1
         # dev80: a search with filters on (category, years, rating, genres, watch status, collection) also counts
         # every match of the query alone: titles the filters hide get a hint + "Search all" (the Dashboard search
         # box never filters, so the same query found more there). One COUNT, only for a query with filters on.
@@ -891,6 +897,8 @@ class Catalog:
                              "backdrop": _img("card", bd),
                              "genres": [g for g in (r[6] or "").split("|") if g][:3],
                              "tag": card_tag(self.k.kind, r[2], r[8], r[7], cut, cur)}))
+            if is_new(r[7], cut):
+                out[-1]["nw"] = 1  # dev93: "New" tile badge (same rule as the "Just added" tag)
         if self.qual is not None and self.qual.map:
             for c in out:
                 self.qual.apply(c, self.k.kind, c["id"])

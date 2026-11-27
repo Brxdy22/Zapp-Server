@@ -15,6 +15,10 @@ POST   /api/profiles {name, color, emoji}         -> {"profile"}; 400 bad, 409 l
 PUT    /api/profiles/<id> {name?, color?, emoji?} -> {"profile"}; 404, 400, 409
 DELETE /api/profiles/<id>         -> {"deleted", "rows"}; 400 for the default profile. Removes the profile's
        rows everywhere (one transaction); its paired devices move to the default profile.
+GET    /api/profiles/prefs        -> {"prefs": {...}} of the active profile (devices too); PUT a partial object
+       (known keys only, each validated) -> the same. 0.6-dev93: {"night": off|subtle|balanced|night}. Stored as the
+       meta row <layout_prefix>prefs (dropped with the profile); held in memory, also sent with GET /api/profiles
+       ("prefs"), so the player knows them without another request.
 Device tokens: GET lists every profile (0.6-dev50: the TV switches with POST /api/profiles/switch, kids.py);
 create / edit / delete are 403. Kid profiles, PIN, Settings lock: kids.py.
 """
@@ -42,6 +46,20 @@ _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 # per-profile tables (all keyed by profile_id); favourites first: Dispatcharr sync only touches profile 1's rows
 TABLES = ("favourites", "watchlater", "liked", "resume", "plays", "hidden_channels", "hidden_groups")
 _NS = {"Cache-Control": "no-store"}
+# dev93: per-profile player preferences (key -> allowed values)
+PREFS = {"night": ("off", "subtle", "balanced", "night")}
+
+
+def clean_prefs(body):
+    """Validated prefs subset of a body (known keys, allowed values), or None when anything is wrong."""
+    if not isinstance(body, dict) or not body:
+        return None
+    out = {}
+    for k, v in body.items():
+        if k not in PREFS or v not in PREFS[k]:
+            return None
+        out[k] = v
+    return out
 
 
 def layout_prefix(pid) -> str:
@@ -101,6 +119,18 @@ class Profiles:
         for i, name, color, emoji, created in conn.execute("SELECT id, name, color, emoji, created FROM profiles"):
             self.rows[i] = {"id": i, "name": name, "color": color or DEFAULT_COLOR, "emoji": emoji or "",
                             "created": created}
+        self.prefs = {}  # id -> {"night": ...} (only stored keys); meta "<layout_prefix>prefs"
+        try:
+            for k, raw in conn.execute("SELECT key, value FROM meta WHERE key = 'prefs' OR key LIKE 'p%/prefs'"):
+                pid = DEFAULT if k == "prefs" else _pid(k[1:-6])
+                try:
+                    v = clean_prefs(json.loads(raw))
+                except ValueError:
+                    v = None
+                if pid in self.rows and v:
+                    self.prefs[pid] = v
+        except sqlite3.OperationalError:  # no meta table (tests with a bare connection)
+            pass
 
     # ---------- hot path ----------
     def resolve(self, scope):
@@ -122,6 +152,21 @@ class Profiles:
 
     def valid(self, pid) -> bool:
         return pid in self.rows
+
+    def prefs_of(self, pid) -> dict:
+        return dict(self.prefs.get(pid) or {})
+
+    def set_prefs(self, pid, body):
+        """Merge a validated partial prefs object into profile pid's -> the new prefs, or None (bad body)."""
+        v = clean_prefs(body)
+        if v is None or pid not in self.rows:
+            return None
+        new = {**self.prefs.get(pid, {}), **v}
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                          (layout_prefix(pid) + "prefs", json.dumps(new, separators=(",", ":"))))
+        self.conn.commit()
+        self.prefs[pid] = new
+        return dict(new)
 
     # ---------- management ----------
     def list(self):
@@ -264,9 +309,22 @@ async def profiles_route(request):
         extra["lock"] = active if k.is_kid(active) else None
     if _device(request) is not None:  # 0.6-dev50: a TV may switch profiles itself (kid -> other needs the PIN)
         return JSONResponse({"profiles": pr.list(), "active": active, "chosen": True, "default": DEFAULT, "max": MAX,
-                             "device": True, **extra}, headers=_NS)
+                             "device": True, "prefs": pr.prefs_of(active), **extra}, headers=_NS)
     return JSONResponse({"profiles": pr.list(), "active": active, "chosen": bool(st.get("chosen")),
-                         "default": DEFAULT, "max": MAX, "device": False, **extra}, headers=_NS)
+                         "default": DEFAULT, "max": MAX, "device": False, "prefs": pr.prefs_of(active), **extra},
+                        headers=_NS)
+
+
+async def prefs_route(request):
+    """GET / PUT the active profile's player prefs (any session that may use the profile: browsers and TVs)."""
+    pr = request.app.state.profiles
+    pid = of(request)
+    if request.method == "PUT":
+        v = pr.set_prefs(pid, await _body(request))
+        if v is None:
+            return JSONResponse({"error": "bad prefs"}, status_code=400, headers=_NS)
+        return JSONResponse({"prefs": v}, headers=_NS)
+    return JSONResponse({"prefs": pr.prefs_of(pid)}, headers=_NS)
 
 
 async def profile_one(request):
@@ -292,6 +350,7 @@ async def profile_one(request):
 
     n = await asyncio.to_thread(run)
     pr.rows.pop(pid, None)
+    pr.prefs.pop(pid, None)
     dv = getattr(s, "devices", None)
     if dv is not None:
         dv.moved(pid, DEFAULT)
@@ -304,4 +363,5 @@ async def profile_one(request):
 
 
 ROUTES = (("/api/profiles", profiles_route, ["GET", "POST"]),
+          ("/api/profiles/prefs", prefs_route, ["GET", "PUT"]),
           ("/api/profiles/{pid:int}", profile_one, ["PUT", "DELETE"]))

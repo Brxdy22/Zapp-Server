@@ -40,7 +40,7 @@
   import { LK } from './liked.svelte.js';
   import { t } from './i18n.svelte.js';
   import { whenIdle } from './similar.js';
-  import { tileChips, chipTitle } from './qbadge.js';
+  import { tileChips, chipTitle, infoChips } from './qbadge.js';
   import { refetchPages, mergePages } from './pages.js';
 
   let {
@@ -338,7 +338,8 @@
   {@const qs = tileChips(c)}
   {#if r && r <= 10 && !rank}<span class="top" aria-label={t('shelf.top10', { n: r })}>TOP<b>10</b></span>{/if}
   {#if c.tag}<span class="tag">{c.tag}</span>{/if}
-  {#if qs.length}<span class="qbs">{#each qs as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}</span>{/if}
+  {@const ic = infoChips(c)}
+  {#if qs.length || ic.length}<span class="qbs">{#each qs as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}{#each ic as x}<span class="qb" class:qn={x === 'new'} title={t(`badge.${x}Long`)}>{t(`badge.${x}`)}</span>{/each}</span>{/if}
   {#if c.prog != null}<div class="pbar" aria-hidden="true"><div style:transform={`scaleX(${c.prog})`}></div></div>{/if}
 {/snippet}
 
@@ -674,6 +675,10 @@
     display: flex;
     gap: 3px;
     pointer-events: none;
+  }
+  .qb.qn {
+    background: var(--badge);
+    color: var(--on-accent);
   }
   .qb {
     padding: 0 4px;

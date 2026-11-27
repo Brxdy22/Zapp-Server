@@ -145,6 +145,12 @@ def recent_cutoff(oldest, now=None):
     return max((now or time.time()) - RECENT_DAYS * 86400, oldest + BULK_DAYS * 86400)
 
 
+def is_new(added, cutoff) -> bool:
+    """dev93 "New" tile badge: added within RECENT_DAYS (14) and not part of the first import (BULK_DAYS after
+    the oldest add date). The same rule as the "Just added" tag; index data only, no request."""
+    return bool(added) and cutoff is not None and added >= cutoff
+
+
 def card_tag(kind, year, ryear, added, cutoff, cur=None):
     """Tile badge from index data only: series still airing this year after an earlier start ->
     "New episodes", added lately (not the first import) -> "Just added", released this year

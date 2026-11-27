@@ -10,6 +10,7 @@
   import { mediaAction } from './vodkeys.js';
   import { trailerKey, TRK } from './trgate.js';
   import { shownSpot } from './spotlight.js';
+  import { cycleAspect, aspectOsd } from './aspect.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { lt } from './c3.svelte.js';
@@ -207,7 +208,7 @@
   }
 
   // Player keys (not while typing; element handlers that used the key win):
-  // 1-4 tile, s spotlight (multiview), space/k play-pause, m mute, f fullscreen, up/down volume, Esc close mini player
+  // 1-4 tile, s spotlight (multiview), space/k play-pause, m mute, f fullscreen, a picture shape, up/down volume, Esc close mini player
   $effect(() => {
     const on = (e) => {
       const t = e.target;
@@ -231,7 +232,10 @@
       if (pk) togglePlay();
       else if (k === 'm' && !TV) setMuted(!P.muted); // TV: no mute / volume (the TV's own)
       else if (k === 'f') fullscreen();
-      else if ((k === 'ArrowUp' || k === 'ArrowDown') && free) {
+      else if (k === 'a' && !TV && T[P.active].ch) {
+        const v = activeVideo(); // dev93: cycle the picture shape (kept per channel, as the toolbox)
+        aspectOsd(v, `${tt('tools.aspect')}: ${tt(`tools.mode.${cycleAspect(`ch:${T[P.active].ch.id}`, v)}`)}`);
+      } else if ((k === 'ArrowUp' || k === 'ArrowDown') && free) {
         setVolume(Math.round(Math.min(1, Math.max(0, (P.muted ? 0 : P.volume) + (k === 'ArrowUp' ? 0.05 : -0.05))) * 100) / 100);
       } else if (k === 'Escape' && !docked && !TV && !document.fullscreenElement) close();
       else return;

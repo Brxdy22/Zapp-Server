@@ -15,6 +15,7 @@ import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
 import { wakeAct, WAKE_MS, bgAct, BG_TICK } from './wake.js';
 import { applyAspect, aspectOf } from './aspect.js';
+import { nightStart } from './nightpref.js';
 import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
 
@@ -443,6 +444,7 @@ export function playIn(i, ch, rebuild = false) {
   r.cur = ch.id;
   T[i].ch = ch;
   applyAspect(video, aspectOf(`ch:${ch.id}`)); // picture shape kept per channel (toolbox)
+  nightStart(video); // dev93: the profile's night preset (Off: one compare, nothing loaded)
   T[i].blocked = false;
   T[i].error = '';
   if (!rebuild || !r.sid) {

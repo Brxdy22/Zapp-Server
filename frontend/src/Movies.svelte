@@ -24,7 +24,7 @@
   import { t, tp } from './i18n.svelte.js';
   import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ } from './vodfilter.js';
   import { rz, TV } from './tv.js';
-  import { tileChips, chipTitle } from './qbadge.js';
+  import { tileChips, chipTitle, infoChips } from './qbadge.js';
   import { savedSort, saveSort } from './sortpref.js';
   // Movies and Series tabs (kind): search, sort + filter bar, poster grid
   // (paged, loads as you scroll). Filters live in the hash (#/movies?sort=..,
@@ -519,7 +519,7 @@
       <a class="card lift" href={`#/vod/${K.page}/${m.id}`} title={m.name} onclick={() => seed.set(`${K.page}:${m.id}`, m)}>
         <div class="poster lift-art">
           {#if m.poster}<img src={`/api/vod/poster/${m.poster}`} alt="" loading="lazy" decoding="async" />{/if}
-          {#if m.q || m.qs}<span class="qbs">{#each tileChips(m) as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}</span>{/if}
+          {#if m.q || m.qs || m.sb || m.nw}<span class="qbs">{#each tileChips(m) as x}<span class="qb" title={chipTitle(x)}>{x}</span>{/each}{#each infoChips(m) as x}<span class="qb" class:qn={x === 'new'} title={t(`badge.${x}Long`)}>{t(`badge.${x}`)}</span>{/each}</span>{/if}
           {#if pm}{#if pm[0] >= 1}<span class="pl" title={t('vodfilter.watch.watched')}>✓</span>{:else}<span class="bar"><i style:width={`${pm[0] * 100}%`}></i></span>{/if}{/if}
         </div>
         <div class="name">{m.name}</div>
@@ -827,6 +827,10 @@
     display: flex;
     gap: 3px;
     pointer-events: none;
+  }
+  .qb.qn {
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .qb {
     padding: 0 4px;

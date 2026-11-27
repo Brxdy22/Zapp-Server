@@ -26,6 +26,7 @@ class Profiles {
   max = $state(10);
   device = $state(false);
   loaded = $state(false);
+  prefs = $state.raw(null); // dev93: the active profile's player prefs from the server ({night}), null = unknown
   scope = $state(''); // Dashboard activity filter: '' = this profile, 'all', or another profile id
   // kids.py: kids = kid profiles { "<id>": { groups: [live group ids], vod } }, pin = a household PIN is set,
   // slock = Settings lock on, lock = this browser / TV runs a kid profile (leaving needs the PIN, if one is set)
@@ -86,6 +87,7 @@ export function apply(d) {
   P.active = d.active || 1;
   P.max = d.max || 10;
   P.device = !!d.device;
+  P.prefs = d.prefs && typeof d.prefs === 'object' ? d.prefs : null;
   P.k = { kids: d.kids || {}, pin: !!d.pin, slock: !!d.slock, lock: d.lock || null };
   P.loaded = true;
 }

@@ -104,6 +104,9 @@ def _pick(c, keys):
         out["q"] = c["q"]
     if c.get("qs"):  # probe chips (quality.py), only when they add to q
         out["qs"] = c["qs"]
+    for k in ("sb", "nw"):  # dev93: Subs (probe) / New (added lately) tile badges, only when set
+        if c.get(k):
+            out[k] = 1
     return out
 
 

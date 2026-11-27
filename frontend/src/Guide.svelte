@@ -31,6 +31,7 @@
   import { TV, zoom, unzoom } from './tv.js';
   import { mergeGroups, chipOf } from './livechips.js';
   import { foldName } from './searchq.js';
+  import { progIndex, progSearch, PQ_MIN, PQ_WAIT } from './guidesearch.js';
   import { progState, shortDur, firstLine } from './guideinfo.js';
   const guideDef = () => (innerHeight / zoom()) * 0.32;
   // TV: dock size fixed (no resize bar), the guide keeps the rest of the screen
@@ -297,6 +298,49 @@
   };
   const q = $derived(fold(query.trim()));
   const match = (c, t) => !t || fname(c).includes(t) || String(c.number ?? '').startsWith(t);
+  // dev93: programme titles too (guidesearch.js): debounced, over the loaded window, index built on the first
+  // search of 2+ characters per guide load (nothing at all while the box is empty)
+  let pq = $state('');
+  $effect(() => {
+    const v = q;
+    if (v.length < PQ_MIN) return void (pq = '');
+    const id = setTimeout(() => (pq = v), PQ_WAIT);
+    return () => clearTimeout(id);
+  });
+  let pidx = null;
+  let pidxOf = null;
+  const ph = $derived.by(() => {
+    if (pq.length < PQ_MIN) return null;
+    if (pidxOf !== parsed) (pidx = progIndex(parsed, fold)), (pidxOf = parsed);
+    return progSearch(pidx, pq, untrack(() => now));
+  });
+  const chById = $derived(ph ? new Map(D.channels.map((c) => [String(c.id), c])) : null);
+  const hits = $derived(ph && chById ? ph.hits.filter((h) => chById.has(h.cid) && inChip(chById.get(h.cid), gsel)) : []);
+  let hitsEl = $state();
+  // A hit: on now -> play the channel; later -> that programme selected in the grid (OK / R: reminder, menu)
+  async function pickHit(h) {
+    const r = rows.findIndex((x) => String(x.ch.id) === h.cid);
+    if (r < 0) return;
+    if (h.p.s <= Date.now() && h.p.e > Date.now()) return playRow(rows[r]);
+    const p = rows[r].progs.findIndex((x) => x.s === h.p.s);
+    sel = { r, p: Math.max(0, p) };
+    pin = rows[r].ch.id;
+    await tick();
+    gridEl?.focus();
+    reveal();
+  }
+  function hitsKey(e) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      sel = { r: 0, p: -1 };
+      pin = rows[0]?.ch.id ?? null;
+      gridEl?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      searchEl?.focus();
+    }
+  }
+  const hitWhen = (p) => (p.s <= now ? tt('guide.hitNow') : `${new Date(p.s).toDateString() === new Date(now).toDateString() ? '' : new Date(p.s).toLocaleDateString(locale(), { weekday: 'short' }) + ' '}${time(p.s)}`);
   $effect(() => {
     const on = (e) => {
       const t = e.target;
@@ -309,7 +353,10 @@
     return () => removeEventListener('keydown', on);
   });
   function searchKey(e) {
-    if (e.key === 'ArrowDown' || e.key === 'Enter') {
+    if (e.key === 'ArrowDown' && hits.length && hitsEl) {
+      e.preventDefault(); // dev93: into the programme hits first
+      hitsEl.querySelector('button')?.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
       e.preventDefault();
       sel = { r: 0, p: -1 };
       pin = rows[0]?.ch.id ?? null;
@@ -335,7 +382,7 @@
   const noData = $derived(tt('guide.noData'));
   const rows = $derived(
     D.channels
-      .filter((c) => inChip(c, gsel) && match(c, q))
+      .filter((c) => inChip(c, gsel) && (match(c, q) || !!ph?.chans.has(String(c.id))))
       .map((ch) => {
         const progs = parsed[ch.id];
         return {
@@ -974,6 +1021,18 @@
   >
   {#if TV}{@render days()}{/if}
   </div>
+  {#if hits.length}
+    <!-- dev93: programme title hits (this guide window); one row, D-pad Left / Right, Down = the grid -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div class="hits" role="list" aria-label={tt('guide.hitsAria', { n: ph.total })} data-nav-row bind:this={hitsEl} onkeydown={hitsKey}>
+      {#each hits as h (h.cid + ':' + h.p.s)}
+        {@const c = chById.get(h.cid)}
+        <button class="hit" role="listitem" onclick={() => pickHit(h)} title={h.p.title}>
+          <b>{h.p.title}</b><span>{hitWhen(h.p)} · {c.number != null ? `${c.number} ` : ''}{c.name}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
   {#if !TV}{@render days()}{/if}
   {#if dayErr}<p class="meta" role="status">{dayErr}</p>{/if}
 
@@ -1314,6 +1373,40 @@
     align-items: center;
     gap: 8px;
     min-width: 0;
+  }
+  .hits {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 0 6px;
+    scrollbar-width: thin;
+  }
+  .hit {
+    flex: none;
+    display: grid;
+    max-width: 260px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--block);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .hit b,
+  .hit span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .hit span {
+    font-size: 0.85em;
+    color: var(--muted);
+  }
+  .hit:hover,
+  .hit:focus-visible {
+    border-color: var(--accent);
   }
   .search {
     flex: none;

@@ -1,5 +1,5 @@
 // Pure helpers of the player toolbox (Toolbox.svelte): stream info rows, buffer ahead, rate text.
-export const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]; // dev93: 0.5x added (pitch kept: Toolbox sets preservesPitch)
 export const SLEEPS = [0, 15, 30, 60, 90];
 
 /** Seconds buffered ahead of t in a TimeRanges-like {length, start(i), end(i)}. */

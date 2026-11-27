@@ -296,8 +296,11 @@
       "fit": "Fit",
       "fill": "Fill",
       "stretch": "Stretch",
-      "zoom": "Zoom"
+      "zoom": "Zoom",
+      "169": "16:9",
+      "43": "4:3"
     },
+    "aspectNext": "Next shape: {mode}",
     "speed": "Speed",
     "subDelay": "Subtitle delay",
     "later": "Later",
@@ -309,9 +312,21 @@
     "goLive": "Go live",
     "atLive": "At live",
     "night": "Night mode",
-    "nightHint": "Evens out loud and quiet parts. This session only.",
+    "nightHint": "Evens out loud and quiet parts. Saved for this profile.",
+    "nightP": {
+      "off": "Off",
+      "subtle": "Subtle",
+      "balanced": "Balanced",
+      "night": "Night"
+    },
     "on": "On",
     "off": "Off"
+  },
+  "badge": {
+    "subs": "SUBS",
+    "subsLong": "Has subtitles (seen when it last played)",
+    "new": "NEW",
+    "newLong": "Added in the last 14 days"
   },
   "tracks": {
     "button": "Audio and subtitles",
@@ -352,6 +367,7 @@
       "play": "Play / pause",
       "mute": "Mute / unmute",
       "full": "Fullscreen",
+      "aspect": "Next picture shape (fit, fill, stretch, zoom, 16:9, 4:3)",
       "volume": "Volume up / down 5%",
       "tile": "Pick a tile (multi view)",
       "closeMini": "Close the mini player"
@@ -366,7 +382,7 @@
     },
     "guide": {
       "title": "Guide",
-      "search": "Search channels",
+      "search": "Search channels or programme titles",
       "into": "From search into the guide",
       "clear": "Clear the search",
       "move": "Move through programmes",
@@ -791,8 +807,10 @@
     "tilesAria": "{n} tiles",
     "widthTitle": "Player width: wide puts the player full width with details under it",
     "connHint": "Each different channel uses one provider connection.",
-    "search": "Search  ( / )",
-    "searchAria": "Search channels by name or number",
+    "search": "Search channels or programmes  ( / )",
+    "searchAria": "Search channels by name or number, or programmes by title",
+    "hitsAria": "Programmes that match: {n}",
+    "hitNow": "Now",
     "favs": "Favourites",
     "all": "All",
     "groupAria": "Channel group",

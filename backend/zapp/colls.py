@@ -115,6 +115,9 @@ class Colls:
                 out["q"] = c["q"]
             if c.get("qs"):
                 out["qs"] = c["qs"]
+            for k in ("sb", "nw"):  # dev93 tile badges
+                if c.get(k):
+                    out[k] = 1
             out["tmdb"] = r[5]
             cards.append(out)
             idl.append(tuple(ids[r[5]]))

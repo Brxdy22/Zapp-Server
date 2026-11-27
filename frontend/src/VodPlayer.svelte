@@ -24,7 +24,8 @@
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import { VodTracks } from './vodtracks.svelte.js';
-  import { applyAspect, aspectOf } from './aspect.js';
+  import { applyAspect, aspectOf, cycleAspect, aspectOsd } from './aspect.js';
+  import { nightStart } from './nightpref.js';
   import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS, START_MS } from './vodretry.js';
   import { followPlay } from './moved.js';
 
@@ -223,6 +224,7 @@
       video.volume = TV ? 1 : P.volume; // TV: always 1.0 unmuted, the TV sets the volume (tvvol.js)
       video.muted = TV ? false : P.muted;
       applyAspect(video, aspectOf('vod')); // picture shape (toolbox), one for all VOD
+      nightStart(video); // dev93: the profile's night preset (Off: one compare, nothing loaded)
       // t: the resume spot, so the server's warm start opens upstream there (one open per start, not 0 then the spot)
       const src = `${base}/play?mode=${use}&v=${vid}${tr.q()}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
       if (use === 'direct') {
@@ -657,6 +659,7 @@
     else if (k === 'ArrowRight' || k === 'l') skip(step);
     else if (k === 'f') fullscreen();
     else if (k === 'm') video.muted = !video.muted;
+    else if (k === 'a') aspectOsd(video, `${tt('tools.aspect')}: ${tt(`tools.mode.${cycleAspect('vod', video)}`)}`); // dev93
     else if (k === 'Escape' && !document.fullscreenElement) collapse();
     else if (k === 'N' && info?.next) goNext();
     else if (k === 'P' && srcOn) srcOpen = !srcOpen;
