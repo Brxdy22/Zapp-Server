@@ -30,6 +30,7 @@
   import { H as HOUR, dayStart, dayQuery, dayPills, nextTarget, todayHours, DayCache, emptyGuide } from './epgwin.js';
   import { TV, zoom, unzoom } from './tv.js';
   import { mergeGroups, chipOf } from './livechips.js';
+  import { foldName } from './searchq.js';
   import { progState, shortDur, firstLine } from './guideinfo.js';
   const guideDef = () => (innerHeight / zoom()) * 0.32;
   // TV: dock size fixed (no resize bar), the guide keeps the rest of the screen
@@ -286,9 +287,8 @@
   // Search by channel name or number
   let query = $state('');
   let searchEl;
-  // accent/case-free like the server fold: 'cafe' finds 'Café'; marks only dropped after a Latin letter
-  const fold = (s) =>
-    (s || '').toLowerCase().normalize('NFKD').replace(/([a-z])[\u0300-\u036f]+/g, '$1').normalize('NFC');
+  // accent/case/apostrophe-free like the server fold: 'cafe' finds 'Café', 'nicks' finds "Nick's" (searchq.foldName)
+  const fold = foldName;
   const folded = new WeakMap(); // channel object -> folded name, computed once per channel list
   const fname = (c) => {
     let f = folded.get(c);

@@ -463,6 +463,10 @@
           {/each}
         </ul>
       {/if}
+      {#if s.tv?.stale}
+        <!-- dev92: devices unseen for stale_days are left out (backend devices.apps), never revoked here -->
+        <p class="muted small"><a href="#/settings">{tp('dash.tvStale', s.tv.stale, { n: s.tv.stale, days: s.tv.stale_days })}</a></p>
+      {/if}
     {/snippet}
 
     {#snippet boxHead(id)}

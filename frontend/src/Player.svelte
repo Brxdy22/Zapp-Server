@@ -8,6 +8,7 @@
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
   } from './player.svelte.js';
   import { mediaAction } from './vodkeys.js';
+  import { trailerKey, TRK } from './trgate.js';
   import { shownSpot } from './spotlight.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
@@ -218,13 +219,16 @@
         e.preventDefault();
         return toggleSpotlight();
       }
-      if (!P.ch) return;
       // space and arrows keep their normal job (buttons, scrolling, native
       // video controls) unless focus is on the page itself or a player tile
       // (TV: never; Up/Down move focus, the remote has its own volume keys)
-      const free = !TV && (t === document.body || t === document.documentElement || (box.contains(t) && t.tagName !== 'BUTTON' && t.tagName !== 'VIDEO'));
+      const free = !TV && (t === document.body || t === document.documentElement || (!!box?.contains(t) && t.tagName !== 'BUTTON' && t.tagName !== 'VIDEO'));
       const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      if (k === 'k' || (k === ' ' && free)) togglePlay();
+      const pk = k === 'k' || (k === ' ' && free);
+      // dev92: a hero trailer (title page) owns Space / k: pause / play it; a paused live tile stays paused
+      if (pk && TRK.toggle && !document.fullscreenElement) return e.preventDefault(), e.repeat || trailerKey();
+      if (!P.ch) return;
+      if (pk) togglePlay();
       else if (k === 'm' && !TV) setMuted(!P.muted); // TV: no mute / volume (the TV's own)
       else if (k === 'f') fullscreen();
       else if ((k === 'ArrowUp' || k === 'ArrowDown') && free) {
@@ -249,6 +253,8 @@
     // Remote media keys: Play / Pause toggles the playing channel (not while multiview pick mode owns it);
     // FF / Rew are used up so they do nothing on live (the bar's seek buttons do timeshift)
     const ma = MV.pick ? null : mediaAction(e);
+    // dev92: a hero trailer (title page) owns Play / Pause while live is not full screen
+    if ((ma === 'toggle' || ma === 'play' || ma === 'pause') && !P.full && TRK.toggle) return e.repeat || trailerKey(ma);
     if (ma === 'toggle' || (ma === 'play' && P.paused) || (ma === 'pause' && !P.paused)) {
       if (!e.repeat) togglePlay();
       if (P.full) barFor();

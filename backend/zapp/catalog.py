@@ -26,7 +26,7 @@ from datetime import datetime
 from . import db as dbm
 from . import remap
 from .body import Body, Lru
-from .search import fold, qforms, unaccent
+from .search import APOS, fold, qforms, unaccent
 from .titles import clean, disp
 from .playback import _img, card_tag, recent_cutoff, slide, tmdb_text
 
@@ -87,6 +87,19 @@ CREATE TABLE IF NOT EXISTS tmdb_tv_meta (
 # index build; trend = TMDB trending rank (1 = top, NULL = not trending), filled by the trending fetch (dev46).
 # Their indexes stay out of SCHEMA: m1 runs SCHEMA on old tables that do not have the columns yet.
 V6_COLS = (("q", "TEXT"), ("trend", "INTEGER"))
+
+
+def refold(conn, table) -> int:
+    """dev92: re-derive fname (= fold(name)) for titles whose name holds an apostrophe and whose stored fname is
+    still the pre-dev80.1 split fold ("don t"), so "Dont" finds "Don't" without waiting for the next catalog build.
+    Derived data only (fname is rebuilt from name by every build); no user row, no schema change; idempotent.
+    Startup only: one table scan in SQL (instr) picks the apostrophe names, Python folds only those few."""
+    cond = " OR ".join(["instr(name, ?) > 0"] * len(APOS))
+    rows = conn.execute(f"SELECT id, name, fname FROM {table} WHERE {cond}", tuple(APOS)).fetchall()
+    fix = [(f, i) for i, n, old in rows if (f := fold(n)) != old]
+    if fix:
+        conn.executemany(f"UPDATE {table} SET fname=? WHERE id=?", fix)
+    return len(fix)
 
 
 def v6_schema(conn, table):
@@ -227,6 +240,13 @@ class Catalog:
         self.busy = busy
         db.executescript(k.schema)
         v6_schema(db, k.table)  # no-op once migrated (v6)
+        # dev92: stale pre-dev80.1 fname of apostrophe titles ("don t" -> "dont"), once per DB (~50 ms on 46k
+        # titles); every catalog build after that writes fold(name) itself
+        fk = f"{k.table}_refold92"
+        if not db.execute("SELECT 1 FROM meta WHERE key=?", (fk,)).fetchone():
+            if n := refold(db, k.table):
+                log.info("%s index: re-folded %d apostrophe titles", k.noun, n)
+            db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')", (fk,))
         if kind == "movie":
             # old index format / spike test rows: gone
             db.execute("DELETE FROM cache WHERE key IN ('vodindex', 'vodspike') OR key LIKE 'vodfail:%'")

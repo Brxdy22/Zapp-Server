@@ -108,6 +108,17 @@ html.tv a.ccard:focus-visible .logo {
 html.tv .app > nav a {
   font-size: 0.8rem;
 }
+/* dev92: the focused rail item's label (i18n text under its icon) stands out: full text colour + an accent bar
+   under it. Paint only (colour, text-decoration): same box, no layout move for the other icons. */
+html.tv .app > nav a:focus-visible,
+html.tv .app > nav a:focus-visible.soon {
+  color: var(--text);
+  opacity: 1;
+}
+html.tv .app > nav a:focus-visible span {
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 3px;
+}
 
 /* Live guide: the grid itself has no ring, the selected cell carries it, and only while the grid has focus */
 html.tv .grid:focus-visible {

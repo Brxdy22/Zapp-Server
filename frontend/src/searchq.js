@@ -13,3 +13,15 @@ export const hiddenBy = (d) => (d && d.all > d.count ? d.all - d.count : 0);
 // "Search all" on the hint: every filter off, the query and the sort stay
 export const SEARCH_ALL = Object.freeze({ c: '', r: '', ws: '', yf: '', yt: '', gm: 'all', coll: false });
 export const searchAll = (f) => Object.assign(f, SEARCH_ALL, { g: [] });
+
+// dev92: client-side name filter fold (Guide channel search), same rule as backend search.fold for the cases a
+// channel list meets: case-free, Latin accents dropped (marks only after a Latin letter), apostrophes in every
+// spelling dropped ("Dont" = "Don't" = "Don’t", "Nicks" = "Nick's"). Callers memoise per item (WeakMap).
+const APOS_RE = /['\u2019\u2018\u201b\u02bc\u02bb\u02b9`\u00b4\u2032\uff07]/g;
+export const foldName = (s) =>
+  String(s || '')
+    .replace(APOS_RE, '') // first: NFKD would split the acute (´) into space + mark
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/([a-z])[\u0300-\u036f]+/g, '$1')
+    .normalize('NFC');

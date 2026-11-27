@@ -45,6 +45,7 @@ MAX_DEVICES = 50
 START_PER_MIN = 10
 POLL_PER_MIN = 120
 SEEN_EVERY = 300  # s between last_seen writes per device
+STALE_DAYS = 30  # dev92: Server tab hides paired devices not seen for this long (Settings > Devices lists them all)
 NAME_MAX = 40
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
@@ -292,9 +293,18 @@ class Devices:
         return [{"id": i, **m, "old": older(m.get("app"))}
                 for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"])]
 
-    def apps(self):
-        """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES)."""
-        return [{"name": d["name"], "app": d["app"], "old": d["old"]} for d in self.list()]
+    def apps(self, now=None):
+        """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES). dev92: devices not seen for
+        STALE_DAYS (last request, or pairing time if none) are left out and counted instead: (apps, stale count).
+        Nothing is revoked: Settings > Devices still lists them, with Revoke."""
+        cut = (now or time.time()) - STALE_DAYS * 86400
+        out, stale = [], 0
+        for d in self.list():
+            if (d.get("last_seen") or d.get("created") or 0) < cut:
+                stale += 1
+            else:
+                out.append({"name": d["name"], "app": d["app"], "old": d["old"]})
+        return out, stale
 
     def revoke(self, did) -> bool:
         if did not in self.meta:

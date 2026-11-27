@@ -32,6 +32,8 @@
   const KIDPAGES = KID
     ? ['live', ...(KID.mcap ? ['movies'] : []), ...(KID.tcap ? ['series'] : []), ...(KID.mcap || KID.tcap ? ['myzapp', 'vod', 'collection'] : [])]
     : null;
+  // dev92: pages whose own component has no h1 (Settings lock PIN pad, Live guide, Movies / Series grids)
+  const HIDDEN_H1 = { live: 'app.nav.live', movies: 'app.nav.movies', series: 'app.nav.series' };
   const navShown = KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id)) : NAV;
   const guard = (r) => {
     if (!KIDPAGES || KIDPAGES.includes(r.page)) return r;
@@ -178,6 +180,10 @@
     <div class="nfoot"><SyncDot /><ProfileSwitch /></div>
   </nav>
   <main bind:this={mainEl} class:tvside={side}>
+    {#if HIDDEN_H1[route.page] || (route.page === 'vod' && route.kind === 'episode')}
+      <!-- dev92 (axe page-has-heading-one): pages without a visible title get a visually hidden h1 -->
+      <h1 class="sr-only">{t(HIDDEN_H1[route.page] || 'app.h1.episode')}</h1>
+    {/if}
     {#if route.page === 'live'}
       <Guide channelId={route.arg} />
     {:else if route.page === 'movies' || route.page === 'series'}
@@ -325,6 +331,19 @@
   }
   .outage button:hover {
     background: rgba(255, 255, 255, 0.3);
+  }
+  /* dev92: shared visually hidden class (screen readers only, no layout): page h1s, labels */
+  :global(.sr-only) {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0 0 0 0) !important;
+    clip-path: inset(50%) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
   }
   :global(:focus-visible) {
     outline: 2px solid var(--accent);

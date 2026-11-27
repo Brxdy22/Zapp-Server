@@ -21,3 +21,16 @@ export function lookOk(o) {
 }
 /** Trailer button (with sound, user asked) allowed now: kid profiles never, never over a playing title */
 export const manualOk = (o) => !!(o && okId(o.id) && !o.kid && !o.vod && !o.live && !o.hidden);
+
+// dev92: a trailer in the hero owns the play / pause keys (Space / k, TV remote Play / Pause) while it is on the
+// page: the global player keys (Player.svelte) ask here first, so a paused live tile stays paused and the trailer
+// is not ended. One plain slot (no state, no per-render work): Trailer.svelte sets it on mount, clears it on unmount.
+// The live player's own buttons (SeekBar / TvBar) still act on live: an explicit live action ends the trailer.
+export const TRK = { toggle: null, paused: () => false };
+/** Player key -> true when a hero trailer took it. want: 'toggle' (Space / k / remote Play-Pause), 'play' or
+ *  'pause' (remote keys: already in that state = used up, no change) */
+export function trailerKey(want = 'toggle') {
+  if (!TRK.toggle) return false;
+  if (want === 'toggle' || (want === 'play') === TRK.paused()) TRK.toggle();
+  return true;
+}

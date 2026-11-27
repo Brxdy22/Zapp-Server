@@ -10,6 +10,7 @@
   import { YT, embedUrl, level, parse, cmd, LISTEN, PLAYING, blocked, SOUND_WAIT, autoResume } from './trailer.js';
   import { idleClock, idleAct, idleTick, hush, IDLE_MS } from './trailer.js';
   import { t } from './i18n.svelte.js';
+  import { TRK } from './trgate.js';
   import { TV } from './tv.js';
 
   // id: YouTube id; sound: start with sound (false = start muted); onstate(playing); onend(reason);
@@ -60,6 +61,16 @@
     st.ours = false;
     run(paused ? 'pauseVideo' : 'playVideo');
   }
+  // dev92: Space / k (and the TV remote Play / Pause) pause / play this trailer, not the paused live tile
+  $effect(() => {
+    TRK.toggle = pauseToggle;
+    TRK.paused = () => paused;
+    return () => {
+      if (TRK.toggle !== pauseToggle) return;
+      TRK.toggle = null;
+      TRK.paused = () => false;
+    };
+  });
   function fallback() {
     muted = true;
     st.muted = true;

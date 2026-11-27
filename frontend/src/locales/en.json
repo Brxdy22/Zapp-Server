@@ -908,6 +908,10 @@
       "one": "{n} TV app older than server ({v})",
       "other": "{n} TV apps older than server ({v})"
     },
+    "tvStale": {
+      "one": "{n} device not seen for {days} days is hidden. Remove it in Settings > Devices.",
+      "other": "{n} devices not seen for {days} days are hidden. Remove them in Settings > Devices."
+    },
     "kUptime": "uptime",
     "started": "Started {date}",
     "playing": "{n} playing",
@@ -1380,6 +1384,9 @@
       "settings": "Settings"
     },
     "soon": "Coming soon.",
+    "h1": {
+      "episode": "Episode player"
+    },
     "outage": {
       "server": "Zapp server not reachable. Retrying…",
       "upstream": "Dispatcharr not reachable. Live TV and movies may not load. Retrying…",

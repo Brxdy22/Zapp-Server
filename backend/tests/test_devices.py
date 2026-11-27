@@ -115,7 +115,7 @@ class Unit(unittest.TestCase):
         self.d.seen(did, 5003.0, raw=b"ZappTV/0.6.0")
         self.assertEqual(self.conn.execute("SELECT app FROM devices").fetchone()[0], "0.6.0")
         self.assertEqual(devices.Devices(self.conn).meta[did]["app"], "0.6.0")  # survives a restart
-        self.assertEqual(self.d.apps(), [{"name": "tv", "app": "0.6.0", "old": devices.older("0.6.0")}])
+        self.assertEqual(self.d.apps(now=5003.0), ([{"name": "tv", "app": "0.6.0", "old": devices.older("0.6.0")}], 0))
 
     def test_tag_playlist(self):
         pl = b"#EXTM3U\n#EXTINF:4.0,\nhls/remux/0.ts\n#EXTINF:4.0,\n12.ts?vid=a\n#EXT-X-ENDLIST\n"

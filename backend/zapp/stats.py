@@ -22,6 +22,7 @@ from pathlib import Path
 import httpx
 
 from . import TV_APP, __version__
+from .devices import STALE_DAYS
 from . import db as dbm
 from .profiles import DEFAULT
 
@@ -498,7 +499,8 @@ class Stats:
     def _tv(self):
         """Paired TVs and their app versions (Server tab, "TV app older than server" hint). In memory, tiny."""
         d = getattr(self.s, "devices", None)
-        return {"app": TV_APP, "devices": d.apps() if d is not None else []}
+        apps, stale = d.apps() if d is not None else ([], 0)
+        return {"app": TV_APP, "devices": apps, "stale": stale, "stale_days": STALE_DAYS}
 
     def _setup(self, dc, channels):
         """Setup check card (Server tab): from state already in memory, no extra upstream call.

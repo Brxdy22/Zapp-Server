@@ -3,6 +3,7 @@
   // the pass 10 min for this session (kids.py PASS_TTL); this tab remembers it a little less (sessionStorage).
   import PinPad from './PinPad.svelte';
   import { pinPost } from './pin-core.js';
+  import { t } from './i18n.svelte.js';
 
   const until = () => {
     try {
@@ -32,5 +33,6 @@
 {#if open}
   {#await import('./Settings.svelte') then M}<M.default />{/await}
 {:else}
+  <h1 class="sr-only">{t('settings.title')}</h1>
   <PinPad tkey="settingsTitle" {check} onclose={close} refocus={false} />
 {/if}
