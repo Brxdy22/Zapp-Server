@@ -31,6 +31,7 @@ from .logos import Logos
 from .search import Search, clean_q
 from .themes import Themes
 from . import settings as zsettings
+from . import trailer as trailer_mod
 from .settings import Settings
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
@@ -801,6 +802,26 @@ async def vod_still(request):
     return _img(request, await request.app.state.stills.get(request.path_params["eid"]), LOGO_CC)
 
 
+async def vod_trailer(request):
+    """dev83: trailer id from TMDB /videos for a title the index knows (?kind=movie|series&tmdb=<id>), for title
+    pages whose details carry none. Kid profiles are refused before this (kids DENY)."""
+    q = request.query_params
+    kind, tid = q.get("kind"), q.get("tmdb", "")
+    if kind not in ("movie", "series") or not tid.isdigit() or not 0 < int(tid) < 2 ** 31:
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    st = request.app.state
+    tid = int(tid)
+    try:
+        known = st.db.execute(f"SELECT 1 FROM {'movies' if kind == 'movie' else 'series'} WHERE tmdb_id = ? LIMIT 1",
+                              (tid,)).fetchone()
+    except Exception:
+        known = None
+    if not known:  # only titles in the library: no open TMDB proxy
+        return JSONResponse({"trailer": None}, headers={"Cache-Control": "private, max-age=3600"})
+    tr = await trailer_mod.find(st.tmdb, kind, tid)
+    return JSONResponse({"trailer": tr}, headers={"Cache-Control": f"private, max-age={86400 if tr else 3600}"})
+
+
 async def vod_person(request):
     b = await request.app.state.tmdb.person(request.path_params["tid"])
     if b is None:
@@ -1251,6 +1272,7 @@ app = Starlette(
         Route("/api/vod/movies/{mid:int}/info", vod_info),
         Route("/api/vod/movies/{mid:int}/details", vod_details),
         Route("/api/vod/person/{tid:int}", vod_person),
+        Route("/api/vod/trailer", vod_trailer),
         Route("/api/vod/image/{kind}/{name}", vod_image),
         Route("/api/vod/movies/{mid:int}/play", vod_play),
         Route("/api/vod/movies/{mid:int}/hls/{mode}/{seq:int}.ts", vod_segment),

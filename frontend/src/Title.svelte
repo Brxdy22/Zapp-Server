@@ -3,6 +3,8 @@
   // (VG.n, dev76), so a title Dispatcharr dropped or replaced is asked again.
   const cache = new Map();
   let cacheGen = 0;
+  // Trailer ids TMDB gave titles without a stored one ('<kind>:<id>' -> id, '' = none), this session (dev83)
+  const trFound = new Map();
 </script>
 
 <script>
@@ -23,7 +25,7 @@
   import { S as ST } from './settings.svelte.js';
   import { P as LP } from './player.svelte.js';
   import { kidOf } from './profiles.svelte.js';
-  import { gate, manualOk } from './trgate.js';
+  import { gate, ready, manualOk } from './trgate.js';
 
   let { id, kind = 'movie' } = $props();
   // svelte-ignore state_referenced_locally (App remounts this page per id)
@@ -202,29 +204,40 @@
   // is on for this device, not a kid profile, no reduced motion / data saver, nothing playing (VOD or live).
   // Play / Resume / Stop / an error / a VOD or live start end it for this page visit; the Trailer button starts
   // it with sound. Off, kid or no id: no timer, no chunk, no listener.
-  const trId = $derived(d?.trailer || '');
+  let trFb = $state(trFound.get(ck) || ''); // dev83: TMDB /videos answer (no stored id)
+  const trId = $derived(d?.trailer || trFb);
   let trStop = $state(false); // no more autoplay on this visit
   let trMan = $state(false); // Trailer button: play now (with sound)
   let trBad = $state(false); // YouTube refused it (embed off / gone): button hidden
   let trReady = $state(false); // autoplay wait done
-  const trBase = $derived({
-    id: trId,
+  const trEnv = $derived({
     kid: !!kidOf(),
     vod: V.id != null,
     live: !LP.off && !LP.paused,
     hidden: false,
+    on: ST.trailers,
+    reduced: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
+    saveData: !!navigator.connection?.saveData,
+    stopped: trStop,
   });
-  const trAuto = $derived(
-    !TV &&
-      !trBad &&
-      gate({
-        ...trBase,
-        on: ST.trailers,
-        reduced: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches,
-        saveData: !!navigator.connection?.saveData,
-        stopped: trStop,
-      }),
-  );
+  const trBase = $derived({ ...trEnv, id: trId });
+  const trAuto = $derived(!TV && !trBad && gate(trBase));
+  // No stored id: TMDB /videos once the page settled, only when it would autoplay (TMDB data on the page)
+  $effect(() => {
+    if (TV || trId || !d?.tmdb || !d.tmdb_id || trFound.has(ck) || !ready(trEnv)) return;
+    const q = `/api/vod/trailer?kind=${series ? 'series' : 'movie'}&tmdb=${d.tmdb_id}`;
+    const stop = whenIdle(() =>
+      fetch(q)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => {
+          if (!j) return;
+          trFound.set(ck, j.trailer || '');
+          if (j.trailer) trFb = j.trailer;
+        })
+        .catch(() => {}),
+    );
+    return stop;
+  });
   const trCan = $derived(!TV && !trBad && manualOk(trBase)); // Trailer button shown
   $effect(() => {
     if (!trAuto || trReady || !(bgOn || !d?.backdrop)) return;

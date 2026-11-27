@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { gate, manualOk, okId } from './trgate.js';
+import { gate, ready, manualOk, okId } from './trgate.js';
 import { embedUrl, level, parse, cmd, LISTEN, blocked, SOUND_WAIT, YT } from './trailer.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -100,4 +100,19 @@ test('Title.svelte: trailer chunk lazy, Play stops it, kid + settings gate', () 
   assert.match(s, /function playMain[^}]*trStop = true/);
   assert.match(s, /kid: !!kidOf\(\)/);
   assert.match(s, /on: ST\.trailers/);
+});
+
+test('ready (dev83): TMDB lookup only when autoplay would run', () => {
+  const { id, ...env } = base;
+  assert.equal(ready(env), true);
+  for (const k of ['kid', 'reduced', 'saveData', 'vod', 'live', 'hidden', 'stopped']) assert.equal(ready({ ...env, [k]: true }), false, k);
+  assert.equal(ready({ ...env, on: false }), false);
+  assert.equal(gate({ ...env, id: 'x' }), false); // still needs an id to play
+});
+
+test('Title.svelte (dev83): fallback asks once per title, only with TMDB data and no stored id', () => {
+  const s = src('./Title.svelte');
+  assert.match(s, /if \(TV \|\| trId \|\| !d\?\.tmdb \|\| !d\.tmdb_id \|\| trFound\.has\(ck\) \|\| !ready\(trEnv\)\) return;/);
+  assert.match(s, /\/api\/vod\/trailer\?kind=/);
+  assert.match(s, /whenIdle\(\(\) =>\s*fetch\(q\)/);
 });
