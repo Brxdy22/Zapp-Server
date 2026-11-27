@@ -911,6 +911,10 @@
     "kSeries": "series",
     "catchup": "Catch-up: {n} channels",
     "catchupDays": "up to {n} days",
+    "dvr": {
+      "one": "DVR: {n} recording, {gb} GB free",
+      "other": "DVR: {n} recordings, {gb} GB free"
+    },
     "kToday": "today · {n} plays",
     "kWeek": "7 days · {n} plays",
     "kAll": "all time · {n} plays",

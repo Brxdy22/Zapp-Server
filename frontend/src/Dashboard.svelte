@@ -13,6 +13,7 @@
   import CatSearch from './CatSearch.svelte';
   import { sfx } from './profiles.svelte.js';
   import { setupRows, tipsKey, tipsLeft } from './setup.js';
+  import { dvrDue, dvrLine } from './dvrline.js';
 
   // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All; all: View all page of its new|pop row
   let { tab = 'catalog', svc = null, all = null } = $props();
@@ -23,6 +24,16 @@
   const POLL = 3000;
   let s = $state(null);
   let err = $state('');
+  let dvr = $state(null); // { count, gb } (dvrline.js), refreshed at most every 30 s by the stats tick
+  let dvrAt = 0;
+  const dvrTick = () => {
+    if (!dvrDue(dvrAt, Date.now())) return;
+    dvrAt = Date.now();
+    fetch('/api/dvr/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => (dvr = dvrLine(d)))
+      .catch(() => {});
+  };
 
   $effect(() => {
     if (tab !== 'server') return;
@@ -39,6 +50,7 @@
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         s = await r.json();
         err = '';
+        dvrTick(); // not awaited: never holds the sampler
       } catch (e) {
         if (e.name === 'AbortError') return;
         err = String(e.message || e);
@@ -379,6 +391,7 @@
       {#if s.catalog.catchup}
         <p class="muted small">{t('dash.catchup', { n: n(s.catalog.catchup.channels) })}{#if s.catalog.catchup.days} · {t('dash.catchupDays', { n: s.catalog.catchup.days })}{/if}</p>
       {/if}
+      {#if dvr}<p class="muted small">{tp('dash.dvr', dvr.count, { n: n(dvr.count), gb: dvr.gb })}</p>{/if}
     {/snippet}
 
     {#snippet bWatch()}

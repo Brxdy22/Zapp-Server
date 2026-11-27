@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
+from . import auth, config, db, devices, dvr, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -89,6 +89,31 @@ async def channels(request):
         return _channels_body[1].response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+
+
+async def dvr_recordings(request):
+    """DVR list + counts (dvr.py, 10 s cache). A kid profile gets only rows an adult marked kid OK."""
+    d = getattr(request.app.state, "dvr", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    k = getattr(request.app.state, "kids", None)
+    try:
+        b = await d.body(k is not None and k.is_kid(_pid(request)))
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    return JSONResponse(b, headers={"Cache-Control": "no-store"})
+
+
+async def dvr_status(request):
+    """{count, recording, scheduled, free_gb, disk} for the Server tab. Kid profiles: refused (kids DENY)."""
+    d = getattr(request.app.state, "dvr", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    try:
+        b = await d.status()
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    return JSONResponse(b, headers={"Cache-Control": "no-store"})
 
 
 _kid_only = {}  # pid -> (channel view, frozenset of its channel ids as str)
@@ -1111,6 +1136,7 @@ async def lifespan(app):
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
+    app.state.dvr = dvr.Dvr(app.state.dc, cfg.data_dir)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
     app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80,
                              upstream=12)
@@ -1294,6 +1320,8 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in CHANCOLL_ROUTES),
         Route("/api/stats", stats),
+        Route("/api/dvr/recordings", dvr_recordings),
+        Route("/api/dvr/status", dvr_status),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),
