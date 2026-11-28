@@ -14,6 +14,7 @@ import { pathOf, at, sigOf } from './scrollkeep.js';
 import { rectScale, tvText } from './tv.js';
 import { lazy, need, t as tt } from './i18n.svelte.js';
 import { numKeydown, cancel as numCancel } from './tvnum.js';
+import { CL } from './chanlist.js';
 
 // Window size in rect px (old CSS zoom model: rects are style px, tv.js)
 const winW = () => innerWidth / rectScale();
@@ -681,8 +682,10 @@ function back() {
   const play = playing();
   const pl = calm();
   const fs = !!document.fullscreenElement;
-  const act = backAct({ fs, plain: pl, playing: play, since: stopAt ? now - stopAt : null, dbl: !fs && !play && dbl.tap(now, plain()) });
+  const list = CL.open && !!CL.close;
+  const act = backAct({ list, fs, plain: pl, playing: play, since: stopAt ? now - stopAt : null, dbl: !list && !fs && !play && dbl.tap(now, plain()) });
   unarm();
+  if (act === 'list') return CL.close(), true; // dev109: channel list over full-screen video
   if (act === 'native') return false;
   if (act === 'stop') {
     dbl.tap(now, false); // no double tap right after

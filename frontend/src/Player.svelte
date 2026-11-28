@@ -8,6 +8,7 @@
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
   } from './player.svelte.js';
   import { mediaAction } from './vodkeys.js';
+  import { okAct } from './chanlist.js';
   import { trailerKey, TRK } from './trgate.js';
   import { shownSpot } from './spotlight.js';
   import { cycleAspect, aspectOsd } from './aspect.js';
@@ -170,6 +171,23 @@
   $effect(() => {
     if (P.full && (!P.ch || P.off)) untrack(() => toFull(false));
   });
+  // dev109 (F1): TV channel list over the full-screen video (ChanList.svelte). Short OK on the full-screen stage
+  // (single channel, focus not on the bar) opens it; Left / Right (and Up / Down without D-pad zap) still bring
+  // the bar. It closes on OK (tune), Back, 8 s idle, and when full screen / the channel / multiview ends.
+  let list = $state(false);
+  function openList() {
+    clearTimeout(barT);
+    bar = false; // the banner / bar goes; the list takes the focus
+    list = true;
+  }
+  function closeList() {
+    list = false;
+    const a = document.activeElement;
+    if (!a || a === document.body || !a.isConnected || a.closest?.('.cl')) queueMicrotask(() => P.full && focus(stage())); // left full screen: the full-screen effect puts it back
+  }
+  $effect(() => {
+    if (list && (!P.full || !P.ch || P.off || mvOn)) untrack(() => (list = false));
+  });
   function zapBy(d) {
     if (!zap.step?.(d, mvOn ? (ch) => T.some((t, k) => k !== P.active && t.ch?.id === ch.id) : null)) return false;
     if (P.full && !mvOn) barFor(3000); // channel banner (multiview: its own names)
@@ -285,6 +303,7 @@
     }
     // full screen D-pad Up/Down: a zap only when this TV uses them as channel keys (tv.js dpadZaps), else the bar
     if (P.full && (k === 'ArrowUp' || k === 'ArrowDown')) return dpadZaps() ? zapBy(k === 'ArrowUp' ? 1 : -1) || true : (showBar(), true);
+    if (k === 'Enter' && okAct({ full: P.full, mv: mvOn, onBar }) === 'list') return (openList(), true);
     if (k === 'Enter' || (P.full && (k === 'ArrowLeft' || k === 'ArrowRight'))) return (showBar(), true);
     return false;
   }
@@ -587,6 +606,9 @@
   {/if}
   {#if TV && P.ch && !P.off}
     {#await lazy(import('./TvBar.svelte'), 'mv') then M}<M.default on={bar} full={P.full} onzap={zapBy} onfull={() => toFull(!P.full)} onrecent={() => (focus(stage()), barFor(3000))} bind:el={barEl} />{/await}
+  {/if}
+  {#if TV && list && P.full}
+    {#await lazy(import('./ChanList.svelte'), 'guide', 'recent') then M}<M.default onclose={closeList} />{/await}
   {/if}
   {#if !docked && !TV}
     <!-- svelte-ignore a11y_no_static_element_interactions -->

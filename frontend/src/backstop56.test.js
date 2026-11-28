@@ -57,7 +57,7 @@ test('tvnav back(): stop path wired before the first entry jump, hint on page le
   const b = s.slice(s.indexOf('function back()'), s.indexOf('function backHold'));
   assert.match(b, /backAct\(/);
   assert.ok(b.indexOf("act === 'stop'") < b.indexOf("act === 'top'"));
-  assert.match(b, /dbl: !fs && !play && dbl\.tap/); // no first entry jump while playing
+  assert.match(b, /dbl: !list && !fs && !play && dbl\.tap/); // no first entry jump while playing
   assert.ok(b.indexOf('if (!t.dispatchEvent(ev)) return true') < b.indexOf('arm(now)')); // Escape handlers first
   assert.match(s, /function stopAll\(\) \{\s*unarm\(\);\s*if \(P\.ch && !P\.off\) stopLive\(\);\s*if \(V\.id\) V\.id = null;/);
   // cancel listener: registered before the channel number capture handler (it stops the event)

@@ -712,6 +712,22 @@
     else location.hash = h;
   }
 
+  // dev109 (F1): the TV channel list (ChanList.svelte) over full-screen video reads the guide's group (to open
+  // on it), sets it after a tune from another group (CH+/- walk that group then; the search clears), and the
+  // programme airing now from the parsed EPG (memoized per channel; Today view only, else none). No fetch.
+  $effect(() => {
+    if (!TV) return;
+    zap.group = () => gsel;
+    zap.setGroup = (g) => ((query = ''), (group = g));
+    zap.now = (id) => {
+      if (view != null || !win) return null;
+      const t = Date.now();
+      for (const p of parsed.get(id)) if (p.s <= t && t < p.e) return p;
+      return null;
+    };
+    return () => (zap.group = zap.setGroup = zap.now = null);
+  });
+
   // TV remote: channel up/down (Player.svelte) walks this page's list (group / search) and wraps
   $effect(() => {
     if (!TV) return;

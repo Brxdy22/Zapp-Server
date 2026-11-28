@@ -1220,7 +1220,14 @@
     "recExtend": "Extend recording +30 min",
     "recStop": "Stop recording",
     "recCancel": "Cancel recording",
-    "recOn": "Recording"
+    "recOn": "Recording",
+    "list": {
+      "aria": "Channel list: Up and Down move, Left and Right change group, OK plays, Back closes",
+      "groupAria": "Group {name}, {n} channels",
+      "loading": "Loading channels…",
+      "recentEmpty": "No recent channels yet.",
+      "playing": "Playing"
+    }
   },
   "shelf": {
     "empty": "None in library",

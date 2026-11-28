@@ -92,7 +92,8 @@ export const P = $state({
 
 // Channel up/down (TV remote: CH+/-, Up/Down in full screen). The Live page lends its step function
 // (next / previous channel of its current group or search); null on other pages.
-export const zap = { step: null };
+// dev109: group() / setGroup(g) / now(id) = the guide's group and airing programme for the TV channel list (ChanList.svelte)
+export const zap = { step: null, group: null, setGroup: null, now: null };
 
 // Per-tile reactive state
 // autoMuted: autoplay with sound was refused, playing muted until a tap
