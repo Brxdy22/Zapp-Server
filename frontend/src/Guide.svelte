@@ -1712,6 +1712,15 @@
   .prog.rec:not(.rem)::before {
     right: 5px;
   }
+  /* dev101 TV (10 ft): a bigger dot */
+  :global(html.tv) .prog.rec::before {
+    width: 10px;
+    height: 10px;
+    right: 18px;
+  }
+  :global(html.tv) .prog.rec:not(.rem)::before {
+    right: 6px;
+  }
   .prog.rem::after {
     /* reminder set (Settings > Reminders) */
     content: '';

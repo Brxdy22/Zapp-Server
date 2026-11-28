@@ -1662,6 +1662,8 @@
     "extend": "+30 min",
     "kid": "Kids",
     "kidAria": "Kids can watch {title}",
+    "kidAllow": "Let kids watch",
+    "kidHide": "Hide from kids",
     "delTitle": "Delete recording?",
     "delText": "{title} and its file will be removed. This cannot be undone.",
     "delYes": "Delete",

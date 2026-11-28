@@ -56,6 +56,52 @@ export function fmtMaker(locale) {
   };
 }
 
+// ---------- dev101 S6: TV focus (pure; the page does the DOM part) ----------
+export const KEYS = ['live', 'done', 'sched']; // group order on the page (top to bottom)
+
+/** The card ids on screen, top to bottom / left to right: each group capped (cap = { live, done, sched }). */
+export function order(g, cap) {
+  const out = [];
+  for (const k of KEYS) for (const it of (g?.[k] || []).slice(0, cap?.[k] ?? CAP)) out.push(it.id);
+  return out;
+}
+
+/** Card the focus goes to after card id leaves (delete / cancel): the next one in the same group, else the one
+ *  before it in that group, else the first card of the next group below, else of a group above, else null (the
+ *  page header). ids: order() before the edit, g: groups before the edit. */
+export function nextFocus(g, cap, id) {
+  const rows = KEYS.map((k) => (g?.[k] || []).slice(0, cap?.[k] ?? CAP).map((x) => x.id));
+  const r = rows.findIndex((ids) => ids.includes(id));
+  if (r < 0) return null;
+  const ids = rows[r];
+  const i = ids.indexOf(id);
+  if (i + 1 < ids.length) return ids[i + 1];
+  if (i > 0) return ids[i - 1];
+  for (let j = r + 1; j < rows.length; j++) if (rows[j].length) return rows[j][0];
+  for (let j = r - 1; j >= 0; j--) if (rows[j].length) return rows[j][0];
+  return null;
+}
+
+/** The group key the page's first focus goes to: In progress, else Recorded, else Scheduled, else null (header). */
+export const firstGroup = (g) => KEYS.find((k) => g?.[k]?.length) || null;
+
+/** What OK on a card does: 'play' when it plays, else 'menu' (scheduled, failed, no file). */
+export const okAct = (it, playable) => (playable ? 'play' : 'menu');
+
+/** The card's action menu (TV hold OK / menu key, web right-click), in this order: Play, Stop, Cancel,
+ *  Extend +30, Kids toggle, Delete. Kid profiles: Play only (the server refuses the rest). */
+export function cardActs(it, playable, kid) {
+  const out = [];
+  if (playable) out.push('play');
+  if (kid) return out;
+  if (canStop(it)) out.push('stop');
+  if (canCancel(it)) out.push('cancel');
+  if (canStop(it)) out.push('extend');
+  out.push(it?.kid_ok ? 'kidOff' : 'kidOn');
+  if (canDelete(it)) out.push('delete');
+  return out;
+}
+
 /** Optimistic edit of the page's own list (the server list follows on the next read). */
 export function applyEdit(items, id, kind, arg) {
   if (kind === 'gone') return items.filter((x) => x.id !== id);

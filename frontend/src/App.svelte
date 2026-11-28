@@ -331,6 +331,13 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     pointer-events: none;
   }
+  /* dev101 TV: 10-foot text, above the overscan edge (5 %) */
+  :global(html.tv) .dvrmsg {
+    bottom: max(24px, 7vh);
+    max-width: 70vw;
+    padding: 10px 22px;
+    font-size: 1.15rem;
+  }
   .outage {
     position: relative;
     z-index: 90;

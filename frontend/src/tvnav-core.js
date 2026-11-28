@@ -102,7 +102,7 @@ export function fieldLeaves(key, tag, type, start, end, len) {
 
 // Rail pages: Back from their content goes to the rail first (then the app's history / exit).
 // #/live/<ch> too: a playing channel is the Live page itself (TV zaps replace the entry).
-const ROOT = /^#?\/?(dashboard|live|live\/\d+|movies|series|myzapp|settings)?\/?$/;
+const ROOT = /^#?\/?(dashboard|live|live\/\d+|movies|series|myzapp|recordings|settings)?\/?$/; // dev101: + recordings (rail page)
 export const isRoot = (hash) => ROOT.test((hash || '').split('?')[0]);
 
 /** Default TV zoom: the app lays out 1280 CSS px wide at any viewport (960 -> 0.75, 1920 -> 1.5), 0.5-2. */

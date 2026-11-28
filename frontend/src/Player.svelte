@@ -897,6 +897,14 @@
     box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
     pointer-events: none;
   }
+  /* dev101 TV full screen: bigger dot, inside the overscan-safe area (6 vh / vw in the zoomed layout, about 4.5 % of the screen) */
+  .player.tvfs .recdot {
+    top: max(10px, 6vh);
+    left: max(10px, 6vw);
+    width: 18px;
+    height: 18px;
+    box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.5);
+  }
   .recacts {
     display: flex;
     gap: 8px;

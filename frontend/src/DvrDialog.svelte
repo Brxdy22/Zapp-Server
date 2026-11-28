@@ -4,6 +4,8 @@
   // ask (T-90 s slot ask): "Recording X needs a slot: Allow (stops <channel>) / Skip" - default focus Skip, a visible
   // 60 s countdown; running out closes it and sends NOTHING (the server skips by itself): never auto-allows.
   // Esc / TV Back = the safe choice (Cancel / Skip). aria-modal: the TV D-pad stays inside (tvnav.js).
+  // dev101 S6 (TV): GoBack / BrowserBack keys = Back too, Tab stays inside, a held OK that opened it never
+  // presses a button (key repeat), 10-foot type (countdown big), focus back where it was (else the page's spot).
   import { onMount } from 'svelte';
   import { t, tp } from './i18n.svelte.js';
   import { DV, closeDlg, recordAnyway, answerAsk } from './dvr.svelte.js';
@@ -23,17 +25,19 @@
     } else if (st.done === 'allow' || st.done === 'skip') answerAsk(d.data, st.done);
   }
   function key(e) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Enter' && e.repeat) return e.preventDefault(); // a held OK (TV) never answers by itself
+    if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
       e.preventDefault();
       e.stopPropagation();
       finish('close');
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Tab') {
       // two buttons: the D-pad flips between them, never leaves the dialog
       const bs = [...dlg.querySelectorAll('button')];
       const j = bs.indexOf(document.activeElement);
       e.preventDefault();
       e.stopPropagation();
-      bs[(j + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? bs.length - 1 : 1)) % bs.length]?.focus();
+      const prev = e.key === 'ArrowLeft' || e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey);
+      bs[(Math.max(j, 0) + (j < 0 ? 0 : prev ? bs.length - 1 : 1)) % bs.length]?.focus();
     }
   }
   onMount(() => {
@@ -111,6 +115,27 @@
   .count {
     color: var(--muted, #9aa0a6);
     font-size: 0.9em;
+  }
+  .count {
+    font-variant-numeric: tabular-nums;
+  }
+  /* dev101 TV (10 ft): bigger type, countdown easy to read, buttons big targets for the focus ring */
+  :global(html.tv) .dlg {
+    width: min(640px, 100%);
+    padding: 26px 30px;
+    font-size: 1.15rem;
+  }
+  :global(html.tv) h2 {
+    font-size: 1.45rem;
+  }
+  :global(html.tv) .count {
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+  :global(html.tv) button {
+    font-size: 1.1rem;
+    padding: 10px 24px;
   }
   .acts {
     display: flex;

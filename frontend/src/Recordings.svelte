@@ -4,12 +4,20 @@
   // Scheduled; CAP cards each, then "More". Writes go through dvr.svelte.js (in-flight guard, one toast host) and
   // edit the page's own list at once (optimistic); the server list follows. Kid profiles: the server sends kid OK
   // rows only and refuses writes, so the page shows Play only (no toggles, no disk facts).
+  // dev101 S6 (TV, D-pad only): each group is one row of cards (like Home rows; the row scrolls to keep the focused
+  // card in view), one focus stop per card (its picture button). OK = Play (scheduled / no file: the action menu),
+  // hold OK / menu key (web: right-click) = the action menu (ActMenu: Play, Stop, Cancel, Extend +30, Kids, Delete).
+  // First focus: first card of In progress, else Recorded, else Scheduled, else the header. A card that leaves
+  // (delete / cancel) hands focus to the next card (reclist nextFocus), a card that moves group (stop) keeps it.
+  // Nothing runs per key press here: tvnav.js moves the focus, the page only reacts to OK / hold / edits.
   import { onMount, tick } from 'svelte';
   import { t, tp, locale } from './i18n.svelte.js';
   import { kidOf } from './profiles.svelte.js';
   import { playRec, stopRec, cancelRec, deleteRec, extendRec, kidRec, isBusy } from './dvr.svelte.js';
   import { recPlayable } from './dvrcore.js';
-  import { CAP, TICK_MS, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop } from './reclist.js';
+  import { openActs } from './watch.svelte.js';
+  import { TV } from './tv.js';
+  import { CAP, TICK_MS, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop, nextFocus, firstGroup, okAct, cardActs } from './reclist.js';
 
   const KID = !!kidOf();
   const STS = ['recording', 'completed', 'stopped', 'interrupted', 'failed', 'scheduled'];
@@ -23,6 +31,7 @@
   const g = $derived(group(items));
   const total = $derived(items ? items.length : 0);
   const when = $derived(fmtMaker(locale()));
+  const fg = $derived(firstGroup(g)); // the group whose first card is the page's first focus
 
   let seq = 0;
   async function load() {
@@ -56,10 +65,28 @@
   async function act(it, kind, fn, edit, arg) {
     if (isBusy({ id: it.id })) return;
     const before = items;
+    // the focus sits on this card (OK / its menu / the delete dialog gave it back): it must not drop to <body>
+    const mine = ridOf(document.activeElement) === it.id;
+    const nx = edit === 'gone' ? nextFocus(g, cap, it.id) : it.id;
     items = applyEdit(items, it.id, edit, arg);
+    if (mine) refocus(nx);
     const res = await fn();
     if (res === 'err') items = before;
     if (res !== 'busy') load();
+  }
+  const ridOf = (el) => {
+    const v = el?.closest?.('[data-rid]')?.getAttribute('data-rid');
+    return v == null ? null : Number(v);
+  };
+  const cardEl = (id) => (id == null ? null : root?.querySelector(`[data-rid="${id}"]`));
+  const focusEl = (el) => (TV && window.zappTV?.focus ? window.zappTV.focus(el) : el.focus({ preventScroll: true }));
+  // after the edit renders: the card itself (moved to another group: a new element), else the given one, else the header
+  async function refocus(id) {
+    await tick();
+    const a = document.activeElement;
+    if (a && a !== document.body && a.isConnected && root?.contains(a) && ridOf(a) === id) return;
+    const el = cardEl(id) || root?.querySelector('h1');
+    if (el) focusEl(el);
   }
   const stop = (it) => act(it, 'stop', () => stopRec(it.id), 'stop');
   const cancel = (it) => act(it, 'cancel', () => cancelRec(it.id), 'gone');
@@ -70,7 +97,7 @@
   let dlg = $state();
   let back = null;
   async function askDelete(it) {
-    back = document.activeElement;
+    back = cardEl(it.id) || document.activeElement;
     ask = it;
     await tick();
     dlg?.querySelector('[data-k="cancel"]')?.focus({ preventScroll: true });
@@ -86,23 +113,58 @@
       e.preventDefault();
       e.stopPropagation();
       closeAsk(false);
-    } else if (e.key.startsWith('Arrow')) {
+    } else if (e.key.startsWith('Arrow') || e.key === 'Tab') {
       const bs = [...dlg.querySelectorAll('button')];
       const j = bs.indexOf(document.activeElement);
       e.preventDefault();
       e.stopPropagation();
-      bs[(j + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? bs.length - 1 : 1)) % bs.length]?.focus();
+      bs[(j + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? bs.length - 1 : 1)) % bs.length]?.focus();
     }
   }
 
   const title = (it) => (it.sub ? `${it.title} · ${it.sub}` : it.title);
   const hide = (e) => (e.currentTarget.style.display = 'none');
-  const more = (k) => (cap = { ...cap, [k]: cap[k] + CAP });
+  // More: the next CAP cards; focus goes to the first new one (the More button may be gone then)
+  async function more(k) {
+    const at = cap[k];
+    cap = { ...cap, [k]: cap[k] + CAP };
+    const id = g[k][at]?.id;
+    await tick();
+    const el = cardEl(id);
+    if (el) focusEl(el);
+  }
+
+  // OK on a card: Play when it plays, else its menu. Menu: one ActMenu (focus trapped there, Back / Esc closes it
+  // and gives focus back to the card).
+  function ok(it, can) {
+    if (okAct(it, can) === 'play') playRec(it);
+    else menu(it, can);
+  }
+  const RUN = {
+    play: (it) => playRec(it),
+    stop,
+    cancel,
+    extend,
+    kidOn: kid,
+    kidOff: kid,
+    delete: askDelete,
+  };
+  const LABEL = { play: 'recs.play', stop: 'recs.stop', cancel: 'recs.cancel', extend: 'recs.extend', kidOn: 'recs.kidAllow', kidOff: 'recs.kidHide', delete: 'recs.delete' };
+  function menu(it, can, anchor = cardEl(it.id)) {
+    if (!anchor) return;
+    const label = (a) => (a === 'play' && it.status === 'recording' ? t('recs.watchLive') : t(LABEL[a]));
+    openActs(anchor, cardActs(it, can, KID).map((a) => ({ label: label(a), run: () => RUN[a](it) })));
+  }
+  function hold(e, it, can) {
+    e.preventDefault();
+    menu(it, can, e.currentTarget);
+  }
+  const menuKey = (e, it, can) => e.key === 'ContextMenu' && hold(e, it, can);
 </script>
 
 <div class="recs" bind:this={root}>
   <div class="vh">
-    <h1>{t('recs.title')}</h1>
+    <h1 tabindex="-1" data-nav-first={items && !total ? '' : undefined}>{t('recs.title')}</h1>
     {#if items}
       <p class="sum">{free != null && !KID ? tp('recs.head', total, { n: total, gb: free }) : tp('recs.headNoDisk', total, { n: total })}</p>
     {/if}
@@ -123,12 +185,16 @@
       {#if list.length}
         <section aria-labelledby={`rh-${k}`}>
           <h2 id={`rh-${k}`}>{t('recs.' + k)} <span class="n">{list.length}</span></h2>
-          <div class="grid" data-nav-list>
-            {#each list.slice(0, cap[k]) as it (it.id)}
-              {@render card(it)}
+          <div class="grid" data-nav-list data-nav-row={TV ? '' : undefined}>
+            {#each list.slice(0, cap[k]) as it, i (it.id)}
+              {@render card(it, k === fg && i === 0)}
             {/each}
+            {#if TV && list.length > cap[k]}
+              <!-- TV: the row's last stop (Right reaches it) -->
+              <button type="button" class="more tile" onclick={() => more(k)}>{t('recs.more', { n: list.length - cap[k] })}</button>
+            {/if}
           </div>
-          {#if list.length > cap[k]}
+          {#if !TV && list.length > cap[k]}
             <button type="button" class="more" onclick={() => more(k)}>{t('recs.more', { n: list.length - cap[k] })}</button>
           {/if}
         </section>
@@ -137,12 +203,26 @@
   {/if}
 </div>
 
-{#snippet card(it)}
+{#snippet card(it, isFirst)}
   {@const w = when(it)}
   {@const can = recPlayable(it)}
   {@const busy = isBusy({ id: it.id })}
-  <article class="card" class:busy>
-    <button type="button" class="pic" tabindex="-1" disabled={!can} aria-label={t('recs.play') + ': ' + title(it)} onclick={() => playRec(it)}>
+  <article class="card" class:busy oncontextmenu={(e) => hold(e, it, can)}>
+    <!-- TV: the card's one focus stop (data-hold: short OK = click, long = 'tvhold' -> menu); web: a mouse target -->
+    <button
+      type="button"
+      class="pic"
+      tabindex={TV ? 0 : -1}
+      disabled={!TV && !can}
+      data-rid={it.id}
+      data-hold={TV ? '' : undefined}
+      data-nav-first={isFirst ? '' : undefined}
+      aria-label={(can ? t(it.status === 'recording' ? 'recs.watchLive' : 'recs.play') : t('recs.st.' + (STS.includes(it.status) ? it.status : 'unknown'))) + ': ' + title(it)}
+      aria-haspopup={TV && !can ? 'menu' : undefined}
+      onclick={() => (TV ? ok(it, can) : can && playRec(it))}
+      ontvhold={(e) => hold(e, it, can)}
+      onkeydown={(e) => menuKey(e, it, can)}
+    >
       <span class="ph" aria-hidden="true">{(it.title || '?').slice(0, 2)}</span>
       {#if it.poster}<img src={it.poster} alt="" loading="lazy" decoding="async" onerror={hide} />{/if}
       <span class="chip {it.status}">{#if it.status === 'recording'}<i aria-hidden="true"></i>{/if}{t('recs.st.' + (STS.includes(it.status) ? it.status : 'unknown'))}</span>
@@ -436,6 +516,54 @@
     flex-wrap: wrap;
     gap: 8px;
     margin-top: 4px;
+  }
+  h1:focus {
+    outline: none;
+  }
+  /* dev101 TV: one row per group (Home row style), one focus stop per card, actions in the card menu */
+  :global(html.tv) .grid {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 6px 10px;
+    margin: -6px -6px 0;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+  :global(html.tv) .grid::-webkit-scrollbar {
+    display: none;
+  }
+  :global(html.tv) .card {
+    flex: 0 0 260px;
+  }
+  :global(html.tv) .card:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+  :global(html.tv) .acts {
+    display: none;
+  }
+  :global(html.tv) .txt {
+    padding-bottom: 12px;
+  }
+  :global(html.tv) .chip {
+    font-size: 0.85rem;
+  }
+  :global(html.tv) .more.tile {
+    flex: 0 0 160px;
+    margin: 0;
+    border-radius: var(--radius);
+    font-size: 1rem;
+  }
+  :global(html.tv) .dlg {
+    width: min(620px, 100%);
+    font-size: 1.15rem;
+    padding: 24px 28px;
+  }
+  :global(html.tv) .dlg button {
+    font-size: 1.05rem;
+    padding: 9px 22px;
   }
   @media (prefers-reduced-motion: reduce) {
     .chip i {
