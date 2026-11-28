@@ -391,7 +391,7 @@
       {#if s.catalog.catchup}
         <p class="muted small">{t('dash.catchup', { n: n(s.catalog.catchup.channels) })}{#if s.catalog.catchup.days} · {t('dash.catchupDays', { n: s.catalog.catchup.days })}{/if}</p>
       {/if}
-      {#if dvr}<p class="muted small">{tp('dash.dvr', dvr.count, { n: n(dvr.count), gb: dvr.gb })}</p>{/if}
+      {#if dvr}<p class="muted small">{tp('dash.dvr', dvr.count, { n: n(dvr.count), gb: dvr.gb })}{#if dvr.low} <span class="dvrlow" role="status"><i aria-hidden="true">⚠</i> {t('dash.dvrLow')}</span>{/if}</p>{/if}
     {/snippet}
 
     {#snippet bWatch()}
@@ -560,6 +560,11 @@
 </div>
 
 <style>
+  .dvrlow {
+    margin-left: 0.4em;
+    color: #d97706; /* amber: readable on dark and light */
+    font-weight: 600;
+  }
   .setup {
     background: var(--surface);
     border-radius: var(--radius);

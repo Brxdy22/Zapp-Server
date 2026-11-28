@@ -66,7 +66,7 @@ test('asks shown only on a player playing an asked channel', () => {
 });
 
 test('dialog: default focus Cancel / Skip, countdown, timeout never allows', () => {
-  assert.deepEqual(DEFAULT_FOCUS, { conflict: 'cancel', ask: 'skip', series: 'cancel' }); // dev103: series
+  assert.deepEqual(DEFAULT_FOCUS, { conflict: 'cancel', ask: 'skip', series: 'cancel', disk: 'cancel' }); // dev103: series, dev104: disk
   const c = dlgInit('conflict', { conflict: { overlaps: [1, 2] } }, MS);
   assert.equal(c.focus, 'cancel');
   assert.equal(dlgStep(c, 'close').done, 'cancel'); // Esc / Back

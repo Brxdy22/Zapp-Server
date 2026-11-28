@@ -19,7 +19,7 @@
   import { kidOf } from './profiles.svelte.js';
   import { playRec, stopRec, cancelRec, deleteRec, extendRec, kidRec, isBusy, setRules } from './dvr.svelte.js';
   import { deleteRule, ruleBusy } from './dvrrules.js';
-  import { recPlayable } from './dvrcore.js';
+  import { recPlayable, diskWarn, fmtGb } from './dvrcore.js';
   import { openActs } from './watch.svelte.js';
   import { TV } from './tv.js';
   import { CAP, TICK_MS, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop, nextFocus, firstGroup, okAct, cardActs, ruleNextFocus } from './reclist.js';
@@ -28,6 +28,7 @@
   const STS = ['recording', 'completed', 'stopped', 'interrupted', 'failed', 'scheduled'];
   let items = $state(null); // null = first read on its way
   let free = $state(null);
+  let low = $state(false);
   let err = $state('');
   let now = $state(Date.now());
   let cap = $state({ live: CAP, done: CAP, sched: CAP });
@@ -64,6 +65,7 @@
       if (!r.ok || !Array.isArray(d?.items)) throw new Error(d?.error || `HTTP ${r.status}`);
       items = d.items;
       free = typeof d.free_gb === 'number' ? d.free_gb : null;
+      low = diskWarn(d); // dev104: below the dvrWarnFreeGb setting
       err = '';
     } catch (e) {
       if (my === seq) err = e.message || 'error';
@@ -237,7 +239,11 @@
   <div class="vh">
     <h1 tabindex="-1" data-nav-first={items && !total && !rules?.length ? '' : undefined}>{t('recs.title')}</h1>
     {#if items}
-      <p class="sum">{free != null && !KID ? tp('recs.head', total, { n: total, gb: free }) : tp('recs.headNoDisk', total, { n: total })}</p>
+      {#if low && free != null && !KID}
+        <p class="sum">{tp('recs.headNoDisk', total, { n: total })} · <span class="low" role="status"><i aria-hidden="true">⚠</i> {t('recs.lowDisk', { gb: fmtGb(free) })}</span></p>
+      {:else}
+        <p class="sum">{free != null && !KID ? tp('recs.head', total, { n: total, gb: free }) : tp('recs.headNoDisk', total, { n: total })}</p>
+      {/if}
     {/if}
   </div>
 
@@ -394,6 +400,10 @@
 {/if}
 
 <style>
+  .sum .low {
+    color: #d97706; /* amber: readable on dark and light */
+    font-weight: 600;
+  }
   /* own scroller like the other pages (main clips; phones scroll the document instead) */
   .recs {
     height: 100%;

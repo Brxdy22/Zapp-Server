@@ -6,7 +6,7 @@ export const SOON = 5 * 60000; // ms: a start this close (or just past) turns th
 export const LATE = 3 * 60000; // ms after a start the reads keep going (an ask lives 60 s from T-90; defers move it)
 export const LIST_EVERY = 5 * 60000; // ms: the marker list is read again at most this often while a player is open
 export const OVERLAP = 60000; // ms a recording must cover a cell to mark it (no sliver at a boundary)
-export const DEFAULT_FOCUS = { conflict: 'cancel', ask: 'skip', series: 'cancel' }; // safe choices: never record over / stop by default
+export const DEFAULT_FOCUS = { conflict: 'cancel', ask: 'skip', series: 'cancel', disk: 'cancel' }; // safe choices: never record over / stop by default
 
 /** Header text -> [{ch, s, e, id, rec}] (ms), or null when absent / junk (DVR not usable). */
 export function parseMarks(h) {
@@ -154,6 +154,18 @@ export function conflictText(cf) {
   if (n) return { kind: 'recs', n };
   return { kind: 'full', n: Number.isInteger(cf?.used) ? cf.used : 0 };
 }
+
+// ---------- dev104 S8 disk guard ----------
+// The server refuses a new recording / series rule / extend below the dvrMinFreeGb setting with 409 {error:
+// 'disk_low', free_gb, min_gb}; the disk dialog (kind 'disk', Cancel default) re-sends with confirm_disk: true.
+/** A call() answer is the disk guard's refusal. */
+export const isDiskLow = (r) => !!r && r.status === 409 && r.d?.error === 'disk_low';
+/** GB for display: 1 decimal below 100, whole above, '–' when unknown. */
+export const fmtGb = (x) => (Number.isFinite(x) ? (x >= 100 ? String(Math.round(x)) : x.toFixed(1)) : '–');
+/** 409 disk_low body -> {free, min} for the dialog / toast text. */
+export const diskInfo = (d) => ({ free: fmtGb(d?.free_gb), min: Number.isFinite(d?.min_gb) ? String(d.min_gb) : '–' });
+/** /api/dvr/status or /api/dvr/recordings body: free space below the warning threshold (old server: never). */
+export const diskWarn = (d) => d?.low === true;
 
 // ---------- dev99 S4 playback ----------
 export const REC_DONE = ['completed', 'stopped', 'interrupted']; // with a file: plays (server flag `play`)

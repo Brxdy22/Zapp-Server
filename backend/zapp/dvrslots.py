@@ -349,6 +349,7 @@ class Guard:
                and r["id"] not in self.asks]
         if due:
             use = await self.usage()
+            await self._disk_warn(due)
             allrows = getattr(self.dvr, "rows", None) or []
             for r in sorted(due, key=lambda r: r["start"]):
                 dup = dup_of(r, allrows)
@@ -377,6 +378,21 @@ class Guard:
         nxt += [a["expires"] for a in self.asks.values()]
         wait = min(nxt) - now if nxt else IDLE
         return max(1.0, min(IDLE, wait))
+
+    async def _disk_warn(self, due):
+        """dev104 S8: a log warning per start due when the disk is below dvrWarnFreeGb (cached read, no action:
+        Zapp never stops or deletes a recording for space)."""
+        fn = getattr(self.dvr, "disk_facts", None)
+        if fn is None:
+            return
+        try:
+            f = await fn()
+        except Exception:
+            return
+        if f.get("low"):
+            for r in due:
+                log.warning("dvr guard: recording %s starts with %s GB free (warning below %s GB, new ones refused "
+                            "below %s GB)", r["id"], f["free_gb"], f["warn_gb"], f["min_gb"])
 
     def _note(self, r, act, text, now, v=None):
         v = v or {}

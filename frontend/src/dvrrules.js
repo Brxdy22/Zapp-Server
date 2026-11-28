@@ -3,8 +3,9 @@
 // other DVR write (dvr.svelte.js), optimistic: the guide menu changes on the answer, not at the next header.
 import { _dv } from './dvr.svelte.js';
 import { DV } from './dvr.svelte.js';
+import { isDiskLow, diskInfo } from './dvrcore.js';
 
-const { call, guarded, failed, flash, refresh, rpAdd, rpGone, busy } = _dv;
+const { call, guarded, failed, flash, refresh, rpAdd, rpGone, busy, openDlg } = _dv;
 
 export const previewRule = (body) => call('POST', '/api/dvr/rules/preview', body);
 
@@ -12,6 +13,12 @@ export const previewRule = (body) => call('POST', '/api/dvr/rules/preview', body
 export const createRule = (body) =>
   guarded(`rule:${body.ch}:${String(body.title).toLowerCase()}`, async () => {
     const r = await call('POST', '/api/dvr/rules', body);
+    if (isDiskLow(r)) {
+      // dev104 S8: low disk: the disk dialog asks; "Record anyway" re-sends with confirm_disk
+      DV.msg = null;
+      openDlg('disk', { ...diskInfo(r.d), rule: body });
+      return 'disk';
+    }
     if (!r.ok) return failed(r);
     const it = r.d?.rule;
     if (it?.id) rpAdd(it);

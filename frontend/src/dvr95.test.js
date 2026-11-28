@@ -11,9 +11,9 @@ test('dvrDue: first call, then at most every DVR_EVERY ms', () => {
 });
 
 test('dvrLine: count + GB, junk -> null', () => {
-  assert.deepEqual(dvrLine({ count: 3, recording: 1, scheduled: 2, free_gb: 317.4 }), { count: 3, gb: '317' });
-  assert.deepEqual(dvrLine({ count: 0, free_gb: 12.25 }), { count: 0, gb: '12.3' });
-  assert.deepEqual(dvrLine({ count: 1, free_gb: null }), { count: 1, gb: '–' });
+  assert.deepEqual(dvrLine({ count: 3, recording: 1, scheduled: 2, free_gb: 317.4 }), { count: 3, gb: '317', low: false }); // dev104: low flag
+  assert.deepEqual(dvrLine({ count: 0, free_gb: 12.25 }), { count: 0, gb: '12.3', low: false });
+  assert.deepEqual(dvrLine({ count: 1, free_gb: null }), { count: 1, gb: '–', low: false });
   for (const bad of [null, undefined, 'x', {}, { error: 'kid' }, { count: '2' }]) assert.equal(dvrLine(bad), null);
 });
 

@@ -925,6 +925,7 @@
       "one": "DVR: {n} recording, {gb} GB free",
       "other": "DVR: {n} recordings, {gb} GB free"
     },
+    "dvrLow": "Low disk",
     "kToday": "today · {n} plays",
     "kWeek": "7 days · {n} plays",
     "kAll": "all time · {n} plays",
@@ -1628,7 +1629,12 @@
       "kidOff": "Hidden from kids",
       "ruleOn": "Recording series: {title}",
       "ruleExists": "Already recording series: {title}",
-      "ruleOff": "Series rule removed"
+      "ruleOff": "Series rule removed",
+      "extendDisk": "Not extended: only {free} GB free (minimum {min} GB)"
+    },
+    "disk": {
+      "title": "Low disk space",
+      "text": "Only {free} GB free (minimum {min} GB). Record anyway?"
     },
     "series": {
       "title": "Record series",
@@ -1657,6 +1663,7 @@
       "one": "{n} recording · {gb} GB free",
       "other": "{n} recordings · {gb} GB free"
     },
+    "lowDisk": "Low disk: {gb} GB free",
     "headNoDisk": {
       "one": "{n} recording",
       "other": "{n} recordings"

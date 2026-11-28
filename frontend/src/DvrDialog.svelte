@@ -11,7 +11,9 @@
   // shows from the guide; Cancel default, Create) and "Stop recording series" (also remove upcoming: on). The
   // player opens it with no title: the preview answers with the show on air now.
   import { t, tp, locale } from './i18n.svelte.js';
-  import { DV, closeDlg, recordAnyway, answerAsk } from './dvr.svelte.js';
+  // dev104 S8 disk: "Only X GB free (minimum Y). Record anyway?" - Cancel default, Back = Cancel; Record anyway
+  // re-sends the same recording / series rule with confirm_disk (a slot conflict can still ask after it).
+  import { DV, closeDlg, recordAnyway, answerAsk, record } from './dvr.svelte.js';
   import { previewRule, createRule, deleteRule } from './dvrrules.js';
   import { seriesInit, seriesStep, seriesCan } from './dvrseries.js';
   import { dlgInit, dlgStep, conflictText } from './dvrcore.js';
@@ -29,6 +31,9 @@
     closeDlg();
     if (d.kind === 'conflict') {
       if (st.done === 'record') recordAnyway(d.data.body);
+    } else if (d.kind === 'disk') {
+      if (st.done === 'record')
+        d.data.rule ? createRule({ ...d.data.rule, confirm_disk: true }) : record({ ...d.data.body, title: d.data.title, confirm_disk: true });
     } else if (SER) {
       if (st.done === 'create') createRule({ title: st.title, title_mode: 'exact', mode: st.mode, ch: d.data.ch });
       else if (st.done === 'stop') deleteRule(d.data.stop.id, st.upcoming);
@@ -93,6 +98,14 @@
       <h2 id="dv-h">{t('dvr.conflictTitle')}</h2>
       <p id="dv-p">{ct.kind === 'recs' ? tp('dvr.conflictRecs', ct.n, { n: ct.n }) : t('dvr.conflictFull', { n: ct.n })}</p>
       {#if d.data.title}<p class="sub">{d.data.title}</p>{/if}
+      <div class="acts">
+        <button type="button" data-k="cancel" onclick={() => finish('cancel')}>{t('common.cancel')}</button>
+        <button type="button" data-k="record" class="warn" onclick={() => finish('record')}>{t('dvr.recordAnyway')}</button>
+      </div>
+    {:else if d.kind === 'disk'}
+      <h2 id="dv-h">{t('dvr.disk.title')}</h2>
+      <p id="dv-p">{t('dvr.disk.text', { free: d.data.free, min: d.data.min })}</p>
+      {#if d.data.title || d.data.rule?.title}<p class="sub">{d.data.title || d.data.rule.title}</p>{/if}
       <div class="acts">
         <button type="button" data-k="cancel" onclick={() => finish('cancel')}>{t('common.cancel')}</button>
         <button type="button" data-k="record" class="warn" onclick={() => finish('record')}>{t('dvr.recordAnyway')}</button>

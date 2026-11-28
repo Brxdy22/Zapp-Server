@@ -5,7 +5,7 @@
 // DV.ok is false for kid profiles (the server sends no markers) and while the DVR is unreachable: all hidden.
 import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
 import { applyPend, prunePend, busyKey, PEND_MS, recPlayable } from './dvrcore.js';
-import { parseRules, rulesOfItems, ruleFor, applyRulePend } from './dvrcore.js';
+import { parseRules, rulesOfItems, ruleFor, applyRulePend, isDiskLow, diskInfo } from './dvrcore.js';
 import { play as playVod, seed } from './vod.svelte.js';
 import { T, P, closeTile, exit } from './player.svelte.js';
 
@@ -140,6 +140,12 @@ export function record(body) {
   const { title, ...b } = body;
   return guarded(busyKey(b), async () => {
     const r = await call('POST', '/api/dvr/record', b);
+    if (isDiskLow(r)) {
+      // dev104 S8: below the minimum free space: ask first (Cancel default); "Record anyway" re-sends confirm_disk
+      DV.msg = null;
+      openDlg('disk', { ...diskInfo(r.d), body: b, title });
+      return 'disk';
+    }
     if (r.status === 409 && r.d?.conflict) {
       DV.msg = null;
       openDlg('conflict', { conflict: r.d.conflict, body: b, title });
@@ -163,12 +169,14 @@ export const stopRec = (id) =>
 export const cancelRec = (id) =>
   guarded(busyKey({ id }), async () => changed(await call('DELETE', `/api/dvr/${id}`), 'dvr.toast.cancelled', {}, () => pendGone(id)));
 export const extendRec = (id, m = 30) =>
-  guarded(busyKey({ id }), async () =>
-    changed(await call('POST', `/api/dvr/${id}/extend`, { extra_minutes: m }), 'dvr.toast.extended', { n: m }, () => {
+  guarded(busyKey({ id }), async () => {
+    const r = await call('POST', `/api/dvr/${id}/extend`, { extra_minutes: m });
+    if (isDiskLow(r)) return flash('dvr.toast.extendDisk', diskInfo(r.d)), 'disk'; // dev104: the recording goes on as is
+    return changed(r, 'dvr.toast.extended', { n: m }, () => {
       const cur = list.find((x) => x.id === id);
       if (cur) pendAdd({ ...cur, e: cur.e + m * 60000 });
-    }),
-  );
+    });
+  });
 
 // dev100 S5 (Recordings page): delete a finished recording (Dispatcharr removes its file) and the kid OK mark
 export const deleteRec = (id) =>
@@ -315,4 +323,4 @@ function rpGone(id) {
   rpend.gone.set(id, { until: until() });
   rshow();
 }
-export const _dv = { call, guarded, failed, flash, refresh, rpAdd, rpGone, busy };
+export const _dv = { call, guarded, failed, flash, refresh, rpAdd, rpGone, busy, openDlg };

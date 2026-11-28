@@ -13,7 +13,10 @@ drops the cached list. Dispatcharr errors come back as DvrError with a short cle
 verbatim: it may carry paths).
 
 Disk free: the recordings folder when Zapp can see it (DVR_DIR), else Zapp's data dir (same volume on this host;
-the recordings folder is not mounted into Zapp on purpose: API only)."""
+the recordings folder is not mounted into Zapp on purpose: API only).
+S8 (dev104) disk guard: free space read at most once per DISK_TTL s (one shutil.disk_usage call, cached for every
+caller); new recordings / series rules / extends are refused below the dvrMinFreeGb setting unless the user confirms
+(confirm_disk); running recordings are never stopped and nothing is ever deleted automatically."""
 import asyncio
 import datetime as dt
 import hashlib
@@ -36,6 +39,7 @@ SERVER_KEYS = ("file_path", "_hls_dir", "file_name", "file_url", "output_file_ur
 PROG_KEYS = {"id": 0, "title": 300, "sub_title": 300, "description": 2000, "start_time": 40, "end_time": 40,
              "tvg_id": 200}
 TIMEOUT = 10
+DISK_TTL = 30.0  # dev104: s one free space read is reused (Server tab, Recordings header, every write check)
 
 
 class DvrError(Exception):
@@ -261,6 +265,9 @@ class Dvr:
         self.rclock = asyncio.Lock()
         self.rtask = None
         self.rmk = (None, None)
+        self.settings = None  # dev104: app Settings (dvrMinFreeGb / dvrWarnFreeGb); None = the defaults
+        self.dfree = (float("-inf"), None)  # dev104: (monotonic read time, GB free or None)
+        self.dlim = None  # dev104: (min GB, warn GB) memo; dropped on a settings save (limits_changed)
 
     def invalidate(self):
         """Drop the cached list (call after every Zapp write)."""
@@ -301,25 +308,71 @@ class Dvr:
         return self.ix[1].get(rid)
 
     def free_gb(self):
+        """GB free on the measured disk (None = unreadable), one disk_usage call per DISK_TTL s."""
+        t, v = self.dfree
+        now = time.monotonic()
+        if now - t < DISK_TTL:
+            return v
         try:
-            return round(shutil.disk_usage(self.disk).free / GB, 1)
+            v = round(shutil.disk_usage(self.disk).free / GB, 1)
         except OSError:
+            v = None
+        self.dfree = (now, v)
+        return v
+
+    async def free(self):
+        """free_gb() without a thread hop while the cached read is fresh."""
+        t, v = self.dfree
+        if time.monotonic() - t < DISK_TTL:
+            return v
+        return await asyncio.to_thread(self.free_gb)
+
+    def limits(self) -> tuple[int, int]:
+        """(min GB, warn GB) from the settings (memo until limits_changed)."""
+        if self.dlim is None:
+            from .settings import DEFAULTS, disk_limits
+
+            try:
+                s = self.settings.get()["settings"] if self.settings is not None else DEFAULTS
+            except Exception:
+                s = DEFAULTS
+            self.dlim = disk_limits(s)
+        return self.dlim
+
+    def limits_changed(self):
+        self.dlim = None
+
+    async def disk_facts(self) -> dict:
+        """{free_gb, low, min_gb, warn_gb}: low = free below the warn threshold (unknown free = not low)."""
+        free = await self.free()
+        mn, wn = self.limits()
+        return {"free_gb": free, "low": free is not None and free < wn, "min_gb": mn, "warn_gb": wn}
+
+    async def disk_refuse(self, confirm: bool = False):
+        """None = go on; else the 409 body {error: disk_low, free_gb, min_gb, message}. Unknown free never refuses;
+        confirm (the user said "record anyway") never refuses."""
+        if confirm:
             return None
+        free = await self.free()
+        mn = self.limits()[0]
+        if free is None or free >= mn:
+            return None
+        return {"error": "disk_low", "free_gb": free, "min_gb": mn,
+                "message": f"Only {free:g} GB free on the recordings disk (minimum {mn} GB)"}
 
     async def body(self, kid: bool) -> dict:
         rows = await self.list()
         if kid:
             rows = [r for r in rows if r["kid_ok"]]
             return {"items": rows, "counts": counts(rows)}
-        # dev100: the Recordings page header (disk free); kid profiles never see disk facts
-        return {"items": rows, "counts": counts(rows), "free_gb": await asyncio.to_thread(self.free_gb)}
+        # dev100: the Recordings page header (disk free); kid profiles never see disk facts. dev104: + low / limits
+        return {"items": rows, "counts": counts(rows), **await self.disk_facts()}
 
     async def status(self) -> dict:
         rows = await self.list()
         c = counts(rows)
-        free = await asyncio.to_thread(self.free_gb)
-        return {"count": c["total"], "recording": c["recording"], "scheduled": c["scheduled"], "free_gb": free,
-                "disk": self.disk_src}
+        return {"count": c["total"], "recording": c["recording"], "scheduled": c["scheduled"],
+                **await self.disk_facts(), "disk": self.disk_src}
 
     # ---------- guide markers (dev97) ----------
     def marks(self):

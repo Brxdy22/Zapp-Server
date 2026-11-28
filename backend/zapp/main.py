@@ -112,7 +112,8 @@ async def dvr_recordings(request):
 
 
 async def dvr_status(request):
-    """{count, recording, scheduled, free_gb, disk} for the Server tab. Kid profiles: refused (kids DENY)."""
+    """{count, recording, scheduled, free_gb, low, min_gb, warn_gb, disk} for the Server tab (dev104: low = free
+    below dvrWarnFreeGb). Kid profiles: refused (kids DENY)."""
     d = getattr(request.app.state, "dvr", None)
     if d is None:
         return JSONResponse({"error": "dvr unavailable"}, status_code=503)
@@ -189,7 +190,7 @@ async def dvr_record(request):
     pr = b.get("program")
     if not (_posint(ch) and (start is None or _posint(start)) and (end is None or _posint(end))
             and isinstance(kid, bool) and (pr is None or isinstance(pr, dict))
-            and isinstance(b.get("confirm", False), bool)):
+            and isinstance(b.get("confirm", False), bool) and isinstance(b.get("confirm_disk", False), bool)):
         return JSONResponse({"error": "bad body"}, status_code=400)
     c = await st.channels.find(ch)
     if not c:
@@ -229,6 +230,9 @@ async def _dvr_create(st, d, g, b, ch, start, end, prog, kid):
             ex = None  # list down: Dispatcharr decides
         if ex is not None:
             return JSONResponse({"item": ex, "existing": True, "conflict": False}, headers=_NS)
+    low = await _disk_low(d, b)  # dev104 S8: below dvrMinFreeGb = 409 disk_low unless confirm_disk
+    if low is not None:
+        return low
     v = None
     if g is not None and g.on():
         try:
@@ -245,6 +249,20 @@ async def _dvr_create(st, d, g, b, ch, start, end, prog, kid):
     if g is not None:
         g.poke()
     return JSONResponse({"item": row, "existing": False, "conflict": bool(v is not None and not v["ok"])}, headers=_NS)
+
+
+async def _disk_low(d, b):
+    """dev104 S8 disk guard: a JSONResponse 409 {error: disk_low, free_gb, min_gb, message} when the disk is below
+    dvrMinFreeGb and the body has no confirm_disk=true, else None. Running recordings are never touched."""
+    try:
+        r = await d.disk_refuse(isinstance(b, dict) and b.get("confirm_disk") is True)
+    except Exception as e:  # disk read failed oddly: never block on it
+        logging.getLogger("zapp.dvr").warning("dvr disk check: %s", type(e).__name__)
+        return None
+    if r is None:
+        return None
+    logging.getLogger("zapp.dvr").info("dvr: refused, %s GB free (minimum %s GB)", r["free_gb"], r["min_gb"])
+    return JSONResponse(r, status_code=409, headers=_NS)
 
 
 async def _dvr_write(request, fn):
@@ -275,9 +293,14 @@ async def dvr_extend(request):
     """dev97 POST {extra_minutes} (int, clamped 1..240): a running recording ends later (no interruption)."""
     b = await _small_json(request, 256)
     m = b.get("extra_minutes") if isinstance(b, dict) else None
-    if not (isinstance(m, int) and not isinstance(m, bool)):
+    if not (isinstance(m, int) and not isinstance(m, bool)) or not isinstance(b.get("confirm_disk", False), bool):
         return JSONResponse({"error": "bad body"}, status_code=400)
     m = min(240, max(1, m))
+    d = getattr(request.app.state, "dvr", None)
+    if d is not None and _posint(request.path_params["rid"]):
+        low = await _disk_low(d, b)  # dev104: an extend adds disk use too (the recording itself goes on)
+        if low is not None:
+            return low
     return await _dvr_write(request, lambda d, rid: d.extend(rid, m))
 
 
@@ -366,11 +389,14 @@ async def dvr_rules(request):
     b = await _small_json(request, 2048)
     b = b if isinstance(b, dict) else {}
     title, md = _rule_title(b.get("title")), _rule_modes(b)
-    if title is None or md is None:
+    if title is None or md is None or not isinstance(b.get("confirm_disk", False), bool):
         return JSONResponse({"error": "bad body"}, status_code=400)
     sc = await _rule_scope(st, b)
     if isinstance(sc, Response):
         return sc
+    low = await _disk_low(d, b)  # dev104 S8: a new rule books recordings at once
+    if low is not None:
+        return low
     try:
         out = await d.rule_create(title, md[0], md[1], sc[0], sc[1])
     except Exception as e:
@@ -1832,6 +1858,7 @@ async def lifespan(app):
     app.state.search = Search(app.state)
     _quality_setup(app.state)
     app.state.settings = Settings(app.state.db)
+    app.state.dvr.settings = app.state.settings  # dev104 disk guard thresholds
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.sources.limit(None)  # account connection limits: first read in the background
     app.state.profiles = profiles.Profiles(app.state.db)
@@ -1944,6 +1971,8 @@ async def settings_get_put(request):
         out = s.put(patch) if patch else s.get()
         if "epgOffsets" in patch:
             _apply_offsets(request.app.state, out["settings"]["epgOffsets"])
+        if ("dvrMinFreeGb" in patch or "dvrWarnFreeGb" in patch) and hasattr(request.app.state, "dvr"):
+            request.app.state.dvr.limits_changed()
         return JSONResponse(out, headers=h)
     return JSONResponse(s.get(), headers=h)
 

@@ -33,7 +33,13 @@ DEFAULTS = {
     # dev96: {Dispatcharr M3U account id (str): real provider slots 1..SLOT_MAX}; an account not listed uses
     # Dispatcharr's max_streams (0 there = no limit known)
     "dvrSlots": {"5": 2, "21": 2, "32": 2},
+    # dev104 DVR S8 disk guard (dvr.py): new recordings / series rules / extends are refused below dvrMinFreeGb
+    # (GB free on the measured disk) unless the user confirms; below dvrWarnFreeGb the UI marks the disk low.
+    # Zapp never stops a running recording and never deletes anything on its own (manual delete only).
+    "dvrMinFreeGb": 20,
+    "dvrWarnFreeGb": 50,
 }
+DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
 OFF_MAX = 720  # same as guide.OFF_MAX and frontend/src/epgoff.js MAX
 OFF_KEYS = 64  # EPG sources kept in epgOffsets
@@ -54,6 +60,23 @@ def fix_offsets(v) -> dict:
         if x:
             out[k] = x
     return out
+
+
+def _gb_int(v) -> bool:
+    return type(v) is int
+
+
+def fix_gb(v) -> int:
+    return max(1, min(DISK_MAX, v))
+
+
+def disk_limits(s: dict) -> tuple[int, int]:
+    """(min GB, warn GB) from a settings dict; warn is never below min."""
+    mn = s.get("dvrMinFreeGb", DEFAULTS["dvrMinFreeGb"])
+    wn = s.get("dvrWarnFreeGb", DEFAULTS["dvrWarnFreeGb"])
+    mn = fix_gb(mn) if _gb_int(mn) else DEFAULTS["dvrMinFreeGb"]
+    wn = fix_gb(wn) if _gb_int(wn) else DEFAULTS["dvrWarnFreeGb"]
+    return mn, max(mn, wn)
 
 
 def ok_slots(v) -> bool:
@@ -89,8 +112,10 @@ _OK = {
     "epgOffsets": ok_offsets,
     "dvrGuard": lambda v: type(v) is bool,
     "dvrSlots": ok_slots,
+    "dvrMinFreeGb": _gb_int,
+    "dvrWarnFreeGb": _gb_int,
 }
-_FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots}  # applied after the check (clean, stored)
+_FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb}  # applied after the check (clean, stored)
 MAX_BODY = 4096
 
 
@@ -105,6 +130,8 @@ def clean(raw) -> dict | None:
         if not _OK[k](v):
             return None
         out[k] = _FIX[k](v) if k in _FIX else v
+    if "dvrMinFreeGb" in out and "dvrWarnFreeGb" in out:  # both in one PUT: warn never below min
+        out["dvrWarnFreeGb"] = max(out["dvrMinFreeGb"], out["dvrWarnFreeGb"])
     return out
 
 
