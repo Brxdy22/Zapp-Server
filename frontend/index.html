@@ -23,7 +23,8 @@
       })();</script>
     <!-- TV mode before paint: the Android TV app's UA carries ZappTV/<ver>; ?tv=1 or localStorage zapp.tv=1 to test
       on a desktop. Sets html.tv and --tvzoom (localStorage zapp.tvzoom 0.5-3, else auto: width / 1280, 0.5-2;
-      same rule as autoZoom in tvnav-core.js). main.js then loads the TV chunk (tvnav.js). -->
+      same rule as autoZoom in tvnav-core.js). main.js then loads the TV chunk (tvnav.js); dev107: the build puts a
+      modulepreload of that chunk here (vite.config.js zappTvPreload), so it downloads with the main bundle. -->
     <script>(function () {
         var tv = /ZappTV\//.test(navigator.userAgent) || /[?&]tv=1(&|$)/.test(location.search), z = null, f;
         try {
@@ -32,6 +33,7 @@
           f = { s: 16, m: 17.5, l: 19, xl: 21 }[localStorage.getItem('zapp.tvtext')];
         } catch (e) {}
         if (!tv) return;
+        /*zapp-tv-preload*/
         z = z ? +z : NaN;
         if (!(z >= 0.5 && z <= 3)) z = Math.min(2, Math.max(0.5, Math.round(innerWidth / 12.8) / 100));
         document.documentElement.classList.add('tv');

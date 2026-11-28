@@ -31,6 +31,8 @@ DAYS = 8  # a chunk must end within now + DAYS days
 CHUNK_TTL = 1800
 ALIGN = 15  # chunk start minutes step (half / quarter hour time zones)
 OFF_MAX = 720  # dev91: EPG offset minutes, -720..+720 (settings.fix_offsets)
+STEP = 5  # dev107: Today body window step, minutes (was 1)
+MEMO = 16  # dev107: Today bodies kept (LRU, was a dict dropped whole past 16)
 SRC_TTL = 6 * 3600  # EPG data id -> source map, read again after this (or on refresh: EPG changed)
 
 
@@ -145,15 +147,25 @@ def chan_offsets(chans, src_of, offsets):
 
 
 def _window(data, lo, hi, only=None):
-    """Programmes overlapping lo..hi; only: channel ids (str) a kid profile may see, None = all."""
+    """Programmes overlapping lo..hi; only: channel ids (str) a kid profile may see, None = all.
+    dev107: no descriptions in the grid body (about half its bytes; TV parse + memory): the UI reads one
+    channel's on select (Guide.descs, /api/guide/desc)."""
     res = {}
     for cid, progs in data.items():
         if only is not None and cid not in only:
             continue
-        keep = [p for p in progs if p["end"] > lo and p["start"] < hi]
+        keep = [{"title": p["title"], "start": p["start"], "end": p["end"]} for p in progs if p["end"] > lo and p["start"] < hi]
         if keep:
             res[cid] = keep
     return Body({"start": lo, "end": hi, "channels": res})
+
+
+def body_window(now: dt.datetime, hours: int):
+    """dev107: (lo, hi) of the Today body: STEP minute steps (one encode + gzip per step, more 304s), wide
+    enough for any minute in the step (now-1 h..now+hours); the UI trims it to its own minute (guidetrim.js)."""
+    b = now.replace(second=0, microsecond=0)
+    b -= dt.timedelta(minutes=b.minute % STEP)
+    return _iso(b - dt.timedelta(hours=1)), _iso(b + dt.timedelta(hours=hours, minutes=STEP))
 
 
 def pad_of(offs) -> int:
@@ -170,7 +182,7 @@ class Guide:
         self.data = None
         self.fetched = 0.0
         self.task = None
-        self.memo = {}  # (hours, lo) -> (data, Body)
+        self.memo = Lru(MEMO)  # (hours, lo, only) -> (data, Body)
         self.fails = 0  # failed fetches in a row (retry_in)
         self.next_try = 0.0  # no fetch before this (after a failure)
         self.span = ("", "")  # (lo, hi) the base data covers
@@ -184,7 +196,7 @@ class Guide:
         self.src_at = 0.0
         self.slock = asyncio.Lock()
         self.stask = None  # background source map read
-        self.views = Lru(12)  # id(data) -> (data, chan_off dict, shifted)
+        self.views = Lru(10)  # id(data) -> (data, chan_off dict, shifted): base + 8 chunks + 1
         self.coff = (None, -1, None, {})  # (channels data, over, src map, {channel id: minutes})
 
     def set_offsets(self, offs):
@@ -196,7 +208,7 @@ class Guide:
         grow = pad_of(offs) > pad_of(self.offsets)
         self.offsets = offs
         self.over += 1
-        self.memo = {}
+        self.memo.clear()
         self.cbodies.clear()
         self.views.clear()
         if grow:
@@ -291,7 +303,11 @@ class Guide:
         raw = await asyncio.to_thread(json.dumps, data)
         self.conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)", (KEY, raw, now))
         self.conn.commit()
-        self.data, self.fetched, self.memo = data, now, {}
+        old = self.data
+        self.data, self.fetched = data, now
+        self.memo.clear()
+        if old is not None:
+            self.views.pop(id(old), None)  # dev107: the old data's shifted copy is not kept alive
         self.span = self._next_span
         if self.offsets:
             try:
@@ -343,19 +359,31 @@ class Guide:
         """now-1 h..now+hours. only: a kid profile's channel ids (frozenset of str), None = all."""
         base = await self._get_data()
         data = await self.view(base)
-        # Window to the minute: one encode + gzip per minute, shared by all clients
-        now = dt.datetime.now(dt.timezone.utc).replace(second=0, microsecond=0)
-        lo, hi = _iso(now - dt.timedelta(hours=1)), _iso(now + dt.timedelta(hours=hours))
+        # dev107: window in STEP minute steps: one encode + gzip per step, shared by all clients
+        lo, hi = body_window(dt.datetime.now(dt.timezone.utc), hours)
         k = (hours, lo, only)
         hit = self.memo.get(k)
         if hit and hit[0] is data:
             return hit[1]
         b = await asyncio.to_thread(_window, data, lo, hi, only)
         if self.data is base:
-            if len(self.memo) > 16:
-                self.memo = {}
-            self.memo[k] = (data, b)
+            self.memo.put(k, (data, b))
         return b
+
+    async def descs(self, cid: str, at: str, only=None) -> dict:
+        """dev107: {start: description} of channel cid's programmes (non-empty only) in the data that holds the
+        programme starting at `at` (guide times, offsets applied): the base data, else a later-day chunk in
+        memory. No fetch: {} when nothing in memory has it. only: a kid profile's channel ids."""
+        if only is not None and cid not in only:
+            return {}
+        cands = [self.data] if self.data else []
+        cands += [v[0] for v in list(self.chunks.values())]
+        for d in cands:
+            v = await self.view(d)
+            progs = v.get(cid) if v else None
+            if progs and any(p["start"] == at for p in progs):
+                return {p["start"]: p["description"] for p in progs if p.get("description")}
+        return {}
 
     async def _chunk(self, lo: str, hi: str):
         """Programmes for lo..hi from Dispatcharr, cached in memory (30 min, stale kept on error)."""

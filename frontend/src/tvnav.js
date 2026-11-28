@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN } from './tvnav-core.js';
 import { P, exit as stopLive } from './player.svelte.js';
 import { V } from './vod.svelte.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
@@ -52,8 +52,10 @@ function collect(scope, skip, rail) {
   const rl = rail === null ? null : railEl();
   const els = [],
     rs = [];
+  const near = gridsNear(scope, vh);
   for (const el of scope.querySelectorAll(SEL)) {
     if (el === skip || (el.tabIndex < 0 && !el.hasAttribute('data-nav'))) continue;
+    if (near && far(el, near)) continue; // dev107: a long grid's card well off screen: no rect read
     if (rl && rl.contains(el) !== rail) continue;
     if (skip && (el.contains(skip) || skip.contains(el))) continue;
     const r = el.getBoundingClientRect();
@@ -62,6 +64,29 @@ function collect(scope, skip, rail) {
     rs.push(r);
   }
   return { els, rs };
+}
+
+// dev107: long grids in scope -> {grid: Set of its children that may be within a screen} (gridSpan), or null.
+// A card more than ~2 screens away fails collect's rect check anyway (rect px; a card is shorter than a screen).
+function gridsNear(scope, vh) {
+  let out = null;
+  for (const g of scope.querySelectorAll('[data-nav-grid]')) {
+    const k = g.children;
+    if (k.length < GRID_MIN) continue;
+    const [lo, hi] = gridSpan(k.length, (i) => k[i].getBoundingClientRect().top, -2 * vh, 2 * vh);
+    const ok = new Set();
+    for (let i = lo; i < hi; i++) ok.add(k[i]);
+    (out ||= new Map()).set(g, ok);
+  }
+  return out;
+}
+function far(el, near) {
+  const g = el.closest('[data-nav-grid]');
+  const ok = g && near.get(g);
+  if (!ok) return false;
+  let c = el;
+  while (c && c.parentElement !== g) c = c.parentElement;
+  return !!c && !ok.has(c);
 }
 
 const inView = (el) => {

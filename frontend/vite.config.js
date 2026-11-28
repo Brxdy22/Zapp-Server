@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { splitEn } from './src/i18n-shell.js';
+import { tvPreloadJs } from './src/tvpreload.js';
 
 const backend = process.env.ZAPP_BACKEND || 'http://localhost:8080';
 
@@ -107,8 +108,38 @@ function zappEn() {
   };
 }
 
+// dev107 (P3): TV start. main.js awaits import('./tvnav.js') before the first mount, so the TV chunk used to start
+// downloading only after the main bundle ran. The build swaps the /*zapp-tv-preload*/ mark in index.html's TV
+// script (it runs only when html.tv is set: a desktop downloads nothing more) for a modulepreload of that chunk
+// and a preload of its CSS. Dev server: the mark stays a comment.
+function zappTvPreload() {
+  let base = '/';
+  return {
+    name: 'zapp-tv-preload',
+    apply: 'build',
+    configResolved(c) {
+      base = c.base || '/';
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const b = ctx.bundle || {};
+        const tvm = (id) => /[\\/]src[\\/]tvnav\.js$/.test(id || '');
+        const c = Object.values(b).find((f) => f.type === 'chunk' && (tvm(f.facadeModuleId) || (f.moduleIds || Object.keys(f.modules || {})).some(tvm)));
+        if (!c) {
+          this.warn?.('zapp-tv-preload: tvnav chunk not found');
+          return html.replace('/*zapp-tv-preload*/', '');
+        }
+        const css = [...(c.viteMetadata?.importedCss || [])];
+        const deps = (c.imports || []).filter((f) => b[f] && !b[f].isEntry); // shared chunks it needs (entry: loaded anyway)
+        return html.replace('/*zapp-tv-preload*/', 'var l;' + tvPreloadJs([c.fileName, ...deps, ...css], base));
+      },
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [svelte(), zappEn(), zappSw()],
+  plugins: [svelte(), zappEn(), zappSw(), zappTvPreload()],
   build: {
     // Everything the first paint needs (statically imported from main.js, Svelte runtime included) in ONE
     // chunk: without this, modules that lazy chunks also import get split into many small startup files.

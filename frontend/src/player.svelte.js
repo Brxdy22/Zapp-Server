@@ -10,6 +10,7 @@ import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
 import { liveCc, liveSubOf, endLiveSub } from './livesubs.js';
 import { TV, zoom } from './tv.js';
+import { liveBack } from './tvbuf.js';
 import { startLevel, keepsLevel } from './tvvol.js';
 import { t as tt } from './i18n.svelte.js';
 import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotlight.js';
@@ -39,13 +40,24 @@ export function loadHls(want = false) {
   ));
   return p;
 }
+export const PRE_TV = 8000; // ms: TV hls.js preload waits at most this long for the guide paint
 if (typeof window !== 'undefined') {
   const idle = () =>
     window.requestIdleCallback
       ? requestIdleCallback(() => loadHls().catch(() => {}), { timeout: 2500 })
       : setTimeout(() => loadHls().catch(() => {}), 1500);
-  if (document.readyState === 'complete') idle();
-  else window.addEventListener('load', idle, { once: true });
+  // dev107: TV: after the guide's first paint (Guide.svelte 'zappguidepaint'), at most PRE_TV ms after load,
+  // so the hls.js parse never competes with the first guide render on a TV stick. Web: on load as before.
+  let painted = false, loaded = false, done = false, t = 0;
+  const go = () => !done && ((done = true), clearTimeout(t), idle());
+  if (TV) addEventListener('zappguidepaint', () => ((painted = true), loaded && go()), { once: true });
+  const start = () => {
+    loaded = true;
+    if (!TV || painted) return go();
+    t = setTimeout(go, PRE_TV); // no guide on the start page (or it failed): later anyway
+  };
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start, { once: true });
 }
 
 // Tiles cap (Settings tab: 1, 2 or 4)
@@ -408,7 +420,7 @@ const LIVE_MAX = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).max;
 // from Zapp's tmpfs on a seek (no upstream cost): a window-sized back buffer would hold ~400-700 MB of media in
 // the browser (over Chrome's source buffer quota, too much for a 1 GB TV stick). The seek bar range follows the
 // playlist (liveWin), so it grows with the window by itself.
-const BACK_ACTIVE = 60;
+const BACK_ACTIVE = liveBack(TV); // dev107: TV 30 s, web 60 s (tvbuf.js)
 // Muted (multiview) tiles: TV keeps less buffer (memory of a 1 GB stick, decoder feed), the web as before
 const MUTED = TV ? { ahead: 10, back: 4 } : { ahead: 20, back: 10 };
 

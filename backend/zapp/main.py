@@ -206,6 +206,8 @@ async def dvr_record(request):
         return JSONResponse({"error": "bad start"}, status_code=400)
     start = max(start or now, now)
     prog = dvr.clean_program(pr)
+    if prog and not prog.get("description") and prog.get("start_time"):
+        prog = await _fill_desc(st, ch, prog)  # dev107: the guide body has no descriptions any more
     if end is None:
         gd = getattr(st, "guide", None)
         p = None
@@ -811,6 +813,37 @@ def _win_s(win, hours):
         return tuple(int(dt.datetime.fromisoformat(x.replace("Z", "+00:00")).timestamp()) for x in win)
     now = int(time.time()) // 60 * 60
     return now - 3600, now + hours * 3600 + 60
+
+
+async def _fill_desc(st, ch, prog):
+    """dev107: a guide programme's description from the guide data in memory (the grid body carries none)."""
+    gd = getattr(st, "guide", None)
+    t = dvr._ts(prog["start_time"])
+    if gd is None or t is None:
+        return prog
+    try:
+        at = guide_mod._iso(dt.datetime.fromtimestamp(t, dt.timezone.utc))
+        d = (await gd.descs(str(ch), at)).get(at)
+    except Exception:
+        d = None
+    if d:
+        prog = {**prog, "description": d[: dvr.PROG_KEYS["description"]]}
+    return prog
+
+
+async def guide_desc(request):
+    """dev107: ?ch=<id>&at=<programme start, guide ISO>: {"d": {start: description}} for that channel's programmes
+    in the guide data holding it (memory only, no Dispatcharr call). Kid profiles: their channels only."""
+    q = request.query_params
+    ch, at = q.get("ch", ""), q.get("at", "")
+    if not ch.isdigit() or len(ch) > 12 or not 10 <= len(at) <= 40:
+        return JSONResponse({"error": "bad query"}, status_code=400)
+    try:
+        only = await _guide_only(request)
+        d = await request.app.state.guide.descs(ch, at, only)
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    return JSONResponse({"d": d}, headers={"Cache-Control": "private, max-age=300"})
 
 
 async def guide(request):
@@ -2108,6 +2141,7 @@ app = Starlette(
         Route("/api/settings/epg-sources", epg_sources),
         Route("/api/channels", channels),
         Route("/api/guide", guide),
+        Route("/api/guide/desc", guide_desc),
         Route("/api/favourites", favourites),
         Route("/api/favourites/{cid:int}", favourite, methods=["PUT", "DELETE"]),
         Route("/api/sync", sync_status, methods=["GET", "POST"]),

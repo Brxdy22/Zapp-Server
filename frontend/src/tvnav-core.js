@@ -303,3 +303,28 @@ export function backAct({ fs = false, plain = false, playing = false, since = nu
 export const armAfter = ({ plain = false, playing = false, used = false }) => plain && playing && !used;
 /** Keys that are Back themselves (never cancel the hint) */
 export const isBackKey = (k) => k === 'Escape' || k === 'GoBack' || k === 'BrowserBack';
+
+// dev107 (P3): D-pad candidates in a long grid (Movies / Series, [data-nav-grid], thousands of cards after a long
+// scroll). collect() read every card's rect per key (O(cards)); now a binary search over the grid's children
+// (row-major: tops never go down with the index) finds the ones that can be near the screen in O(log n) reads,
+// widened by `pad` items on each side; only those get the usual rect check, so the candidates are the same.
+export const GRID_MIN = 120; // children before a grid is windowed (short grids: as before)
+export const GRID_PAD = 40;
+/** [lo, hi) of the n children whose top may lie in [top0, bot0]; topOf(i) = child i's top (rect px). */
+export function gridSpan(n, topOf, top0, bot0, pad = GRID_PAD) {
+  let a = 0,
+    b = n;
+  while (a < b) {
+    const m = (a + b) >> 1;
+    if (topOf(m) < top0) a = m + 1;
+    else b = m;
+  }
+  let c = a,
+    d = n;
+  while (c < d) {
+    const m = (c + d) >> 1;
+    if (topOf(m) <= bot0) c = m + 1;
+    else d = m;
+  }
+  return [Math.max(0, a - pad), Math.min(n, c + pad)];
+}

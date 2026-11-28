@@ -14,6 +14,7 @@
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
   import { TV, zoom } from './tv.js';
+  import { vodBuf } from './tvbuf.js';
   import { keepsLevel } from './tvvol.js';
   import { openActs } from './watch.svelte.js';
   import { P, save, exit as exitLive } from './player.svelte.js';
@@ -240,9 +241,7 @@
         if (Hls.isSupported()) {
           const h = (hls = new Hls({
             startPosition: resumeAt > 0 ? resumeAt : use === 'live' ? 0 : -1, // an in-progress recording: from its start
-            maxBufferLength: 60,
-            maxMaxBufferLength: 120,
-            backBufferLength: 60,
+            ...vodBuf(TV), // dev107: TV keeps less (tvbuf.js), the web as before
             // a seek far away restarts ffmpeg upstream: slow first segment
             fragLoadPolicy: {
               default: {

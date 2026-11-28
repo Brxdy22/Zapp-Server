@@ -67,7 +67,8 @@ test('dev86: Live dock tile seek bar at the bottom edge is its control bar (no n
 test('dev80.3: seek bar range = the served playlist (grows with LIVE_DVR_SECONDS), back buffer stays bounded', () => {
   const p = src('./player.svelte.js');
   assert.match(p, /const start = f\?\.length \? f\[0\]\.start/); // oldest listed segment
-  assert.match(p, /const BACK_ACTIVE = 60;/); // older parts reload from the server window, not held in the browser
+  assert.match(p, /const BACK_ACTIVE = liveBack\(TV\);/); // older parts reload from the server window, not held in the browser
+  assert.match(src('./tvbuf.js'), /liveBack = \(tv\) => \(tv \? 30 : 60\)/); // web 60 s as before, TV 30 s (dev107)
   assert.doesNotMatch(p, /backBufferLength: Infinity/);
 });
 

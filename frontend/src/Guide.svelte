@@ -35,6 +35,8 @@
   import { foldName } from './searchq.js';
   import { progIndex, progSearch, PQ_MIN, PQ_WAIT } from './guidesearch.js';
   import { progState, shortDur, firstLine } from './guideinfo.js';
+  import { progParser, trimToday, stickX } from './guideparse.js';
+  import { descStore } from './guidedesc.js';
   const guideDef = () => (innerHeight / zoom()) * 0.32;
   // TV: dock size fixed (no resize bar), the guide keeps the rest of the screen
   const dockH = $derived(TV ? guideDef() : (P.dockH ?? guideDef()));
@@ -114,14 +116,16 @@
   let ctrl = null;
   const cur = $derived(view == null ? guide : dayG);
 
+  let painted = false;
   function loadGuide(after) {
     const h = todayH ? Math.max(12, todayHours(Date.now() - HOUR, Date.now()) || 12) : 12;
     fetch(`/api/guide?hours=${h}`)
       .then((r) => (r.ok ? (fromGuide(r), r.json()) : Promise.reject(r.status))) // dev97: DVR markers (header)
       .then((g) => {
         if (view == null) selS = rows[sel.r]?.progs[sel.p]?.s ?? null;
-        guide = g;
+        guide = trimToday(g, Date.now(), h); // dev107: the 5 min step body cut to this minute (as before)
         gerr = '';
+        if (TV && !painted) (painted = true), tick().then(() => requestAnimationFrame(() => dispatchEvent(new Event('zappguidepaint')))); // dev107: hls preload may start (player.svelte.js)
         if (after && view == null) after();
       })
       .catch(() => {
@@ -163,6 +167,7 @@
     if (!D.gen) return;
     untrack(() => {
       cache.clear();
+      dsc.clear(); // dev107: EPG changed: descriptions asked again
       emptyFrom = Infinity;
       loadGuide();
       if (view != null && win && gridEl) pickDay(view, win.s + (gridEl.scrollLeft / PX) * MIN, true);
@@ -271,21 +276,9 @@
   });
   const slots = $derived(win ? Array.from({ length: (win.e - win.s) / (30 * MIN) }, (_, i) => win.s + i * 30 * MIN) : []);
 
-  // Parse programs once per load
-  const parsed = $derived.by(() => {
-    const out = {};
-    if (!cur || !win) return out;
-    for (const [cid, progs] of Object.entries(cur.channels)) {
-      out[cid] = progs.map((p, j) => {
-        const s = Date.parse(p.start);
-        const e = Date.parse(p.end);
-        const a = Math.max(s, win.s);
-        const b = Math.min(e, win.e);
-        return { ...p, s, e, x: ((a - win.s) / MIN) * PX, w: ((b - a) / MIN) * PX, clip: s < win.s, j };
-      });
-    }
-    return out;
-  });
+  // dev107: programmes parsed lazily, once per load and row (guideparse.js): only rows that render, or that the
+  // D-pad / details touch; the title search parses all on its first query
+  const parsed = $derived(progParser(cur, win, PX, MIN));
 
   // Search by channel name or number
   let query = $state('');
@@ -313,7 +306,7 @@
   let pidxOf = null;
   const ph = $derived.by(() => {
     if (pq.length < PQ_MIN) return null;
-    if (pidxOf !== parsed) (pidx = progIndex(parsed, fold)), (pidxOf = parsed);
+    if (pidxOf !== parsed) (pidx = progIndex(parsed.all(), fold)), (pidxOf = parsed);
     return progSearch(pidx, pq, untrack(() => now));
   });
   const chById = $derived(ph ? new Map(D.channels.map((c) => [String(c.id), c])) : null);
@@ -382,21 +375,28 @@
     g == null || g === FAV ? inGroup(c, g) : isColl(g) ? !!collMap.get(g)?.has(c.uuid) : chipOf(chipSet.of, c.group_id) === g;
 
   const noData = $derived(tt('guide.noData'));
-  const rows = $derived(
-    D.channels
+  const rows = $derived.by(() => {
+    const pp = parsed; // dev107: read here, so a new load gives new rows (the getters below only use these)
+    const w = win;
+    const nd = noData;
+    return D.channels
       .filter((c) => inChip(c, gsel) && (match(c, q) || !!ph?.chans.has(String(c.id))))
       .map((ch) => {
-        const progs = parsed[ch.id];
+        let pr = null; // dev107: parsed on first use (a row on screen, the D-pad, details), then kept
         return {
           ch,
-          progs: progs?.length
-            ? progs
-            : win
-              ? [{ title: noData, none: true, s: win.s, e: win.e, x: 0, w: win.w, description: '', j: 0 }]
-              : [],
+          get progs() {
+            if (pr) return pr;
+            const progs = pp.get(ch.id);
+            return (pr = progs.length
+              ? progs
+              : w
+                ? [{ title: nd, none: true, s: w.s, e: w.e, x: 0, w: w.w, description: '', j: 0 }]
+                : []);
+          },
         };
-      })
-  );
+      });
+  });
 
   const first = $derived(Math.max(0, Math.floor((scrollTop - HEAD_H) / ROW_H) - BUF));
   const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + BUF));
@@ -444,7 +444,7 @@
     if (pin != null) {
       const ch = D.channels.find((c) => c.id === pin);
       if (!ch) return null;
-      const progs = parsed[ch.id] || [];
+      const progs = parsed.get(ch.id);
       const prog = progs.find((p) => p.s <= now && p.e > now) || {
         title: progs.length ? tt('guide.nothingNow') : noData,
         none: true,
@@ -468,6 +468,20 @@
   });
   const shown = $derived(TV ? info : detail); // preview box details (web: at once)
   const ist = $derived(info ? progState(info.prog, now) : null);
+  // dev107: descriptions on select (guidedesc.js; the grid body has none): one request per channel and data set,
+  // then cached. info = the settled selection (TV: after its 100 ms debounce); dgen re-renders when one lands.
+  const dsc = descStore();
+  let dgen = $state(0);
+  const descOf = (d, _g) => (d && !d.prog.none && d.prog.start ? (d.prog.description ?? dsc.peek(d.ch.id, d.prog.start) ?? '') : '');
+  $effect(() => {
+    const d = info;
+    if (!d || d.prog.none || !d.prog.start || d.prog.description != null) return;
+    if (dsc.peek(d.ch.id, d.prog.start) !== undefined) return;
+    const row = untrack(() => parsed.get(d.ch.id));
+    let live = true;
+    const t = setTimeout(() => dsc.load(d.ch.id, d.prog.start, row).then(() => live && dgen++), TV ? 0 : 80);
+    return () => ((live = false), clearTimeout(t));
+  });
   const dst = $derived(TV && shown && !P.off ? progState(shown.prog, now) : null); // TV preview box: same bar
   const hint = $derived(TV ? tt(MV.pick ? 'guide.hintPick' : 'guide.hintTv') : tt('guide.hintWeb'));
 
@@ -572,7 +586,10 @@
     }
     viewH = gridEl.clientHeight;
     if (gridEl.clientWidth !== gridW) gridW = gridEl.clientWidth;
-    if (TV && gridEl.scrollLeft !== sx) sx = gridEl.scrollLeft;
+    if (TV) {
+      const e = stickX(gridEl.scrollLeft, PX); // dev107: changes once per minute of scroll (guideparse.js)
+      if (e !== sx) sx = e;
+    }
     const q = Math.floor(gridEl.scrollLeft / XSTEP);
     if (q !== xq) xq = q;
     hideTip();
@@ -960,7 +977,7 @@
           <p class="meta prow"><span class="ibar"><i style="transform:scaleX({dst.f})"></i></span>{tt('guide.leftShort', { t: shortDur(dst.leftMin) })}</p>
         {/if}
         {#if TV}<p class="meta small">{hint}</p>{/if}
-        {#if shown.prog.description}<p class="desc">{shown.prog.description}</p>{/if}
+        {#if descOf(shown, dgen)}<p class="desc">{descOf(shown, dgen)}</p>{/if}
         {#if !TV}<!-- TV: OK on the guide plays; one focus stop less between guide and player -->
           <button class="play" onclick={() => playRow({ ch: shown.ch })}>
             {P.ch?.id === shown.ch.id ? tt('guide.watching') : tt('guide.watch')}
@@ -1069,7 +1086,7 @@
           {/if}
           <span class="ihint">{hint}</span>
         </div>
-        <p class="idesc">{firstLine(info.prog.description)}</p>
+        <p class="idesc">{firstLine(descOf(info, dgen))}</p>
       {:else}
         <div class="il1"><span class="im">{tt('guide.select')}</span><span class="ihint">{hint}</span></div>
       {/if}
