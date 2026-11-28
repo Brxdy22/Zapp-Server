@@ -4,7 +4,8 @@
 // only while a player is open AND a start is within 5 min (one timer to that moment, then every 15 s), never else.
 // DV.ok is false for kid profiles (the server sends no markers) and while the DVR is unreachable: all hidden.
 import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
-import { applyPend, prunePend, busyKey, PEND_MS } from './dvrcore.js';
+import { applyPend, prunePend, busyKey, PEND_MS, recPlayable } from './dvrcore.js';
+import { play as playVod, seed } from './vod.svelte.js';
 import { T, P, closeTile, exit } from './player.svelte.js';
 
 export const DV = $state({ ok: false, ver: 0, dlg: null, n: 0, msg: null, busy: 0 });
@@ -252,4 +253,14 @@ export function fsHost(node) {
       mark.remove();
     },
   };
+}
+
+/** dev99 S4: play one recording in the VOD player (finished: remux from its file; in progress: its live HLS from the
+ *  start, Live button for the edge). Resumes a saved spot unless fromStart. The Recordings page (S5) calls this.
+ *  false: nothing to play (scheduled / failed / no file). */
+export function playRec(item, fromStart = false) {
+  if (!recPlayable(item)) return false;
+  seed.set(`rec:${item.id}`, { name: item.sub ? `${item.title} · ${item.sub}` : item.title });
+  playVod('rec', item.id, fromStart);
+  return true;
 }

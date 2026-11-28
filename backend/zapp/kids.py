@@ -65,6 +65,8 @@ DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pai
         "/api/dvr/status", "/api/dvr/guard")
 DVR_KID = ("/api/dvr/recordings",)  # dev97: the only DVR path a kid profile may use (kid OK rows only); every other
 # /api/dvr/ path (status, guard, record, stop, extend, delete, kid flag, asks) is refused
+# dev99: playback of one recording passes here; its handler refuses (403) a row not marked kid OK (main.py _rec_for)
+DVR_KID_PLAY = re.compile(r"^/api/dvr/\d{1,12}/(info|play|release|resume|hls/[A-Za-z0-9_./-]{1,100}|subs/\d{1,2})$")
 READ_ONLY = ("/api/settings", "/api/sync", "/api/profiles", "/api/hidden", "/api/sources")
 ALLOW = ("/api/profiles/switch", "/api/profiles/pin/check", "/api/profiles/prefs")  # prefs: own player prefs (dev93)
 VOD = ("/api/vod/", "/api/history")
@@ -185,7 +187,8 @@ class Kids:
         c = self.cfg.get(pid)
         if c is None or path.startswith(ALLOW):
             return False
-        if path.startswith(DENY) or (path.startswith("/api/dvr/") and path not in DVR_KID):
+        if path.startswith(DENY) or (path.startswith("/api/dvr/") and path not in DVR_KID
+                                     and not DVR_KID_PLAY.match(path)):
             return True
         if path.startswith(VOD) and not path.startswith("/api/vod/src/"):
             m, t = self.ranks.get(pid, (0, 0))

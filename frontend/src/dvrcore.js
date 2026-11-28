@@ -154,3 +154,10 @@ export function conflictText(cf) {
   if (n) return { kind: 'recs', n };
   return { kind: 'full', n: Number.isInteger(cf?.used) ? cf.used : 0 };
 }
+
+// ---------- dev99 S4 playback ----------
+export const REC_DONE = ['completed', 'stopped', 'interrupted']; // with a file: plays (server flag `play`)
+/** A recordings list item can be played now: in progress, or finished with a file. */
+export const recPlayable = (it) => !!it && (it.status === 'recording' || (REC_DONE.includes(it.status) && it.play !== false));
+/** Hash of the recording player (full page, VodPlayer kind 'rec'). */
+export const recHash = (id) => `#/vod/rec/${Number(id)}/play`;

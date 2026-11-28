@@ -210,6 +210,7 @@ def _ep_label(name):
     return parts[1] if len(parts) > 1 else ""
 
 
+TITLE_KINDS = "kind IN ('movie', 'episode')"  # dev99: resume rows that are titles (not recordings)
 TINY_POS = 10  # s: reports below this keep an existing resume spot (zero / early report guard)
 
 class Playback:
@@ -429,7 +430,11 @@ class Playback:
     def report(self, kind, item, sid, pos, dur, pid=DEFAULT):
         """One position report of profile pid (worker thread). Name from the open source, else kept.
         A tiny position (a start before its resume seek landed, a stray early report) never replaces a real one."""
-        src = self.s.vod.sources.get(f"e{item}" if kind == "episode" else item)
+        if kind == "rec":  # dev99 recordings: their own pipeline (dvrplay.RecVod), never a movie id
+            rv = getattr(self.s, "recvod", None)
+            src = rv.sources.get(f"r{item}") if rv is not None else None
+        else:
+            src = self.s.vod.sources.get(f"e{item}" if kind == "episode" else item)
         name = src.name if src is not None else None
         with self.st.dblock:
             if pos < TINY_POS:
@@ -445,6 +450,12 @@ class Playback:
                 "updated = excluded.updated", (pid, kind, item, sid, name, pos, dur, time.time()))
             self.st.conn.commit()
         self._changed()
+
+    def drop_rec(self, rid):
+        """dev99: a deleted recording's resume spots (every profile; worker thread)."""
+        with self.st.dblock:
+            self.st.conn.execute("DELETE FROM resume WHERE kind = 'rec' AND item = ?", (int(rid),))
+            self.st.conn.commit()
 
     def _changed(self):
         for k in [k for k in self.st.pieces if k.startswith("res:")]:
@@ -507,8 +518,10 @@ class Playback:
         """Resume rows of profile pid (+ AerioTV progress for the default profile only), newest first.
         cond: extra SQL condition on both tables (kind / item), args a."""
         q = self._q
-        local = q(f"SELECT kind, item, sid, name, pos, dur, updated FROM resume WHERE profile_id = ?"
-                  f"{' AND ' + cond if cond else ''} ORDER BY updated DESC LIMIT 1000", pid, *a)
+        # dev99: recordings (kind 'rec') keep their spot in this table too, but are no title: never in Continue
+        # watching / played marks / history (asked only by kind, resume_of)
+        local = q(f"SELECT kind, item, sid, name, pos, dur, updated FROM resume WHERE profile_id = ? AND "
+                  f"{cond or TITLE_KINDS} ORDER BY updated DESC LIMIT 1000", pid, *a)
         aerio = q("SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress"
                   f"{' WHERE ' + cond if cond else ''}", *a) if pid == DEFAULT else []
         rows = merged(local, aerio)

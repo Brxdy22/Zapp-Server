@@ -16,7 +16,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrslots, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -275,8 +275,261 @@ async def dvr_extend(request):
 
 
 async def dvr_delete(request):
-    """dev97 DELETE: cancel a scheduled recording or delete a finished one (Dispatcharr removes its file)."""
-    return await _dvr_write(request, lambda d, rid: d.delete(rid))
+    """dev97 DELETE: cancel a scheduled recording or delete a finished one (Dispatcharr removes its file).
+    dev99: its playback goes too (remux job + tmpfs segments, live playlist memo, resume spots)."""
+    st = request.app.state
+
+    async def go(d, rid):
+        await d.delete(rid)
+        await _rec_drop(st, rid)
+
+    return await _dvr_write(request, go)
+
+
+async def _rec_drop(st, rid):
+    rv, rl, pb = getattr(st, "recvod", None), getattr(st, "reclive", None), getattr(st, "playback", None)
+    try:
+        if rv is not None:
+            await rv.forget(dvrplay.key(rid))
+        if rl is not None:
+            rl.forget(rid)
+        if pb is not None:
+            await asyncio.to_thread(pb.drop_rec, rid)
+    except Exception as e:  # the recording is gone already: never fail the delete on cleanup
+        logging.getLogger("zapp.dvr").warning("recording %s cleanup: %s", rid, type(e).__name__)
+
+
+# ---------- dev99 DVR playback (dvrplay.py): recordings in the VOD player ----------
+REC_WHY = {"notyet": "recording has not started yet", "failed": "recording failed: nothing to play",
+           "nofile": "recording has no file to play", "gone": "recording not found",
+           "kids": "not available on this profile"}
+
+
+def _rec_no(reason, code=409):
+    return JSONResponse({"error": REC_WHY.get(reason, reason), "reason": reason}, status_code=code, headers=_NS)
+
+
+async def _rec_for(request):
+    """(row, None) or (None, refusal). A kid profile plays only rows an adult marked kid OK (as the list)."""
+    st = request.app.state
+    d = getattr(st, "dvr", None)
+    if d is None or getattr(st, "recvod", None) is None:
+        return None, JSONResponse({"error": "dvr unavailable"}, status_code=503, headers=_NS)
+    rid = request.path_params["rid"]
+    if not _posint(rid):
+        return None, JSONResponse({"error": "bad id"}, status_code=400, headers=_NS)
+    try:
+        row = await d.get(rid)
+    except Exception:
+        return None, JSONResponse({"error": "dispatcharr unavailable"}, status_code=502, headers=_NS)
+    k = getattr(st, "kids", None)
+    kid = k is not None and k.is_kid(_pid(request))
+    if row is not None and kid and not row["kid_ok"]:
+        return None, _rec_no("kids", 403)
+    if row is None:
+        return None, _rec_no("gone", 404)
+    return row, None
+
+
+def _rec_how(row) -> str:
+    """live (in progress: Dispatcharr's HLS) | file (finished MKV via the VOD pipeline) | a refusal reason."""
+    s = row["status"]
+    if s == "recording":
+        return "live"
+    if s in dvr.FINISHED and row.get("play"):
+        return "file"
+    return "notyet" if s == "scheduled" else "failed" if s == "failed" else "nofile"
+
+
+REC_PUB = ("id", "ch", "title", "sub", "start", "end", "status", "poster", "progress", "kid_ok")
+
+
+async def _rec_file_info(request, row):
+    """Probe of the finished file (RecVod, memo per file size). None: no MKV (yet) at Dispatcharr."""
+    try:
+        return await request.app.state.recvod.info(dvrplay.key(row["id"]), v=_vid(request))
+    except UpstreamDown:
+        raise
+    except Exception as e:
+        _log.info("recording %s: no file to probe (%s)", row["id"], type(e).__name__)
+        return None
+
+
+async def dvr_info(request):
+    """GET: the player's info for one recording: the probe of a finished file (auto remux / transcode, tracks) or,
+    in progress, {live: true, auto: "live"}; plus rec (public row fields) and resume. Refusals 409 {reason}."""
+    row, err = await _rec_for(request)
+    if err is not None:
+        return err
+    how = _rec_how(row)
+    if how not in ("live", "file"):
+        return _rec_no(how)
+    st = request.app.state
+    info = None
+    if how == "file":
+        try:
+            info = await _rec_file_info(request, row)
+        except UpstreamDown as e:
+            return _held(e)
+        if info is None:
+            # stopped a moment ago: Dispatcharr is still turning its HLS into the MKV (the HLS plays meanwhile)
+            try:
+                has = await st.reclive.playlist(row["id"], True) is not None
+            except Exception:
+                return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502, headers=_NS)
+            if not has:
+                return _rec_no("nofile")
+            how = "live"
+        else:
+            info = {k: v for k, v in info.items() if k not in ("rsize", "acct")}
+    if how == "live":
+        now = time.time()
+        s, e = row.get("start") or now, row.get("end") or now
+        rec = row["status"] == "recording"
+        info = {"auto": "live", "duration": round(max(0.0, (min(now, e) if rec else e) - s), 1),
+                "tracks": {"audio": [], "subs": []}, "video": None, "audio": None, "format": "hls",
+                "ended": not rec}
+    info.update(id=row["id"], name=dvrplay.title_of(row), live=how == "live",
+                rec={k: row.get(k) for k in REC_PUB})
+    res = await asyncio.to_thread(st.playback.resume_of, "rec", row["id"], _pid(request))
+    if res:
+        info["resume"] = res
+    return JSONResponse(info, headers={"Cache-Control": "no-cache"})
+
+
+def _m3u8(request, pl, mode):
+    dt = devices.dt_of(request)
+    return Response(devices.tag_playlist(pl, dt) if dt else pl, media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
+
+
+async def dvr_play(request):
+    """GET ?mode=auto|live|remux|transcode&v=&a=&t=: the HLS playlist. Finished: Zapp's VOD playlist (remux /
+    transcode job on the VOD tmpfs, warm start at t). In progress (or live asked): Dispatcharr's event playlist,
+    rewritten to Zapp's segment route (no host, no token). 404 {reason: done}: that HLS is gone (finished): ask /info
+    again."""
+    row, err = await _rec_for(request)
+    if err is not None:
+        return err
+    mode = request.query_params.get("mode", "auto")
+    if mode not in MODES and mode not in ("auto", "live"):
+        raise HTTPException(400)
+    try:
+        a = _aidx(request, MAX_AUDIO) or 0
+    except ValueError:
+        raise HTTPException(400)
+    how = _rec_how(row)
+    if how not in ("live", "file"):
+        return _rec_no(how)
+    st, v, k = request.app.state, _vid(request), dvrplay.key(row["id"])
+    if how == "file" and mode != "live":
+        try:
+            info = await _rec_file_info(request, row)
+        except UpstreamDown as e:
+            return _held(e)
+        if info is not None:
+            if mode in ("auto", "direct"):
+                mode = "remux" if info["auto"] == "direct" else info["auto"]  # an MKV never plays direct
+            if a >= len((info.get("tracks") or {}).get("audio") or ()):
+                a = 0
+            rv = st.recvod
+            rv.touch(k, v)
+            try:
+                await rv.hls_start(k, mode, info, warm_seg(request.query_params.get("t")), a, v)
+            except Overloaded as e:
+                return _overloaded(e)
+            except UpstreamDown as e:
+                return _held(e)
+            except Exception:
+                _log.warning("recording %s hls start %s failed", row["id"], mode, exc_info=True)
+                return JSONResponse({"error": "stream start failed"}, status_code=502, headers=_NS)
+            return _m3u8(request, rv.playlist(info, mode, a, v), mode)
+    try:
+        pl = await st.reclive.playlist(row["id"], row["status"] != "recording", f"?v={v}" if v else "")
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502, headers=_NS)
+    if pl is None:
+        return JSONResponse({"error": "recording finished", "reason": "done"}, status_code=404, headers=_NS)
+    return _m3u8(request, pl, "live")
+
+
+async def dvr_live_seg(request):
+    """One segment of an in-progress recording (Dispatcharr's HLS through Zapp; audio fixed to AAC if needed)."""
+    row, err = await _rec_for(request)
+    if err is not None:
+        return err
+    try:
+        data = await request.app.state.reclive.segment(row["id"], request.path_params["name"])
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502, headers=_NS)
+    if data is None:
+        raise HTTPException(404)
+    return Response(data, media_type="video/mp2t", headers={"Cache-Control": "no-cache"})
+
+
+async def dvr_segment(request):
+    """One HLS segment of a finished recording's remux / transcode job (RecVod: same rules as vod_segment)."""
+    mode = request.path_params["mode"]
+    if mode not in ("remux", "transcode"):
+        raise HTTPException(404)
+    row, err = await _rec_for(request)
+    if err is not None:
+        return err
+    try:
+        a = _aidx(request, MAX_AUDIO) or 0
+    except ValueError:
+        raise HTTPException(400)
+    try:
+        f = await request.app.state.recvod.segment(dvrplay.key(row["id"]), mode, request.path_params["seq"], a,
+                                                   _vid(request))
+    except Overloaded as e:
+        return _overloaded(e)
+    except UpstreamDown as e:
+        return _held(e)
+    except Exception:
+        f = None
+    if f is None:
+        raise HTTPException(404)
+    try:
+        data = await asyncio.to_thread(f.read_bytes)
+    except OSError:
+        raise HTTPException(404)
+    return Response(data, media_type="video/mp2t", headers={"Cache-Control": "no-cache"})
+
+
+async def dvr_subs(request):
+    row, err = await _rec_for(request)
+    if err is not None:
+        return err
+    o = request.query_params.get("o", "0")
+    r = await request.app.state.recvod.subs(dvrplay.key(row["id"]), request.path_params["n"],
+                                            int(o) if o.isdigit() else 0, request.query_params.get("j", ""),
+                                            _vid(request))
+    return JSONResponse(r, headers=_NS)
+
+
+async def dvr_release(request):
+    """POST: the player left (stops its file read + remux job now; the idle reaper would in 60 s)."""
+    rv = getattr(request.app.state, "recvod", None)
+    rid = request.path_params["rid"]
+    if rv is not None and _posint(rid):
+        await rv.release(dvrplay.key(rid), _vid(request))
+    return Response(status_code=204)
+
+
+async def dvr_resume(request):
+    """POST {pos, dur} (s): the recording's resume spot for this profile (resume table, kind 'rec'). 204."""
+    row, err = await _rec_for(request)
+    if err is not None:
+        return err
+    d = await _small_json(request, RESUME_MAX)
+    num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x == x  # noqa: E731
+    if not (isinstance(d, dict) and num(d.get("pos")) and num(d.get("dur")) and 0 < d["dur"] <= 2 * 86400
+            and 0 <= d["pos"] <= d["dur"] * 1.05):
+        return JSONResponse({"error": "bad report"}, status_code=400)
+    await asyncio.to_thread(request.app.state.playback.report, "rec", row["id"], None,
+                            float(min(d["pos"], d["dur"])), float(d["dur"]), _pid(request))
+    return Response(status_code=204)
 
 
 async def dvr_kid(request):
@@ -1232,14 +1485,27 @@ async def vod_subs(request):
 
 async def vod_src(request):
     """Local link for ffmpeg/ffprobe (secret key): same single upstream."""
+    key = request.path_params["key"]
+    if dvrplay.is_rec(key):
+        return await _rec_src(request, key)
     if request.query_params.get("k") != request.app.state.vod.key:
         raise HTTPException(403)
-    key = request.path_params["key"]
     if key.isdigit():
         key = int(key)
     elif not (key[:1] == "e" and key[1:].isdigit()):
         raise HTTPException(404)
     return await _byte_proxy(request, key, False)
+
+
+async def _rec_src(request, key):
+    """dev99: ffmpeg/ffprobe's local link to a recording file (RecVod's own key)."""
+    rv = getattr(request.app.state, "recvod", None)
+    if rv is None or request.query_params.get("k") != rv.key:
+        raise HTTPException(403)
+    st, h, body = await rv.proxy(key, request.headers.get("range"), False, _vid(request))
+    if body is None:
+        return Response(status_code=st, headers={"Cache-Control": "no-store"})
+    return StreamingResponse(body, status_code=st, headers=h)
 
 
 async def vod_release(request):
@@ -1373,6 +1639,11 @@ async def lifespan(app):
                              upstream=12)
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
+    # dev99 recordings: their own VOD pipeline (files from Dispatcharr, no provider) + the in-progress HLS proxy;
+    # ffmpeg jobs of both count toward one VOD_MAX_JOBS, segments share the VOD tmpfs
+    app.state.recvod = dvrplay.RecVod(app.state.dc, app.state.db, vod_tmp / "rec", cfg.port, app.state.dvr.get)
+    app.state.recvod.peers, app.state.vod.peers = [app.state.vod], [app.state.recvod]
+    app.state.reclive = dvrplay.RecLive(app.state.dc)
     app.state.tmdb = Tmdb(app.state.dc, app.state.db, cfg.data_dir)
     app.state.catalog = app.state.tmdb.catalog = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy)
     app.state.series = app.state.tmdb.series = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy,
@@ -1437,6 +1708,7 @@ async def lifespan(app):
         await app.state.catalog.close()
         await app.state.series.close()
         await app.state.vod.close()
+        await app.state.recvod.close()
         await app.state.tmdb.close()
         await app.state.dc.close()
         app.state.db.close()
@@ -1566,6 +1838,13 @@ app = Starlette(
         Route("/api/dvr/{rid:int}/extend", dvr_extend, methods=["POST"]),
         Route("/api/dvr/{rid:int}/kid", dvr_kid, methods=["PATCH"]),
         Route("/api/dvr/{rid:int}", dvr_delete, methods=["DELETE"]),
+        Route("/api/dvr/{rid:int}/info", dvr_info),
+        Route("/api/dvr/{rid:int}/play", dvr_play),
+        Route("/api/dvr/{rid:int}/hls/live/{name}", dvr_live_seg),
+        Route("/api/dvr/{rid:int}/hls/{mode}/{seq:int}.ts", dvr_segment),
+        Route("/api/dvr/{rid:int}/subs/{n:int}", dvr_subs),
+        Route("/api/dvr/{rid:int}/release", dvr_release, methods=["POST"]),
+        Route("/api/dvr/{rid:int}/resume", dvr_resume, methods=["POST"]),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),

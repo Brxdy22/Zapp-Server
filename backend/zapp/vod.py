@@ -457,6 +457,9 @@ class HlsJob:
 
 
 class Vod:
+    Src = Source  # dev99: the recordings player (dvrplay.RecVod) plays its own source kind through this pipeline
+    persist = True  # probe results go to the DB cache (recordings keep theirs in memory: the file can change)
+
     def __init__(self, dc, db, tmp: Path, port: int):
         self.dc = dc
         self.db = db
@@ -489,6 +492,7 @@ class Vod:
         self.gen: dict = {}  # key -> bumped per source change: an older probe is not shared and does not fall back
         self.procs: dict = {}  # key -> running ffprobe (killed on a source change)
         self._enc = None
+        self.peers: list = []  # dev99: other Vod pipelines (recordings): their ffmpeg jobs count toward MAX_JOBS too
         self.reaper = asyncio.create_task(self._reap())
 
     # ---------- catalogue ----------
@@ -632,7 +636,7 @@ class Vod:
                 log.info("%s: waiting %.1f s for the provider to free the last slot", m.get("name") or mid, w)
                 await asyncio.sleep(w)
             async with self.lock:
-                src = self.sources[k] = Source(self.dc, mid, m, rel, v if k != mid else "")
+                src = self.sources[k] = self.Src(self.dc, mid, m, rel, v if k != mid else "")
                 self.seen[k] = time.time()
             if len(self.sources) > 1:
                 log.info("%s: %d sessions open", src.name, len(self.sources))
@@ -957,6 +961,8 @@ class Vod:
         if m.get("sid"):  # episode: its series (quality badge of the series tile)
             info["sid"] = m["sid"]
         info["auto"] = pick_mode(info)
+        if not self.persist:
+            return info
         row, now = json.dumps(info), time.time()
         self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
                         (f"vodinfo:{mid}", row, now))
@@ -1000,6 +1006,7 @@ class Vod:
     def _room_for_job(self, sk, mode: str):
         """Overloaded when one more ffmpeg job (not replacing this session's own) is over the caps."""
         others = [j for k, j in self.jobs.items() if k != sk and not j.stopping and (j.running or j.proc is None)]
+        others += [j for p in self.peers for j in p.jobs.values() if not j.stopping and (j.running or j.proc is None)]
         if len(others) >= MAX_JOBS:
             raise Overloaded(f"{len(others)} ffmpeg jobs running (max {MAX_JOBS})")
         if mode == "transcode":

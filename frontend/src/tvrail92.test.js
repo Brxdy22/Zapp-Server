@@ -25,7 +25,7 @@ test('focused rail label: TV only, paint-only properties', () => {
 test('hidden page h1s', () => {
   const app = src('./App.svelte');
   assert.match(app, /const HIDDEN_H1 = \{ live: 'app\.nav\.live', movies: 'app\.nav\.movies', series: 'app\.nav\.series' \}/);
-  assert.match(app, /<h1 class="sr-only">\{t\(HIDDEN_H1\[route\.page\] \|\| 'app\.h1\.episode'\)\}<\/h1>/);
+  assert.match(app, /<h1 class="sr-only">\{t\(HIDDEN_H1\[route\.page\] \|\| \(route\.kind === 'rec' \? 'app\.h1\.recording' : 'app\.h1\.episode'\)\)\}<\/h1>/);
   assert.match(app, /:global\(\.sr-only\) \{[^}]*position: absolute[^}]*clip-path: inset\(50%\)/);
   assert.match(src('./SetGate.svelte'), /<h1 class="sr-only">\{t\('settings\.title'\)\}<\/h1>/);
   const en = JSON.parse(src('./locales/en.json'));

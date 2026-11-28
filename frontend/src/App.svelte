@@ -37,7 +37,7 @@
   const HIDDEN_H1 = { live: 'app.nav.live', movies: 'app.nav.movies', series: 'app.nav.series' };
   const navShown = KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id)) : NAV;
   const guard = (r) => {
-    if (!KIDPAGES || KIDPAGES.includes(r.page)) return r;
+    if (!KIDPAGES || KIDPAGES.includes(r.page) || (r.page === 'vod' && r.kind === 'rec')) return r; // rec: the server plays kid OK only
     history.replaceState(null, '', '#/live');
     return { page: 'live', arg: null };
   };
@@ -59,10 +59,10 @@
       history.replaceState(null, '', `#/vod/movie/${Number(arg)}/play`);
       return { page: 'vod', kind: 'movie', arg: Number(arg), play: true };
     }
-    if (page === 'vod' && Number(b) > 0 && ['movie', 'person', 'series', 'episode'].includes(arg)) {
-      // an episode has no page of its own: its link plays it
-      if (arg === 'episode' && c !== 'play') history.replaceState(null, '', `#/vod/episode/${Number(b)}/play`);
-      return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || (arg === 'movie' && c === 'play') };
+    if (page === 'vod' && Number(b) > 0 && ['movie', 'person', 'series', 'episode', 'rec'].includes(arg)) {
+      // an episode (and a DVR recording, dev99) has no page of its own: its link plays it
+      if ((arg === 'episode' || arg === 'rec') && c !== 'play') history.replaceState(null, '', `#/vod/${arg}/${Number(b)}/play`);
+      return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || arg === 'rec' || (arg === 'movie' && c === 'play') };
     }
     if (page === 'vod') return { page: 'movies', arg: null };
     // #/collection/<key>?n=<raw name>: one TMDB collection's parts (the name finds it when the key changed)
@@ -144,7 +144,7 @@
   });
   const isOn = (id) =>
     route.page === id ||
-    (route.page === 'vod' && (id === 'series' ? isSeries : id === 'movies' && !isSeries)) ||
+    (route.page === 'vod' && route.kind !== 'rec' && (id === 'series' ? isSeries : id === 'movies' && !isSeries)) ||
     (route.page === 'collection' && id === 'movies');
 
   // Title / channel links everywhere (grids, rows, search, similar, person, My Zapp): one delegated handler.
@@ -181,9 +181,9 @@
     <div class="nfoot"><SyncDot /><ProfileSwitch /></div>
   </nav>
   <main bind:this={mainEl} class:tvside={side}>
-    {#if HIDDEN_H1[route.page] || (route.page === 'vod' && route.kind === 'episode')}
+    {#if HIDDEN_H1[route.page] || (route.page === 'vod' && (route.kind === 'episode' || route.kind === 'rec'))}
       <!-- dev92 (axe page-has-heading-one): pages without a visible title get a visually hidden h1 -->
-      <h1 class="sr-only">{t(HIDDEN_H1[route.page] || 'app.h1.episode')}</h1>
+      <h1 class="sr-only">{t(HIDDEN_H1[route.page] || (route.kind === 'rec' ? 'app.h1.recording' : 'app.h1.episode'))}</h1>
     {/if}
     {#if route.page === 'live'}
       <Guide channelId={route.arg} />
@@ -196,7 +196,7 @@
       {#key route.kind + route.arg}
         {#if route.kind === 'person'}
           {#await lazy(import('./Person.svelte'), 'person', 'title', 'vodfilter') then M}<M.default id={route.arg} />{/await}
-        {:else if route.kind !== 'episode'}
+        {:else if route.kind !== 'episode' && route.kind !== 'rec'}
           {#await lazy(import('./Title.svelte'), 'title', 'similar', 'coll', 'vodfilter', 'providers', 'watch') then M}<M.default id={route.arg} kind={route.kind} />{/await}
         {/if}
       {/key}

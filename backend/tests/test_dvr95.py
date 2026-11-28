@@ -51,7 +51,8 @@ class FakeDc:
 
 
 class Normalize(unittest.TestCase):
-    KEYS = {"id", "ch", "title", "sub", "start", "end", "status", "poster", "progress", "size", "series", "kid_ok"}
+    KEYS = {"id", "ch", "title", "sub", "start", "end", "status", "poster", "progress", "size", "series", "kid_ok",
+            "play"}  # dev99: playable flag
 
     def test_all_statuses_and_unknown(self):
         for s in dvr.STATUSES + ("cancelled", "Weird-New"):

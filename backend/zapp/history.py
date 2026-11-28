@@ -108,7 +108,8 @@ class History:
                       "WHERE profile_id = ? AND kind IN ('movie', 'episode') GROUP BY kind, item", pid)
             aerio = q("SELECT kind, item, sid, season, ep, pos, dur, updated, done FROM aerio_progress") \
                 if pid == DEFAULT else []
-            local = q("SELECT kind, item, sid, name, pos, dur, updated FROM resume WHERE profile_id = ?", pid)
+            local = q("SELECT kind, item, sid, name, pos, dur, updated FROM resume WHERE profile_id = ? "
+                      "AND kind IN ('movie', 'episode')", pid)  # dev99: recordings ('rec') are no history title
             tomb = pb._tomb(pid)
             state = {(r[0], r[1]): r for r in pb._merged(pid)}
         hit = pb.hist_memo[pid] = (now, build(plays, aerio, local, tomb), state)

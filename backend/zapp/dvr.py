@@ -31,6 +31,7 @@ TTL = 10.0
 STATUSES = ("scheduled", "recording", "completed", "stopped", "interrupted", "failed")
 GB = 1024 ** 3
 ACTIVE = ("scheduled", "recording")
+FINISHED = ("completed", "stopped", "interrupted")  # with a file: playable (dev99)
 SERVER_KEYS = ("file_path", "_hls_dir", "file_name", "file_url", "output_file_url")  # Dispatcharr-owned, never sent
 PROG_KEYS = {"id": 0, "title": 300, "sub_title": 300, "description": 2000, "start_time": 40, "end_time": 40,
              "tvg_id": 200}
@@ -173,6 +174,14 @@ def normalize(row: dict, now: float | None = None) -> dict | None:
         size = _int(cp.get("bytes_written"))
     lid = _int(cp.get("poster_logo_id"))
     z = cp.get("zapp")
+    # dev99: something to play (a flag only: paths stay here). In progress: the HLS dir; finished: an MKV that is
+    # not empty (a stop before the first segment leaves 0 bytes and no remux).
+    if st == "recording":
+        play = True
+    elif st in FINISHED:
+        play = bool(cp.get("remux_success") is True or (size or 0) > 0 or (_int(cp.get("bytes_written")) or 0) > 0)
+    else:
+        play = False
     ch = row.get("channel")
     if isinstance(ch, dict):  # nested serializer on some builds
         ch = ch.get("id")
@@ -189,6 +198,7 @@ def normalize(row: dict, now: float | None = None) -> dict | None:
         "size": size,
         "series": _series(cp, prog),
         "kid_ok": isinstance(z, dict) and z.get("kid_ok") is True,
+        "play": play,
     }
 
 
@@ -221,6 +231,7 @@ class Dvr:
         self.ok = False  # the last list read worked (the UI shows DVR actions only then)
         self.mk = (None, None)  # (rows, (header json, etag tag)) guide markers memo
         self.clock = asyncio.Lock()  # dev98: one create at a time (a double click cannot make two recordings)
+        self.ix = (None, {})  # dev99: (rows, {id: row}) lookup memo per list
 
     def invalidate(self):
         """Drop the cached list (call after every Zapp write)."""
@@ -252,6 +263,13 @@ class Dvr:
                 log.warning("recordings refresh failed: %s", type(e).__name__)
             self.fetched = time.monotonic()
             return self.rows
+
+    async def get(self, rid: int):
+        """dev99: one normalized row by id from the cached list (playback, kid check), None when not in it."""
+        rows = await self.list()
+        if self.ix[0] is not rows:
+            self.ix = (rows, {r["id"]: r for r in rows})
+        return self.ix[1].get(rid)
 
     def free_gb(self):
         try:

@@ -1406,7 +1406,19 @@
     "autoHint": "Play the next episode at the end",
     "autoOn": "auto next on",
     "autoOff": "auto next off",
-    "fullscreen": "Fullscreen"
+    "fullscreen": "Fullscreen",
+    "rec": {
+      "live": "Live",
+      "liveKey": "Jump to the live edge of this recording",
+      "recording": "Recording now",
+      "err": {
+        "notyet": "This recording has not started yet.",
+        "failed": "This recording failed: there is nothing to play.",
+        "nofile": "This recording has no file to play.",
+        "gone": "This recording no longer exists.",
+        "kids": "This recording is not available on this profile."
+      }
+    }
   },
   "app": {
     "nav": {
@@ -1420,7 +1432,8 @@
     },
     "soon": "Coming soon.",
     "h1": {
-      "episode": "Episode player"
+      "episode": "Episode player",
+      "recording": "Recording player"
     },
     "outage": {
       "server": "Zapp server not reachable. Retrying…",

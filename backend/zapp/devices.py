@@ -90,7 +90,7 @@ def older(app, ref=TV_APP) -> bool:
 DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices")
 # Stream / image URLs: the only ones that also take ?dt=<token> (players cannot always set headers).
 MEDIA = ("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/still/")
-MEDIA_VOD = ("/api/vod/movies/", "/api/vod/episodes/")
+MEDIA_VOD = ("/api/vod/movies/", "/api/vod/episodes/", "/api/dvr/")  # dvr: recordings play (dev99)
 
 
 def is_media(path: str) -> bool:

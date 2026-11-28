@@ -33,7 +33,9 @@
   // svelte-ignore state_referenced_locally (App remounts the player per title)
   const ep = kind === 'episode';
   // svelte-ignore state_referenced_locally
-  const base = `/api/vod/${ep ? 'episodes' : 'movies'}/${id}`;
+  const rec = kind === 'rec'; // dev99 DVR recording: /api/dvr/<id> (finished = remux like a movie, in progress = live HLS)
+  // svelte-ignore state_referenced_locally
+  const base = rec ? `/api/dvr/${id}` : `/api/vod/${ep ? 'episodes' : 'movies'}/${id}`;
   // Viewer id: this player's own server session, so two players of one title (web + TV) never clash
   const vid = Math.random().toString(36).slice(2, 10);
 
@@ -95,7 +97,7 @@
   let lastRep = 0;
   let lastSent = -1;
   // svelte-ignore state_referenced_locally
-  const rkind = ep ? 'episode' : 'movie';
+  const rkind = rec ? 'rec' : ep ? 'episode' : 'movie';
   // svelte-ignore state_referenced_locally
   const fsKey = `${rkind}:${id}`;
   // "Play from start" asked for this title (FS, set by the title pages): consumed once
@@ -107,9 +109,10 @@
     if (!(d > 0) || !(p > 0) || Math.abs(p - lastSent) < 1) return;
     lastSent = p;
     lastRep = performance.now();
-    const body = JSON.stringify({ kind: rkind, id: +id, sid: info?.series ?? null, pos: Math.round(p), dur: Math.round(d) });
-    if (beacon && navigator.sendBeacon?.('/api/vod/resume', body)) return;
-    fetch('/api/vod/resume', { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
+    const body = JSON.stringify(rec ? { pos: Math.round(p), dur: Math.round(d) } : { kind: rkind, id: +id, sid: info?.series ?? null, pos: Math.round(p), dur: Math.round(d) });
+    const to = rec ? `${base}/resume` : '/api/vod/resume';
+    if (beacon && navigator.sendBeacon?.(to, body)) return;
+    fetch(to, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
   }
   function onTime() {
     cur = video.currentTime;
@@ -202,6 +205,7 @@
         const r = await fetch(`${base}/info?v=${vid}`);
         const d = await r.json().catch(() => ({}));
         if (r.status === 503 && d.reason === 'busy') return my === token && fail('busy');
+        if (rec && d.reason && d.reason !== 'busy') throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: 409, msg: recWhy(d.reason) });
         // dev76: Dispatcharr made the title again under a new id (server vod_remap): play that one instead
         if (r.status === 404 && my === token && followPlay(kind, id, d.moved, V)) return;
         if (!r.ok) throw Object.assign(new Error(d.error || `HTTP ${r.status}`), { status: r.status, up: upOf(d) });
@@ -211,7 +215,7 @@
         if (d.resume?.pos > 0 && !fromStart() && !quiet) resumeAt = Math.max(0, d.resume.pos - 3);
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
-        srcOn = true;
+        srcOn = !rec; // a recording has no provider sources
         if (want) {
           if (d.acct != null && d.acct !== want.account) showNote(tt('providers.notUsed', { name: want.name || `#${want.account}` }));
           want = null;
@@ -234,7 +238,7 @@
         if (my !== token) return;
         if (Hls.isSupported()) {
           const h = (hls = new Hls({
-            startPosition: resumeAt > 0 ? resumeAt : -1,
+            startPosition: resumeAt > 0 ? resumeAt : use === 'live' ? 0 : -1, // an in-progress recording: from its start
             maxBufferLength: 60,
             maxMaxBufferLength: 120,
             backBufferLength: 60,
@@ -279,7 +283,7 @@
         }
       });
     } catch (e) {
-      if (my === token) fail(kindOf({ status: e.status, net: e.name === 'TypeError' }), tt('vod.err.start'), e.message, e.up);
+      if (my === token) fail(kindOf({ status: e.status, net: e.name === 'TypeError' }), e.msg || tt('vod.err.start'), e.message, e.up);
     }
   }
 
@@ -325,6 +329,7 @@
     const p = video && video.currentTime > 5 ? video.currentTime : lastPos;
     if (p > 5) (resumeAt = p), (quiet = true);
     teardown();
+    if (rec) (info = null), tr.reset(), (mode = 'auto');
     const my = token;
     const rel = release(false);
     retrying = true;
@@ -354,9 +359,11 @@
       status = tt('vod.retrying');
       await rel;
       if (my !== token) return;
-      const sm = (sm0 ??= await import('./sources.js'));
-      await sm.again(base);
-      if (my !== token) return;
+      if (!rec) {
+        const sm = (sm0 ??= await import('./sources.js'));
+        await sm.again(base);
+        if (my !== token) return;
+      }
       srcTries = 0; // every source again this round
       rt.moved();
       reSource();
@@ -390,6 +397,14 @@
   };
 
   const total = () => (isFinite(video?.duration) && video.duration > 0 ? video.duration : dur);
+  // dev99 recordings: refusal reason -> message; in progress: jump to the live edge (hls.js event playlist tail)
+  const recWhy = (r) => tt(`vod.rec.err.${['notyet', 'failed', 'nofile', 'gone', 'kids'].includes(r) ? r : 'nofile'}`);
+  const recLive = $derived(rec && !!info?.live && !info?.ended);
+  function goLive() {
+    const e = hls?.liveSyncPosition;
+    seek(e != null && isFinite(e) ? e : total() - 6);
+    video?.play().catch(() => {});
+  }
   function seek(t) {
     if (!video) return;
     video.currentTime = Math.max(0, Math.min(total() - 1, t));
@@ -409,7 +424,7 @@
     if (V.back) {
       V.back = false;
       history.back();
-    } else location.replace(ep ? (info?.series ? `#/vod/series/${info.series}` : '#/series') : `#/vod/movie/${id}`);
+    } else location.replace(rec ? '#/recordings' : ep ? (info?.series ? `#/vod/series/${info.series}` : '#/series') : `#/vod/movie/${id}`);
   }
   const expand = () => expandTo(kind, id);
   // Exit: stop the movie (unmount tears down + releases the stream)
@@ -469,6 +484,7 @@
   // tries again (no silent move to another one); Auto / Settings order moves on first. Never an error: the loop.
   let sm0 = null; // sources.js once loaded (names for messages)
   async function onBusy() {
+    if (rec) return fail('busy');
     const sm = (sm0 = await import('./sources.js'));
     const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
     if (st?.pick != null) return fail('busy'); // hand-picked: a little later, then the loop
@@ -491,6 +507,7 @@
   // true: handled (switching, or a stale report); false: no other source to try
   async function srcFail() {
     if (switching) return true;
+    if (rec) return false;
     if (srcTries >= 3 || !info) return false;
     const my = token;
     const acct = info.acct;
@@ -722,7 +739,7 @@
 
   const pct = $derived(dur ? ((drag ?? cur) / dur) * 100 : 0);
   const shortFmt = $derived((info?.format || '').split(',')[0]);
-  const name = $derived(info?.name ?? seed.get(`movie:${id}`)?.name ?? '');
+  const name = $derived(info?.name ?? seed.get(rec ? `rec:${id}` : `movie:${id}`)?.name ?? '');
   const nextText = $derived(info?.next ? `${info.next.label}${info.next.title ? ` · ${info.next.title}` : ''}` : '');
 
   // ---------- mini player geometry (same box and saved spot as the live one) ----------
@@ -920,11 +937,11 @@
         {#if errDetail && full}<small class="detail">{errDetail}</small>{/if}
         <div>
           <button class="primary" onclick={retry}>{tt('player.retry')}</button>
-          {#if full}
+          {#if full && !info?.live}
             {#each ['remux', 'transcode'] as m}
               {#if m !== used}<button onclick={() => pickMode(m)}>{tt('vod.tryMode', { mode: m })}</button>{/if}
             {/each}
-          {:else}
+          {:else if !full}
             <button onclick={expand}>{tt('vod.open')}</button>
           {/if}
         </div>
@@ -942,7 +959,7 @@
         {#if srcOn}{#await import('./SourcePick.svelte') then M}<M.default {base} acct={info?.acct ?? want?.account ?? null} bind:open={srcOpen} onpick={switchTo} />{/await}{/if}
         <span class="chip" title={tt('vod.debug')}>
           <select value={mode} onchange={(e) => pickMode(e.currentTarget.value)} aria-label={tt('vod.mode')}>
-            {#each ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
+            {#each info?.live ? ['auto'] : rec ? ['auto', 'remux', 'transcode'] : ['auto', 'direct', 'remux', 'transcode'] as m}<option value={m}>{m}</option>{/each}
           </select>
           {used || '…'} · {shortFmt || info?.ext || '?'} · {info?.video?.codec ?? '?'}{info?.video?.height ? ` ${info.video.height}p` : ''}/{info?.audio?.codec ?? '-'}{info?.audio?.channels ? ` ${info.audio.channels}ch` : ''}
           · start {startMs ? `${(startMs / 1000).toFixed(1)} s` : '…'}{info?.probe_ms ? ` · probe ${(info.probe_ms / 1000).toFixed(1)} s` : ''}
@@ -979,6 +996,9 @@
           <button onclick={() => skip(step)} title={tt('vod.fwdKey', { n: step })}>{step} ⟳</button>
           <button class="step" onclick={nextStep} title={tt('player.seek.step')}>{tt('vod.stepN', { n: step })}</button>
           <span class="time">{fmt(drag ?? cur)} / {fmt(dur)}</span>
+          {#if recLive}
+            <button class="step live" class:off={dur - cur > 15} onclick={goLive} title={tt('vod.rec.liveKey')}>● {tt('vod.rec.live')}</button>
+          {/if}
           {#if info?.next}
             <button onclick={goNext} title={tt('vod.nextKey', { name: nextText })}>{tt('vod.next')} ⏭</button>
           {/if}
@@ -1261,6 +1281,9 @@
   }
   .step.off {
     opacity: 0.5;
+  }
+  .live {
+    color: #ff5252; /* dev99: in-progress recording, live edge */
   }
   .nextup {
     background: rgba(0, 0, 0, 0.55);
