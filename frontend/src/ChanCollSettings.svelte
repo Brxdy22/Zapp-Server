@@ -4,8 +4,10 @@
   // channels with Remove. Channels come from the list already loaded (D.channels, guide order): no extra request
   // besides the writes.
   import { t, tp } from './i18n.svelte.js';
-  import { D, loadData, collCreate, collRename, collDelete, collOrder, collSet } from './data.svelte.js';
+  import { D, loadData, collCreate, collRename, collDelete, collOrder, collSet, toggleFav } from './data.svelte.js';
   import { moved } from './chancoll.js';
+  import { applyOrder, moveIn, grabKey, FAV } from './chorder.js';
+  import { orders, saveOrder, moveOrderKey } from './chorder.svelte.js';
   import CollName from './CollName.svelte';
   import { tick } from 'svelte';
 
@@ -15,10 +17,34 @@
   let ask = $state(null); // collection id asked "delete?"
   let err = $state('');
 
+  // dev110 (F2): channels in the stored custom order (chorder.js; none stored = guide order as before)
+  const keyOf = (c) => 'n:' + c.name.toLowerCase();
   const chansOf = (c) => {
     const s = new Set(c.uuids);
-    return D.channels.filter((x) => s.has(x.uuid));
+    return applyOrder(D.channels.filter((x) => s.has(x.uuid)), orders()?.[keyOf(c)]);
   };
+  const favList = $derived.by(() => {
+    const s = new Set(D.favs);
+    return applyOrder(D.channels.filter((x) => s.has(x.id)), orders()?.[FAV]);
+  });
+  let favOpen = $state(false);
+  // Reorder: ↑ / ↓ buttons (mouse), or OK on the channel name grabs it, Up / Down move it, OK / Back drops (TV)
+  let grab = $state(null); // 'key|uuid' of the grabbed row
+  function shift(k, list, uuid, dir) {
+    const next = moveIn(orders()?.[k], list.map((x) => x.uuid), uuid, dir);
+    if (!next) return;
+    saveOrder(k, next);
+    focus(grab === `${k}|${uuid}` ? `[data-grab="${k}|${uuid}"]` : `[data-sh="${k}|${uuid}|${dir}"]`, `[data-grab="${k}|${uuid}"]`);
+  }
+  function grabKeydown(e, k, list, uuid) {
+    if (grab !== `${k}|${uuid}`) return;
+    const a = grabKey(e.key);
+    if (a == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (a === 'drop') grab = null;
+    else shift(k, list, uuid, a);
+  }
   const fail = (r) => (err = r === 'ok' ? '' : t('chancoll.err.' + (['exists', 'limit', 'name', 'full', 'kid'].includes(r) ? r : 'error')));
 
   async function save(name) {
@@ -26,8 +52,11 @@
       const r = await collCreate(name);
       if (r.err) return r.err === 'name' ? 'empty' : r.err === 'exists' || r.err === 'limit' ? r.err : 'error';
     } else {
+      const was = D.colls.find((x) => x.id === dlg.but);
       const r = await collRename(dlg.but, name);
       if (r !== 'ok') return r === 'exists' ? r : 'error';
+      const now = D.colls.find((x) => x.id === dlg.but);
+      if (was && now) moveOrderKey(keyOf(was), keyOf(now)); // dev110: the custom order follows the name
     }
     dlg = null;
     return '';
@@ -46,7 +75,10 @@
     tick().then(() => sels.map((q) => box?.querySelector(q)).find(Boolean)?.focus({ preventScroll: true }));
   async function del(id) {
     ask = null;
-    fail(await collDelete(id));
+    const was = D.colls.find((x) => x.id === id);
+    const r = await collDelete(id);
+    if (r === 'ok' && was) moveOrderKey(keyOf(was), null);
+    fail(r);
     focus('.add');
   }
   function askDel(id, on) {
@@ -60,6 +92,30 @@
   const hideImg = (e) => (e.currentTarget.style.visibility = 'hidden');
 </script>
 
+{#snippet chRow(k, list, ch, j)}
+  {@const id = `${k}|${ch.uuid}`}
+  <span class="cn">
+    <button
+      class="chgrab"
+      class:on={grab === id}
+      data-grab={id}
+      aria-pressed={grab === id}
+      title={t('chancoll.grabHint')}
+      onclick={() => (grab = grab === id ? null : id)}
+      onkeydown={(e) => grabKeydown(e, k, list, ch.uuid)}
+      onblur={() => grab === id && setTimeout(() => document.activeElement?.dataset?.grab !== id && grab === id && (grab = null))}
+    >
+      {#if ch.logo_id}<img src={`/api/logo/${ch.logo_id}`} alt="" loading="lazy" decoding="async" onerror={hideImg} />{/if}
+      {#if ch.number != null}<small>{ch.number}</small>{/if}
+      {ch.name}
+    </button>
+  </span>
+  <span class="btns">
+    <button data-sh={`${id}|-1`} onclick={() => shift(k, list, ch.uuid, -1)} aria-disabled={j === 0} aria-label={t('chancoll.chUp', { name: ch.name })}>↑</button>
+    <button data-sh={`${id}|1`} onclick={() => shift(k, list, ch.uuid, 1)} aria-disabled={j === list.length - 1} aria-label={t('chancoll.chDown', { name: ch.name })}>↓</button>
+  </span>
+{/snippet}
+
 <section aria-labelledby="cc-h" bind:this={box}>
   <h2 id="cc-h">{t('chancoll.title')}</h2>
   <div class="row">
@@ -70,6 +126,26 @@
       <small>{t('chancoll.none')}</small>
     {/if}
     <ul>
+      <!-- dev110 (F2): Favourites order (same reorder as a collection; no rename / delete) -->
+      <li>
+        <div class="hd">
+          <button class="nm" data-nm="fav" aria-expanded={favOpen} onclick={() => (favOpen = !favOpen)}>
+            <b>{t('chancoll.favs')}</b> <small>{tp('chancoll.count', favList.length)}</small>
+          </button>
+          {#if orders()?.[FAV]}<span class="btns"><button onclick={() => saveOrder(FAV, [])}>{t('chancoll.orderReset')}</button></span>{/if}
+        </div>
+        {#if favOpen}
+          {#if !favList.length}<small>{t('chancoll.favsEmpty')}</small>{/if}
+          <ul class="chs" data-chs="fav">
+            {#each favList as ch, j (ch.uuid)}
+              <li>
+                {@render chRow(FAV, favList, ch, j)}
+                <button class="rm" onclick={() => (toggleFav(ch.id), focus('[data-chs="fav"] .rm', '[data-nm="fav"]'))}>{t('chancoll.remove')}</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </li>
       {#each D.colls as c, i (c.id)}
         <li>
           <div class="hd">
@@ -79,6 +155,7 @@
             <span class="btns">
               <button data-mv={`${c.id}:-1`} onclick={() => move(c.id, -1)} aria-disabled={i === 0} aria-label={t('chancoll.up', { name: c.name })}>↑</button>
               <button data-mv={`${c.id}:1`} onclick={() => move(c.id, 1)} aria-disabled={i === D.colls.length - 1} aria-label={t('chancoll.down', { name: c.name })}>↓</button>
+              {#if orders()?.[keyOf(c)]}<button onclick={() => saveOrder(keyOf(c), [])}>{t('chancoll.orderReset')}</button>{/if}
               <button onclick={() => (dlg = { but: c.id, value: c.name })}>{t('chancoll.renameBtn')}</button>
               {#if ask === c.id}
                 <button class="danger" data-yes={c.id} onclick={() => del(c.id)}>{t('chancoll.delYes')}</button>
@@ -93,13 +170,9 @@
             {@const list = chansOf(c)}
             {#if !list.length}<small>{t('chancoll.empty')}</small>{/if}
             <ul class="chs" data-chs={c.id}>
-              {#each list as ch (ch.uuid)}
+              {#each list as ch, j (ch.uuid)}
                 <li>
-                  <span class="cn">
-                    {#if ch.logo_id}<img src={`/api/logo/${ch.logo_id}`} alt="" loading="lazy" decoding="async" onerror={hideImg} />{/if}
-                    {#if ch.number != null}<small>{ch.number}</small>{/if}
-                    {ch.name}
-                  </span>
+                  {@render chRow(keyOf(c), list, ch, j)}
                   <button class="rm" onclick={() => drop(c, ch.uuid)}>{t('chancoll.remove')}</button>
                 </li>
               {/each}
@@ -163,6 +236,7 @@
   }
   .chs li {
     border-bottom: 0;
+    flex-wrap: nowrap; /* dev110: name, ↑ ↓, Remove on one line (TV: Left from ↑ reaches the name) */
   }
   .btns {
     display: inline-flex;
@@ -176,7 +250,25 @@
     text-align: left;
     min-width: 0;
   }
+  .chgrab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    border: 1px solid transparent;
+    background: none;
+    padding: 2px 6px;
+    text-align: left;
+  }
+  .chgrab.on {
+    border-color: var(--accent, #4c8dff);
+    background: var(--bg);
+  }
   .cn {
+    flex: 1;
     display: inline-flex;
     align-items: center;
     gap: 8px;

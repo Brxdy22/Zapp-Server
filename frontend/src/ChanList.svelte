@@ -9,7 +9,8 @@
   import { onMount, untrack } from 'svelte';
   import { D, loadData } from './data.svelte.js';
   import { P, zap } from './player.svelte.js';
-  import { shownRecent, goChannel } from './recent.svelte.js';
+  import { shownRecent, goChannel, seenMap } from './recent.svelte.js';
+  import { CO, orders } from './chorder.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import { isColl } from './chancoll.js';
   import { CL, VIS, NUM_MS, FAV, REC, groupItems, listCtx, listOf, indexOfCh, startGroup, stepGroup, moveBy, viewTop, windowRows, numIndex, keyAct, progOf, idleTimer } from './chanlist.js';
@@ -18,7 +19,9 @@
   let box = $state();
   let lb = $state();
 
-  const ctx = $derived(listCtx(D.channels, D.groups, D.favs, D.colls, shownRecent()));
+  // dev110: the guide's custom order / Last watched sort (seen times as at open: no reorder while it is up)
+  const arr = $derived(CO.sort === 'num' && !orders() ? null : { sort: CO.sort, ord: orders(), colls: D.colls, seen: CO.sort === 'last' ? untrack(seenMap) : null });
+  const ctx = $derived(listCtx(D.channels, D.groups, D.favs, D.colls, shownRecent(), arr));
   const items = $derived(groupItems(null, D.colls, { all: tt('guide.all'), favs: tt('guide.favs'), recent: tt('recent.title') }, ctx.chips));
   // opens on the guide's group when the playing channel is in it, else All
   let group = $state(untrack(() => startGroup(zap.group?.(), items, ctx, P.ch?.id)));

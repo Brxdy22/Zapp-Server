@@ -20,7 +20,10 @@
   import { S, setSetting } from './settings.svelte.js';
   import { D, loadData, inGroup, FAV, isFav, toggleFav, hide as hideMark, collSet, collCreate } from './data.svelte.js';
   import { isColl, collSets, groupOk, collItems, memberOf } from './chancoll.js';
-  import { RC } from './recent.svelte.js';
+  import { RC, seenMap } from './recent.svelte.js';
+  import { arrange } from './chorder.js';
+  import { numEntry, numPad } from './numentry.js';
+  import { CO, setChSort, orders } from './chorder.svelte.js';
   import { hasRem, toggleReminder } from './reminders.svelte.js';
   import { DV, fromGuide, recMark, record, cancelRec, stopRec, progBody, ruleOf, openSeries } from './dvr.svelte.js';
   import { seriesOk } from './dvrcore.js';
@@ -374,14 +377,25 @@
   const inChip = (c, g) =>
     g == null || g === FAV ? inGroup(c, g) : isColl(g) ? !!collMap.get(g)?.has(c.uuid) : chipOf(chipSet.of, c.group_id) === g;
 
+  // dev110 (F2): custom order (Favourites / collections, Settings) and the Last watched sort. The seen times are a
+  // snapshot taken when the sort or group changes: zapping never reorders the list under the D-pad / CH+/-.
+  const arr = $derived.by(() => {
+    const sort = CO.sort;
+    const ord = orders();
+    if (sort === 'num' && !ord) return null;
+    void gsel;
+    return { sort, ord, colls: D.colls, seen: sort === 'last' ? untrack(seenMap) : null };
+  });
   const noData = $derived(tt('guide.noData'));
   const rows = $derived.by(() => {
     const pp = parsed; // dev107: read here, so a new load gives new rows (the getters below only use these)
     const w = win;
     const nd = noData;
-    return D.channels
-      .filter((c) => inChip(c, gsel) && (match(c, q) || !!ph?.chans.has(String(c.id))))
-      .map((ch) => {
+    return arrange(
+      D.channels.filter((c) => inChip(c, gsel) && (match(c, q) || !!ph?.chans.has(String(c.id)))),
+      gsel,
+      arr,
+    ).map((ch) => {
         let pr = null; // dev107: parsed on first use (a row on screen, the D-pad, details), then kept
         return {
           ch,
@@ -716,16 +730,47 @@
   // on it), sets it after a tune from another group (CH+/- walk that group then; the search clears), and the
   // programme airing now from the parsed EPG (memoized per channel; Today view only, else none). No fetch.
   $effect(() => {
-    if (!TV) return;
-    zap.group = () => gsel;
-    zap.setGroup = (g) => ((query = ''), (group = g));
+    // dev110: zap.now on the web too (audio-only card in the live player shows the airing programme)
     zap.now = (id) => {
       if (view != null || !win) return null;
       const t = Date.now();
       for (const p of parsed.get(id)) if (p.s <= t && t < p.e) return p;
       return null;
     };
+    if (TV) {
+      zap.group = () => gsel;
+      zap.setGroup = (g) => ((query = ''), (group = g));
+    }
     return () => (zap.group = zap.setGroup = zap.now = null);
+  });
+
+  // dev110 (F2): web channel number entry (same state machine as the TV, numentry.js): digits on the Live page
+  // gather top right with the matching channel, 1.5 s after the last one (or Enter) it plays; Esc cancels. Not
+  // while typing, in a dialog / menu, or in multiview (1-4 pick a tile there). TV: tvnum.js (everywhere).
+  $effect(() => {
+    if (TV) return;
+    const pad = numPad('webnumpad', () => tt('guide.numNone'));
+    const N = numEntry({
+      list: () => D.channels,
+      ready: () => D.loaded,
+      go: (c) => playRow({ ch: c }),
+      show: pad.show,
+      hide: pad.hide,
+      busy: () => P.layout > 1 || !!document.querySelector('[aria-modal="true"], dialog[open], [role="menu"], [role="dialog"]'),
+    });
+    const on = (e) => {
+      const a = document.activeElement;
+      const typing = !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+      if (N.keydown(e, typing)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    };
+    addEventListener('keydown', on, true);
+    return () => {
+      removeEventListener('keydown', on, true);
+      N.cancel();
+    };
   });
 
   // TV remote: channel up/down (Player.svelte) walks this page's list (group / search) and wraps
@@ -1060,6 +1105,14 @@
     {/each}
   </div>
   {/if}
+  <!-- dev110 (F2): sort Number (default / custom order) <-> Last watched (this browser's seen times) -->
+  <button
+    class="mode sortb"
+    class:on={CO.sort === 'last'}
+    aria-pressed={CO.sort === 'last'}
+    title={tt('guide.sortHint')}
+    onclick={() => setChSort(CO.sort === 'last' ? 'num' : 'last')}>{tt(CO.sort === 'last' ? 'guide.sortLast' : 'guide.sortNum')}</button
+  >
   <button
     class="mode now-btn"
     class:on={follow && view == null}
@@ -1220,6 +1273,39 @@
 
 
 <style>
+  /* dev110 web number entry pad (numentry.js numPad, on <body>): fixed top right, no focus, no layout shift */
+  :global(.webnumpad:not([hidden])) {
+    position: fixed;
+    top: 72px;
+    right: 24px;
+    z-index: 2147483001;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    min-width: 96px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.82);
+    pointer-events: none;
+  }
+  :global(.webnumpad b) {
+    font-size: 2rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+  :global(.webnumpad span) {
+    max-width: 40vw;
+    font-size: 0.9rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #ddd;
+  }
+  :global(.webnumpad.none span) {
+    color: #f99;
+  }
   .guide {
     display: flex;
     flex-direction: column;

@@ -14,8 +14,10 @@
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
   import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
-  import { nightOk, nightOf, setNight, PRESETS } from './night.js';
-  import { nightPref, saveNight } from './nightpref.js';
+  import { nightOk, nightOf, setNight, setAv, PRESETS } from './night.js';
+  import { nightPref, saveNight, avPref, saveAv } from './nightpref.js';
+  import { AV_MAX, stepAv, avKey } from './avoffset.js';
+  import { AO, setAudioOnly } from './audioonly.svelte.js';
 
   // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl}
   let { live = false, video, hls = () => null, akey, vod = null, look = 'bar' } = $props();
@@ -28,6 +30,7 @@
   let speed = $state(1);
   let delay = $state(0);
   let night = $state('off'); // dev93: preset (saved per profile)
+  let av = $state(0); // dev110: A/V sync audio delay, ms (saved per profile)
   let btn;
   let panel = $state();
   let pos = $state('');
@@ -43,6 +46,7 @@
     aspect = aspectOf(akey());
     speed = v?.playbackRate || 1;
     night = nightOn0(v);
+    av = avPref();
     if (vod?.ctl) {
       const d = await vod.ctl.load();
       subs = subChoices(d?.subs, d?.subCur);
@@ -176,6 +180,16 @@
   // the element's own preset when it has a graph, else the profile's (a start before the first tap runs untouched)
   const nightOn0 = (v) => (nightOf(v) !== 'off' ? nightOf(v) : nightPref());
   const pickNight = (p) => setNight(video(), p) && ((night = p), saveNight(p));
+  // dev110: A/V sync. The slider takes Left / Right (TV D-pad too: the key stops here, focus stays), -/+ buttons
+  // for the mouse, Reset. A failed graph (no WebAudio) keeps the old value.
+  const pickAvMs = (ms) => setAv(video(), ms) && ((av = ms), saveAv(ms));
+  function avKeydown(e) {
+    const n = avKey(e.key, av);
+    if (n == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (n !== av) pickAvMs(n);
+  }
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 </script>
 
@@ -305,7 +319,32 @@
       {#if SLEEP.at}<p class="hint">{t('tools.sleepAt', { time: clock(SLEEP.at) })}</p>{/if}
     </section>
 
+    <!-- dev110 (F2): audio only (this session): video hidden, logo / poster + title over it -->
+    <section class="row">
+      <button class="wide" aria-pressed={AO.on} onclick={() => setAudioOnly(!AO.on)}>{t(AO.on ? 'tools.audioOnlyOff' : 'tools.audioOnly')}</button>
+    </section>
+
     {#if nightOk()}
+      <section>
+        <b>{t('tools.avSync')}</b>
+        <div class="row av">
+          <button onclick={() => pickAvMs(stepAv(av, -1))} aria-label={t('tools.avLess')}>−</button>
+          <span
+            class="val avs"
+            role="slider"
+            tabindex="0"
+            aria-label={t('tools.avSync')}
+            aria-valuemin="0"
+            aria-valuemax={AV_MAX}
+            aria-valuenow={av}
+            aria-valuetext={t('tools.avVal', { ms: av })}
+            onkeydown={avKeydown}>{av ? `+${av}` : 0} ms</span
+          >
+          <button onclick={() => pickAvMs(stepAv(av, 1))} aria-label={t('tools.avMore')}>+</button>
+          <button onclick={() => pickAvMs(0)} aria-disabled={!av}>{t('settings.reset')}</button>
+        </div>
+        <p class="hint">{t('tools.avHint')}</p>
+      </section>
       <section>
         <b>{t('tools.night')}</b>
         <div class="row chips" style="--n:{PRESETS.length}">
@@ -484,6 +523,14 @@
     min-width: 5em;
     text-align: center;
     font-variant-numeric: tabular-nums;
+  }
+  .avs {
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: ew-resize;
+  }
+  .avs:focus-visible {
+    outline: 2px solid var(--accent, #4c8dff);
   }
   .hint,
   .warn {

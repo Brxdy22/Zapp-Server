@@ -17,6 +17,7 @@ import { validSpot, toggleSpot, spotAfterLayout, spotAfterClose } from './spotli
 import { wakeAct, WAKE_MS, bgAct, BG_TICK } from './wake.js';
 import { applyAspect, aspectOf } from './aspect.js';
 import { nightStart } from './nightpref.js';
+import { aoStart, aoRegister } from './audioonly.svelte.js';
 import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
 
@@ -532,7 +533,7 @@ export function playIn(i, ch, rebuild = false) {
       // restart): rebuild from scratch with a growing delay.
       setTimeout(() => h === r.hls && T[i].ch === ch && playIn(i, ch, true), 1000 * r.tries);
     });
-    h.on(Hls.Events.MANIFEST_PARSED, () => tryPlay(i, my));
+    h.on(Hls.Events.MANIFEST_PARSED, () => (i === P.active && aoStart(h), tryPlay(i, my))); // dev110 audio only: level
     h.loadSource(src);
     h.attachMedia(video);
   } else {
@@ -748,6 +749,7 @@ export function setVolume(x) {
 
 export const activeVideo = () => R[P.active].video;
 export const activeHls = () => R[P.active].hls; // toolbox stream info
+aoRegister(activeHls); // dev110: the audio-only toggle reaches the sound tile's hls.js
 
 // Live window of the active tile for the seek bar: seekable range from the
 // playlist, "live" = where hls.js normally sits (edge - 12 s).

@@ -5,6 +5,7 @@
 // zap.now (Guide.svelte); no network per key.
 import { mergeGroups, chipOf } from './livechips.js';
 import { collSets, collItems, isColl } from './chancoll.js';
+import { arrange } from './chorder.js';
 
 // digit key ('0'-'9'), else null (= tvnav-core numKey; not imported: Player.svelte is in the desktop bundle)
 const numKey = (key) => (typeof key === 'string' && /^[0-9]$/.test(key) ? key : null);
@@ -36,13 +37,18 @@ export function groupItems(groups, colls, L, chips = mergeGroups(groups).chips) 
  * Context for listOf: built once per open / data change (Sets and Maps, never per key).
  * favs = D.favs ids, recents = recent channel objects (newest first).
  */
-export function listCtx(channels, groups, favs, colls, recents) {
+export function listCtx(channels, groups, favs, colls, recents, arr = null) {
   const merged = mergeGroups(groups);
-  return { channels: channels || [], of: merged.of, chips: merged.chips, favs: new Set(favs || []), colls: collSets(colls), recents: recents || [] };
+  return { channels: channels || [], of: merged.of, chips: merged.chips, favs: new Set(favs || []), colls: collSets(colls), recents: recents || [], arr };
 }
 
-/** The channels shown for group id g (same filter as the guide's chips). Recent: newest first, only shown ones. */
+/** The channels shown for group id g (same filter as the guide's chips). Recent: newest first, only shown ones.
+ * dev110: arr ({sort, ord, colls, seen}, chorder.js arrange) = the custom order / Last watched sort (not Recent). */
 export function listOf(g, ctx) {
+  if (g === REC || !ctx.arr) return listOf0(g, ctx);
+  return arrange(listOf0(g, ctx), g, ctx.arr);
+}
+function listOf0(g, ctx) {
   const all = ctx.channels;
   if (g == null) return all;
   if (g === FAV) return all.filter((c) => ctx.favs.has(c.id));

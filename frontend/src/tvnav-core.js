@@ -274,14 +274,7 @@ export function selStep(rows, i, dir) {
  * typed digits plus one, at most `max` (older ones drop). numFind: the channel whose number equals the digits as
  * a number ("07" = 7, "101" = 101 = 101.0), first in list order, else null.
  */
-export const numKey = (key) => (typeof key === 'string' && /^[0-9]$/.test(key) ? key : null);
-export const numPush = (buf, d, max = 5) => (buf + d).slice(-max);
-export function numFind(list, digits) {
-  if (!digits || !list) return null;
-  const n = +digits;
-  for (const c of list) if (c.number != null && c.number !== '' && +c.number === n) return c;
-  return null;
-}
+export { numKey, numPush, numFind } from './chnum.js'; // dev110: shared with the web Live page
 
 /**
  * Back while a mini player plays (dev56): "Press Back again to stop playback". One Back = one call

@@ -8,6 +8,7 @@ import { reloadData } from './data.svelte.js';
 import { lazy } from './i18n.svelte.js'; // ProfilePicker strings come with its chunk
 import { setWho } from './session.js';
 import { startAwake } from './tvawake.js'; // dev93: TV app only (ZappApp.awake); web: returns at once
+import { startText } from './webtext.js'; // dev110: web text size (profile pref), before the first mount
 
 watchChunks(); // an old tab after a deploy: a lazy chunk that is gone reloads the page once
 watchOutage(reloadData); // outage banner: watches fetch results only, no request while all is well
@@ -42,6 +43,7 @@ Promise.all([st, tv]).then(([s]) => {
   return boot().then((b) => {
     if (b === 'reload') return location.reload();
     if (b === 'picker') return lazy(import('./ProfilePicker.svelte'), 'profiles').then((M) => mount(M.default, { target }));
+    if (!document.documentElement.classList.contains('tv')) startText();
     mount(App, { target });
     startC3();
     startAwake();

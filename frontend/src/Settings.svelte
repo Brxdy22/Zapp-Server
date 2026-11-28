@@ -13,6 +13,7 @@
   import { t, locale, locales, setLocale, lazy } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
   import { TV, CHKEYS, chMode, fireTV, TVTEXT } from './tv.js';
+  import { textPref, saveText } from './webtext.js';
   import { S as SY, syncClick, setSyncMode } from './data.svelte.js';
 
   // TV mode only (html.tv, tv.js): key probe + scale, both kept in this browser's localStorage (tvnav.js)
@@ -27,6 +28,7 @@
   let tvKeys = $state(TV && lsGet('zapp.tvkeys') === '1');
   let tvZoom = $state(TV ? lsGet('zapp.tvzoom') : '');
   let tvTxt = $state(TV ? lsGet('zapp.tvtext') || 'm' : 'm');
+  let webTxt = $state(TV ? 'm' : textPref()); // dev110: web text size (per profile)
   function pickText(v) {
     tvTxt = v;
     window.zappTV?.text(v === 'm' ? '' : v);
@@ -334,6 +336,15 @@
           <div class="lbl"><b>{t('settings.layout.float')}</b><small>{t('settings.layout.floatHint')}</small></div>
           {@render act('float', t('settings.reset'), false, '')}
         </div>
+        {#if !TV}
+          <!-- dev110 (F2): web text size, same four steps as the TV (textscale.js), saved for this profile -->
+          <div class="row">
+            <div class="lbl"><b>{t('settings.layout.tvText')}</b><small>{t('settings.layout.webTextHint')}</small></div>
+            <select aria-label={t('settings.layout.tvText')} value={webTxt} onchange={(e) => saveText((webTxt = e.currentTarget.value))}>
+              {#each Object.keys(TVTEXT) as v (v)}<option value={v}>{t(`settings.layout.tvText_${v}`)}</option>{/each}
+            </select>
+          </div>
+        {/if}
         {#if TV}
           <div class="row">
             <div class="lbl"><b>{t('settings.layout.tvText')}</b><small>{t('settings.layout.tvTextHint')}</small></div>

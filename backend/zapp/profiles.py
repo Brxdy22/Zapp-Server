@@ -18,7 +18,8 @@ DELETE /api/profiles/<id>         -> {"deleted", "rows"}; 400 for the default pr
 GET    /api/profiles/prefs        -> {"prefs": {...}} of the active profile (devices too); PUT a partial object
        (known keys only, each validated) -> the same. 0.6-dev93: {"night": off|subtle|balanced|night}. Stored as the
        meta row <layout_prefix>prefs (dropped with the profile); held in memory, also sent with GET /api/profiles
-       ("prefs"), so the player knows them without another request.
+       ("prefs"), so the player knows them without another request. dev110: avOffsetMs (0..500 step 50, audio delay),
+       webText (s|m|l|xl), chanOrder ({"fav" | "n:<collection name casefolded>": [uuid, ...]}, custom order).
 Device tokens: GET lists every profile (0.6-dev50: the TV switches with POST /api/profiles/switch, kids.py);
 create / edit / delete are 403. Kid profiles, PIN, Settings lock: kids.py.
 """
@@ -46,8 +47,41 @@ _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 # per-profile tables (all keyed by profile_id); favourites first: Dispatcharr sync only touches profile 1's rows
 TABLES = ("favourites", "watchlater", "liked", "resume", "plays", "hidden_channels", "hidden_groups")
 _NS = {"Cache-Control": "no-store"}
-# dev93: per-profile player preferences (key -> allowed values)
-PREFS = {"night": ("off", "subtle", "balanced", "night")}
+# dev93: per-profile player preferences (key -> allowed values, or a cleaner: value -> clean value or None)
+AV_MAX = 500  # dev110: A/V sync audio delay, ms (0..500, steps of 50; a WebAudio delay cannot make audio earlier)
+AV_STEP = 50
+ORDER_KEYS = 32  # dev110: Favourites + 30 collections (+1 spare)
+ORDER_ITEMS = 500  # = chancolls.MAX_ITEMS
+_ORDER_KEY = re.compile(r"^(fav|n:[^\x00-\x1f\x7f]{1,64})$")  # name lower-cased (may grow a little)
+_UUID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+def _av(v):
+    ok = type(v) is int and 0 <= v <= AV_MAX and v % AV_STEP == 0
+    return v if ok else None
+
+
+def _order(v):
+    """dev110 chanOrder: {"fav" | "n:<collection name, casefolded>": [uuid, ...]} custom channel order."""
+    if not isinstance(v, dict) or len(v) > ORDER_KEYS:
+        return None
+    out = {}
+    for k, us in v.items():
+        if not isinstance(k, str) or not _ORDER_KEY.match(k) or not isinstance(us, list) or len(us) > ORDER_ITEMS:
+            return None
+        if not all(isinstance(u, str) and _UUID.match(u) for u in us):
+            return None
+        if us:
+            out[k] = list(dict.fromkeys(us))
+    return out
+
+
+PREFS = {
+    "night": ("off", "subtle", "balanced", "night"),
+    "avOffsetMs": _av,  # dev110
+    "webText": ("s", "m", "l", "xl"),  # dev110: web text size (TV keeps its own per-device zapp.tvtext)
+    "chanOrder": _order,  # dev110
+}
 
 
 def clean_prefs(body):
@@ -56,7 +90,14 @@ def clean_prefs(body):
         return None
     out = {}
     for k, v in body.items():
-        if k not in PREFS or v not in PREFS[k]:
+        rule = PREFS.get(k)
+        if rule is None:
+            return None
+        if callable(rule):
+            v = rule(v)
+            if v is None:
+                return None
+        elif not isinstance(v, str) or v not in rule:
             return None
         out[k] = v
     return out

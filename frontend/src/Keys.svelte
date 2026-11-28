@@ -18,6 +18,7 @@
         [['A'], 'live.aspect'],
         [['↑', '↓'], 'live.volume'],
         [['1', '2', '3', '4'], 'live.tile'],
+        [['0-9'], 'live.number'],
         [['S'], '@spotlight.key'],
         [['Esc'], 'live.closeMini'],
         [['P'], '@pip.key'],

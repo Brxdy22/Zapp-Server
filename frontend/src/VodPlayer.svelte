@@ -28,6 +28,8 @@
   import { VodTracks } from './vodtracks.svelte.js';
   import { applyAspect, aspectOf, cycleAspect, aspectOsd } from './aspect.js';
   import { nightStart } from './nightpref.js';
+  import { AO, aoRegister, aoStart } from './audioonly.svelte.js';
+  import { aoImg } from './audioonly.js';
   import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS, START_MS } from './vodretry.js';
   import { followPlay } from './moved.js';
 
@@ -59,6 +61,7 @@
   let drag = $state(null);
   let idle = $state(false);
   let hls = null;
+  $effect(() => aoRegister(() => hls)); // dev110: the audio-only toggle reaches this hls.js (unregisters on unmount)
   // svelte-ignore state_referenced_locally
   const tr = new VodTracks(base, vid); // audio / subtitle choice (tracks menu)
   const tctl = tr.ctl(() => pickMode(mode), () => used); // track menu + toolbox subtitles
@@ -271,6 +274,7 @@
               `${d.type}: ${d.details}${d.response?.code ? ` (HTTP ${d.response.code})` : ''}`,
               d.response?.code === 502 ? upOf(jsonOf(d.networkDetails)) : {});
           });
+          h.on(Hls.Events.MANIFEST_PARSED, () => aoStart(h)); // dev110 audio only: lowest / audio level if any
           h.loadSource(src);
           h.attachMedia(video);
         } else video.src = src; // Safari native HLS
@@ -916,6 +920,7 @@
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={video}
+      class:aohide={AO.on}
       use:vodMedia={name}
       playsinline
       onclick={toggle}
@@ -941,6 +946,15 @@
       onended={onEnded}
     ></video>
 
+    {#if AO.on}
+      <!-- dev110 (F2): audio only: poster + title + progress, the sound plays on -->
+      {#await import('./AudioOnly.svelte') then M}<M.default
+          img={aoImg(info?.poster ?? seed.get(rec ? `rec:${id}` : `movie:${id}`)?.poster)}
+          title={name}
+          info={() => (video ? { pos: video.currentTime, dur: dur || video.duration } : null)}
+          onclick={toggle}
+        />{/await}
+    {/if}
     {#if status || buffering}
       <div class="center">{status || tt('vod.buffering')}</div>
     {/if}
@@ -1092,6 +1106,9 @@
   }
   .vp.idle {
     cursor: none;
+  }
+  video.aohide {
+    visibility: hidden; /* dev110 audio only */
   }
   .stage {
     position: relative;

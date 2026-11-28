@@ -72,6 +72,7 @@
       "floatDone": "Floating players back to the default corner.",
       "tvText": "Text size",
       "tvTextHint": "Size of the text on this TV. Boxes and pictures stay the same.",
+      "webTextHint": "Size of the text in this profile on the web. Pictures stay the same.",
       "tvText_s": "Small",
       "tvText_m": "Normal",
       "tvText_l": "Large",
@@ -313,6 +314,13 @@
     "atLive": "At live",
     "night": "Night mode",
     "nightHint": "Evens out loud and quiet parts. Saved for this profile.",
+    "avSync": "Audio delay (A/V sync)",
+    "avLess": "Less audio delay",
+    "avMore": "More audio delay",
+    "avVal": "{ms} ms audio delay",
+    "avHint": "Sound ahead of the picture? Delay it in 50 ms steps (Left / Right). Saved for this profile.",
+    "audioOnly": "Audio only",
+    "audioOnlyOff": "Show video",
     "nightP": {
       "off": "Off",
       "subtle": "Subtle",
@@ -375,6 +383,7 @@
       "aspect": "Next picture shape (fit, fill, stretch, zoom, 16:9, 4:3)",
       "volume": "Volume up / down 5%",
       "tile": "Pick a tile (multi view)",
+      "number": "Type a channel number (Live page, one tile)",
       "closeMini": "Close the mini player"
     },
     "vod": {
@@ -791,6 +800,9 @@
     "leftShort": "{t} left",
     "inShort": "in {t}",
     "numNone": "No channel",
+    "sortNum": "Sort: Number",
+    "sortLast": "Sort: Last watched",
+    "sortHint": "Last watched puts the channels you played most recently on this device first",
     "hideCh": "Hide channel",
     "hideGroup": "Hide group {name}",
     "hidden": "Hidden. Settings > Hidden channels brings it back.",
@@ -1568,6 +1580,12 @@
     "tvOnly": "On the TV app the PIN and kid settings are read only. Change them in Zapp Settings in a web browser (phone or computer)."
   },
   "chancoll": {
+    "favs": "Favourites",
+    "favsEmpty": "No favourite channels yet.",
+    "orderReset": "Default order",
+    "grabHint": "OK to pick up, Up / Down to move, OK to drop",
+    "chUp": "Move {name} up",
+    "chDown": "Move {name} down",
     "title": "Channel collections",
     "hint": "Your own channel groups for this profile, shown as pills on Live (TV: in the group picker). Add a channel from its menu (hold OK or right-click): Collections.",
     "none": "No collections yet.",

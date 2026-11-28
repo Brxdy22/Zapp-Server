@@ -14,6 +14,7 @@
   import { cycleAspect, aspectOsd } from './aspect.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
+  import { AO } from './audioonly.svelte.js';
   import { lt } from './c3.svelte.js';
   import { t as tt, lazy } from './i18n.svelte.js';
   import { openActs } from './watch.svelte.js';
@@ -208,6 +209,11 @@
   function vidClick(e, i) {
     if (TV || !docked || multi || i !== P.active || !T[i].ch || e.pointerType !== 'mouse') return;
     togglePlay();
+  }
+  // dev110 audio only: the airing programme from the guide's parsed EPG (zap.now, Live page), else just the channel
+  function aoLive(id) {
+    const p = id != null ? zap.now?.(id) : null;
+    return p ? { sub: p.title, pos: Date.now() - p.s, dur: p.e - p.s } : null;
   }
   function vidDbl(i) {
     if (TV || i !== P.active || !T[i].ch) return;
@@ -512,7 +518,11 @@
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
+        <video bind:this={videos[i]} class:aohide={act && AO.on && t.ch} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
+        {#if act && AO.on && t.ch}
+          <!-- dev110 (F2): audio only (Toolbox): logo + channel + airing programme, the sound plays on -->
+          {#await import('./AudioOnly.svelte') then M}<M.default img={t.ch.logo_id ? `/api/logo/${t.ch.logo_id}` : null} title={t.ch.name} info={() => aoLive(t.ch?.id)} onclick={(e) => vidClick(e, i)} />{/await}
+        {/if}
         {#if docked && !t.ch}
           <!-- Empty tile: what to do next (web: this tile becomes the target, then a guide channel) -->
           <div class="empty" class:target={multi && act}>
@@ -754,6 +764,9 @@
     display: flex;
     justify-content: center;
     background: #000;
+  }
+  video.aohide {
+    visibility: hidden; /* dev110 audio only: no picture paint, the sound plays on */
   }
   video {
     display: block;

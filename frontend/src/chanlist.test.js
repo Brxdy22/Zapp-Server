@@ -154,6 +154,6 @@ test('TV only, windowed, no fetch, TV paint rules', () => {
   assert.match(cl, /aria-modal="true"/);
   assert.equal(FAV, 'fav');
   assert.match(src('./data.svelte.js'), /export const FAV = 'fav'/);
-  // web untouched: the Guide hooks are TV only
-  assert.match(src('./Guide.svelte'), /if \(!TV\) return;\n    zap\.group = \(\) => gsel;/);
+  // web untouched: the group hooks are TV only (dev110: zap.now is set on the web too, for the audio-only card)
+  assert.match(src('./Guide.svelte'), /if \(TV\) \{\n      zap\.group = \(\) => gsel;/);
 });
