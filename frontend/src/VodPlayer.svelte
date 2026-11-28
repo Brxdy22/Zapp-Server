@@ -937,7 +937,8 @@
         {#if errDetail && full}<small class="detail">{errDetail}</small>{/if}
         <div>
           <button class="primary" onclick={retry}>{tt('player.retry')}</button>
-          {#if full && !info?.live}
+          {#if full && !info?.live && !(rec && !info)}
+            <!-- a recording refused at /info (no file, failed, kids) has no mode to try -->
             {#each ['remux', 'transcode'] as m}
               {#if m !== used}<button onclick={() => pickMode(m)}>{tt('vod.tryMode', { mode: m })}</button>{/if}
             {/each}

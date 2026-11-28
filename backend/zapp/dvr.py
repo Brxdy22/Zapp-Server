@@ -281,7 +281,9 @@ class Dvr:
         rows = await self.list()
         if kid:
             rows = [r for r in rows if r["kid_ok"]]
-        return {"items": rows, "counts": counts(rows)}
+            return {"items": rows, "counts": counts(rows)}
+        # dev100: the Recordings page header (disk free); kid profiles never see disk facts
+        return {"items": rows, "counts": counts(rows), "free_gb": await asyncio.to_thread(self.free_gb)}
 
     async def status(self) -> dict:
         rows = await self.list()

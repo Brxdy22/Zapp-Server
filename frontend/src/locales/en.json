@@ -1428,7 +1428,8 @@
       "movies": "Movies",
       "series": "Series",
       "myzapp": "My Zapp",
-      "settings": "Settings"
+      "settings": "Settings",
+      "recordings": "Recordings"
     },
     "soon": "Coming soon.",
     "h1": {
@@ -1618,7 +1619,52 @@
       "cancelled": "Recording cancelled",
       "allowed": "Recording {title} starts",
       "skipped": "Recording moved back",
-      "failed": "DVR: {error}"
+      "failed": "DVR: {error}",
+      "deleted": "Recording deleted",
+      "kidOn": "Kids can watch this recording",
+      "kidOff": "Hidden from kids"
     }
+  },
+  "recs": {
+    "title": "Recordings",
+    "head": {
+      "one": "{n} recording · {gb} GB free",
+      "other": "{n} recordings · {gb} GB free"
+    },
+    "headNoDisk": {
+      "one": "{n} recording",
+      "other": "{n} recordings"
+    },
+    "live": "In progress",
+    "done": "Recorded",
+    "sched": "Scheduled",
+    "more": "More ({n})",
+    "empty": "No recordings yet.",
+    "emptyHint": "Record a programme from the Live guide (hold or right-click it) or from the player.",
+    "emptyKid": "Nothing here yet.",
+    "loadFail": "Could not load recordings: {error}",
+    "retry": "Retry",
+    "st": {
+      "recording": "Recording",
+      "completed": "Recorded",
+      "stopped": "Stopped",
+      "interrupted": "Interrupted",
+      "failed": "Failed",
+      "scheduled": "Scheduled",
+      "unknown": "Unknown"
+    },
+    "mins": "{n} min",
+    "play": "Play",
+    "watchLive": "Watch",
+    "stop": "Stop",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "extend": "+30 min",
+    "kid": "Kids",
+    "kidAria": "Kids can watch {title}",
+    "delTitle": "Delete recording?",
+    "delText": "{title} and its file will be removed. This cannot be undone.",
+    "delYes": "Delete",
+    "nofile": "No file"
   }
 }

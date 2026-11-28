@@ -167,6 +167,12 @@ export const extendRec = (id, m = 30) =>
     }),
   );
 
+// dev100 S5 (Recordings page): delete a finished recording (Dispatcharr removes its file) and the kid OK mark
+export const deleteRec = (id) =>
+  guarded(busyKey({ id }), async () => changed(await call('DELETE', `/api/dvr/${id}`), 'dvr.toast.deleted', {}, () => pendGone(id)));
+export const kidRec = (id, on) =>
+  guarded(busyKey({ id }), async () => changed(await call('PATCH', `/api/dvr/${id}/kid`, { kid_ok: !!on }), on ? 'dvr.toast.kidOn' : 'dvr.toast.kidOff', {}, () => {}));
+
 /** A programme cell -> record() body. */
 export function progBody(ch, p) {
   return {

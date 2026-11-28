@@ -22,20 +22,33 @@
     { id: 'movies', key: 'movies', d: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4' },
     { id: 'series', key: 'series', d: 'M3 7h18v13H3zM8 3l4 4 4-4' },
     { id: 'myzapp', key: 'myzapp', d: 'M4 6h11M4 12h11M4 18h7M18 13v8M14 17h8' },
+    { id: 'recordings', key: 'recordings', d: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z' },
     { id: 'settings', key: 'settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
   // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/person/<tmdb id>, #/collection/<key>[?n=<name>], #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
+  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/rec/<id>/play, #/recordings, #/vod/person/<tmdb id>, #/collection/<key>[?n=<name>], #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
   // Kid profile (kids.py; the server refuses the rest too): Live only, plus Movies / Series / My Zapp when its
   // VOD is on. No Dashboard, no Settings. Read once: a profile switch reloads the page.
   const KID = kidOf();
   const KIDPAGES = KID
-    ? ['live', ...(KID.mcap ? ['movies'] : []), ...(KID.tcap ? ['series'] : []), ...(KID.mcap || KID.tcap ? ['myzapp', 'vod', 'collection'] : [])]
+    ? ['live', ...(KID.mcap ? ['movies'] : []), ...(KID.tcap ? ['series'] : []), ...(KID.mcap || KID.tcap ? ['myzapp', 'vod', 'collection'] : []), 'recordings']
     : null;
   // dev92: pages whose own component has no h1 (Settings lock PIN pad, Live guide, Movies / Series grids)
   const HIDDEN_H1 = { live: 'app.nav.live', movies: 'app.nav.movies', series: 'app.nav.series' };
-  const navShown = KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id)) : NAV;
+  // dev100: kids get the Recordings entry only once an adult marked a recording kid OK (one list read, 2 s after
+  // start, kid profiles only; the server sends kid OK rows only). Main profile: always.
+  let kidRecs = $state(false);
+  if (KID)
+    setTimeout(
+      () =>
+        fetch('/api/dvr/recordings')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => (kidRecs = !!d?.items?.length))
+          .catch(() => {}),
+      2000,
+    );
+  const navShown = $derived(KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id) && (n.id !== 'recordings' || kidRecs)) : NAV);
   const guard = (r) => {
     if (!KIDPAGES || KIDPAGES.includes(r.page) || (r.page === 'vod' && r.kind === 'rec')) return r; // rec: the server plays kid OK only
     history.replaceState(null, '', '#/live');
@@ -173,7 +186,7 @@
   <nav aria-label={t('app.nav.aria')}>
     <div class="brand">Zapp</div>
     {#each navShown as n (n.id)}
-      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'myzapp', 'dashboard', 'settings'].includes(n.id)}>
+      <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'myzapp', 'recordings', 'dashboard', 'settings'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{t('app.nav.' + n.key)}</span>
       </a>
@@ -206,6 +219,8 @@
       {/key}
     {:else if route.page === 'myzapp'}
       {#await lazy(import('./MyZapp.svelte'), 'mine', 'catalog', 'shelf', 'title') then M}<M.default row={route.row} />{/await}
+    {:else if route.page === 'recordings'}
+      {#await lazy(import('./Recordings.svelte'), 'recs') then M}<M.default />{/await}
     {:else if route.page === 'dashboard'}
       {#await lazy(import('./Dashboard.svelte'), 'dash', 'catalog', 'shelf', 'search', 'profiles', 'watch') then M}<M.default tab={route.tab} svc={route.svc} all={route.all} />{/await}
     {:else if route.page === 'pair'}

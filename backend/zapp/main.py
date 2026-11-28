@@ -101,7 +101,13 @@ async def dvr_recordings(request):
         b = await d.body(k is not None and k.is_kid(_pid(request)))
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
-    return JSONResponse(b, headers={"Cache-Control": "no-store"})
+    # dev100: content ETag (the list is cached 10 s server side): a Recordings page re-read costs a 304
+    raw = json.dumps(b, separators=(",", ":")).encode()
+    etag = '"' + hashlib.blake2b(raw, digest_size=8).hexdigest() + '"'
+    h = {"Cache-Control": "private, no-cache", "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=h)
+    return Response(raw, media_type="application/json", headers=h)
 
 
 async def dvr_status(request):
