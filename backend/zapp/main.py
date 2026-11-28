@@ -167,7 +167,9 @@ async def dvr_record(request):
     """dev97 POST {ch, start?, end?, program?, kid_ok?, confirm?} (Unix s): schedule a recording. The slot guard
     predicts first (when dvrGuard is on): a conflict is NOT created but answered 409 {conflict} unless confirm=true
     (the user accepted "N recordings already at that time"). No end: now to the end of the programme on air (guide),
-    else one hour. A past start is clamped to now. Kids: 403 (kids.py)."""
+    else one hour. A past start is clamped to now. Kids: 403 (kids.py).
+    dev98 idempotent (no confirm): a scheduled / recording row of the same channel over the window is answered as
+    {item, existing: true} and nothing is created; creates run one at a time (a double click = one recording)."""
     st = request.app.state
     d, g = getattr(st, "dvr", None), getattr(st, "dvrguard", None)
     if d is None:
@@ -207,6 +209,19 @@ async def dvr_record(request):
         return JSONResponse({"error": "bad body"}, status_code=400)
     if prog and "tvg_id" not in prog and isinstance(c.get("tvg_id"), str) and c["tvg_id"]:
         prog["tvg_id"] = c["tvg_id"][:200]
+    async with d.clock:  # dev98: creates in a row (two clicks in flight = one recording)
+        return await _dvr_create(st, d, g, b, ch, start, end, prog, kid)
+
+
+async def _dvr_create(st, d, g, b, ch, start, end, prog, kid):
+    if b.get("confirm") is not True:
+        # dev98 idempotent: this channel already records / will record this window -> that row, no duplicate
+        try:
+            ex = await d.active_overlap(ch, start, end)
+        except Exception:
+            ex = None  # list down: Dispatcharr decides
+        if ex is not None:
+            return JSONResponse({"item": ex, "existing": True, "conflict": False}, headers=_NS)
     v = None
     if g is not None and g.on():
         try:
@@ -222,7 +237,7 @@ async def dvr_record(request):
         return _dvr_err(e)
     if g is not None:
         g.poke()
-    return JSONResponse({"item": row, "conflict": bool(v is not None and not v["ok"])}, headers=_NS)
+    return JSONResponse({"item": row, "existing": False, "conflict": bool(v is not None and not v["ok"])}, headers=_NS)
 
 
 async def _dvr_write(request, fn):

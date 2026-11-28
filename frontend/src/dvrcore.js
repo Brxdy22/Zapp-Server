@@ -28,18 +28,56 @@ export function parseMarks(h) {
 /** /api/dvr/recordings items -> the same marks (scheduled / recording rows only). */
 export function marksOfItems(items) {
   const out = [];
-  for (const r of Array.isArray(items) ? items : [])
-    if (r && (r.status === 'scheduled' || r.status === 'recording') && r.ch && r.start && r.end > r.start)
-      out.push({ ch: r.ch, s: r.start * 1000, e: r.end * 1000, id: r.id, rec: r.status === 'recording', title: r.title || '' });
+  for (const r of Array.isArray(items) ? items : []) {
+    const m = markOfItem(r);
+    if (m) out.push(m);
+  }
   return out;
 }
 
-/** marks -> Map ch -> marks sorted by start (one build per change; a cell lookup reads one short list). */
+/** One /api/dvr/recordings item (or a POST /api/dvr/record answer's item) -> its mark, or null when not active. */
+export function markOfItem(r) {
+  if (!r || (r.status !== 'scheduled' && r.status !== 'recording') || !r.ch || !r.start || !(r.end > r.start)) return null;
+  return { ch: Number(r.ch), s: r.start * 1000, e: r.end * 1000, id: r.id, rec: r.status === 'recording', title: r.title || '' };
+}
+
+// dev98 optimistic marks: a write's effect shows at once (the cell / dot / button changes on the click's answer)
+// and survives a list read that does not show it yet (Dispatcharr writes a fresh row's status a moment later; a
+// guide header can be older than the write). Each entry lives PEND_MS, then the server list alone counts.
+export const PEND_MS = 20000;
+
+/** marks + pending {add: Map id -> mark, gone: Map id -> {until}} -> the marks to show (pure; tiny lists). */
+export function applyPend(list, pend, now) {
+  const out = [];
+  const seen = new Set();
+  for (const m of list || []) {
+    const g = pend?.gone?.get(m.id);
+    if (g && g.until > now) continue; // stopped / cancelled here: hidden even if the list is a moment old
+    const a = pend?.add?.get(m.id);
+    out.push(a && a.until > now && a.e !== m.e ? { ...m, e: a.e } : m); // an extend the list does not have yet
+    seen.add(m.id);
+  }
+  for (const a of pend?.add?.values() || []) if (a.until > now && !seen.has(a.id) && !pend?.gone?.has(a.id)) out.push(a);
+  return out;
+}
+
+/** Drop expired pending entries (in place). True when anything is still pending. */
+export function prunePend(pend, now) {
+  for (const k of ['add', 'gone']) for (const [id, v] of pend[k]) if (v.until <= now) pend[k].delete(id);
+  return pend.add.size + pend.gone.size > 0;
+}
+
+/** In-flight key of a write: one per programme (record) or per recording id (stop / cancel / extend). */
+export const busyKey = (b) => (b && b.id != null ? `id:${b.id}` : `ch:${Number(b?.ch)}:${b?.start ?? 'now'}`);
+
+/** marks -> Map ch -> marks sorted by start (one build per change; a cell lookup reads one short list). Channel
+ *  ids are numbers on both sides (a string id from a route / tile must still hit: Number() on index and lookup). */
 export function indexMarks(list) {
   const idx = new Map();
   for (const m of list || []) {
-    let a = idx.get(m.ch);
-    if (!a) idx.set(m.ch, (a = []));
+    const ch = Number(m.ch);
+    let a = idx.get(ch);
+    if (!a) idx.set(ch, (a = []));
     a.push(m);
   }
   for (const a of idx.values()) a.sort((x, y) => x.s - y.s);
@@ -48,7 +86,7 @@ export function indexMarks(list) {
 
 /** The mark covering cell [s, e) of channel ch by at least OVERLAP (or the whole cell when shorter), or null. */
 export function markFor(idx, ch, s, e) {
-  const a = idx?.get(ch);
+  const a = idx?.get(Number(ch));
   if (!a) return null;
   const need = Math.min(OVERLAP, Math.max(1, e - s));
   for (const m of a) {
@@ -60,7 +98,7 @@ export function markFor(idx, ch, s, e) {
 
 /** The mark on channel ch at time t (live player: red dot, Extend / Stop), or null. */
 export function markAt(idx, ch, t) {
-  for (const m of idx?.get(ch) || []) if (m.s <= t && t < m.e) return m;
+  for (const m of idx?.get(Number(ch)) || []) if (m.s <= t && t < m.e) return m;
   return null;
 }
 

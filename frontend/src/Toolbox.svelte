@@ -10,7 +10,7 @@
   import { label, subChoices } from './tracks.js';
   import { zoom, unzoom } from './tv.js';
   import { P, T, liveState, goLive } from './player.svelte.js';
-  import { DV, recNow, record, extendRec, stopRec, cancelRec } from './dvr.svelte.js';
+  import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
   import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
@@ -228,13 +228,13 @@
       {@const ch = T[P.active].ch}
       {@const m = recNow(ch.id)}
       {#if !m}
-        <section class="row"><button class="wide" onclick={() => (record({ ch: ch.id, title: ch.name }), hide())}>{t('tools.rec')}</button></section>
+        <section class="row"><button class="wide" disabled={isBusy({ ch: ch.id })} onclick={() => (record({ ch: ch.id, title: ch.name }), hide())}>{t('tools.rec')}</button></section>
       {:else if !m.rec}
-        <section class="row"><button class="wide" onclick={() => (cancelRec(m.id), hide())}>{t('tools.recCancel')}</button></section>
+        <section class="row"><button class="wide" disabled={isBusy({ id: m.id })} onclick={() => (cancelRec(m.id), hide())}>{t('tools.recCancel')}</button></section>
       {:else}
         <div class="row chips" style="--n:2">
-          <button onclick={() => extendRec(m.id, 30)}>{t('tools.recExtend')}</button>
-          <button onclick={() => (stopRec(m.id), hide())}>{t('tools.recStop')}</button>
+          <button disabled={isBusy({ id: m.id })} onclick={() => extendRec(m.id, 30)}>{t('tools.recExtend')}</button>
+          <button disabled={isBusy({ id: m.id })} onclick={() => (stopRec(m.id), hide())}>{t('tools.recStop')}</button>
         </div>
       {/if}
     {/if}

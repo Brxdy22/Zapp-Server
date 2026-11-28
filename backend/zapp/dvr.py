@@ -151,8 +151,16 @@ def normalize(row: dict, now: float | None = None) -> dict | None:
     start, end = _ts(row.get("start_time")), _ts(row.get("end_time"))
     st = cp.get("status")
     if not isinstance(st, str) or not st:
-        # series-rule rows are created without a status: Dispatcharr treats them as scheduled until they start
-        st = "scheduled" if start is not None and start > now else "unknown"
+        # Rows are created without a status (Zapp's own creates, series rules): Dispatcharr treats them as scheduled
+        # until run_recording writes "recording". A row whose window is on now (a "record now", start clamped to now)
+        # is starting this second: dev98 calls it recording (dev97 said "unknown", so the first Record click showed
+        # no marker for the 10 s list cache and the user clicked again = a duplicate recording).
+        if start is not None and start > now:
+            st = "scheduled"
+        elif start is not None and end is not None and start <= now < end:
+            st = "recording"
+        else:
+            st = "unknown"
     st = st.strip()[:32].lower()
     if st == "completed":
         progress = 1.0
@@ -212,6 +220,7 @@ class Dvr:
         self.fetched = float("-inf")
         self.ok = False  # the last list read worked (the UI shows DVR actions only then)
         self.mk = (None, None)  # (rows, (header json, etag tag)) guide markers memo
+        self.clock = asyncio.Lock()  # dev98: one create at a time (a double click cannot make two recordings)
 
     def invalidate(self):
         """Drop the cached list (call after every Zapp write)."""
@@ -290,6 +299,16 @@ class Dvr:
             await self.list()
         except Exception as e:
             log.debug("recordings re-read: %s", type(e).__name__)
+
+    async def active_overlap(self, ch: int, start: int, end: int):
+        """dev98 idempotency: a scheduled / recording row of channel ch covering [start, end) by at least a minute
+        (or the whole window when shorter), or None. From the list (cached TTL s, fresh after every write)."""
+        need = min(60, max(1, end - start))
+        for r in await self.list():
+            if (r["ch"] == ch and r["status"] in ACTIVE and r["start"] is not None and r["end"] is not None
+                    and min(r["end"], end) - max(r["start"], start) >= need):
+                return r
+        return None
 
     async def create(self, ch: int, start: int, end: int, program: dict | None, kid_ok: bool) -> dict:
         cp = {"zapp": {"kid_ok": bool(kid_ok)}}

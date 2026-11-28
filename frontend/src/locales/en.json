@@ -1598,6 +1598,8 @@
     "allow": "Allow (stop {channel})",
     "toast": {
       "scheduled": "Recording scheduled: {title}",
+      "already": "Already recording: {title}",
+      "saving": "DVR: saving…",
       "stopped": "Recording stopped",
       "extended": "Recording extended by {n} min",
       "cancelled": "Recording cancelled",

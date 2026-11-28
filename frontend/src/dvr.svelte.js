@@ -3,18 +3,42 @@
 // Nothing runs while no recording is scheduled: markers arrive with the guide fetch (header), the ask reads start
 // only while a player is open AND a start is within 5 min (one timer to that moment, then every 15 s), never else.
 // DV.ok is false for kid profiles (the server sends no markers) and while the DVR is unreachable: all hidden.
-import { parseMarks, marksOfItems, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
+import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
+import { applyPend, prunePend, busyKey, PEND_MS } from './dvrcore.js';
 import { T, P, closeTile, exit } from './player.svelte.js';
 
-export const DV = $state({ ok: false, ver: 0, dlg: null, n: 0, msg: null });
-let list = [];
+export const DV = $state({ ok: false, ver: 0, dlg: null, n: 0, msg: null, busy: 0 });
+let base = []; // the server's marks (guide header / recordings list)
+let list = []; // base + this browser's pending writes (what the UI shows)
 let idx = new Map();
+const pend = { add: new Map(), gone: new Map() }; // dev98 optimistic marks (dvrcore applyPend)
+let pendT = 0;
 
 function set(m) {
-  list = m;
-  idx = indexMarks(m);
+  base = m;
+  show();
+}
+function show() {
+  const now = Date.now();
+  const any = prunePend(pend, now);
+  list = any ? applyPend(base, pend, now) : base;
+  idx = indexMarks(list);
   DV.ver++;
   plan();
+  clearTimeout(pendT);
+  pendT = any ? setTimeout(show, PEND_MS + 100) : 0; // one timer only while something is pending
+}
+const until = () => Date.now() + PEND_MS;
+function pendAdd(m) {
+  if (!m) return;
+  pend.gone.delete(m.id);
+  pend.add.set(m.id, { ...m, until: until() });
+  show();
+}
+function pendGone(id) {
+  pend.add.delete(id);
+  pend.gone.set(id, { until: until() });
+  show();
 }
 
 /** Every /api/guide answer: its X-Zapp-Dvr header (absent = DVR hidden). */
@@ -63,18 +87,13 @@ function flash(key, vars = {}) {
   msgT = setTimeout(() => (DV.msg = null), 4000);
 }
 
-/** Fresh markers after a write (the server re-read its list already). */
+/** Fresh markers after a write (the server re-read its list already; pending marks cover a lagging row). */
 async function refresh() {
   const r = await call('GET', '/api/dvr/recordings');
   if (r.ok && Array.isArray(r.d?.items)) set(marksOfItems(r.d.items));
 }
 
-function after(r, okKey, vars) {
-  if (r.ok) {
-    flash(okKey, vars);
-    refresh();
-    return 'ok';
-  }
+function failed(r) {
   flash('dvr.toast.failed', { error: r.d?.error || (r.status ? `HTTP ${r.status}` : '-') });
   return 'err';
 }
@@ -83,21 +102,69 @@ function openDlg(kind, data) {
   DV.dlg = { kind, data, n: ++DV.n };
 }
 
-/** Schedule: Guide programme {ch, start, end, program, title} or live {ch, title} (server: now to programme end).
- *  A slot conflict opens the confirm dialog (default focus Cancel); nothing is created until it says Record. */
-export async function record(body) {
-  const { title, ...b } = body;
-  const r = await call('POST', '/api/dvr/record', b);
-  if (r.status === 409 && r.d?.conflict) {
-    openDlg('conflict', { conflict: r.d.conflict, body: b, title });
-    return 'conflict';
+// dev98 in-flight guard: one write per programme / recording at a time. A second click while the first is on its
+// way does nothing but show "Saving" again (dev97 had none: two clicks = two recordings).
+const busy = new Set();
+async function guarded(key, fn) {
+  flash('dvr.toast.saving'); // at once, before any network: the click always answers
+  if (busy.has(key)) return 'busy';
+  busy.add(key);
+  DV.busy++;
+  try {
+    return await fn();
+  } finally {
+    busy.delete(key);
+    DV.busy--;
   }
-  return after(r, 'dvr.toast.scheduled', { title: title || '' });
 }
-export const recordAnyway = (body) => call('POST', '/api/dvr/record', { ...body, confirm: true }).then((r) => after(r, 'dvr.toast.scheduled', { title: '' }));
-export const stopRec = (id) => call('POST', `/api/dvr/${id}/stop`).then((r) => after(r, 'dvr.toast.stopped'));
-export const extendRec = (id, m = 30) => call('POST', `/api/dvr/${id}/extend`, { extra_minutes: m }).then((r) => after(r, 'dvr.toast.extended', { n: m }));
-export const cancelRec = (id) => call('DELETE', `/api/dvr/${id}`).then((r) => after(r, 'dvr.toast.cancelled'));
+/** True while a write for this programme / recording is on its way (buttons can show it). */
+export const isBusy = (b) => (DV.busy, busy.has(busyKey(b)));
+
+function created(r, title) {
+  if (!r.ok) return failed(r);
+  const it = r.d?.item;
+  pendAdd(markOfItem(it)); // the cell / dot / menu change now, not at the next list read
+  flash(r.d?.existing ? 'dvr.toast.already' : 'dvr.toast.scheduled', { title: title || it?.title || '' });
+  refresh();
+  return r.d?.existing ? 'existing' : 'ok';
+}
+
+/** Schedule: Guide programme {ch, start, end, program, title} or live {ch, title} (server: now to programme end).
+ *  A slot conflict opens the confirm dialog (default focus Cancel); nothing is created until it says Record.
+ *  The server answers an already scheduled / recording window with that row (existing: true), never a duplicate. */
+export function record(body) {
+  const { title, ...b } = body;
+  return guarded(busyKey(b), async () => {
+    const r = await call('POST', '/api/dvr/record', b);
+    if (r.status === 409 && r.d?.conflict) {
+      DV.msg = null;
+      openDlg('conflict', { conflict: r.d.conflict, body: b, title });
+      return 'conflict';
+    }
+    return created(r, title);
+  });
+}
+export const recordAnyway = (body) =>
+  guarded(busyKey(body), async () => created(await call('POST', '/api/dvr/record', { ...body, confirm: true }), ''));
+
+function changed(r, okKey, vars, pendFn) {
+  if (!r.ok) return failed(r);
+  pendFn();
+  flash(okKey, vars);
+  refresh();
+  return 'ok';
+}
+export const stopRec = (id) =>
+  guarded(busyKey({ id }), async () => changed(await call('POST', `/api/dvr/${id}/stop`), 'dvr.toast.stopped', {}, () => pendGone(id)));
+export const cancelRec = (id) =>
+  guarded(busyKey({ id }), async () => changed(await call('DELETE', `/api/dvr/${id}`), 'dvr.toast.cancelled', {}, () => pendGone(id)));
+export const extendRec = (id, m = 30) =>
+  guarded(busyKey({ id }), async () =>
+    changed(await call('POST', `/api/dvr/${id}/extend`, { extra_minutes: m }), 'dvr.toast.extended', { n: m }, () => {
+      const cur = list.find((x) => x.id === id);
+      if (cur) pendAdd({ ...cur, e: cur.e + m * 60000 });
+    }),
+  );
 
 /** A programme cell -> record() body. */
 export function progBody(ch, p) {
@@ -163,4 +230,26 @@ export async function answerAsk(a, choice) {
   }
 }
 export const closeDlg = () => (DV.dlg = null);
-export const playerOpen = () => !P.off && !!P.ch;
+
+/** Svelte action for the toast's host (App.svelte): while a player stage is in native full screen (which hides
+ *  everything outside it) the host moves into it, after that back to its own place. A full-screen <video> cannot
+ *  hold children: the host stays home then. */
+export function fsHost(node) {
+  const mark = document.createComment('dvrmsg');
+  node.before(mark);
+  const go = () => {
+    const f = document.fullscreenElement;
+    if (f && f.tagName !== 'VIDEO') {
+      if (node.parentNode !== f) f.appendChild(node);
+    } else if (node.previousSibling !== mark) mark.after(node);
+  };
+  document.addEventListener('fullscreenchange', go);
+  go();
+  return {
+    destroy() {
+      document.removeEventListener('fullscreenchange', go);
+      if (node.previousSibling !== mark) mark.after(node);
+      mark.remove();
+    },
+  };
+}

@@ -6,7 +6,7 @@
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
   import { AM } from './watch.svelte.js';
-  import { DV } from './dvr.svelte.js';
+  import { DV, fsHost } from './dvr.svelte.js';
   import { P, exit as exitLive } from './player.svelte.js';
   import { TV } from './tv.js';
   import { HOLD_HREF } from './holdhref.js';
@@ -234,7 +234,8 @@
   <!-- dev97 DVR consent (schedule conflict / T-90 s slot ask): lazy chunk, one at a time -->
   {#await lazy(import('./DvrDialog.svelte'), 'dvr') then M}{#key DV.dlg.n}<M.default />{/key}{/await}
 {/if}
-{#if DV.msg}<div class="dvrmsg" role="status">{t(DV.msg.key, DV.msg.vars)}</div>{/if}
+<!-- dev98: the toast host follows a full-screen player stage (fsHost), so Record / Stop always answer visibly -->
+<div class="dvrhost" use:fsHost>{#if DV.msg}<div class="dvrmsg" role="status">{t(DV.msg.key, DV.msg.vars)}</div>{/if}</div>
 {#if V.id}
   <!-- one title at a time: a new id remounts (old one stops + releases first) -->
   {#await lazy(import('./VodPlayer.svelte'), 'vod', 'providers', 'tracks') then M}
@@ -297,6 +298,9 @@
     }
   }
   /* in the flow, fixed height (.app.out takes it off the page height); z-index: still over full-screen players */
+  .dvrhost {
+    display: contents;
+  }
   .dvrmsg {
     position: fixed;
     left: 50%;
