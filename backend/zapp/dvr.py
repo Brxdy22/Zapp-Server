@@ -50,8 +50,17 @@ def iso(t: int) -> str:
     return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def epg_iso(t: int) -> str:
+    """epoch s -> the ISO form Dispatcharr's series rules write into custom_properties.program
+    (ProgramData.start_time.isoformat(): "2026-11-28T20:00:00+00:00")."""
+    return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).isoformat()
+
+
 def clean_program(p) -> dict | None:
-    """The guide's programme for an EPG-based recording: known keys only, strings capped, None when unusable."""
+    """The guide's programme for an EPG-based recording: known keys only, strings capped, None when unusable.
+    dev103: start_time / end_time rewritten to Dispatcharr's own isoformat. Its series rule evaluation dedupes an
+    airing against existing rows by the exact (program.tvg_id, start_time, end_time) strings; the browser's
+    toISOString ("...:00.000Z") never matched, so a show recorded by hand was recorded a 2nd time by a rule."""
     if not isinstance(p, dict):
         return None
     out = {}
@@ -62,6 +71,13 @@ def clean_program(p) -> dict | None:
                 out[k] = v
         elif isinstance(v, str) and v.strip():
             out[k] = v.strip()[:n]
+    for k in ("start_time", "end_time"):
+        if k in out:
+            t = _ts(out[k])
+            if t is None:
+                del out[k]
+            else:
+                out[k] = epg_iso(t)
     return out if out.get("title") else None
 
 
@@ -174,6 +190,9 @@ def normalize(row: dict, now: float | None = None) -> dict | None:
         size = _int(cp.get("bytes_written"))
     lid = _int(cp.get("poster_logo_id"))
     z = cp.get("zapp")
+    own = isinstance(z, dict)  # dev103: made (or tagged) by Zapp; a series rule's rows carry no zapp key
+    if own and z.get("skipped") == "duplicate":
+        return None  # dev103: a rule's copy of a show already recorded by hand (guard: stopped, never records)
     # dev99: something to play (a flag only: paths stay here). In progress: the HLS dir; finished: an MKV that is
     # not empty (a stop before the first segment leaves 0 bytes and no remux).
     if st == "recording":
@@ -197,8 +216,11 @@ def normalize(row: dict, now: float | None = None) -> dict | None:
         "progress": progress,
         "size": size,
         "series": _series(cp, prog),
-        "kid_ok": isinstance(z, dict) and z.get("kid_ok") is True,
+        "kid_ok": own and z.get("kid_ok") is True,
         "play": play,
+        # dev103: a series rule's row (Dispatcharr's evaluation snapshot: original_air_date / season keys, no zapp
+        # tag). The Recordings page shows a "Series" mark; the guard skips one that doubles a hand recording.
+        "rule": not own and "original_air_date" in prog,
     }
 
 
@@ -232,6 +254,13 @@ class Dvr:
         self.mk = (None, None)  # (rows, (header json, etag tag)) guide markers memo
         self.clock = asyncio.Lock()  # dev98: one create at a time (a double click cannot make two recordings)
         self.ix = (None, {})  # dev99: (rows, {id: row}) lookup memo per list
+        # dev103 series rules: raw list memo (TTL like the recordings), its guide header memo, one write at a time
+        self.rraw = None
+        self.rfetched = float("-inf")
+        self.rlock = asyncio.Lock()
+        self.rclock = asyncio.Lock()
+        self.rtask = None
+        self.rmk = (None, None)
 
     def invalidate(self):
         """Drop the cached list (call after every Zapp write)."""
@@ -404,3 +433,294 @@ class Dvr:
         check(r, "change")
         await self._done()
         return True
+
+    # ---------- series rules (dev103, S7) ----------
+    # Dispatcharr keeps its rules as one list in its DVR settings: no id, no enabled flag. A rule is addressed by
+    # (tvg_id, title[, epg_source_id]); DELETE series-rules/?tvg_id=&title= removes it AND every future row
+    # (start >= now) whose custom_properties.program has that tvg_id + title (hand recordings included).
+    async def _rules_fetch(self) -> list:
+        d = await self.dc.get_json(RULES)
+        rs = d.get("rules") if isinstance(d, dict) else d
+        return [r for r in (rs if isinstance(rs, list) else []) if isinstance(r, dict)][:RULES_MAX]
+
+    async def rules_raw(self, fresh: bool = False) -> list:
+        """Dispatcharr's rules (raw dicts), cached TTL s like the recordings list; fresh = read now."""
+        if not fresh and self.rraw is not None and time.monotonic() - self.rfetched < self.ttl:
+            return self.rraw
+        async with self.rlock:
+            if not fresh and self.rraw is not None and time.monotonic() - self.rfetched < self.ttl:
+                return self.rraw
+            self.rraw = await self._rules_fetch()
+            self.rfetched = time.monotonic()
+            return self.rraw
+
+    def rules_warm(self):
+        """Guide requests: the rules memo (guide header) is read again in the background at most every RULE_WARM s.
+        Never awaited: the guide answers from the memo it has."""
+        if self.rtask is not None and not self.rtask.done():
+            return
+        if self.rraw is not None and time.monotonic() - self.rfetched < RULE_WARM:
+            return
+
+        async def go():
+            try:
+                await self.rules_raw(fresh=True)
+            except Exception as e:
+                self.rfetched = time.monotonic()  # down: try again in RULE_WARM s, not on every guide read
+                log.debug("series rules read: %s", type(e).__name__)
+        try:
+            self.rtask = asyncio.get_running_loop().create_task(go())
+        except RuntimeError:
+            pass
+
+    def rule_marks(self):
+        """(json, tag) of [[title, ch or 0, id, mode, title_mode], ...] for the guide's "Record series" / "Stop
+        recording series" (header X-Zapp-Dvr-Rules), memo per rules list; None before the first read."""
+        rs = self.rraw
+        if rs is None:
+            return None
+        if self.rmk[0] is rs:
+            return self.rmk[1]
+        m = [[r["title"], r["ch"] or 0, r["id"], r["mode"], r["title_mode"]] for r in (norm_rule(x) for x in rs)
+             if r["title"]][:RULES_MAX]
+        j = json.dumps(m, separators=(",", ":"))  # ASCII only (\u escapes): safe in a header
+        tag = hashlib.blake2b(j.encode(), digest_size=6).hexdigest() if m else "r0"
+        self.rmk = (rs, (j, tag))
+        return self.rmk[1]
+
+    async def rules(self, chans=None) -> list:
+        """Normalized rules with counts from the cached recordings list (upcoming: scheduled / recording, done:
+        finished). chans: {channel id: {name, tvg_id}} (Zapp's channel list) for names and tvg-scoped counts."""
+        raw = await self.rules_raw()
+        try:
+            rows = await self.list()
+        except Exception:
+            rows = []
+        chans = chans or {}
+        out = []
+        for x in raw:
+            r = norm_rule(x)
+            if r is None:
+                continue
+            chs = {r["ch"]} if r["ch"] else ({cid for cid, c in chans.items() if c.get("tvg_id") == r["tvg_id"]}
+                                             if r["tvg_id"] else None)
+            up = done = 0
+            for row in rows:
+                if (chs is None or row["ch"] in chs) and title_match(r, row["title"]):
+                    if row["status"] in ACTIVE:
+                        up += 1
+                    else:
+                        done += 1
+            cid = r["ch"] or (min(chs) if chs else None)
+            c = chans.get(cid) if cid else None
+            out.append({**r, "channel": _str((c or {}).get("name"), 120) if c else "", "upcoming": up,
+                        "recorded": done})
+        return out
+
+    def _rules_done(self):
+        self.invalidate()
+        self.rfetched = float("-inf")
+
+    async def rule_preview(self, title: str, title_mode: str, mode: str, tvg_id: str) -> dict:
+        body = {"title": title, "title_mode": title_mode, "mode": mode, "limit": PREVIEW_LIMIT}
+        if tvg_id:
+            body["tvg_id"] = tvg_id
+        r = await self.dc.post(RULES + "preview/", json=body, timeout=TIMEOUT)
+        rule_check(r, "preview")
+        d = r.json() if callable(getattr(r, "json", None)) else {}
+        d = d if isinstance(d, dict) else {}
+        ms = [m for m in (d.get("matches") or []) if isinstance(m, dict)]
+        now = time.time()
+        nxt = []
+        for m in ms:
+            s, e = _ts(m.get("start_time")), _ts(m.get("end_time"))
+            if s is None or e is None or e <= now:
+                continue
+            nxt.append({"title": _str(m.get("title"), 200), "sub": _str(m.get("sub_title"), 200), "start": s, "end": e,
+                        "new": m.get("is_new") is True})
+            if len(nxt) >= 3:
+                break
+        total = _int(d.get("total"))
+        total = len(ms) if total is None else total
+        st = d.get("status") if isinstance(d.get("status"), str) else ""
+        return {"count": total, "more": total >= PREVIEW_LIMIT * 4, "next": nxt,
+                "epg": d.get("epg_found") is not False and st not in ("no_epg_match", "no_channel_for_epg"),
+                "status": st[:40]}
+
+    async def rule_evaluate(self, tvg_id: str = "") -> int:
+        """Dispatcharr evaluates (synchronously) and creates the rows; Zapp's list is read again after. -> rows made."""
+        r = await self.dc.post(RULES + "evaluate/", json={"tvg_id": tvg_id} if tvg_id else {}, timeout=EVAL_TIMEOUT)
+        rule_check(r, "evaluate")
+        try:
+            d = r.json()
+        except Exception:
+            d = {}
+        self.invalidate()
+        return _int(d.get("scheduled") if isinstance(d, dict) else None) or 0
+
+    async def rule_create(self, title: str, title_mode: str, mode: str, ch: int | None, tvg_id: str) -> dict:
+        """Dedupe first: the same title (case-insensitive) + mode + title_mode on the same scope = that rule, nothing
+        sent. Same title + scope, other mode = Dispatcharr updates it in place (its upsert key is tvg_id + title, so
+        the existing spelling is reused). Then evaluate (Dispatcharr does not on create, on purpose: race)."""
+        async with self.rclock:
+            raw = await self.rules_raw(fresh=True)
+            same = None
+            for x in raw:
+                r = norm_rule(x)
+                if r and r["tvg_id"] == tvg_id and (r["ch"] or None) == (ch or None) \
+                        and r["title"].casefold() == title.casefold() and not x.get("description"):
+                    same = (x, r)
+                    break
+            if same and same[1]["mode"] == mode and same[1]["title_mode"] == title_mode:
+                return {"rule": same[1], "existing": True, "updated": False, "scheduled": 0, "evaluated": False}
+            body = {"title": same[0].get("title") if same else title, "title_mode": title_mode, "mode": mode,
+                    "tvg_id": tvg_id}
+            if ch:
+                body["channel_id"] = int(ch)
+            if same and same[0].get("epg_source_id") is not None:
+                body["epg_source_id"] = same[0]["epg_source_id"]
+            r = await self.dc.post(RULES, json=body, timeout=TIMEOUT)
+            rule_check(r, "series rule")
+            self._rules_done()
+            rule = norm_rule({**body, "channel_id": ch} if ch else body)
+            log.info("dvr: series rule %s (%s, %s) %s", rule["id"], mode, title_mode, "updated" if same else "added")
+            n, ok = 0, True
+            try:
+                n = await self.rule_evaluate(tvg_id)
+            except Exception as e:  # the rule is saved: Dispatcharr evaluates again after every EPG refresh
+                ok = False
+                log.warning("dvr: series rule evaluate: %s", getattr(e, "msg", type(e).__name__))
+            await self._done()
+            self.rfetched = float("-inf")
+            return {"rule": rule, "existing": False, "updated": bool(same), "scheduled": n, "evaluated": ok}
+
+    async def rule_delete(self, rid: str, upcoming: bool = True) -> dict:
+        """Remove one rule. Dispatcharr's DELETE also removes every future row of that title (+ tvg_id): Zapp reads
+        them first and puts back the ones it must keep (made by hand in Zapp: always; the rule's own: when
+        upcoming is False), same channel / times / properties. Running and finished rows are never touched."""
+        async with self.rclock:
+            raw = await self.rules_raw(fresh=True)
+            hit = next((x for x in raw if (norm_rule(x) or {}).get("id") == rid), None)
+            if hit is None:
+                raise DvrError(404, "series rule not found")
+            tvg, title = str(hit.get("tvg_id") or "").strip(), str(hit.get("title") or "")
+            if not title.strip():
+                # a description-only rule (Dispatcharr UI): its DELETE has no title filter and would remove EVERY
+                # future recording (of that tvg_id, or all of them): never from Zapp
+                raise DvrError(400, "remove this rule in Dispatcharr")
+            src =hit.get("epg_source_id") if _int(hit.get("epg_source_id")) else None
+            d = await self.dc.get_json(PATH)
+            d = d.get("results") if isinstance(d, dict) else d
+            now = time.time()
+            keep = []
+            for row in (d if isinstance(d, list) else []):
+                if not isinstance(row, dict):
+                    continue
+                cp = row.get("custom_properties") if isinstance(row.get("custom_properties"), dict) else {}
+                pg = cp.get("program") if isinstance(cp.get("program"), dict) else {}
+                s = _ts(row.get("start_time"))
+                if s is None or s < now or pg.get("title") != title or (tvg and str(pg.get("tvg_id") or "") != tvg):
+                    continue
+                if src is not None and pg.get("epg_source_id") not in (None, src):
+                    continue
+                if isinstance(cp.get("zapp"), dict) or not upcoming:
+                    keep.append(row)
+            q = {"tvg_id": tvg, "title": title}
+            if src is not None:
+                q["epg_source_id"] = src
+            r = await self.dc.delete(RULES, params=q, timeout=TIMEOUT)
+            rule_check(r, "delete")
+            try:
+                removed = _int(r.json().get("removed")) or 0
+            except Exception:
+                removed = 0
+            back = 0
+            for row in keep:
+                try:
+                    if await self._restore(row):
+                        back += 1
+                except Exception as e:
+                    log.warning("dvr: series rule delete: row %s not put back: %s", row.get("id"), type(e).__name__)
+            self._rules_done()
+            await self._done()
+            self.rfetched = float("-inf")
+            log.info("dvr: series rule %s removed (%d upcoming removed, %d kept)", rid, max(0, removed - back), back)
+            return {"removed": max(0, removed - back), "kept": back, "lost": len(keep) - back}
+
+    async def _restore(self, row: dict) -> bool:
+        """Create a deleted future row again. EPG-based rows get their programme times back (Dispatcharr adds its
+        pre / post offsets to those again, so the window comes out as before)."""
+        cp = {k: v for k, v in (row.get("custom_properties") or {}).items() if k not in SERVER_KEYS and k != "status"}
+        pg = cp.get("program") if isinstance(cp.get("program"), dict) else None
+        s, e = _ts(row.get("start_time")), _ts(row.get("end_time"))
+        if pg:
+            ps, pe = _ts(pg.get("start_time")), _ts(pg.get("end_time"))
+            if ps is not None and pe is not None and pe > ps:
+                s, e = ps, pe
+        ch = row.get("channel")
+        ch = ch.get("id") if isinstance(ch, dict) else ch
+        if s is None or e is None or e <= time.time() or _int(ch) is None:
+            return False
+        r = await self.dc.post(PATH, json={"channel": int(ch), "start_time": iso(s), "end_time": iso(e),
+                                           "custom_properties": cp}, timeout=TIMEOUT)
+        return 200 <= r.status_code < 300
+
+
+RULES = "/api/channels/series-rules/"
+RULES_MAX = 200
+RULE_WARM = 60.0  # s between background rule reads triggered by guide requests
+PREVIEW_LIMIT = 25  # Dispatcharr counts up to 4x this (100) before its "new" filter
+EVAL_TIMEOUT = 30
+TITLE_MODES = ("exact", "contains")
+MODES = ("new", "all")
+
+
+def rule_id(tvg_id, title, src=None) -> str:
+    """A rule's Zapp id: Dispatcharr has none (its upsert / delete key is tvg_id + title [+ epg_source_id])."""
+    k = f"{tvg_id or ''}\x1f{title or ''}\x1f{src or ''}"
+    return hashlib.blake2b(k.encode(), digest_size=6).hexdigest()
+
+
+def norm_rule(x) -> dict | None:
+    """One Dispatcharr rule -> {id, title, title_mode, mode, ch, tvg_id, desc}. Rules made in Dispatcharr's UI may
+    match a description only (title ""): shown by that text, desc true."""
+    if not isinstance(x, dict):
+        return None
+    title, desc = _str(x.get("title"), 200), _str(x.get("description"), 200)
+    if not title and not desc:
+        return None
+    tm = str(x.get("title_mode") or "exact").lower()
+    mode = str(x.get("mode") or "all").lower()
+    src = x.get("epg_source_id") if _int(x.get("epg_source_id")) else None
+    tvg = str(x.get("tvg_id") or "").strip()[:200]
+    return {"id": rule_id(tvg, x.get("title") or "", src), "title": title or desc, "desc": not title and bool(desc),
+            "title_mode": tm if tm in ("exact", "contains", "search", "regex") else "exact",
+            "mode": mode if mode in MODES else "all", "ch": _int(x.get("channel_id")) or None, "tvg_id": tvg}
+
+
+def title_match(rule: dict, title: str) -> bool:
+    """A recording's title against a rule (counts only: exact = case-insensitive equal, else contains)."""
+    if rule.get("desc") or not title:
+        return False
+    a, b = rule["title"].casefold(), title.casefold()
+    return a == b if rule["title_mode"] == "exact" else a in b
+
+
+def rule_check(r, what: str):
+    """Like check() for the rule routes: Dispatcharr's 400 texts are only passed on when known safe."""
+    c = r.status_code
+    if 200 <= c < 300:
+        return
+    if c == 404:
+        raise DvrError(404, "series rule not found")
+    if 400 <= c < 500:
+        try:
+            txt = json_text(r.json()).lower()
+        except Exception:
+            txt = ""
+        if "invalid title pattern" in txt or "invalid search pattern" in txt:
+            raise DvrError(400, "title pattern not valid")
+        if "channel_id does not exist" in txt:
+            raise DvrError(400, "channel not found")
+        raise DvrError(400, f"Dispatcharr refused the {what}")
+    raise DvrError(502, "dispatcharr unavailable")

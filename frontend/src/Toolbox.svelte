@@ -10,7 +10,7 @@
   import { label, subChoices } from './tracks.js';
   import { zoom, unzoom } from './tv.js';
   import { P, T, liveState, goLive } from './player.svelte.js';
-  import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy } from './dvr.svelte.js';
+  import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy, openSeries } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
   import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
@@ -237,6 +237,8 @@
           <button disabled={isBusy({ id: m.id })} onclick={() => (stopRec(m.id), hide())}>{t('tools.recStop')}</button>
         </div>
       {/if}
+      <!-- dev103 S7: Record series (the dialog asks the server what is on now; no programme = it says so) -->
+      <section class="row"><button class="wide" onclick={() => (hide(), openSeries({ ch: ch.id, channel: ch.name }))}>{t('tools.recSeries')}</button></section>
     {/if}
 
     <section>

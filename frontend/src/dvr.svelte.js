@@ -5,6 +5,7 @@
 // DV.ok is false for kid profiles (the server sends no markers) and while the DVR is unreachable: all hidden.
 import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
 import { applyPend, prunePend, busyKey, PEND_MS, recPlayable } from './dvrcore.js';
+import { parseRules, rulesOfItems, ruleFor, applyRulePend } from './dvrcore.js';
 import { play as playVod, seed } from './vod.svelte.js';
 import { T, P, closeTile, exit } from './player.svelte.js';
 
@@ -51,6 +52,8 @@ export function fromGuide(r) {
   }
   DV.ok = true;
   set(m);
+  const rs = parseRules(r?.headers?.get?.('x-zapp-dvr-rules')); // dev103: absent = keep the memo we have
+  if (rs) setRules(rs);
 }
 
 /** Red dot of a guide cell (reactive on the marker version; no marks = one Map miss). */
@@ -270,3 +273,46 @@ export function playRec(item, fromStart = false) {
   playVod('rec', item.id, fromStart);
   return true;
 }
+
+// ---------- dev103 S7 series rules ----------
+// The guide menu needs "is there a rule for this title?" at once: a memo from the guide header (X-Zapp-Dvr-Rules)
+// or the Recordings page's list read, plus this browser's pending writes. No timer, no polling of its own.
+let rbase = [];
+let rules = [];
+const rpend = { add: new Map(), gone: new Map() };
+function rshow() {
+  const now = Date.now();
+  for (const m of [rpend.add, rpend.gone]) for (const [k, v] of m) if (!(v.until > now)) m.delete(k);
+  rules = rpend.add.size || rpend.gone.size ? applyRulePend(rbase, rpend, now) : rbase;
+  DV.ver++;
+}
+/** The rule list as the server knows it (guide header or GET /api/dvr/rules items). */
+export function setRules(list) {
+  rbase = list && list[0] && 'title_mode' in list[0] ? rulesOfItems(list) : list || [];
+  rshow();
+}
+/** The rule that records this title on channel ch (guide menu: "Stop recording series"), or null. */
+export function ruleOf(title, ch) {
+  DV.ver;
+  return DV.ok ? ruleFor(rules, title, ch) : null;
+}
+
+/** Open the Record series dialog: {title?, ch, channel?} (no title: the player; the server says what is on now),
+ *  or {stop: rule, title} for "Stop recording series". */
+export const openSeries = (data) => {
+  DV.msg = null;
+  openDlg('series', data);
+};
+
+// writes + preview live in the lazy dvrrules.js (only the dialog and the Recordings page use them)
+function rpAdd(it) {
+  rpend.gone.delete(it.id);
+  rpend.add.set(it.id, { title: it.title, ch: it.ch || 0, id: it.id, mode: it.mode, tm: it.title_mode === 'contains' ? 'contains' : 'exact', until: until() });
+  rshow();
+}
+function rpGone(id) {
+  rpend.add.delete(id);
+  rpend.gone.set(id, { until: until() });
+  rshow();
+}
+export const _dv = { call, guarded, failed, flash, refresh, rpAdd, rpGone, busy };

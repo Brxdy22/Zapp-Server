@@ -7,6 +7,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import time
 from pathlib import Path
 
@@ -303,6 +304,162 @@ async def _rec_drop(st, rid):
             await asyncio.to_thread(pb.drop_rec, rid)
     except Exception as e:  # the recording is gone already: never fail the delete on cleanup
         logging.getLogger("zapp.dvr").warning("recording %s cleanup: %s", rid, type(e).__name__)
+
+
+# ---------- dev103 DVR S7: series rules (Dispatcharr's EPG title rules; dvr.py) ----------
+_CTRL = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def _rule_title(v):
+    """A rule title: a string, control characters out, spaces squeezed, 1..200 chars, else None."""
+    if not isinstance(v, str):
+        return None
+    v = " ".join(_CTRL.sub(" ", v).split())[:200]
+    return v or None
+
+
+async def _rule_scope(st, b):
+    """Body {ch?, tvg_id?} -> (ch, tvg_id, channel row) or a JSONResponse. A channel pins the rule to itself and to
+    its guide id (tvg_id): without one Dispatcharr would match the title on every channel's guide."""
+    ch, tvg = b.get("ch"), b.get("tvg_id")
+    if ch is not None:
+        if not _posint(ch):
+            return JSONResponse({"error": "bad body"}, status_code=400)
+        c = await st.channels.find(ch)
+        if not c:
+            return JSONResponse({"error": "channel not found"}, status_code=404)
+        t = c.get("tvg_id")
+        if not (isinstance(t, str) and t.strip()):
+            return JSONResponse({"error": "channel has no guide id"}, status_code=400)
+        return ch, t.strip()[:200], c
+    if tvg is not None and not (isinstance(tvg, str) and len(tvg) <= 200):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    return None, (tvg or "").strip(), None
+
+
+def _rule_modes(b):
+    tm, mode = b.get("title_mode", "exact"), b.get("mode", "new")
+    if tm not in dvr.TITLE_MODES or mode not in dvr.MODES:
+        return None
+    return tm, mode
+
+
+def _chan_rows(st):
+    return {cid: {"name": c.get("name"), "tvg_id": c.get("tvg_id")}
+            for cid, c in (getattr(getattr(st, "channels", None), "by_id", None) or {}).items()}
+
+
+async def dvr_rules(request):
+    """GET: the series rules {rules: [{id, title, title_mode, mode, ch, tvg_id, desc, channel, upcoming, recorded}]}
+    (cached 10 s like the list). POST {title, title_mode exact|contains, mode new|all, ch? | tvg_id?}: create (same
+    title + mode + scope = that rule, existing true), then Dispatcharr evaluates (rows made at once). Kids: 403."""
+    st = request.app.state
+    d = getattr(st, "dvr", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    if request.method == "GET":
+        try:
+            rs = await d.rules(_chan_rows(st))
+        except Exception:
+            return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+        return JSONResponse({"rules": rs}, headers=_NS)
+    b = await _small_json(request, 2048)
+    b = b if isinstance(b, dict) else {}
+    title, md = _rule_title(b.get("title")), _rule_modes(b)
+    if title is None or md is None:
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    sc = await _rule_scope(st, b)
+    if isinstance(sc, Response):
+        return sc
+    try:
+        out = await d.rule_create(title, md[0], md[1], sc[0], sc[1])
+    except Exception as e:
+        return _dvr_err(e)
+    g = getattr(st, "dvrguard", None)
+    if g is not None:
+        g.poke()  # new rows: the T-90 watchdog plans them now
+    out["rule"] = {**out["rule"], "channel": _str_name(sc[2])}
+    return JSONResponse(out, headers=_NS)
+
+
+def _str_name(c):
+    return str((c or {}).get("name") or "")[:120]
+
+
+async def dvr_rule_preview(request):
+    """POST {title?, title_mode, mode, ch? | tvg_id?} -> {title, count, more, next: [{title, sub, start, end, new}] (3),
+    epg, channel}. No title + ch: the programme on air now on that channel (the live player's Record series)."""
+    st = request.app.state
+    d = getattr(st, "dvr", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    b = await _small_json(request, 2048)
+    b = b if isinstance(b, dict) else {}
+    md = _rule_modes(b)
+    title = _rule_title(b.get("title")) if b.get("title") is not None else None
+    if md is None or (b.get("title") is not None and title is None):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    sc = await _rule_scope(st, b)
+    if isinstance(sc, Response):
+        return sc
+    if title is None:
+        gd = getattr(st, "guide", None)
+        p = None
+        if sc[0] is not None and gd is not None:
+            try:
+                p = await gd.now_prog(sc[0], int(time.time()))
+            except Exception:
+                p = None
+        title = _rule_title((p or {}).get("title"))
+        if title is None:
+            return JSONResponse({"error": "no programme title", "title": ""}, status_code=404, headers=_NS)
+    try:
+        out = await d.rule_preview(title, md[0], md[1], sc[1])
+    except Exception as e:
+        return _dvr_err(e)
+    return JSONResponse({"title": title, "channel": _str_name(sc[2]), **out}, headers=_NS)
+
+
+async def dvr_rule_evaluate(request):
+    """POST {}: Dispatcharr evaluates every rule now (it also does after each EPG refresh) -> {scheduled}."""
+    st = request.app.state
+    d = getattr(st, "dvr", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    try:
+        n = await d.rule_evaluate()
+        await d._done()
+    except Exception as e:
+        return _dvr_err(e)
+    g = getattr(st, "dvrguard", None)
+    if g is not None:
+        g.poke()
+    return JSONResponse({"scheduled": n}, headers=_NS)
+
+
+_RULE_ID = re.compile(r"^[0-9a-f]{12}$")
+
+
+async def dvr_rule_delete(request):
+    """DELETE /api/dvr/rules/{id}?upcoming=1 (default) | 0: remove the rule; upcoming=1 its scheduled rows go too,
+    0 they stay. Hand recordings of the same title always stay; running / finished ones are never touched.
+    -> {removed, kept, lost}."""
+    st = request.app.state
+    d = getattr(st, "dvr", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    rid = request.path_params["rid"]
+    up = request.query_params.get("upcoming", "1")
+    if not _RULE_ID.match(rid) or up not in ("0", "1"):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        out = await d.rule_delete(rid, up == "1")
+    except Exception as e:
+        return _dvr_err(e)
+    g = getattr(st, "dvrguard", None)
+    if g is not None:
+        g.poke()
+    return JSONResponse(out, headers=_NS)
 
 
 # ---------- dev99 DVR playback (dvrplay.py): recordings in the VOD player ----------
@@ -631,7 +788,14 @@ async def guide(request):
         b = await (g.range_body(*win, only) if win else g.body(hours, only))
         mk = _dvr_marks(request)
         if mk is not None:  # dev97: DVR markers beside the body (header), the body itself untouched
-            return b.response(request, extra={"X-Zapp-Dvr": mk[0]}, tag=mk[1])
+            h, tag = {"X-Zapp-Dvr": mk[0]}, mk[1]
+            d = request.app.state.dvr
+            d.rules_warm()  # dev103: series rules memo read again in the background (at most once a minute)
+            rk = d.rule_marks()
+            if rk is not None:  # dev103: the guide menu's Record series / Stop recording series
+                h["X-Zapp-Dvr-Rules"] = rk[0]
+                tag = f"{tag}{rk[1]}"
+            return b.response(request, extra=h, tag=tag)
         return b.response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
@@ -1839,6 +2003,10 @@ app = Starlette(
         Route("/api/dvr/guard/check", dvr_guard_check, methods=["POST"]),
         Route("/api/dvr/record", dvr_record, methods=["POST"]),
         Route("/api/dvr/asks", dvr_asks),
+        Route("/api/dvr/rules", dvr_rules, methods=["GET", "POST"]),
+        Route("/api/dvr/rules/preview", dvr_rule_preview, methods=["POST"]),
+        Route("/api/dvr/rules/evaluate", dvr_rule_evaluate, methods=["POST"]),
+        Route("/api/dvr/rules/{rid}", dvr_rule_delete, methods=["DELETE"]),
         Route("/api/dvr/asks/{rid:int}", dvr_ask, methods=["POST"]),
         Route("/api/dvr/{rid:int}/stop", dvr_stop, methods=["POST"]),
         Route("/api/dvr/{rid:int}/extend", dvr_extend, methods=["POST"]),

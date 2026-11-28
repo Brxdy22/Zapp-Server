@@ -75,6 +75,23 @@ def limit_of(account, real: dict, dlimits: dict):
     return n if isinstance(n, int) and n > 0 else None
 
 
+def dup_of(r, rows):
+    """dev103: r is a series rule's row (rule flag) and another scheduled / recording row that is NOT a rule row (a
+    hand recording: Zapp's or Dispatcharr's UI) covers the same channel and at least half of r's window (the same
+    airing; a neighbour show touching it by a few minutes of padding is not) -> that row, else None. Hand rows are
+    never skipped; two rule rows are left to Dispatcharr's own dedupe."""
+    if not r.get("rule") or r.get("start") is None or r.get("end") is None:
+        return None
+    span = max(1, r["end"] - r["start"])
+    need = max(min(60, span), span / 2)
+    for x in rows:
+        if (x.get("id") != r["id"] and not x.get("rule") and x.get("ch") == r.get("ch")
+                and x.get("status") in ("scheduled", "recording") and x.get("start") is not None
+                and x.get("end") is not None and min(x["end"], r["end"]) - max(x["start"], r["start"]) >= need):
+            return x
+    return None
+
+
 def _overlap(a0, a1, b0, b1) -> bool:
     return a0 < b1 and b0 < a1
 
@@ -334,6 +351,11 @@ class Guard:
             use = await self.usage()
             allrows = getattr(self.dvr, "rows", None) or []
             for r in sorted(due, key=lambda r: r["start"]):
+                dup = dup_of(r, allrows)
+                if dup is not None:  # dev103: a series rule's copy of a show already recorded by hand
+                    self.done[(r["id"], r["start"])] = now
+                    await self._skip_dup(r, dup, now, on)
+                    continue
                 # only recordings that hold a slot by then count: running ones and those starting earlier (same
                 # start: lower id). A later one yields, so three at once on a 2-slot account defer only the third.
                 prior = [x for x in allrows if x.get("status") == "recording"
@@ -402,6 +424,26 @@ class Guard:
                  v["limit"] if v["limit"] is not None else "-", text)
         if on and act == "defer":
             await self._defer(r, now)
+
+    async def _skip_dup(self, r, dup, now, on=True):
+        """dev103: the rule's row never records (status stopped + zapp.skipped "duplicate": Dispatcharr's
+        run_recording skips stopped rows; the row stays so the rule's next evaluation sees the airing as booked, and
+        Zapp's list hides it). The hand recording records as planned. dvrGuard off: logged only."""
+        text = f"same show already recorded (recording {dup['id']}): series copy skipped"
+        if on:
+            try:
+                ok = await self.dvr.tag(r["id"], {"status": "stopped"}, only_scheduled=True, skipped="duplicate")
+            except Exception as e:
+                log.warning("dvr guard duplicate %s: %s", r["id"], type(e).__name__)
+                return "failed"
+            if ok is False:
+                return "recording"
+            self.listed = float("-inf")
+        else:
+            text = "(dry run) " + text
+        self._note(r, "duplicate", text, now)
+        log.info("dvr guard: recording %s on channel %s: %s", r["id"], r.get("ch"), text)
+        return "skipped"
 
     async def _defer(self, r, now) -> str:
         """Move the start DEFER_STEP s forward (only while scheduled); less than a minute left = skipped."""

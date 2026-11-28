@@ -113,3 +113,11 @@ export function applyEdit(items, id, kind, arg) {
     return x;
   });
 }
+
+// ---------- dev103 S7: series rules row ----------
+/** Focus after rule id leaves the Series rules row: the next card, else the one before, else null. */
+export function ruleNextFocus(ids, id) {
+  const i = ids.indexOf(id);
+  if (i < 0) return null;
+  return ids[i + 1] ?? ids[i - 1] ?? null;
+}

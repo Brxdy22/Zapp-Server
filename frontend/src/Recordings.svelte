@@ -10,14 +10,19 @@
   // First focus: first card of In progress, else Recorded, else Scheduled, else the header. A card that leaves
   // (delete / cancel) hands focus to the next card (reclist nextFocus), a card that moves group (stop) keeps it.
   // Nothing runs per key press here: tvnav.js moves the focus, the page only reacts to OK / hold / edits.
+  // dev103 S7: a "Series rules" row (main profile only; GET /api/dvr/rules read with the list, never polled on its
+  // own): title, mode, channel, upcoming / recorded counts; Delete rule (confirm: Cancel first, "also remove
+  // upcoming" on). TV: one focus stop per rule card, OK / hold OK = its menu, focus after delete = next / previous
+  // rule card, else the last recording card, else the header.
   import { onMount, tick } from 'svelte';
   import { t, tp, locale } from './i18n.svelte.js';
   import { kidOf } from './profiles.svelte.js';
-  import { playRec, stopRec, cancelRec, deleteRec, extendRec, kidRec, isBusy } from './dvr.svelte.js';
+  import { playRec, stopRec, cancelRec, deleteRec, extendRec, kidRec, isBusy, setRules } from './dvr.svelte.js';
+  import { deleteRule, ruleBusy } from './dvrrules.js';
   import { recPlayable } from './dvrcore.js';
   import { openActs } from './watch.svelte.js';
   import { TV } from './tv.js';
-  import { CAP, TICK_MS, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop, nextFocus, firstGroup, okAct, cardActs } from './reclist.js';
+  import { CAP, TICK_MS, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop, nextFocus, firstGroup, okAct, cardActs, ruleNextFocus } from './reclist.js';
 
   const KID = !!kidOf();
   const STS = ['recording', 'completed', 'stopped', 'interrupted', 'failed', 'scheduled'];
@@ -27,6 +32,9 @@
   let now = $state(Date.now());
   let cap = $state({ live: CAP, done: CAP, sched: CAP });
   let ask = $state(null); // the item a delete waits on (confirm dialog)
+  let rules = $state(null); // dev103 series rules (main profile), null = not read (yet)
+  let askR = $state(null); // the rule a delete waits on
+  let upc = $state(true); // "also remove upcoming recordings" in that dialog
   let root;
   const g = $derived(group(items));
   const total = $derived(items ? items.length : 0);
@@ -34,8 +42,21 @@
   const fg = $derived(firstGroup(g)); // the group whose first card is the page's first focus
 
   let seq = 0;
-  async function load() {
+  let rseq = 0;
+  async function loadRules() {
+    if (KID) return;
+    const my = ++rseq;
+    try {
+      const r = await fetch('/api/dvr/rules');
+      const d = await r.json().catch(() => null);
+      if (my !== rseq || !r.ok || !Array.isArray(d?.rules)) return;
+      rules = d.rules;
+      setRules(d.rules); // the guide menu's "Stop recording series" knows too
+    } catch {}
+  }
+  async function load(withRules = true) {
     const my = ++seq;
+    const rp = withRules ? loadRules() : null; // in parallel with the list (one page open = one read each)
     try {
       const r = await fetch('/api/dvr/recordings');
       const d = await r.json().catch(() => null);
@@ -47,6 +68,7 @@
     } catch (e) {
       if (my === seq) err = e.message || 'error';
     }
+    await rp;
   }
 
   onMount(() => {
@@ -56,7 +78,7 @@
     const iv = setInterval(() => {
       if (document.hidden || !g.live.length) return;
       now = Date.now();
-      if (++n % 2 === 0) load();
+      if (++n % 2 === 0) load(false);
     }, TICK_MS);
     return () => clearInterval(iv);
   });
@@ -112,7 +134,8 @@
     if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
       e.preventDefault();
       e.stopPropagation();
-      closeAsk(false);
+      if (askR) closeRule(false);
+      else closeAsk(false);
     } else if (e.key.startsWith('Arrow') || e.key === 'Tab') {
       const bs = [...dlg.querySelectorAll('button')];
       const j = bs.indexOf(document.activeElement);
@@ -160,11 +183,59 @@
     menu(it, can, e.currentTarget);
   }
   const menuKey = (e, it, can) => e.key === 'ContextMenu' && hold(e, it, can);
+
+  // ---------- dev103 series rules ----------
+  const ruleEl = (id) => (id == null ? null : root?.querySelector(`[data-rule="${id}"]`));
+  function ruleMenu(r, anchor = ruleEl(r.id)) {
+    if (anchor) openActs(anchor, [{ label: t('recs.ruleDel'), run: () => askRule(r) }]);
+  }
+  function ruleHold(e, r) {
+    e.preventDefault();
+    ruleMenu(r, e.currentTarget);
+  }
+  async function askRule(r) {
+    back = ruleEl(r.id) || document.activeElement;
+    upc = true;
+    askR = r;
+    await tick();
+    dlg?.querySelector('[data-k="cancel"]')?.focus({ preventScroll: true });
+  }
+  async function closeRule(yes) {
+    const r = askR;
+    askR = null;
+    if (back?.isConnected) back.focus?.({ preventScroll: true });
+    if (!yes || !r || ruleBusy(r.id)) return;
+    const before = rules;
+    const mine = document.activeElement?.closest?.('[data-rule]')?.getAttribute('data-rule') === r.id;
+    const nx = ruleNextFocus(rules.map((x) => x.id), r.id);
+    rules = rules.filter((x) => x.id !== r.id);
+    if (upc) items = (items || []).filter((x) => !(x.rule && x.status === 'scheduled' && x.title.toLowerCase() === r.title.toLowerCase() && (!r.ch || x.ch === r.ch)));
+    let at = -1; // the recording card that got the focus (its row can come back with a new id: kept hand rows)
+    if (mine) {
+      await tick();
+      const ids = [...root.querySelectorAll('[data-rid]')];
+      const el = ruleEl(nx) || ids[ids.length - 1] || root?.querySelector('h1');
+      if (el && !ruleEl(nx)) at = ids.indexOf(el);
+      if (el) focusEl(el);
+    }
+    const res = await deleteRule(r.id, upc);
+    if (res === 'err') rules = before;
+    if (res === 'busy') return;
+    await load();
+    const a = document.activeElement;
+    if (mine && root?.isConnected && (!a || a === document.body)) {
+      await tick();
+      const ids = [...root.querySelectorAll('[data-rid]')];
+      const el = (at >= 0 && ids[Math.min(at, ids.length - 1)]) || ruleEl(nx) || ids[ids.length - 1] || root.querySelector('h1');
+      if (el) focusEl(el);
+    }
+  }
+  const modeOf = (r) => t(r.mode === 'new' ? 'recs.ruleNew' : 'recs.ruleAll');
 </script>
 
 <div class="recs" bind:this={root}>
   <div class="vh">
-    <h1 tabindex="-1" data-nav-first={items && !total ? '' : undefined}>{t('recs.title')}</h1>
+    <h1 tabindex="-1" data-nav-first={items && !total && !rules?.length ? '' : undefined}>{t('recs.title')}</h1>
     {#if items}
       <p class="sum">{free != null && !KID ? tp('recs.head', total, { n: total, gb: free }) : tp('recs.headNoDisk', total, { n: total })}</p>
     {/if}
@@ -201,6 +272,44 @@
       {/if}
     {/each}
   {/if}
+
+  {#if !KID && rules && (items || err)}
+    <section aria-labelledby="rh-rules">
+      <h2 id="rh-rules">{t('recs.rules')} <span class="n">{rules.length}</span></h2>
+      {#if rules.length}
+        <div class="grid rules" data-nav-list data-nav-row={TV ? '' : undefined}>
+          {#each rules as r, i (r.id)}
+            {@const busy = ruleBusy(r.id)}
+            <article class="card rule" class:busy oncontextmenu={(e) => ruleHold(e, r)}>
+              <!-- TV: the card's one focus stop (OK and hold OK = its menu); web: text only, the button below -->
+              <button
+                type="button"
+                class="rbody"
+                tabindex={TV ? 0 : -1}
+                data-rule={r.id}
+                data-hold={TV ? '' : undefined}
+                data-nav-first={items && !total && i === 0 ? '' : undefined}
+                aria-label={t('recs.ruleAria', { title: r.title })}
+                aria-haspopup={TV ? 'menu' : undefined}
+                onclick={() => TV && ruleMenu(r)}
+                ontvhold={(e) => ruleHold(e, r)}
+                onkeydown={(e) => e.key === 'ContextMenu' && ruleHold(e, r)}
+              >
+                <h3 title={r.title}>{r.title}</h3>
+                <p class="meta">{modeOf(r)} · {r.channel || t('recs.ruleAnyCh')}</p>
+                <p class="meta">{t('recs.ruleCounts', { up: r.upcoming ?? 0, done: r.recorded ?? 0 })}</p>
+              </button>
+              <div class="acts">
+                <button type="button" class="warn" disabled={busy} onclick={() => askRule(r)}>{t('recs.ruleDel')}</button>
+              </div>
+            </article>
+          {/each}
+        </div>
+      {:else}
+        <p class="muted">{t('recs.rulesEmpty')}</p>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 {#snippet card(it, isFirst)}
@@ -233,7 +342,7 @@
     <div class="txt">
       <h3 title={title(it)}>{it.title}</h3>
       {#if it.sub}<p class="sub">{it.sub}</p>{/if}
-      <p class="meta">{w.day}{w.span ? ` · ${w.span}` : ''}{w.mins ? ` · ${t('recs.mins', { n: w.mins })}` : ''}{fmtSize(it.size) ? ` · ${fmtSize(it.size)}` : ''}{!can && canDelete(it) ? ` · ${t('recs.nofile')}` : ''}</p>
+      <p class="meta">{w.day}{w.span ? ` · ${w.span}` : ''}{w.mins ? ` · ${t('recs.mins', { n: w.mins })}` : ''}{fmtSize(it.size) ? ` · ${fmtSize(it.size)}` : ''}{it.rule ? ` · ${t('recs.seriesTag')}` : ''}{!can && canDelete(it) ? ` · ${t('recs.nofile')}` : ''}</p>
     </div>
     <div class="acts">
       {#if can}<button type="button" class="primary" onclick={() => playRec(it)}>{it.status === 'recording' ? t('recs.watchLive') : t('recs.play')}</button>{/if}
@@ -254,6 +363,22 @@
     </div>
   </article>
 {/snippet}
+
+{#if askR}
+  <div class="back">
+    <div class="dlg" role="alertdialog" aria-modal="true" aria-labelledby="rr-h" aria-describedby="rr-p" tabindex="-1" bind:this={dlg} onkeydown={dlgKey}>
+      <h2 id="rr-h">{t('recs.ruleDelTitle')}</h2>
+      <p id="rr-p">{t('recs.ruleDelText', { title: askR.title })}</p>
+      <button type="button" class="chk" role="checkbox" aria-checked={upc} data-k="upcoming" onclick={() => (upc = !upc)}>
+        <i aria-hidden="true">{upc ? '✓' : ''}</i>{t('recs.ruleDelUp')}
+      </button>
+      <div class="dacts">
+        <button type="button" data-k="cancel" onclick={() => closeRule(false)}>{t('common.cancel')}</button>
+        <button type="button" data-k="delete" class="warn" onclick={() => closeRule(true)}>{t('recs.delYes')}</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if ask}
   <div class="back">
@@ -519,6 +644,45 @@
   }
   h1:focus {
     outline: none;
+  }
+  /* dev103 series rule cards: text only (no picture) */
+  .rbody {
+    display: block;
+    width: 100%;
+    padding: 12px 12px 0;
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    cursor: default;
+    color: inherit;
+  }
+  .rbody .meta {
+    margin-top: 4px;
+  }
+  .card .rbody:hover:not(:disabled) {
+    background: none;
+  }
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    border-radius: 8px;
+  }
+  .chk i {
+    display: inline-grid;
+    place-items: center;
+    width: 1.1em;
+    height: 1.1em;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-style: normal;
+    font-size: 0.85em;
+  }
+  :global(html.tv) .rbody {
+    padding-bottom: 12px;
+    cursor: pointer;
   }
   /* dev101 TV: one row per group (Home row style), one focus stop per card, actions in the card menu */
   :global(html.tv) .grid {

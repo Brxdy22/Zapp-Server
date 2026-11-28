@@ -82,7 +82,7 @@ test('wiring: one focus stop per card, rows, first focus, hold / menu key, focus
   assert.match(s, /oncontextmenu=/);
   assert.match(s, /data-nav-row=\{TV \? '' : undefined\}/);
   assert.match(s, /data-nav-first=\{isFirst \? '' : undefined\}/);
-  assert.match(s, /<h1 tabindex="-1" data-nav-first=\{items && !total \? '' : undefined\}>/);
+  assert.match(s, /<h1 tabindex="-1" data-nav-first=\{items && !total && !rules\?\.length \? '' : undefined\}>/); // dev103: rules row first
   assert.match(s, /openActs\(anchor, cardActs\(it, can, KID\)/);
   assert.match(s, /nextFocus\(g, cap, it\.id\)/);
   assert.match(s, /if \(mine\) refocus\(nx\)/);

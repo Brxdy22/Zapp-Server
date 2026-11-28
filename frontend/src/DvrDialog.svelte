@@ -7,23 +7,53 @@
   // dev101 S6 (TV): GoBack / BrowserBack keys = Back too, Tab stays inside, a held OK that opened it never
   // presses a button (key repeat), 10-foot type (countdown big), focus back where it was (else the page's spot).
   import { onMount } from 'svelte';
-  import { t, tp } from './i18n.svelte.js';
+  // dev103 S7 series: "Record series" (title, New episodes only (default) / All, a live preview: count + next 3
+  // shows from the guide; Cancel default, Create) and "Stop recording series" (also remove upcoming: on). The
+  // player opens it with no title: the preview answers with the show on air now.
+  import { t, tp, locale } from './i18n.svelte.js';
   import { DV, closeDlg, recordAnyway, answerAsk } from './dvr.svelte.js';
+  import { previewRule, createRule, deleteRule } from './dvrrules.js';
+  import { seriesInit, seriesStep, seriesCan } from './dvrseries.js';
   import { dlgInit, dlgStep, conflictText } from './dvrcore.js';
 
   const d = DV.dlg;
-  let st = $state(dlgInit(d.kind, d.data, Date.now()));
+  let st = $state(d.kind === 'series' ? seriesInit(d.data) : dlgInit(d.kind, d.data, Date.now()));
   let dlg;
   const ct = d.kind === 'conflict' ? conflictText(d.data.conflict) : null;
+  const SER = d.kind === 'series';
+  const STOP = SER && !!d.data.stop;
 
   function finish(choice) {
-    st = dlgStep(st, choice === 'close' ? 'close' : 'answer', choice);
+    st = (SER ? seriesStep : dlgStep)(st, choice === 'close' ? 'close' : 'answer', choice);
     if (!st.done) return;
     closeDlg();
     if (d.kind === 'conflict') {
       if (st.done === 'record') recordAnyway(d.data.body);
+    } else if (SER) {
+      if (st.done === 'create') createRule({ title: st.title, title_mode: 'exact', mode: st.mode, ch: d.data.ch });
+      else if (st.done === 'stop') deleteRule(d.data.stop.id, st.upcoming);
     } else if (st.done === 'allow' || st.done === 'skip') answerAsk(d.data, st.done);
   }
+
+  // preview: one POST on open and per mode change (latest answer wins); nothing while the dialog is closed
+  let pseq = 0;
+  async function preview() {
+    const my = ++pseq;
+    const body = { mode: st.mode, title_mode: 'exact', ch: d.data.ch };
+    if (st.title) body.title = st.title;
+    const r = await previewRule(body);
+    if (my !== pseq || st.done) return;
+    if (r.ok) st = seriesStep(st, 'preview', r.d);
+    else if (r.status === 404 && r.d && 'title' in r.d) st = seriesStep(st, 'preview', { none: true, count: 0, next: [] });
+    else st = seriesStep(st, 'preview', { error: r.d?.error || (r.status ? `HTTP ${r.status}` : '-'), count: 0, next: [] });
+  }
+  function pickMode(m) {
+    if (m === st.mode) return;
+    st = seriesStep(st, 'mode', m);
+    preview();
+  }
+  const fmt = new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const when = (x) => fmt.format(new Date(x.start * 1000));
   function key(e) {
     if (e.key === 'Enter' && e.repeat) return e.preventDefault(); // a held OK (TV) never answers by itself
     if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
@@ -43,6 +73,7 @@
   onMount(() => {
     const back = document.activeElement;
     dlg?.querySelector(`[data-k="${st.focus}"]`)?.focus({ preventScroll: true });
+    if (SER && !STOP) preview();
     let iv = 0;
     if (d.kind === 'ask')
       iv = setInterval(() => {
@@ -65,6 +96,41 @@
       <div class="acts">
         <button type="button" data-k="cancel" onclick={() => finish('cancel')}>{t('common.cancel')}</button>
         <button type="button" data-k="record" class="warn" onclick={() => finish('record')}>{t('dvr.recordAnyway')}</button>
+      </div>
+    {:else if SER && STOP}
+      <h2 id="dv-h">{t('dvr.series.stopTitle')}</h2>
+      <p id="dv-p">{t('dvr.series.stopText', { title: st.title })}</p>
+      <button type="button" class="chk" role="checkbox" aria-checked={st.upcoming} data-k="upcoming" onclick={() => (st = seriesStep(st, 'upcoming'))}>
+        <i aria-hidden="true">{st.upcoming ? '✓' : ''}</i>{t('dvr.series.upcoming')}
+      </button>
+      <div class="acts">
+        <button type="button" data-k="cancel" onclick={() => finish('cancel')}>{t('common.cancel')}</button>
+        <button type="button" data-k="stop" class="warn" onclick={() => finish('stop')}>{t('dvr.series.stop')}</button>
+      </div>
+    {:else if SER}
+      <h2 id="dv-h">{t('dvr.series.title')}</h2>
+      <p class="name">{st.title || (st.prev ? '' : '…')}{d.data.channel ? ` · ${d.data.channel}` : ''}</p>
+      <div class="modes" role="radiogroup" aria-label={t('dvr.series.title')}>
+        <button type="button" role="radio" aria-checked={st.mode === 'new'} data-k="new" onclick={() => pickMode('new')}>{t('dvr.series.new')}</button>
+        <button type="button" role="radio" aria-checked={st.mode === 'all'} data-k="all" onclick={() => pickMode('all')}>{t('dvr.series.all')}</button>
+      </div>
+      <p id="dv-p" class="sub" aria-live="polite">
+        {#if !st.prev}{t('dvr.series.looking')}
+        {:else if st.prev.none}{t('dvr.series.noTitle')}
+        {:else if st.prev.error}{t('dvr.series.failed', { error: st.prev.error })}
+        {:else if st.prev.epg === false}{t('dvr.series.noEpg')}
+        {:else if !st.prev.count}{t('dvr.series.none')}
+        {:else if st.prev.more}{t('dvr.series.countMore', { n: st.prev.count })}
+        {:else}{tp('dvr.series.count', st.prev.count, { n: st.prev.count })}{/if}
+      </p>
+      {#if st.prev?.next?.length}
+        <ul class="next">
+          {#each st.prev.next as x (x.start)}<li><b>{when(x)}</b> {x.sub || x.title}</li>{/each}
+        </ul>
+      {/if}
+      <div class="acts">
+        <button type="button" data-k="cancel" onclick={() => finish('cancel')}>{t('common.cancel')}</button>
+        <button type="button" data-k="create" class="go" aria-disabled={!seriesCan(st)} onclick={() => finish('create')}>{t('dvr.series.create')}</button>
       </div>
     {:else}
       <h2 id="dv-h">{t('dvr.askTitle', { title: d.data.title || '' })}</h2>
@@ -154,6 +220,53 @@
   }
   button.warn {
     border-color: #c0392b;
+  }
+  button.go {
+    border-color: var(--accent);
+  }
+  button[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .name {
+    font-weight: 600;
+  }
+  .modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .modes button[aria-checked='true'] {
+    background: var(--accent);
+    color: var(--on-accent, #fff);
+    border-color: transparent;
+  }
+  .next {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 0.9em;
+  }
+  .next li {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    align-self: flex-start;
+    border-radius: 8px;
+  }
+  .chk i {
+    display: inline-grid;
+    place-items: center;
+    width: 1.1em;
+    height: 1.1em;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-style: normal;
+    font-size: 0.85em;
   }
   button:focus-visible {
     outline: 2px solid var(--accent);

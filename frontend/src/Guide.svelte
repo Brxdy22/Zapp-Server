@@ -22,7 +22,8 @@
   import { isColl, collSets, groupOk, collItems, memberOf } from './chancoll.js';
   import { RC } from './recent.svelte.js';
   import { hasRem, toggleReminder } from './reminders.svelte.js';
-  import { DV, fromGuide, recMark, record, cancelRec, stopRec, progBody } from './dvr.svelte.js';
+  import { DV, fromGuide, recMark, record, cancelRec, stopRec, progBody, ruleOf, openSeries } from './dvr.svelte.js';
+  import { seriesOk } from './dvrcore.js';
   import Star from './Star.svelte';
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
@@ -801,6 +802,12 @@
       if (!m) items.push({ label: tt('guide.rec'), run: () => record(progBody(ch, prog)) });
       else if (m.rec) items.push({ label: tt('guide.recStop'), run: () => stopRec(m.id) });
       else items.push({ label: tt('guide.recCancel'), run: () => cancelRec(m.id) });
+    }
+    // dev103 S7: Record series (a Dispatcharr series rule on this channel), or Stop recording series when one exists
+    if (DV.ok && seriesOk(prog)) {
+      const rule = ruleOf(prog.title, ch.id);
+      if (rule) items.push({ label: tt('guide.recSeriesStop'), run: () => openSeries({ stop: rule, title: rule.title, ch: ch.id }) });
+      else items.push({ label: tt('guide.recSeries'), run: () => openSeries({ title: prog.title, ch: ch.id, channel: ch.name }) });
     }
     // Hide (Settings > Hidden brings it back): this profile only, the row leaves the list at once
     items.push({ label: tt('guide.hideCh'), run: () => hideIt('channel', ch.id) });

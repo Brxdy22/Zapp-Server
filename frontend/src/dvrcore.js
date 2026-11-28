@@ -6,7 +6,7 @@ export const SOON = 5 * 60000; // ms: a start this close (or just past) turns th
 export const LATE = 3 * 60000; // ms after a start the reads keep going (an ask lives 60 s from T-90; defers move it)
 export const LIST_EVERY = 5 * 60000; // ms: the marker list is read again at most this often while a player is open
 export const OVERLAP = 60000; // ms a recording must cover a cell to mark it (no sliver at a boundary)
-export const DEFAULT_FOCUS = { conflict: 'cancel', ask: 'skip' }; // safe choices: never record over / stop by default
+export const DEFAULT_FOCUS = { conflict: 'cancel', ask: 'skip', series: 'cancel' }; // safe choices: never record over / stop by default
 
 /** Header text -> [{ch, s, e, id, rec}] (ms), or null when absent / junk (DVR not usable). */
 export function parseMarks(h) {
@@ -161,3 +161,48 @@ export const REC_DONE = ['completed', 'stopped', 'interrupted']; // with a file:
 export const recPlayable = (it) => !!it && (it.status === 'recording' || (REC_DONE.includes(it.status) && it.play !== false));
 /** Hash of the recording player (full page, VodPlayer kind 'rec'). */
 export const recHash = (id) => `#/vod/rec/${Number(id)}/play`;
+
+// ---------- dev103 S7 series rules ----------
+// Guide header X-Zapp-Dvr-Rules: [[title, ch or 0, id, mode, title_mode], ...] (absent = keep what we have).
+/** Header text -> [{title, ch, id, mode, tm}], or null when absent / junk. */
+export function parseRules(h) {
+  if (typeof h !== 'string' || !h) return null;
+  let a;
+  try {
+    a = JSON.parse(h);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(a)) return null;
+  const out = [];
+  for (const m of a)
+    if (Array.isArray(m) && typeof m[0] === 'string' && m[0] && Number.isInteger(m[1]) && typeof m[2] === 'string')
+      out.push({ title: m[0], ch: m[1], id: m[2], mode: m[3] === 'new' ? 'new' : 'all', tm: m[4] === 'contains' ? 'contains' : 'exact' });
+  return out;
+}
+/** GET /api/dvr/rules items -> the same shape. */
+export const rulesOfItems = (items) =>
+  (Array.isArray(items) ? items : []).filter((r) => r && r.id && r.title && !r.desc).map((r) => ({ title: r.title, ch: r.ch || 0, id: r.id, mode: r.mode, tm: r.title_mode === 'contains' ? 'contains' : 'exact' }));
+
+const fold = (s) => String(s || '').trim().toLowerCase();
+/** The rule recording this programme title on channel ch (exact: same title, any case; contains: part of it), or
+ *  null. Rules pinned to another channel do not count; ch 0 = every channel. */
+export function ruleFor(rules, title, ch) {
+  const t = fold(title);
+  if (!t || !Array.isArray(rules)) return null;
+  for (const r of rules) {
+    if (r.ch && Number(ch) !== r.ch) continue;
+    const a = fold(r.title);
+    if (r.tm === 'contains' ? t.includes(a) : t === a) return r;
+  }
+  return null;
+}
+/** A guide programme can start a series: it has a title (gaps / "no information" cells cannot). */
+export const seriesOk = (p) => !!p && !p.none && fold(p.title).length > 0;
+
+/** Rules after this browser's pending writes: added ones shown, removed ones hidden, until the server agrees. */
+export function applyRulePend(list, pend, now) {
+  let out = (list || []).filter((r) => !(pend.gone.get(r.id)?.until > now));
+  for (const [id, r] of pend.add) if (r.until > now && !out.some((x) => x.id === id)) out = [...out, r];
+  return out;
+}
