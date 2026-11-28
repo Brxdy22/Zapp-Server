@@ -20,6 +20,7 @@
   import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
   import { mediaAction, seekDir, holdTarget } from './vodkeys.js';
+  import { fsAct } from './vodfs.js'; // dev102: full screen always on the stage (Zapp controls)
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt } from './i18n.svelte.js';
@@ -414,12 +415,35 @@
     setSetting('skipStep', STEPS[(STEPS.indexOf(step) + 1) % STEPS.length]);
   }
   const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
-  const fullscreen = () =>
-    document.fullscreenElement ? document.exitFullscreen?.() : video.parentElement.requestFullscreen?.();
+  // Full screen = the stage (video + Zapp controls). leaving: our own exit is on its way (fsAct below)
+  let leaving = false;
+  function exitFs() {
+    if (!document.fullscreenElement) return;
+    leaving = true;
+    document.exitFullscreen?.().catch(() => {});
+  }
+  const fullscreen = () => (document.fullscreenElement ? exitFs() : stageEl?.requestFullscreen?.().catch(() => {}));
+  // dev102: the browser's own Full Screen (Firefox right-click > Full Screen, native controls' button) takes the
+  // bare <video>: no Zapp control can show there, a mouse move woke nothing visible. Move it to the stage at once
+  // (nested request; Firefox allows it); refused (Chromium: no user gesture left): the native controls stand in
+  // until it ends. Our exit pops one level back onto that video: leave it too. One listener, fullscreen changes only.
+  $effect(() => {
+    if (TV) return;
+    const on = () => {
+      const a = fsAct(document.fullscreenElement, stageEl, video, leaving);
+      if (a === 'reset') {
+        leaving = false;
+        if (video?.controls) video.controls = false;
+      } else if (a === 'exit') document.exitFullscreen?.().catch(() => {});
+      else if (a === 'stage') stageEl?.requestFullscreen?.().catch(() => video && (video.controls = true));
+    };
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  });
 
   // Full -> mini: leave the play route (back to the page Play came from)
   function collapse() {
-    if (document.fullscreenElement) document.exitFullscreen?.();
+    exitFs();
     if (!full) return;
     if (V.back) {
       V.back = false;
