@@ -1409,6 +1409,26 @@ async def vod_info(request):
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
 
+def marks_body(info) -> bytes:
+    """dev112 skip marks body of a cached probe: {"marks": [{type, start, end}]} ([] when none / old probe)."""
+    m = (info or {}).get("marks")
+    return json.dumps({"marks": m if isinstance(m, list) else []}, separators=(",", ":")).encode()
+
+
+async def vod_marks(request):
+    """dev112 (F4): GET /api/vod/{movies|episodes}/<id>/marks -> skip marks from the cached probe only (never a
+    probe, never a source open: no marks before the first play). ETag + 304. Kids: same title gate as playback
+    (kidvod path ids)."""
+    mid = _key(request)
+    info = await asyncio.to_thread(request.app.state.vod._cached_info, mid)
+    body = marks_body(info)
+    tag = '"m' + hashlib.blake2s(body, digest_size=8).hexdigest() + '"'
+    h = {"ETag": tag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == tag:
+        return Response(status_code=304, headers=h)
+    return Response(body, media_type="application/json", headers=h)
+
+
 def _busy(account, rec=None):
     """503 for a picked source with no free slot: the player says "Source busy" with a retry (no fallback).
     dev106: rec = {rec, title} when the slot is held for a recording about to start (same retry loop)."""
@@ -2208,6 +2228,7 @@ app = Starlette(
         Route("/api/vod/liked/{kind}/{id:int}", vod_liked_one, methods=["PUT", "DELETE"]),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
+        Route("/api/vod/movies/{mid:int}/marks", vod_marks),  # dev112 skip marks
         Route("/api/vod/movies/{mid:int}/details", vod_details),
         Route("/api/vod/person/{tid:int}", vod_person),
         Route("/api/vod/trailer", vod_trailer),
@@ -2223,6 +2244,7 @@ app = Starlette(
         Route("/api/vod/series/{sid:int}/refresh", series_refresh, methods=["POST"]),
         Route("/api/vod/still/{eid:int}", vod_still),
         Route("/api/vod/episodes/{eid:int}/info", vod_info),
+        Route("/api/vod/episodes/{eid:int}/marks", vod_marks),  # dev112 skip marks
         Route("/api/vod/episodes/{eid:int}/play", vod_play),
         Route("/api/vod/episodes/{eid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
         Route("/api/vod/episodes/{eid:int}/subs/{n:int}", vod_subs),

@@ -32,6 +32,9 @@
   import { aoImg } from './audioonly.js';
   import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS, START_MS } from './vodretry.js';
   import { followPlay } from './moved.js';
+  import { P as PR } from './profiles.svelte.js';
+  import { putPref } from './prefput.js';
+  import { plan as skipPlan, showing, autoSkip, creditsUp, target as skipTarget, learn, learnKey, labelKey, GRACE, ADJUST_MS } from './skipmarks.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -119,8 +122,81 @@
     if (beacon && navigator.sendBeacon?.(to, body)) return;
     fetch(to, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
   }
+  // dev112 (F4) skip intro / recap / credits (skipmarks.js): plan built once per title from info.marks (+ the
+  // learned intro of the series + season, or a plain +85 s Skip intro on episodes); timeupdate only compares <= 7
+  // ranges and writes state when the shown mark changes. Off: Settings > Skip buttons (prefs skipBtn).
+  const skipOn = $derived(PR.prefs?.skipBtn !== false);
+  let skipP = [];
+  let skipDone = new Set();
+  let skipI = $state(-1); // mark whose button shows (-1 none)
+  let credits = $state(false); // credits started: the Up Next countdown runs before the end
+  let credAt = 0;
+  let pend = null; // {key, s, e, until}: a learned intro waiting ADJUST_MS for a correcting seek
+  let pendT = 0;
+  function skipInit() {
+    skipDone = new Set();
+    skipI = -1;
+    credits = false;
+    skipP = rec || !info ? [] : skipPlan({ marks: info.marks, ep, key: ep ? learnKey(info.series, info.season) : '', learned: PR.prefs?.skipLearn });
+  }
+  function skipTick(t) {
+    if (!skipP.length) return;
+    if (credits && t < credAt - GRACE) ((credits = false), stopCd()); // sought back out of the credits
+    if (!skipOn) return skipI !== -1 && (skipI = -1);
+    const a = autoSkip(skipP, t, skipDone, PR.prefs?.skipAuto === true);
+    if (a >= 0) {
+      skipDone.add(a);
+      skipI = -1;
+      seek(skipP[a].to);
+      return;
+    }
+    let i = showing(skipP, t, skipDone);
+    const m = i >= 0 ? skipP[i] : null;
+    if (m?.type === 'credits' && ep && info?.next && auto) {
+      i = -1; // Up Next on: no Skip credits button, the countdown starts with the credits
+      if (creditsUp(m, t, info.next, auto) && !credits) {
+        skipDone.add(skipP.indexOf(m));
+        credits = true;
+        credAt = m.start;
+        clearInterval(cdT);
+        cd = 8;
+        cdT = setInterval(() => --cd <= 0 && goNext(), 1000);
+      }
+    }
+    if (i !== skipI) skipI = i;
+  }
+  function doSkip() {
+    const i = skipI;
+    if (i < 0 || !video) return;
+    const m = skipP[i];
+    const t = video.currentTime;
+    skipDone.add(i);
+    skipI = -1;
+    const to = skipTarget(m, t);
+    const key = ep && m.type === 'intro' && m.src !== 'chapter' ? learnKey(info?.series, info?.season) : '';
+    if (key) {
+      commitLearn();
+      pend = { key, s: t, e: to, until: performance.now() + ADJUST_MS };
+      pendT = setTimeout(commitLearn, ADJUST_MS);
+    }
+    seek(to);
+  }
+  function onSeeked() {
+    if (!pend || performance.now() > pend.until) return;
+    const p = video.currentTime;
+    if (p > pend.s + 5) pend.e = p; // a correction after the jump (learn() checks the range)
+  }
+  function commitLearn() {
+    clearTimeout(pendT);
+    const p = pend;
+    pend = null;
+    const n = p && learn(PR.prefs?.skipLearn, p.key, p.s, p.e);
+    if (n) putPref('skipLearn', n);
+  }
+  $effect(() => () => commitLearn());
   function onTime() {
     cur = video.currentTime;
+    skipTick(cur);
     if (cur > 0) lastPos = cur;
     if (steadyAt && rt.tries && performance.now() - steadyAt > STEADY_MS) rt.reset();
     if (!video.paused && performance.now() - lastRep > REPORT) report();
@@ -217,6 +293,7 @@
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
+        skipInit();
         if (d.resume?.pos > 0 && !fromStart() && !quiet) resumeAt = Math.max(0, d.resume.pos - 3);
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
@@ -661,6 +738,15 @@
     const dir = seekDir(e);
     if (dir) return (holdKey(e, dir), true);
     // OK with the controls hidden: play / pause, the bar shows (wake above) and focus stays on the stage
+    // dev112: a marked range's skip button holds OK; the plain +85 s guess does not (OK stays play / pause in an
+    // episode's first 3 min): Up focuses it, OK presses it, Back hides the controls as always
+    const sm = skipI >= 0 ? skipP[skipI] : null;
+    if (k === 'Enter' && !e.repeat && sm && sm.src !== 'manual') return (doSkip(), true);
+    if (k === 'ArrowUp' && sm?.src === 'manual') {
+      queueMicrotask(() => root?.querySelector('.skipb')?.focus({ preventScroll: true }));
+      return true;
+    }
+    if (k === 'Enter' && !e.repeat && credits && info?.next) return (goNext(), true);
     if (k === 'Enter') return (e.repeat || toggle(), true);
     if (k === 'ArrowUp' || k === 'ArrowDown') return (ctlFocus(), true);
     return false;
@@ -698,7 +784,8 @@
       e.preventDefault();
       return;
     }
-    if (k === ' ' || k === 'k') toggle();
+    if (k === 'Enter' && skipI >= 0 && t.tagName !== 'BUTTON') doSkip(); // dev112
+    else if (k === ' ' || k === 'k') toggle();
     else if (k === 'ArrowLeft' || k === 'j') skip(-step);
     else if (k === 'ArrowRight' || k === 'l') skip(step);
     else if (k === 'f') fullscreen();
@@ -944,6 +1031,7 @@
       onvolumechange={onVolume}
       onerror={onError}
       onended={onEnded}
+      onseeked={onSeeked}
     ></video>
 
     {#if AO.on}
@@ -959,12 +1047,16 @@
       <div class="center">{status || tt('vod.buffering')}</div>
     {/if}
     {#if note}<div class="note" role="status">{note}</div>{/if}
-    {#if ended && info?.next && !error}
+    {#if full && skipI >= 0 && !error && !ended}
+      <!-- dev112 (F4): TV: OK on the stage presses it (tvKey), Back still leaves; hides at the range end -->
+      <button class="skipb" class:tvf={TV && idle && skipP[skipI]?.src !== 'manual'} onclick={doSkip} onpointerdown={stop}>{tt(labelKey(skipP[skipI]?.type))}</button>
+    {/if}
+    {#if (ended || credits) && info?.next && !error}
       <div class="err nextup">
         <p>{tt('vod.upNext', { name: nextText })}</p>
         <div>
           <button onclick={goNext}>{cd ? tt('vod.playNow', { n: cd }) : tt('vod.nextEp')}</button>
-          {#if cd}<button onclick={stopCd}>{tt('common.cancel')}</button>{/if}
+          {#if cd}<button onclick={() => (stopCd(), (credits = false))}>{tt('common.cancel')}</button>{/if}
         </div>
       </div>
     {/if}
@@ -1328,6 +1420,33 @@
   }
   .nextup {
     background: rgba(0, 0, 0, 0.55);
+  }
+  /* dev112 skip intro / recap / credits */
+  .skipb {
+    position: absolute;
+    right: 24px;
+    bottom: 96px;
+    z-index: 7;
+    padding: 10px 20px;
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    border-radius: 8px;
+    background: rgba(20, 20, 20, 0.85);
+    color: #fff;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .skipb:hover,
+  .skipb:focus-visible,
+  .skipb.tvf {
+    background: #fff;
+    color: #111;
+  }
+  :global(html.tv) .skipb {
+    right: 6%;
+    bottom: 14%;
+    font-size: 1.25rem;
+    padding: 14px 28px;
   }
   .ctl input[type='range'] {
     width: 90px;

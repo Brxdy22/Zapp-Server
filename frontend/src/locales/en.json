@@ -49,6 +49,10 @@
       "skipAria": "Skip step in seconds",
       "autoNext": "Autoplay next episode",
       "autoNextHint": "Short countdown at the end of an episode.",
+      "skipBtn": "Skip buttons",
+      "skipBtnHint": "Skip intro, recap and credits when a title marks them; episodes without marks get a Skip intro button in the first 3 minutes.",
+      "skipAuto": "Auto-skip intro",
+      "skipAutoHint": "Jump over a marked intro by itself. Off by default.",
       "trailers": "Trailers on title pages",
       "trailersHint": "Movie and series pages play the trailer behind the title, with sound at your player volume. Never on kid profiles. Trailers load from YouTube: your device address is visible to Google.",
       "trailersTv": "Trailers on TV",
@@ -1409,6 +1413,11 @@
     "exitAria": "Exit: stop playback",
     "exitTitle": "Exit (stop playback)",
     "upNext": "Up next: {name}",
+    "skip": {
+      "intro": "Skip intro",
+      "recap": "Skip recap",
+      "credits": "Skip credits"
+    },
     "playNow": "Play now ({n})",
     "nextEp": "Next episode",
     "tryMode": "Try {mode}",

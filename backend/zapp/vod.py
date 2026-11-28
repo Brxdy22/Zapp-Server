@@ -40,6 +40,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from .dispatcharr import ajson
+from . import skipmarks
 from .quality import video_extra
 
 log = logging.getLogger("zapp.vod")
@@ -940,7 +941,8 @@ class Vod:
             "ffprobe", "-v", "error", "-show_entries",
             "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
             ",color_transfer,color_primaries:stream_side_data=side_data_type"  # quality badges (quality.py)
-            ":stream_tags=language,title:stream_disposition=default,forced",
+            ":stream_tags=language,title:stream_disposition=default,forced"
+            ":chapter=start_time,end_time:chapter_tags=title",  # dev112 skip marks (skipmarks.py), same run
             "-of", "json", url, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         self.procs[mid] = proc
         try:
@@ -976,6 +978,8 @@ class Vod:
             "probe_ms": int((time.time() - t0) * 1000), "probed": int(time.time()),
             "acct": rel.get("account"),
         }
+        chs = d.get("chapters") or []
+        info["marks"] = skipmarks.chapters(chs, dur)  # dev112: [] = none (the key says "probed with chapters")
         if m.get("sid"):  # episode: its series (quality badge of the series tile)
             info["sid"] = m["sid"]
         info["auto"] = pick_mode(info)
@@ -988,8 +992,9 @@ class Vod:
             self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
                             (f"vodinfo:{mid}@{rel['account']}", row, now))
         self.db.commit()
-        log.info("%s: probed %s %s/%s -> %s (%d ms)", m.get("name"), info["format"],
-                 v and v.get("codec_name"), a and a.get("codec_name"), info["auto"], info["probe_ms"])
+        log.info("%s: probed %s %s/%s -> %s (%d ms, chapters %d, marks %s)", m.get("name"), info["format"],
+                 v and v.get("codec_name"), a and a.get("codec_name"), info["auto"], info["probe_ms"], len(chs),
+                 ",".join(x["type"] for x in info["marks"]) or "-")
         return info
 
     async def encoder(self) -> str:

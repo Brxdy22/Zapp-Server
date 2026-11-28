@@ -262,7 +262,8 @@ class Shows:
         e = await self.episode(eid)
         if e is None:
             return {}
-        out = {"series": e.get("sid"), "sname": e.get("sname"), "label": _label(e), "title": self._title(e),
+        out = {"series": e.get("sid"), "sname": e.get("sname"), "season": e.get("s"), "label": _label(e),
+               "title": self._title(e),
                "next": None, "prev": None}
         info = e.get("sid") and await self._info(e["sid"])
         i = e.get("i")

@@ -9,7 +9,8 @@
   import C3Settings from './C3Settings.svelte';
   import { who } from './session.js';
   import { shows } from './access.js';
-  import { sfx } from './profiles.svelte.js';
+  import { sfx, P as PR } from './profiles.svelte.js';
+  import { putPref } from './prefput.js';
   import { t, locale, locales, setLocale, lazy } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
   import { TV, CHKEYS, chMode, fireTV, TVTEXT } from './tv.js';
@@ -279,6 +280,17 @@
           <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
           {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
         </div>
+        <!-- dev112 (F4): per profile (prefs skipBtn / skipAuto) -->
+        <div class="row">
+          <div class="lbl"><b>{t('settings.player.skipBtn')}</b><small>{t('settings.player.skipBtnHint')}</small></div>
+          {@render toggle(PR.prefs?.skipBtn !== false, () => putPref('skipBtn', PR.prefs?.skipBtn === false), t('settings.player.skipBtn'))}
+        </div>
+        {#if PR.prefs?.skipBtn !== false}
+          <div class="row">
+            <div class="lbl"><b>{t('settings.player.skipAuto')}</b><small>{t('settings.player.skipAutoHint')}</small></div>
+            {@render toggle(PR.prefs?.skipAuto === true, () => putPref('skipAuto', PR.prefs?.skipAuto !== true), t('settings.player.skipAuto'))}
+          </div>
+        {/if}
         {#each ['trailers', 'trailersTv'] as k (k)}
           <div class="row">
             <div class="lbl"><b>{t(`settings.player.${k}`)}</b><small>{t(`settings.player.${k}Hint`)}</small></div>
