@@ -218,3 +218,21 @@ export function applyRulePend(list, pend, now) {
   for (const [id, r] of pend.add) if (r.until > now && !out.some((x) => x.id === id)) out = [...out, r];
   return out;
 }
+
+// ---------- dev105 slot ask answer order ----------
+/** POST the answer first; only an accepted allow closes the viewer's tiles (close()). A 404 / expired / failed
+ *  answer keeps the stream and says why: -> 'ok' | 'gone' | 'err'. */
+export async function answerSteps(choice, post, close) {
+  const r = await post();
+  if (!r || !r.ok) return r && (r.status === 404 || r.status === 410) ? 'gone' : 'err';
+  if (choice === 'allow') close();
+  return 'ok';
+}
+
+/** A Set kept to its newest n entries (insertion order): the ask dialog's "seen" keys. */
+export function seenAdd(set, key, n = 50) {
+  set.add(key);
+  while (set.size > n) set.delete(set.values().next().value);
+  return set;
+}
+

@@ -5,7 +5,7 @@
 // DV.ok is false for kid profiles (the server sends no markers) and while the DVR is unreachable: all hidden.
 import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
 import { applyPend, prunePend, busyKey, PEND_MS, recPlayable } from './dvrcore.js';
-import { parseRules, rulesOfItems, ruleFor, applyRulePend, isDiskLow, diskInfo } from './dvrcore.js';
+import { parseRules, rulesOfItems, ruleFor, applyRulePend, isDiskLow, diskInfo, answerSteps, seenAdd } from './dvrcore.js';
 import { play as playVod, seed } from './vod.svelte.js';
 import { T, P, closeTile, exit } from './player.svelte.js';
 
@@ -52,8 +52,27 @@ export function fromGuide(r) {
   }
   DV.ok = true;
   set(m);
+  // dev105: a cut rules header (too many rules for ~4 KB of headers) carries the whole list's tag: read
+  // GET /api/dvr/rules once per tag and keep that memo (never the cut header over it)
+  const more = r?.headers?.get?.('x-zapp-dvr-rules-more');
+  if (more) {
+    if (more !== rulesMore) (rulesMore = more), fetchRules(more);
+    return;
+  }
+  rulesMore = '';
   const rs = parseRules(r?.headers?.get?.('x-zapp-dvr-rules')); // dev103: absent = keep the memo we have
   if (rs) setRules(rs);
+}
+let rulesMore = '';
+async function fetchRules(tag) {
+  try {
+    const r = await fetch('/api/dvr/rules');
+    const d = r.ok ? await r.json() : null;
+    if (tag === rulesMore && Array.isArray(d?.rules)) setRules(d.rules);
+    else if (tag === rulesMore) rulesMore = ''; // failed: try again on the next guide answer
+  } catch {
+    if (tag === rulesMore) rulesMore = '';
+  }
 }
 
 /** Red dot of a guide cell (reactive on the marker version; no marks = one Map miss). */
@@ -224,28 +243,34 @@ async function readAsks() {
   if (!r.ok || DV.dlg) return;
   const a = asksFor(r.d?.asks, T.map((t) => t.ch?.id)).find((x) => !seen.has(`${x.rec}:${x.expires}`));
   if (!a) return;
-  seen.add(`${a.rec}:${a.expires}`);
+  seenAdd(seen, `${a.rec}:${a.expires}`); // dev105: bounded (newest 50)
   openDlg('ask', a);
 }
 
-/** The viewer's answer. allow: this player's tiles on the asked channels close first (so they do not reopen the
- *  slot), then the server stops the job. skip: the server moves the recording. A dialog that runs out sends
- *  nothing (the server skips by itself): allow is only ever sent from the Allow button. */
+/** The viewer's answer. dev105: the answer is POSTed first; only when the server took it does allow close this
+ *  player's tiles on the asked channels (the server stops the job). A 404 (ran out / answered elsewhere) or a failed
+ *  POST keeps the stream and says so. skip: the server moves the recording. A dialog that runs out sends nothing
+ *  (the server skips by itself): allow is only ever sent from the Allow button. */
 export async function answerAsk(a, choice) {
   if (choice !== 'allow' && choice !== 'skip') return;
   const vic = new Set(a.victims || []);
   const ch = T.find((t) => t.ch && vic.has(t.ch.id))?.ch.id;
-  if (choice === 'allow') {
-    const on = T.map((t, i) => (t.ch ? i : -1)).filter((i) => i >= 0);
-    const hit = on.filter((i) => vic.has(T[i].ch.id));
-    if (hit.length && hit.length === on.length) exit();
-    else for (const i of hit.reverse()) closeTile(i);
-  }
-  const r = await call('POST', `/api/dvr/asks/${a.rec}`, ch ? { answer: choice, ch } : { answer: choice });
-  if (r.ok) {
+  let r = null;
+  const res = await answerSteps(
+    choice,
+    async () => (r = await call('POST', `/api/dvr/asks/${a.rec}`, ch ? { answer: choice, ch } : { answer: choice })),
+    () => {
+      const on = T.map((t, i) => (t.ch ? i : -1)).filter((i) => i >= 0);
+      const hit = on.filter((i) => vic.has(T[i].ch.id));
+      if (hit.length && hit.length === on.length) exit();
+      else for (const i of hit.reverse()) closeTile(i);
+    },
+  );
+  if (res === 'ok') {
     flash(choice === 'allow' ? 'dvr.toast.allowed' : 'dvr.toast.skipped', { title: a.title || '' });
     refresh();
-  }
+  } else if (res === 'gone') flash('dvr.toast.askGone');
+  else flash('dvr.toast.askFailed', { error: r?.d?.error || (r?.status ? `HTTP ${r.status}` : '-') });
 }
 export const closeDlg = () => (DV.dlg = null);
 

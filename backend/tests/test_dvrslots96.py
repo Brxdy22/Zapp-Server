@@ -16,7 +16,8 @@ from zapp.settings import Settings, clean
 import test_kids as tk
 
 NOW = 1_800_000_000
-A, B, C = 5, 21, 32  # account ids (as in the default dvrSlots map)
+A, B, C = 5, 21, 32  # account ids (test dvrSlots map; dev105: the shipped default is {})
+SLOTS = {"5": 2, "21": 2, "32": 2}
 
 
 def row(i, ch, start, end, status="scheduled", title=None):
@@ -84,7 +85,7 @@ class Predict(unittest.TestCase):
         self.assertEqual((v["ok"], v["limit"]), (False, 1))
 
     def test_limit_clamp_and_settings(self):
-        self.assertEqual(settings.DEFAULTS["dvrSlots"], {"5": 2, "21": 2, "32": 2})
+        self.assertEqual(settings.DEFAULTS["dvrSlots"], {})  # dev105: no install ids ship
         self.assertIs(settings.DEFAULTS["dvrGuard"], True)
         self.assertEqual(clean({"dvrSlots": {"5": 99, "21": -3, "32": 1}}), {"dvrSlots": {"5": 16, "32": 1}})
         for bad in ({"x": 2}, {"5": 1.5}, {"5": "2"}, [1], {"5": True}):
@@ -97,7 +98,7 @@ class Predict(unittest.TestCase):
         conn = sqlite3.connect(":memory:")
         s = Settings(conn)
         conn.execute("INSERT INTO settings (key, value) VALUES ('dvrSlots', '{\"5\": \"x\"}')")
-        self.assertEqual(s.get()["settings"]["dvrSlots"], {"5": 2, "21": 2, "32": 2})  # bad stored -> default
+        self.assertEqual(s.get()["settings"]["dvrSlots"], {})  # bad stored -> default
         s.put({"dvrSlots": {"5": 3}})
         self.assertEqual(s.get()["settings"]["dvrSlots"], {"5": 3})
         conn.close()
@@ -150,7 +151,7 @@ class FakeDvr:
 
 class FakeSettings:
     def __init__(self, **kw):
-        self.s = {**settings.DEFAULTS, **kw}
+        self.s = {**settings.DEFAULTS, "dvrSlots": SLOTS, **kw}
 
     def get(self):
         return {"settings": self.s}
@@ -273,3 +274,85 @@ class Routes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlotsDefault105(unittest.TestCase):
+    def test_dvrslots_default_empty(self):
+        """dev105: DEFAULTS dvrSlots = {}: the guard uses Dispatcharr's max_streams (>0), else no limit known."""
+        self.assertEqual(settings.DEFAULTS["dvrSlots"], {})
+        dc = FakeDc({10: chan("u10", "X", B), 11: chan("u11", "Y", A)})
+        src = SimpleNamespace(p2a={51: A, 52: B}, limits={A: 0, B: 2}, limit=lambda a: None)
+        g = dvrslots.Guard(dc, FakeDvr([]), SimpleNamespace(jobs={}), src,
+                           SimpleNamespace(get=lambda: {"settings": dict(settings.DEFAULTS)}))
+        self.assertEqual(g.real(), {})
+        v = asyncio.run(g.check(10, NOW, NOW + 600))
+        self.assertEqual((v["ok"], v["limit"]), (True, 2))  # Dispatcharr max_streams 2
+        v = asyncio.run(g.check(11, NOW, NOW + 600))
+        self.assertEqual((v["ok"], v["limit"]), (True, None))  # max_streams 0: no limit known, never blocks
+
+
+class GuardRetry105(unittest.TestCase):
+    def test_check_raising_near_start_retries(self):
+        """dev105: check() raising for a due start = retry in RETRY s (not IDLE), until the start passes; one
+        warning per minute, no spin."""
+        start = NOW + 60
+        g, dc, dv = guard([row(1, 10, start, start + 600)], {10: chan("u10", "X", A)})
+        calls = []
+
+        async def boom(*a, **k):
+            calls.append(1)
+            raise RuntimeError("x")
+
+        real = g.check
+        g.check = boom
+        with self.assertLogs("zapp.dvrslots", "WARNING") as lg:
+            self.assertEqual(asyncio.run(g.tick(NOW)), dvrslots.RETRY)
+            self.assertEqual(asyncio.run(g.tick(NOW + 3)), dvrslots.RETRY)
+            self.assertEqual(asyncio.run(g.tick(NOW + 6)), dvrslots.RETRY)
+        self.assertEqual(len([m for m in lg.output if "retrying" in m]), 1)
+        self.assertGreaterEqual(dvrslots.RETRY, 2)
+        self.assertLessEqual(dvrslots.RETRY, 5)
+        g.check = real  # recovered: decided once, normal sleep again
+        w = asyncio.run(g.tick(NOW + 9))
+        self.assertEqual(len(g.decisions), 1)
+        self.assertGreater(w, dvrslots.RETRY)
+        g.check = boom
+        self.assertGreater(asyncio.run(g.tick(start + 1)), dvrslots.RETRY)  # start passed: nothing due, no retry
+
+    def test_usage_or_list_failure_retries(self):
+        start = NOW + 60
+        g, dc, dv = guard([row(1, 10, start, start + 600)], {10: chan("u10", "X", A)})
+
+        async def bad():
+            raise RuntimeError("x")
+
+        asyncio.run(g.tick(NOW - 600))  # list read once, nothing due
+        u = g.usage
+        g.usage = bad
+        self.assertEqual(asyncio.run(g.tick(NOW)), dvrslots.RETRY)
+        g.usage = u
+        dv.list = bad
+        g.listed = float("-inf")
+        self.assertEqual(asyncio.run(g.tick(NOW + 3)), dvrslots.RETRY)  # stale rows still decide; list re-read soon
+        self.assertEqual(len(g.decisions), 1)
+
+    def test_defer_failure_retries_move_only(self):
+        start = NOW + 60
+        rows = [row(1, 10, start, start + 1800)]
+        status = {"channels": [{"channel_id": "u20", "m3u_profile_id": 51}, {"channel_id": "u30", "m3u_profile_id": 51}]}
+        g, dc, dv = guard(rows, {10: chan("u10", "X", A)}, status)
+        n = []
+
+        async def move(rid, new):
+            n.append(new)
+            if len(n) < 3:
+                raise RuntimeError("x")
+            return True
+
+        dv.move_start = move
+        self.assertEqual(asyncio.run(g.tick(NOW)), dvrslots.RETRY)  # no Zapp viewer: defer, move failed
+        self.assertEqual(asyncio.run(g.tick(NOW + 3)), dvrslots.RETRY)
+        asyncio.run(g.tick(NOW + 6))
+        self.assertEqual(len(n), 3)
+        self.assertEqual(len([d for d in g.decisions if d["decision"] == "defer"]), 1)  # noted once
+        self.assertEqual(g.retry_defer, set())

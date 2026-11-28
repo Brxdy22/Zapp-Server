@@ -191,6 +191,38 @@ class Rows(unittest.TestCase):
         self.assertNotIn(self.loose.get(r.json()["path"]).status_code, (401, 403))
         self.assertEqual(self.c.post("/api/tv/handoff", headers=h, json={"kind": "episode", "id": 70}).status_code, 200)
 
+    def test_kid_403_vod_sources_and_handoff(self):
+        """dev105: a kid profile gets 403 on POST /api/vod/<movies|episodes>/<id>/sources and /api/tv/handoff for
+        titles outside its caps; kid-allowed titles keep working; no ratings memo = no title at all."""
+        self.kid_on()
+        st = main._inner.state
+        picks = []
+
+        async def state(key):
+            return {"sources": [], "current": None, "pick": None}
+
+        async def set_pick(key, a):
+            picks.append((key, a))
+
+        st.sources = SimpleNamespace(state=state, set_pick=set_pick)
+        h = {"X-Zapp-Profile": str(self.kid)}
+        try:
+            for p in ("/api/vod/movies/2/sources", "/api/vod/episodes/71/sources"):
+                self.assertEqual(self.c.post(p, headers=h, json={"account": 5}).status_code, 403, p)
+            self.assertEqual(picks, [])
+            for p, k in (("/api/vod/movies/1/sources", 1), ("/api/vod/episodes/70/sources", "e70")):
+                self.assertEqual(self.c.post(p, headers=h, json={"account": None}).status_code, 200, p)
+            self.assertEqual(self.c.post("/api/vod/movies/2/sources", json={"account": 5}).status_code, 200)  # main
+            _, th = self.tv(self.kid)
+            self.assertEqual(self.c.post("/api/tv/handoff", headers=th, json={"kind": "movie", "id": 2}).status_code, 403)
+            self.assertEqual(self.c.post("/api/tv/handoff", headers=th, json={"kind": "movie", "id": 1}).status_code, 200)
+            del st.certs
+            self.assertEqual(self.c.post("/api/vod/movies/1/sources", headers=h, json={}).status_code, 403)
+            self.assertEqual(self.c.post("/api/tv/handoff", headers=th, json={"kind": "movie", "id": 1}).status_code, 403)
+        finally:
+            if hasattr(st, "sources"):
+                del st.sources
+
     def test_log_filter_drops_links(self):
         rec = SimpleNamespace(args=("1.2.3.4", "GET", "/api/vod/movies/1/play?mode=direct&st=1.m1.2.x", "1.1", 200))
         self.assertFalse(main._NoLiveAccess().filter(rec))

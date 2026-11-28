@@ -1623,6 +1623,8 @@
       "cancelled": "Recording cancelled",
       "allowed": "Recording {title} starts",
       "skipped": "Recording moved back",
+      "askGone": "Too late: the recording question ran out (your stream keeps playing)",
+      "askFailed": "Answer not sent ({error}): your stream keeps playing",
       "failed": "DVR: {error}",
       "deleted": "Recording deleted",
       "kidOn": "Kids can watch this recording",

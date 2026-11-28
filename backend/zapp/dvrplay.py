@@ -31,6 +31,7 @@ SEG_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}\.ts$")
 PL_TTL = 1.0  # s: one upstream playlist read serves every player of the recording (hls.js reloads every ~4 s)
 SEG_CACHE = 8  # processed segments kept (two players / hls.js retries never remux twice)
 FIX_AT_ONCE = 2
+KEEP_IDS = 32  # dev105: recordings whose live locks / audio flags are kept before old ones are pruned
 FIX_TIMEOUT = 20
 PL_MAX = 4 << 20
 SEG_MAX = 64 << 20
@@ -143,6 +144,8 @@ class RecLive:
         hit = self.pl.get(rid)
         if hit and time.monotonic() - hit[0] < PL_TTL:
             return hit[1]
+        if rid not in self.locks and len(self.locks) >= KEEP_IDS:
+            self.prune()
         lk = self.locks.setdefault(rid, asyncio.Lock())
         async with lk:
             hit = self.pl.get(rid)
@@ -189,6 +192,8 @@ class RecLive:
             t = ts_audio_type(data[:188 * 4000])
             aac = t in (AAC_ADTS, 0, None)  # AAC or no audio: as it is (None: no PMT here, the next one decides)
             if t is not None:
+                if len(self.aac) >= KEEP_IDS:
+                    self.prune()
                 self.aac[rid] = aac
             if not aac:
                 log.info("recording %s: audio type 0x%02x, segments remuxed to AAC", rid, t)
@@ -221,9 +226,22 @@ class RecLive:
                 return None
             return out
 
+    def prune(self):
+        """dev105: drop per-recording state of recordings no longer read (locks not held, audio flags without a
+        playlist memo): the maps stay small however many recordings were watched."""
+        live = set(self.pl)
+        for rid in [r for r, lk in self.locks.items() if not lk.locked() and r not in live]:
+            del self.locks[rid]
+        for rid in [r for r in self.aac if r not in live]:
+            del self.aac[rid]
+
     def forget(self, rid: int):
+        """A recording ended (file playback took over) or was deleted: all its live state goes."""
         self.pl.pop(rid, None)
         self.aac.pop(rid, None)
+        lk = self.locks.get(rid)
+        if lk is not None and not lk.locked():
+            del self.locks[rid]
         for k in [k for k in self.segs if k[0] == rid]:
             self.segs.pop(k, None)
 

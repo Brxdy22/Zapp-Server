@@ -125,7 +125,7 @@ test('wiring: guide menu, toolbox, dialog, recordings row', () => {
   assert.match(rec, /\{#if !KID && rules/); // kids: no rules row
   const dv = read('./dvr.svelte.js');
   assert.match(dv, /x-zapp-dvr-rules/);
-  assert.doesNotMatch(dv, /['`]\/api\/dvr\/rules/); // writes + preview: lazy dvrrules.js, not the main bundle
+  assert.doesNotMatch(dv, /call\('(POST|DELETE)', ['`]\/api\/dvr\/rules/); // writes + preview: lazy dvrrules.js (dev105: a cut rules header may GET the list)
   assert.match(read('./dvrrules.js'), /\?upcoming=\$\{upcoming \? 1 : 0\}/);
   assert.doesNotMatch(dv.slice(dv.indexOf('dev103 S7')), /setInterval|setTimeout/); // no polling of its own
 });

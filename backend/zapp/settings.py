@@ -31,8 +31,9 @@ DEFAULTS = {
     "epgOffsets": {},  # dev91: {EPG source id (str): minutes -720..720}, guide times shifted per source (guide.py)
     "dvrGuard": True,  # dev96: DVR slot guard watchdog on (S2: log only, dvrslots.py)
     # dev96: {Dispatcharr M3U account id (str): real provider slots 1..SLOT_MAX}; an account not listed uses
-    # Dispatcharr's max_streams (0 there = no limit known)
-    "dvrSlots": {"5": 2, "21": 2, "32": 2},
+    # Dispatcharr's max_streams (0 there = no limit known). dev105: empty by default (no install-specific ids
+    # ship); set it with PUT /api/settings {"dvrSlots": {...}}.
+    "dvrSlots": {},
     # dev104 DVR S8 disk guard (dvr.py): new recordings / series rules / extends are refused below dvrMinFreeGb
     # (GB free on the measured disk) unless the user confirms; below dvrWarnFreeGb the UI marks the disk low.
     # Zapp never stops a running recording and never deletes anything on its own (manual delete only).

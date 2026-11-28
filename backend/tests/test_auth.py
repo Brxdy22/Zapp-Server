@@ -195,6 +195,9 @@ class Api(unittest.TestCase):
         main._inner.state.vod = SimpleNamespace(key="good")
         try:
             self.assertEqual(self.c.get("/api/vod/src/1?k=bad").status_code, 403)
+            self.assertEqual(self.c.get("/api/vod/src/1").status_code, 403)  # dev105: hmac.compare_digest, no key
+            self.assertTrue(main._key_ok("good", "good"))
+            self.assertFalse(main._key_ok(None, "good") or main._key_ok("good", "") or main._key_ok("goo", "good"))
         finally:
             del main._inner.state.vod
         # an old PIN-era cookie opens nothing

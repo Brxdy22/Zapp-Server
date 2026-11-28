@@ -197,6 +197,29 @@ class Live(unittest.TestCase):
             return r
         self.assertIsNone(arun(go()))
 
+    def test_memory_prune_locks_and_aac(self):
+        """dev105: RecLive keeps per-recording locks / audio flags bounded; forget() (recording ended / deleted)
+        drops them."""
+        rl = dvrplay.RecLive(None)
+        for rid in range(500):
+            if rid not in rl.locks and len(rl.locks) >= dvrplay.KEEP_IDS:
+                rl.prune()
+            rl.locks.setdefault(rid, asyncio.Lock())
+            rl.aac[rid] = True
+            if len(rl.aac) > dvrplay.KEEP_IDS:
+                rl.prune()
+        self.assertLessEqual(len(rl.locks), dvrplay.KEEP_IDS)
+        self.assertLessEqual(len(rl.aac), dvrplay.KEEP_IDS + 1)
+        rl.pl[7] = (0, "x")
+        rl.locks[7] = asyncio.Lock()
+        rl.aac[7] = False
+        rl.prune()
+        self.assertIn(7, rl.locks)  # still read (playlist memo): kept
+        rl.forget(7)
+        self.assertNotIn(7, rl.locks)
+        self.assertNotIn(7, rl.aac)
+        self.assertNotIn(7, rl.pl)
+
 
 class FakeProc:
     def __init__(self):

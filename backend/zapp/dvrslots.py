@@ -42,6 +42,8 @@ HORIZON = 86400  # s of upcoming starts shown by the route
 ACTIVE = ("scheduled", "recording")
 ASK_TTL = 60  # s a slot ask waits for an answer (then skip)
 DEFER_STEP = 60  # s a start moves per defer
+RETRY = 3  # s: dev105 re-try pace while a due start is undecided (check / list / defer failed); never a spin
+WARN_EVERY = 60  # s: one warning per recording per minute while it is re-tried (no log spam)
 DEFER_LEAD = 15  # s before a deferred start it is checked again
 RESERVE = 180  # s after its start a slot freed by "allow" stays held for the recording
 
@@ -175,6 +177,8 @@ class Guard:
         self.task = None
         self.wake = asyncio.Event()
         self.asks: dict = {}  # recording id -> pending slot ask (dev97)
+        self.retry_defer: set = set()  # dev105: (id, start) decided "defer" whose move failed: moved again
+        self.warned: dict = {}  # dev105: recording id -> last retry warning at
         self.deferring: set = set()  # recording ids deferred (skip / no answer / no Zapp viewer): no new ask
         self.reserved: dict = {}  # account -> (recording id, held until, title, channel): slot freed by an allow
 
@@ -331,12 +335,16 @@ class Guard:
         if not on:
             self.asks.clear()
         every = LIST_EVERY if self._rows() else LIST_IDLE
+        retry = False  # dev105: a due start stayed undecided: sleep RETRY s, not IDLE
         if now - self.listed >= every:
             self.listed = now
             try:
                 await self.dvr.list()
             except Exception as e:
                 log.debug("recordings list: %s", type(e).__name__)
+                if any(r["start"] - self._lead(r) <= now + RETRY and now <= r["start"] for r in self._rows()):
+                    self.listed = now - every + RETRY  # stale list near a start: read it again soon
+                    retry = True
         for rid, a in list(self.asks.items()):  # no answer in time = skip (never allow)
             if now >= a["expires"]:
                 del self.asks[rid]
@@ -345,10 +353,16 @@ class Guard:
                 if r is not None and r.get("status") == "scheduled":
                     await self._defer(r, now)
         rows = self._rows()
-        due = [r for r in rows if r["start"] - self._lead(r) <= now <= r["start"] and (r["id"], r["start"]) not in self.done
-               and r["id"] not in self.asks]
+        due = [r for r in rows if ((r["id"], r["start"]) in self.retry_defer or r["start"] - self._lead(r) <= now)
+               and now <= r["start"] and (r["id"], r["start"]) not in self.done and r["id"] not in self.asks]
+        use = None
         if due:
-            use = await self.usage()
+            try:
+                use = await self.usage()
+            except Exception as e:
+                self._warn(due[0]["id"], "usage", e, now)
+                due, retry = [], True
+        if due:
             await self._disk_warn(due)
             allrows = getattr(self.dvr, "rows", None) or []
             for r in sorted(due, key=lambda r: r["start"]):
@@ -359,25 +373,52 @@ class Guard:
                     continue
                 # only recordings that hold a slot by then count: running ones and those starting earlier (same
                 # start: lower id). A later one yields, so three at once on a 2-slot account defer only the third.
+                key = (r["id"], r["start"])
+                if key in self.retry_defer:  # decided already (noted once): only the move is tried again
+                    res = await self._defer(r, now)
+                    if res == "failed":
+                        retry = True
+                    else:
+                        self.retry_defer.discard(key)
+                        self.done[key] = now
+                    continue
                 prior = [x for x in allrows if x.get("status") == "recording"
                          or (x.get("start") or 0, x.get("id") or 0) < (r["start"], r["id"])]
                 try:
                     v = await self.check(r["ch"], r["start"], r["end"], r["id"], prior, use)
                 except Exception as e:
-                    log.warning("dvr guard check %s: %s", r["id"], type(e).__name__)
+                    self._warn(r["id"], "check", e, now)
+                    retry = True
                     continue
-                self.done[(r["id"], r["start"])] = now
-                await self._decide(r, v, now, on)
+                self.done[key] = now
+                if await self._decide(r, v, now, on) == "failed":
+                    del self.done[key]
+                    self.retry_defer.add(key)
+                    retry = True
         for k in [k for k, t in self.done.items() if now - t > HORIZON]:
             del self.done[k]
         for a in [a for a, x in self.reserved.items() if x[1] < now]:
             del self.reserved[a]
+        live = {(r["id"], r["start"]) for r in self._rows() if now <= r["start"]}
+        self.retry_defer &= live  # start passed (or row gone): stop re-trying
+        for k in [k for k, t in self.warned.items() if now - t > HORIZON]:
+            del self.warned[k]
         rows = self._rows()
         nxt = [r["start"] - self._lead(r) for r in rows
                if r["start"] - self._lead(r) > now and (r["id"], r["start"]) not in self.done]
         nxt += [a["expires"] for a in self.asks.values()]
         wait = min(nxt) - now if nxt else IDLE
+        if retry:
+            wait = min(wait, RETRY)
         return max(1.0, min(IDLE, wait))
+
+    def _warn(self, rid, what, e, now):
+        """A retry failure: warning at most once per WARN_EVERY s per recording, debug otherwise."""
+        if now - self.warned.get(rid, float("-inf")) >= WARN_EVERY:
+            self.warned[rid] = now
+            log.warning("dvr guard %s %s: %s (retrying every %d s)", what, rid, type(e).__name__, RETRY)
+        else:
+            log.debug("dvr guard %s %s: %s", what, rid, type(e).__name__)
 
     async def _disk_warn(self, due):
         """dev104 S8: a log warning per start due when the disk is below dvrWarnFreeGb (cached read, no action:
@@ -439,7 +480,8 @@ class Guard:
                  d["channel"] or r["ch"], time.strftime("%H:%M", time.localtime(r["start"])), v["account"], v["used"],
                  v["limit"] if v["limit"] is not None else "-", text)
         if on and act == "defer":
-            await self._defer(r, now)
+            return await self._defer(r, now)
+        return None
 
     async def _skip_dup(self, r, dup, now, on=True):
         """dev103: the rule's row never records (status stopped + zapp.skipped "duplicate": Dispatcharr's
@@ -477,7 +519,7 @@ class Guard:
                 return "skipped"
             moved = await self.dvr.move_start(rid, new)
         except Exception as e:
-            log.warning("dvr guard defer %s: %s", rid, type(e).__name__)
+            self._warn(rid, "defer", e, now)
             return "failed"
         if not moved:
             self.deferring.discard(rid)

@@ -3,6 +3,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import hashlib
+import hmac
 import json
 import logging
 import mimetypes
@@ -169,6 +170,8 @@ def _dvr_err(e):
 
 
 _NS = {"Cache-Control": "no-store"}
+START_GRACE = 300  # s: dev105, a record start this far in the past is clamped to now (older = 400)
+START_AHEAD = 366 * 86400  # s: dev105, latest record start (a year ahead)
 
 
 async def dvr_record(request):
@@ -196,6 +199,10 @@ async def dvr_record(request):
     if not c:
         return JSONResponse({"error": "channel not found"}, status_code=404)
     now = int(time.time())
+    # dev105: sane bounds (a far past / far future / huge start is a bad body, never a Dispatcharr 502)
+    if (start is not None and not now - START_GRACE <= start <= now + START_AHEAD) or (
+            end is not None and end > now + START_AHEAD + 86400):
+        return JSONResponse({"error": "bad start"}, status_code=400)
     start = max(start or now, now)
     prog = dvr.clean_program(pr)
     if end is None:
@@ -623,6 +630,9 @@ async def dvr_play(request):
                 a = 0
             rv = st.recvod
             rv.touch(k, v)
+            rl = getattr(st, "reclive", None)
+            if rl is not None:
+                rl.forget(row["id"])  # dev105: the live stage of this recording is over (locks / audio flag pruned)
             try:
                 await rv.hls_start(k, mode, info, warm_seg(request.query_params.get("t")), a, v)
             except Overloaded as e:
@@ -782,16 +792,24 @@ async def _guide_only(request):
     return hit[1]
 
 
-def _dvr_marks(request):
-    """(json, etag tag) of the DVR markers for the guide, None for kid profiles or when the DVR list is not usable.
-    From the cached list only (dvr.py memo per list): no call, no per-cell work."""
+def _dvr_marks(request, lo=None, hi=None):
+    """(json, etag tag) of the DVR markers for the guide window lo..hi, None for kid profiles or when the DVR list is
+    not usable. From the cached list only (dvr.py memo per list + window): no call, no per-cell work."""
     d = getattr(request.app.state, "dvr", None)
     if d is None:
         return None
     k = getattr(request.app.state, "kids", None)
     if k is not None and k.is_kid(_pid(request)):
         return None
-    return d.marks()
+    return d.marks(lo, hi)
+
+
+def _win_s(win, hours):
+    """The guide window in Unix s (minute steps, so the marker memo holds within a minute)."""
+    if win:
+        return tuple(int(dt.datetime.fromisoformat(x.replace("Z", "+00:00")).timestamp()) for x in win)
+    now = int(time.time()) // 60 * 60
+    return now - 3600, now + hours * 3600 + 60
 
 
 async def guide(request):
@@ -812,7 +830,7 @@ async def guide(request):
         only = await _guide_only(request)
         g = request.app.state.guide
         b = await (g.range_body(*win, only) if win else g.body(hours, only))
-        mk = _dvr_marks(request)
+        mk = _dvr_marks(request, *_win_s(win, hours))
         if mk is not None:  # dev97: DVR markers beside the body (header), the body itself untouched
             h, tag = {"X-Zapp-Dvr": mk[0]}, mk[1]
             d = request.app.state.dvr
@@ -820,6 +838,8 @@ async def guide(request):
             rk = d.rule_marks()
             if rk is not None:  # dev103: the guide menu's Record series / Stop recording series
                 h["X-Zapp-Dvr-Rules"] = rk[0]
+                if rk[2]:  # dev105: cut to fit (~4 KB headers): the UI reads the whole list once per tag
+                    h["X-Zapp-Dvr-Rules-More"] = rk[2]
                 tag = f"{tag}{rk[1]}"
             return b.response(request, extra=h, tag=tag)
         return b.response(request)
@@ -1404,14 +1424,42 @@ MARK_MAX = 64 * 1024  # bytes: a whole long series in one mark
 _posint = lambda x: isinstance(x, int) and not isinstance(x, bool) and 0 < x < 2 ** 53  # noqa: E731
 
 
+async def _capped_body(request, limit):
+    """dev105: the body, or None when it is over limit bytes; checked before buffering (Content-Length first,
+    then the stream is cut as soon as it passes limit)."""
+    hd = getattr(request, "headers", None)
+    cl = hd.get("content-length") if hd is not None else None
+    if not hasattr(request, "stream"):  # a bare test request: body() only
+        raw = await request.body()
+        return raw if len(raw) <= limit else None
+    if cl is not None:
+        try:
+            if int(cl) > limit:
+                return None
+        except ValueError:
+            return None
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf += chunk
+        if len(buf) > limit:
+            return None
+    return bytes(buf)
+
+
 async def _small_json(request, limit):
-    raw = await request.body()
-    if len(raw) > limit:
+    raw = await _capped_body(request, limit)
+    if raw is None:
         return None
     try:
         return json.loads(raw)
     except ValueError:
         return None
+
+
+def _key_ok(given, want) -> bool:
+    """dev105: constant-time secret key compare (ffmpeg's local links)."""
+    return isinstance(given, str) and isinstance(want, str) and bool(want) and hmac.compare_digest(
+        given.encode(), want.encode())
 
 
 async def vod_continue_hide(request):
@@ -1684,7 +1732,7 @@ async def vod_src(request):
     key = request.path_params["key"]
     if dvrplay.is_rec(key):
         return await _rec_src(request, key)
-    if request.query_params.get("k") != request.app.state.vod.key:
+    if not _key_ok(request.query_params.get("k"), request.app.state.vod.key):
         raise HTTPException(403)
     if key.isdigit():
         key = int(key)
@@ -1696,7 +1744,7 @@ async def vod_src(request):
 async def _rec_src(request, key):
     """dev99: ffmpeg/ffprobe's local link to a recording file (RecVod's own key)."""
     rv = getattr(request.app.state, "recvod", None)
-    if rv is None or request.query_params.get("k") != rv.key:
+    if rv is None or not _key_ok(request.query_params.get("k"), rv.key):
         raise HTTPException(403)
     st, h, body = await rv.proxy(key, request.headers.get("range"), False, _vid(request))
     if body is None:
@@ -1955,8 +2003,8 @@ async def settings_get_put(request):
     s = request.app.state.settings
     h = {"Cache-Control": "no-store"}
     if request.method == "PUT":
-        raw = await request.body()
-        if len(raw) > zsettings.MAX_BODY:
+        raw = await _capped_body(request, zsettings.MAX_BODY)  # dev105: size check before buffering
+        if raw is None:
             return JSONResponse({"error": "too large"}, status_code=413)
         try:
             patch = zsettings.clean(json.loads(raw))
@@ -2200,6 +2248,8 @@ async def app(scope, receive, send):  # noqa: F811
             if kp in kd.cfg and getattr(_inner.state, "certs", None) is not None:
                 inner = (lambda s, r, x: _inner(s, r, x)) if media else (lambda s, r, x: _gzip(s, r, x))
                 return await kidvod.handle(_inner.state, scope, receive, send, inner)  # kid VOD cap
+            if kp in kd.cfg and kidvod._ID.match(path):
+                return await kids.forbid(send)  # dev105: no ratings yet = no title (play / sources / info) for kids
     if media:
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)

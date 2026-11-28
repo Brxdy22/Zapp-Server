@@ -284,6 +284,61 @@ class Api(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT value FROM settings WHERE key='skipStep'").fetchone()[0], "20")
 
 
+class StateP1(Api):  # dev105 P1
+    def test_rec_resume_export_import_roundtrip(self):
+        now = time.time()
+        self.conn.execute("INSERT INTO resume (kind, item, sid, name, pos, dur, updated) "
+                          "VALUES ('rec', 77, NULL, 'News', 50, 3600, ?)", (now,))
+        self.conn.commit()
+        d = self.export().json()
+        self.assertIn("rec", [r["kind"] for r in d["data"]["profiles"][0]["resume"]])
+        self.conn.execute("DELETE FROM resume")
+        self.conn.commit()
+        r = self.imp(d, "replace")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.conn.execute("SELECT kind, item, pos FROM resume ORDER BY kind").fetchall(),
+                         [("episode", 30, 100.0), ("rec", 77, 50.0)])
+        bad = json.loads(json.dumps(d))
+        bad["data"]["profiles"][0]["resume"].append({"kind": "rec", "id": 78, "pos": 5, "dur": -1})
+        self.assertEqual(self.imp(bad).status_code, 400)  # rec rows validated like the others
+
+    def test_prefs_and_reminders_roundtrip(self):
+        self.pr.set_prefs(1, {"night": "subtle"})
+        now = int(time.time())
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rem.rows', ?)",
+                          (json.dumps([[5, now + 3600, now + 7200, "Show", "Ch"]]),))
+        self.conn.commit()
+        d = self.export().json()
+        x = d["data"]["profiles"][0]
+        self.assertEqual(x["prefs"], {"night": "subtle"})
+        self.assertEqual(x["reminders"][0][:3], [5, now + 3600, now + 7200])
+        self.conn.execute("DELETE FROM meta WHERE key IN ('prefs', 'rem.rows')")
+        self.conn.commit()
+        self.pr.prefs.clear()
+        r = self.imp(d, "merge")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.pr.prefs_of(1), {"night": "subtle"})
+        rows = json.loads(self.conn.execute("SELECT value FROM meta WHERE key = 'rem.rows'").fetchone()[0])
+        self.assertEqual(rows[0][0], 5)
+        bad = json.loads(json.dumps(d))
+        bad["data"]["profiles"][0]["prefs"] = {"night": "neon"}
+        self.assertEqual(self.imp(bad).status_code, 400)
+
+    def test_older_file_keeps_prefs_and_reminders(self):
+        self.pr.set_prefs(1, {"night": "night"})
+        now = int(time.time())
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('rem.rows', ?)",
+                          (json.dumps([[5, now + 3600, now + 7200, "Show", "Ch"]]),))
+        self.conn.commit()
+        d = self.export().json()
+        for k in ("prefs", "reminders"):
+            d["data"]["profiles"][0].pop(k)
+        d["zapp"] = "0.6-dev104"
+        self.assertEqual(self.imp(d, "replace").status_code, 200)
+        self.assertEqual(self.pr.prefs_of(1), {"night": "night"})
+        self.assertIsNotNone(self.conn.execute("SELECT value FROM meta WHERE key = 'rem.rows'").fetchone())
+
+
 if __name__ == "__main__":
     unittest.main()
 

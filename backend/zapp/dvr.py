@@ -34,6 +34,8 @@ TTL = 10.0
 STATUSES = ("scheduled", "recording", "completed", "stopped", "interrupted", "failed")
 GB = 1024 ** 3
 ACTIVE = ("scheduled", "recording")
+MARK_BYTES = 2560  # dev105: X-Zapp-Dvr header cap (nearest starts kept); with RULE_BYTES ~4 KB of headers at most
+RULE_BYTES = 1536  # dev105: X-Zapp-Dvr-Rules cap; more rules = X-Zapp-Dvr-Rules-More (the UI reads /api/dvr/rules)
 FINISHED = ("completed", "stopped", "interrupted")  # with a file: playable (dev99)
 SERVER_KEYS = ("file_path", "_hls_dir", "file_name", "file_url", "output_file_url")  # Dispatcharr-owned, never sent
 PROG_KEYS = {"id": 0, "title": 300, "sub_title": 300, "description": 2000, "start_time": 40, "end_time": 40,
@@ -50,8 +52,11 @@ class DvrError(Exception):
 
 
 def iso(t: int) -> str:
-    """epoch s -> ISO UTC (what Dispatcharr's DRF DateTimeField reads)."""
-    return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    """epoch s -> ISO UTC (what Dispatcharr's DRF DateTimeField reads). dev105: a time out of range is a 400."""
+    try:
+        return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (OverflowError, ValueError, OSError):
+        raise DvrError(400, "bad time")
 
 
 def epg_iso(t: int) -> str:
@@ -146,6 +151,27 @@ def _str(v, n=300):
     return v.strip()[:n] if isinstance(v, str) else ""
 
 
+def from_rule(prog) -> bool:
+    """A series rule's row: Dispatcharr's evaluation snapshot of the programme (original_air_date / season keys).
+    Zapp's own programme snapshot (PROG_KEYS) never has them."""
+    return isinstance(prog, dict) and ("original_air_date" in prog or "season" in prog)
+
+
+def is_hand(cp) -> bool:
+    """dev105: a row made by hand in Zapp (a rule delete always keeps it). New rows carry zapp.hand = true from
+    create(). Older rows have no flag: hand-made when they have a zapp tag AND are not a rule's row (a kid mark or a
+    guard tag on a rule's row adds a zapp dict too, so the dict alone is no proof). Safe side: a flagged row, or a
+    Zapp-tagged row without the rule snapshot, is never treated as the rule's."""
+    z = cp.get("zapp") if isinstance(cp, dict) else None
+    if not isinstance(z, dict):
+        return False
+    if z.get("hand") is True:
+        return True
+    if "hand" in z:
+        return False
+    return not from_rule(cp.get("program"))
+
+
 def _series(cp, prog):
     """Episode label ("S2E5", the on-screen one, or the recurring rule name), or None."""
     s, e = _int(prog.get("season")), _int(prog.get("episode"))
@@ -224,7 +250,7 @@ def normalize(row: dict, now: float | None = None) -> dict | None:
         "play": play,
         # dev103: a series rule's row (Dispatcharr's evaluation snapshot: original_air_date / season keys, no zapp
         # tag). The Recordings page shows a "Series" mark; the guard skips one that doubles a hand recording.
-        "rule": not own and "original_air_date" in prog,
+        "rule": not is_hand(cp) and from_rule(prog),  # dev105: a kid-marked rule row is still the rule's
     }
 
 
@@ -254,6 +280,7 @@ class Dvr:
         self.lock = asyncio.Lock()
         self.rows = None  # normalized, newest start first
         self.fetched = float("-inf")
+        self.gen = 0  # dev105: bumps on every invalidate (a list read across a write is not kept as fresh)
         self.ok = False  # the last list read worked (the UI shows DVR actions only then)
         self.mk = (None, None)  # (rows, (header json, etag tag)) guide markers memo
         self.clock = asyncio.Lock()  # dev98: one create at a time (a double click cannot make two recordings)
@@ -270,8 +297,10 @@ class Dvr:
         self.dlim = None  # dev104: (min GB, warn GB) memo; dropped on a settings save (limits_changed)
 
     def invalidate(self):
-        """Drop the cached list (call after every Zapp write)."""
+        """Drop the cached list (call after every Zapp write). dev105: also marks a read already in flight as
+        stale (gen), so a list fetched before the write never lands as fresh (a removed kid mark kept for TTL s)."""
         self.fetched = float("-inf")
+        self.gen += 1
 
     async def _fetch(self):
         d = await self.dc.get_json(PATH)
@@ -289,6 +318,7 @@ class Dvr:
         async with self.lock:
             if self.rows is not None and time.monotonic() - self.fetched < self.ttl:
                 return self.rows
+            g = self.gen
             try:
                 self.rows = await self._fetch()
                 self.ok = True
@@ -297,7 +327,7 @@ class Dvr:
                 if self.rows is None:
                     raise
                 log.warning("recordings refresh failed: %s", type(e).__name__)
-            self.fetched = time.monotonic()
+            self.fetched = time.monotonic() if g == self.gen else float("-inf")
             return self.rows
 
     async def get(self, rid: int):
@@ -375,19 +405,31 @@ class Dvr:
                 **await self.disk_facts(), "disk": self.disk_src}
 
     # ---------- guide markers (dev97) ----------
-    def marks(self):
-        """(json, tag) of [[ch, start, end, id, 1 if recording else 0], ...] for scheduled / recording rows, from the
-        cached list only (never fetches); memo per list object. None: no usable list (DVR unreachable)."""
+    def marks(self, lo=None, hi=None):
+        """(json, tag) of [[ch, start, end, id, 1 if recording else 0], ...] for scheduled / recording rows that
+        overlap the guide window lo..hi (Unix s, None = open), nearest start first, cut at MARK_BYTES (dev105: the
+        list is newest start first, so a long series once pushed the soon ones out). From the cached list only (never
+        fetches); memo per list object + window. None: no usable list (DVR unreachable)."""
         rows = self.rows
         if rows is None or not self.ok:
             return None
-        if self.mk[0] is rows:
+        key = (rows, lo, hi)
+        if self.mk[0] is not None and self.mk[0][0] is rows and self.mk[0][1:] == key[1:]:
             return self.mk[1]
-        m = [[r["ch"], r["start"], r["end"], r["id"], 1 if r["status"] == "recording" else 0] for r in rows
-             if r["status"] in ACTIVE and r["ch"] and r["start"] is not None and r["end"] is not None][:200]
-        j = json.dumps(m, separators=(",", ":"))
-        tag = hashlib.blake2b(j.encode(), digest_size=6).hexdigest() if m else ""
-        self.mk = (rows, (j, tag))
+        act = sorted((r for r in rows if r["status"] in ACTIVE and r["ch"] and r["start"] is not None
+                      and r["end"] is not None and (lo is None or r["end"] > lo) and (hi is None or r["start"] < hi)),
+                     key=lambda r: (r["start"], r["id"]))
+        parts, n = [], 2
+        for r in act:
+            t = json.dumps([r["ch"], r["start"], r["end"], r["id"], 1 if r["status"] == "recording" else 0],
+                           separators=(",", ":"))
+            if n + len(t) + 1 > MARK_BYTES:
+                break
+            parts.append(t)
+            n += len(t) + 1
+        j = "[" + ",".join(parts) + "]"
+        tag = hashlib.blake2b(j.encode(), digest_size=6).hexdigest() if parts else ""
+        self.mk = (key, (j, tag))
         return self.mk[1]
 
     # ---------- writes (dev97) ----------
@@ -413,7 +455,7 @@ class Dvr:
         return None
 
     async def create(self, ch: int, start: int, end: int, program: dict | None, kid_ok: bool) -> dict:
-        cp = {"zapp": {"kid_ok": bool(kid_ok)}}
+        cp = {"zapp": {"kid_ok": bool(kid_ok), "hand": True}}  # dev105: hand = made here (rule delete keeps it)
         if program:
             cp["program"] = program
         body = {"channel": int(ch), "start_time": iso(start), "end_time": iso(end), "custom_properties": cp}
@@ -471,8 +513,21 @@ class Dvr:
             row = normalize(r.json())
         except Exception:
             row = None
+        self._put_row(rid, row, zapp.get("kid_ok") is False)
         await self._done()
         return row
+
+    def _put_row(self, rid, row, unkid=False):
+        """dev105: the written row into the cached list at once (new list object: memos follow), so a kid mark
+        taken away holds even when the re-read after the write fails. No row in the answer + a kid mark taken
+        away: the cached row loses kid_ok."""
+        if self.rows is None:
+            return
+        if row is None:
+            if unkid:
+                self.rows = [{**r, "kid_ok": False} if r["id"] == rid else r for r in self.rows]
+            return
+        self.rows = [row if r["id"] == rid else r for r in self.rows]
 
     async def move_start(self, rid: int, start: int) -> bool:
         """Guard defer: start moved forward, only while still scheduled (Dispatcharr ignores a start change once
@@ -527,8 +582,10 @@ class Dvr:
             pass
 
     def rule_marks(self):
-        """(json, tag) of [[title, ch or 0, id, mode, title_mode], ...] for the guide's "Record series" / "Stop
-        recording series" (header X-Zapp-Dvr-Rules), memo per rules list; None before the first read."""
+        """(json, tag, more) of [[title, ch or 0, id, mode, title_mode], ...] for the guide's "Record series" / "Stop
+        recording series" (header X-Zapp-Dvr-Rules), memo per rules list; None before the first read. dev105: cut at
+        RULE_BYTES; more = the whole list's tag when cut (the UI then reads GET /api/dvr/rules once per tag), else
+        ""; tag is always the whole list's (ETag)."""
         rs = self.rraw
         if rs is None:
             return None
@@ -536,9 +593,19 @@ class Dvr:
             return self.rmk[1]
         m = [[r["title"], r["ch"] or 0, r["id"], r["mode"], r["title_mode"]] for r in (norm_rule(x) for x in rs)
              if r["title"]][:RULES_MAX]
-        j = json.dumps(m, separators=(",", ":"))  # ASCII only (\u escapes): safe in a header
-        tag = hashlib.blake2b(j.encode(), digest_size=6).hexdigest() if m else "r0"
-        self.rmk = (rs, (j, tag))
+        full = json.dumps(m, separators=(",", ":"))  # ASCII only (\u escapes): safe in a header
+        tag = hashlib.blake2b(full.encode(), digest_size=6).hexdigest() if m else "r0"
+        j, more = full, ""
+        if len(full) > RULE_BYTES:
+            parts, n = [], 2
+            for x in m:
+                t = json.dumps(x, separators=(",", ":"))
+                if n + len(t) + 1 > RULE_BYTES:
+                    break
+                parts.append(t)
+                n += len(t) + 1
+            j, more = "[" + ",".join(parts) + "]", tag
+        self.rmk = (rs, (j, tag, more))
         return self.rmk[1]
 
     async def rules(self, chans=None) -> list:
@@ -676,7 +743,7 @@ class Dvr:
                     continue
                 if src is not None and pg.get("epg_source_id") not in (None, src):
                     continue
-                if isinstance(cp.get("zapp"), dict) or not upcoming:
+                if is_hand(cp) or not upcoming:  # dev105: the flag, not any zapp dict (kid marks are no hand)
                     keep.append(row)
             q = {"tvg_id": tvg, "title": title}
             if src is not None:

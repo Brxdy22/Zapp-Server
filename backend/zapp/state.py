@@ -1,7 +1,9 @@
 """State export / import (Settings > Data): the user's own data as one JSON file.
 
 In the file: settings (shared) and per profile its name / colour / emoji, favourites (ordered channel ids),
-watch later, liked, Zapp resume points, dashboard layouts, hidden marks and channel collections; kid profiles also
+watch later, liked, Zapp resume points (recordings' too, dev105), dashboard layouts, hidden marks, channel
+collections, player prefs (night mode, dev105) and, for the default profile, the EPG reminders (dev105; a file
+without them leaves them alone, also on replace); kid profiles also
 their kid limits ("kid": live groups + rating caps, dev65), and a whole-household export (scope=all) the household
 PIN as its salted scrypt hash only plus the Settings lock ("kidpin"; 4-6 arrow presses is a small space, so the
 file is as private as the PIN). Import adds / updates kid limits but never turns a kid profile back into a normal
@@ -37,13 +39,14 @@ from .profiles import DEFAULT, layout_prefix
 from . import hidden as zhidden
 from . import chancolls as zcolls
 from . import kids as zkids
+from . import sync as zsync
 
 FORMAT = "zapp-state"
 VERSION = 2  # file format version; bump on a breaking change, keep reading older ones (1: no profiles)
 MAX_BODY = 4 * 1024 * 1024
 MAX_ROWS = 5000  # per list
 KINDS = ("movie", "series")
-RESUME_KINDS = ("movie", "episode")
+RESUME_KINDS = ("movie", "episode", "rec")  # dev105: recordings' resume spots too (they are exported)
 LATER_MAX = 500  # shelves.LATER_MAX
 NC = {"Cache-Control": "no-store"}
 
@@ -84,10 +87,25 @@ def _profile_data(conn, pid) -> dict:
         "hidden": zhidden.export_marks(conn, pid),
         "collections": zcolls.export_colls(conn, pid),
     }
+    pre = layout_prefix(pid)
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (pre + "prefs",)).fetchone()
+    try:
+        prefs = zprof.clean_prefs(json.loads(row[0])) if row else None
+    except ValueError:
+        prefs = None
+    if prefs:
+        out["prefs"] = prefs  # dev105: night mode etc.
+    if pid == DEFAULT:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'rem.rows'").fetchone()
+        try:
+            rems = zsync.rems_clean(json.loads(row[0])) if row else []
+        except ValueError:
+            rems = []
+        if rems:
+            out["reminders"] = rems  # dev105: EPG reminders (default profile only, like /api/reminders)
     kid = zkids.export_cfg(conn, pid) if pid != DEFAULT else None
     if kid is not None:
         out["kid"] = kid  # dev65: kid limits (live groups, rating caps)
-    pre = layout_prefix(pid)
     for k, raw in conn.execute("SELECT key, value FROM meta WHERE key = ? OR key LIKE ?",
                                (pre + "dashboard.layout", pre + "dashboard.layout.%")):
         try:
@@ -191,13 +209,25 @@ def _lists(src, now) -> dict:
         colls = zcolls.clean_colls(src.get("collections"))
     except ValueError:
         raise Bad("bad collections")
+    prefs = None  # dev105; older files have none (left alone)
+    if src.get("prefs") is not None:
+        prefs = zprof.clean_prefs(src["prefs"]) if src["prefs"] != {} else {}
+        if prefs is None:
+            raise Bad("bad prefs")
+    rems = None
+    if src.get("reminders") is not None:
+        x = src["reminders"]
+        if not isinstance(x, list) or len(x) > MAX_ROWS:
+            raise Bad("bad reminders")
+        rems = zsync.rems_clean(x, now)  # bad / past rows are dropped, not fatal (as the sync reader)
     kid = None
     if src.get("kid") is not None:
         kid = zkids.clean_cfg(src["kid"]) if isinstance(src["kid"], dict) else "bad"
         if isinstance(kid, str):
             raise Bad("bad kid")
     return {"favourites": favs, "watchlater": titles("watchlater"), "liked": titles("liked"), "resume": resume,
-            "layouts": lays, "hidden": hid, "collections": colls, "kid": kid}
+            "layouts": lays, "hidden": hid, "collections": colls, "kid": kid, "prefs": prefs,
+            "reminders": rems}
 
 
 def parse(raw: bytes) -> dict:
@@ -262,6 +292,10 @@ def counts(data, settings=None) -> dict:
         out["collections"] = len(data["collections"])
     if data.get("kid"):
         out["kid"] = 1
+    if data.get("prefs"):
+        out["prefs"] = 1
+    if data.get("reminders"):
+        out["reminders"] = len(data["reminders"])
     if settings is not None:
         out["settings"] = len(settings)
     return out
@@ -344,6 +378,46 @@ def _apply_one(conn, pid, data, mode):
     zhidden.apply_marks(conn, pid, data.get("hidden"), mode == "replace")
     zcolls.apply_colls(conn, pid, data.get("collections"), mode == "replace")
     zkids.apply_cfg(conn, pid, data.get("kid"))  # adds / updates kid limits; an import never un-kids a profile
+    prefs = data.get("prefs")
+    if prefs is not None:  # None: an older file without prefs leaves them alone (also on replace)
+        old = {}
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (pre + "prefs",)).fetchone()
+        if row and mode != "replace":
+            try:
+                old = zprof.clean_prefs(json.loads(row[0])) or {}
+            except ValueError:
+                old = {}
+        new = {**old, **(prefs or {})}
+        if new:
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                         (pre + "prefs", json.dumps(new, separators=(",", ":"))))
+        else:
+            conn.execute("DELETE FROM meta WHERE key = ?", (pre + "prefs",))
+    rems = data.get("reminders")
+    if pid == DEFAULT and rems is not None:  # same for reminders
+        cur = []
+        row = conn.execute("SELECT value FROM meta WHERE key = 'rem.rows'").fetchone()
+        if row and mode != "replace":
+            try:
+                cur = json.loads(row[0])
+            except ValueError:
+                cur = []
+        rows = zsync.rems_clean((rems or []) + (cur if isinstance(cur, list) else []), time.time())
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                     ("rem.rows", json.dumps(rows, separators=(",", ":"), ensure_ascii=False)))
+
+
+def read_prefs(conn, pids) -> dict:
+    """{pid: prefs} as stored (after an import), for the in-memory copy (profiles.prefs)."""
+    out = {}
+    for pid in pids:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (layout_prefix(pid) + "prefs",)).fetchone()
+        try:
+            v = zprof.clean_prefs(json.loads(row[0])) if row else None
+        except ValueError:
+            v = None
+        out[pid] = v or {}
+    return out
 
 
 # ---------- routes ----------
@@ -417,7 +491,14 @@ async def import_route(request):
     if pr is not None:
         for pid, m in made:
             pr.rows[pid] = {"id": pid, **m, "created": time.time()}
-    refresh(s, [pid for pid, _ in pl["targets"] if pid is not None])
+    pids = [pid for pid, _ in pl["targets"] if pid is not None] + [pid for pid, _ in made]
+    if pr is not None and pids:
+        for pid, v in (await _locked(s, read_prefs, pids)).items():
+            if v:
+                pr.prefs[pid] = v
+            else:
+                pr.prefs.pop(pid, None)
+    refresh(s, pids)
     return JSONResponse({**out, "applied": True}, headers=NC)
 
 
@@ -441,6 +522,7 @@ def refresh(s, pids=()):
     sy = getattr(s, "sync", None)
     if sy is not None and DEFAULT in pids:
         sy.rev += 1
+        sy.rem_rev = getattr(sy, "rem_rev", 0) + 1  # dev105: reminders may have come from the file (devices refetch /api/reminders)
         sy.changed()  # favourites: push to Dispatcharr like a star toggle (no-op when sync is off)
 
 

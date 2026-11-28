@@ -88,6 +88,18 @@ class Api(unittest.TestCase):
         self.assertEqual(self.c.put("/api/settings", content=b" " * 5000).status_code, 413)
         self.assertEqual(self.c.get("/api/settings").json()["saved"], [])
 
+    def test_settings_oversize_body(self):
+        """dev105: PUT /api/settings is size-checked before buffering (Content-Length, then the stream cut)."""
+        from zapp import settings as zs
+        big = b"{" + b" " * (zs.MAX_BODY + 10) + b"}"
+        self.assertEqual(self.c.put("/api/settings", content=big).status_code, 413)
+
+        def gen():  # chunked: no Content-Length, cut while reading
+            for _ in range(10):
+                yield b" " * zs.MAX_BODY
+        self.assertEqual(self.c.put("/api/settings", content=gen()).status_code, 413)
+        self.assertEqual(self.c.put("/api/settings", json={"maxTiles": 2}).status_code, 200)
+
     def test_bad_stored_row_falls_back(self):
         self.conn.execute("INSERT INTO settings (key, value) VALUES ('maxTiles', '7'), ('skipStep', 'x{')")
         self.conn.commit()

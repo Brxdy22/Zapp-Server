@@ -247,12 +247,32 @@ class Core(unittest.TestCase):
         self.assertEqual([r["id"] for r in left][0], old)  # finished: never touched
         back = left[1]
         self.assertEqual((back["channel"], dvr._ts(back["start_time"]), back["custom_properties"]["zapp"]),
-                         (1, T1 + 7 * 3600, {"kid_ok": True}))  # the hand row is back, same window + kid flag
+                         (1, T1 + 7 * 3600, {"kid_ok": True, "hand": True}))  # the hand row is back, same window + kid flag
         self.assertNotEqual(back["id"], hand["id"])
         self.assertNotIn("file_path", dc.calls[-1][2]["custom_properties"])
         with self.assertRaises(dvr.DvrError) as e:
             run(d.rule_delete(a["rule"]["id"]))
         self.assertEqual(e.exception.status, 404)
+
+    def test_rule_delete_removes_kid_flagged_rule_rows(self):
+        """dev105: a kid mark on a rule's row (zapp dict, no hand flag) is no hand row: removed with the rule. Hand
+        rows (flag, or an older Zapp row without the rule snapshot) always come back."""
+        d, dc = mk()
+        dc.progs = [epg(1, "Quiz", T1), epg(2, "Quiz", T1 + 86400)]
+        a = run(d.rule_create("Quiz", "exact", "all", 1, "news.1"))
+        rule_rows = [r for r in dc.recs.values()]
+        self.assertEqual(len(rule_rows), 2)
+        for r in rule_rows:  # PATCH /api/dvr/{id}/kid on a rule row
+            run(d.tag(r["id"], kid_ok=True))
+        legacy = dc.add(1, T1 + 9 * 3600, T1 + 10 * 3600, "scheduled", program={"title": "Quiz", "tvg_id": "news.1"},
+                        zapp={"kid_ok": False})  # an older hand row (before the flag)
+        self.assertTrue(dvr.is_hand(dc.recs[legacy]["custom_properties"]))
+        self.assertFalse(dvr.is_hand(dc.recs[rule_rows[0]["id"]]["custom_properties"]))
+        out = run(d.rule_delete(a["rule"]["id"], upcoming=True))
+        self.assertEqual((out["removed"], out["kept"]), (2, 1))
+        left = list(dc.recs.values())
+        self.assertEqual(len(left), 1)
+        self.assertEqual(dvr._ts(left[0]["start_time"]), T1 + 9 * 3600)
 
     def test_delete_keep_upcoming(self):
         d, dc = mk()
@@ -282,14 +302,29 @@ class Core(unittest.TestCase):
         rs = run(d.rules({1: {"name": "News 1", "tvg_id": "news.1"}}))
         self.assertEqual({k: rs[0][k] for k in ("title", "mode", "ch", "channel", "upcoming", "recorded")},
                          {"title": "Quiz", "mode": "all", "ch": 1, "channel": "News 1", "upcoming": 2, "recorded": 1})
-        j, tag = d.rule_marks()
+        j, tag, _ = d.rule_marks()
         self.assertEqual(json.loads(j), [["Quiz", 1, rs[0]["id"], "all", "exact"]])
         self.assertTrue(tag)
         dc.rules.append({"tvg_id": "", "title": "Café", "mode": "new", "title_mode": "contains"})
         run(d.rules_raw(fresh=True))
-        j2, tag2 = d.rule_marks()
+        j2, tag2, _ = d.rule_marks()
         self.assertNotEqual(tag, tag2)
         j2.encode("ascii")  # header safe
+
+    def test_rule_header_capped_with_more_tag(self):
+        """dev105: many rules: X-Zapp-Dvr-Rules cut under RULE_BYTES, `more` = the whole list's tag."""
+        d, dc = mk()
+        for i in range(60):
+            dc.rules.append({"tvg_id": "", "title": f"Some long series title number {i}", "mode": "all",
+                             "title_mode": "exact"})
+        run(d.rules_raw(fresh=True))
+        j, tag, more = d.rule_marks()
+        self.assertLessEqual(len(j), dvr.RULE_BYTES)
+        self.assertTrue(json.loads(j))
+        self.assertEqual(more, tag)
+        dc.rules[:] = dc.rules[:2]
+        run(d.rules_raw(fresh=True))
+        self.assertEqual(d.rule_marks()[2], "")
 
     def test_preview_next_three(self):
         d, dc = mk()

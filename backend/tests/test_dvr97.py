@@ -159,7 +159,7 @@ class Writes(unittest.TestCase):
                                                                   "start_time": iso(T0), "bogus": 1}), False))
         self.assertEqual((row["ch"], row["status"], row["title"], row["kid_ok"]), (10, "scheduled", "Match", False))
         body = dc.calls[0][2]
-        self.assertEqual(body["custom_properties"]["zapp"], {"kid_ok": False})
+        self.assertEqual(body["custom_properties"]["zapp"], {"kid_ok": False, "hand": True})  # dev105 hand flag
         self.assertEqual(len(body["custom_properties"]["program"]["description"]), 2000)
         self.assertNotIn("bogus", body["custom_properties"]["program"])
         rid = row["id"]
@@ -168,7 +168,7 @@ class Writes(unittest.TestCase):
         dc.recs[rid]["custom_properties"]["file_path"] = "/data/recordings/x.mkv"  # server-owned (pipeline wrote it)
         row = run(d.tag(rid, kid_ok=True))
         cp = dc.recs[rid]["custom_properties"]
-        self.assertEqual(cp["zapp"], {"kid_ok": True, "pid": 7})
+        self.assertEqual(cp["zapp"], {"kid_ok": True, "hand": True, "pid": 7})
         self.assertEqual((cp["comskip"], cp["file_path"], cp["program"]["title"]), ({"status": "done"}, "/data/recordings/x.mkv", "Match"))
         self.assertNotIn("file_path", dc.calls[-1][2]["custom_properties"])  # server-owned keys never sent back
         self.assertTrue(row["kid_ok"])
@@ -217,6 +217,23 @@ class Writes(unittest.TestCase):
         g2, d2, dc2, _, _ = setup()
         run(d2.list())
         self.assertEqual(d2.marks(), ("[]", ""))
+
+    def test_markers_over_200_keep_nearest_and_cap_bytes(self):
+        """dev105: >200 rows (list newest first) keep the NEAREST starts, inside the guide window, under MARK_BYTES."""
+        g, d, dc, _, _ = setup(CHANS)
+        for i in range(400):
+            dc.add(10 + i % 4, T0 + i * 600, T0 + i * 600 + 1800, "scheduled")
+        run(d.list())
+        j, tag = d.marks()
+        m = json.loads(j)
+        self.assertLessEqual(len(j), dvr.MARK_BYTES)
+        self.assertEqual(m[0][1], T0)  # the soonest kept
+        self.assertEqual([x[1] for x in m], sorted(x[1] for x in m))
+        self.assertGreater(len(m), 40)
+        j2, _ = d.marks(T0 + 86400, T0 + 2 * 86400)  # a later day: its own rows only
+        m2 = json.loads(j2)
+        self.assertTrue(m2 and all(x[2] > T0 + 86400 and x[1] < T0 + 2 * 86400 for x in m2))
+        self.assertIs(d.marks(T0 + 86400, T0 + 2 * 86400)[0], j2)  # memo per window
 
 
 class Asks(unittest.TestCase):
@@ -536,6 +553,67 @@ class Routes(unittest.TestCase):
         self.setup_kid()
         r = self.c.get("/api/guide?hours=12", headers={"X-Zapp-Profile": str(self.kid)})
         self.assertNotIn("x-zapp-dvr", r.headers)  # kids: no DVR at all
+
+    def test_record_start_bounds(self):
+        """dev105: a far past / far future / huge start is a 400 (never a Dispatcharr 502), nothing sent."""
+        now = int(time.time())
+        for st_ in (now - 3600, now + 400 * 86400, 2 ** 52):
+            r = self.c.post("/api/dvr/record", json={"ch": 1, "start": st_, "end": st_ + 600})
+            self.assertEqual(r.status_code, 400, (st_, r.text))
+        r = self.c.post("/api/dvr/record", json={"ch": 1, "start": now + 60, "end": 2 ** 52})
+        self.assertEqual(r.status_code, 400)
+        r = self.c.post("/api/dvr/record", content=('{"ch": 1, "start": %d, "end": Infinity}' % (now + 60)).encode(),
+                        headers={"Content-Type": "application/json"})
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual([c for c in self.dc.calls if c[0] == "POST"], [])
+        r = self.c.post("/api/dvr/record", json={"ch": 1, "start": now - 60, "end": now + 600})  # small grace
+        self.assertEqual(r.status_code, 200, r.text)
+        with self.assertRaises(dvr.DvrError) as e:
+            dvr.iso(10 ** 15)
+        self.assertEqual(e.exception.status, 400)
+
+    def test_kid_flag_change_drops_cached_mark(self):
+        """dev105: a kid mark taken away holds at once (cached row updated, a list read across the write is not
+        kept as fresh), so the recording is no longer playable for kids."""
+        now = int(time.time())
+        rid = self.dc.add(1, now - 600, now - 60, "completed", zapp={"kid_ok": True})
+        run(self.d.list())
+        self.assertTrue(run(self.d.get(rid))["kid_ok"])
+        g = self.d.gen
+        r = self.c.patch(f"/api/dvr/{rid}/kid", json={"kid_ok": False})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertGreater(self.d.gen, g)
+        self.assertFalse(run(self.d.get(rid))["kid_ok"])
+        self.d._put_row(rid, None, unkid=True)  # an answer without a row: the cached mark still goes
+        self.assertFalse(run(self.d.get(rid))["kid_ok"])
+
+    def test_guide_header_size_cap_and_more(self):
+        """dev105: 300 markers + 80 rules: DVR headers stay under ~4 KB, nearest markers kept, rules-more tag set,
+        ETag/304 kept."""
+        class G:
+            def __init__(self):
+                self.b = Body({"start": "a", "end": "b", "channels": {}})
+
+            async def body(self, hours, only=None):
+                return self.b
+
+        main._inner.state.guide = G()
+        now = int(time.time())
+        for i in range(300):
+            self.dc.add(1, now + 60 + i * 120, now + 600 + i * 120, "scheduled")
+        self.d.rraw = [{"tvg_id": "", "title": f"A long series rule title {i}", "mode": "all", "title_mode": "exact"}
+                       for i in range(80)]
+        self.d.rfetched = float("inf")
+        run(self.d.list())
+        r = self.c.get("/api/guide?hours=12")
+        size = sum(len(r.headers.get(k, "")) for k in ("x-zapp-dvr", "x-zapp-dvr-rules", "x-zapp-dvr-rules-more"))
+        self.assertLessEqual(size, 4200)
+        m = json.loads(r.headers["x-zapp-dvr"])
+        self.assertEqual(m[0][1], now + 60)  # nearest kept
+        self.assertTrue(all(x[1] < now + 12 * 3600 + 120 for x in m))  # guide window only
+        self.assertTrue(r.headers["x-zapp-dvr-rules-more"])
+        r2 = self.c.get("/api/guide?hours=12", headers={"If-None-Match": r.headers["etag"]})
+        self.assertEqual(r2.status_code, 304)
 
     def test_live_refused_while_recording_holds_slot(self):
         now = int(time.time())

@@ -44,6 +44,7 @@
 
   let seq = 0;
   let rseq = 0;
+  let landed = 0; // dev105: lists applied so far (a failed write rolls back only if none landed since its edit)
   async function loadRules() {
     if (KID) return;
     const my = ++rseq;
@@ -64,6 +65,7 @@
       if (my !== seq) return;
       if (!r.ok || !Array.isArray(d?.items)) throw new Error(d?.error || `HTTP ${r.status}`);
       items = d.items;
+      landed++;
       free = typeof d.free_gb === 'number' ? d.free_gb : null;
       low = diskWarn(d); // dev104: below the dvrWarnFreeGb setting
       err = '';
@@ -85,17 +87,19 @@
     return () => clearInterval(iv);
   });
 
-  // Optimistic write: the card changes now; a failed write (toast from dvr.svelte.js) re-reads the list.
+  // Optimistic write: the card changes now; a failed write (toast from dvr.svelte.js) re-reads the list. dev105: the
+  // old list comes back at once only when no newer list landed meanwhile (else it would be stale): the re-read fixes it.
   async function act(it, kind, fn, edit, arg) {
     if (isBusy({ id: it.id })) return;
     const before = items;
+    const at = landed;
     // the focus sits on this card (OK / its menu / the delete dialog gave it back): it must not drop to <body>
     const mine = ridOf(document.activeElement) === it.id;
     const nx = edit === 'gone' ? nextFocus(g, cap, it.id) : it.id;
     items = applyEdit(items, it.id, edit, arg);
     if (mine) refocus(nx);
     const res = await fn();
-    if (res === 'err') items = before;
+    if (res === 'err' && at === landed) items = before;
     if (res !== 'busy') load();
   }
   const ridOf = (el) => {
