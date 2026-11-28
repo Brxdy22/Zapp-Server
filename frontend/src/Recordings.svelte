@@ -99,7 +99,7 @@
     items = applyEdit(items, it.id, edit, arg);
     if (mine) refocus(nx);
     const res = await fn();
-    if (res === 'err' && at === landed) items = before;
+    if ((res === 'err' || res === 'refused') && at === landed) items = before; // dev106: refused kid mark too
     if (res !== 'busy') load();
   }
   const ridOf = (el) => {

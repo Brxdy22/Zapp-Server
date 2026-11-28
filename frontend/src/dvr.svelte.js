@@ -200,8 +200,15 @@ export const extendRec = (id, m = 30) =>
 // dev100 S5 (Recordings page): delete a finished recording (Dispatcharr removes its file) and the kid OK mark
 export const deleteRec = (id) =>
   guarded(busyKey({ id }), async () => changed(await call('DELETE', `/api/dvr/${id}`), 'dvr.toast.deleted', {}, () => pendGone(id)));
+// dev106: the server refuses the mark while recording / once finished (409 reason): a clear toast, list re-read
+const KID_NO = { recording: 'dvr.toast.kidRecording', finished: 'dvr.toast.kidFinished' };
 export const kidRec = (id, on) =>
-  guarded(busyKey({ id }), async () => changed(await call('PATCH', `/api/dvr/${id}/kid`, { kid_ok: !!on }), on ? 'dvr.toast.kidOn' : 'dvr.toast.kidOff', {}, () => {}));
+  guarded(busyKey({ id }), async () => {
+    const r = await call('PATCH', `/api/dvr/${id}/kid`, { kid_ok: !!on });
+    const no = r.status === 409 && KID_NO[r.d?.reason];
+    if (no) return flash(no), refresh(), 'refused';
+    return changed(r, on ? 'dvr.toast.kidOn' : 'dvr.toast.kidOff', {}, () => {});
+  });
 
 /** A programme cell -> record() body. */
 export function progBody(ch, p) {

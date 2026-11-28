@@ -51,6 +51,6 @@ test('rules header cut: whole list read once per tag', () => {
 
 test('Recordings rollback: no stale list after a refresh landed', () => {
   const r = read('./Recordings.svelte');
-  assert.match(r, /if \(res === 'err' && at === landed\) items = before;/);
+  assert.match(r, /if \(\(res === 'err' \|\| res === 'refused'\) && at === landed\) items = before;/);
   assert.match(r, /landed\+\+;/);
 });

@@ -41,14 +41,17 @@ SERVER_KEYS = ("file_path", "_hls_dir", "file_name", "file_url", "output_file_ur
 PROG_KEYS = {"id": 0, "title": 300, "sub_title": 300, "description": 2000, "start_time": 40, "end_time": 40,
              "tvg_id": 200}
 TIMEOUT = 10
+CORE = "/api/core/settings/"  # dev106: Dispatcharr core settings (key dvr_settings: pre / post offset minutes)
+OFFS_TTL = 60.0  # s the offsets read is reused
 DISK_TTL = 30.0  # dev104: s one free space read is reused (Server tab, Recordings header, every write check)
 
 
 class DvrError(Exception):
-    def __init__(self, status: int, msg: str):
+    def __init__(self, status: int, msg: str, reason: str = ""):
         super().__init__(msg)
         self.status = status
         self.msg = msg
+        self.reason = reason  # dev106: short machine word for the UI (kid PATCH refusals), "" = none
 
 
 def iso(t: int) -> str:
@@ -295,6 +298,7 @@ class Dvr:
         self.settings = None  # dev104: app Settings (dvrMinFreeGb / dvrWarnFreeGb); None = the defaults
         self.dfree = (float("-inf"), None)  # dev104: (monotonic read time, GB free or None)
         self.dlim = None  # dev104: (min GB, warn GB) memo; dropped on a settings save (limits_changed)
+        self.offs = (float("-inf"), (0, 0))  # dev106: (monotonic read time, (pre s, post s)) Dispatcharr DVR offsets
 
     def invalidate(self):
         """Drop the cached list (call after every Zapp write). dev105: also marks a read already in flight as
@@ -492,22 +496,92 @@ class Dvr:
             raise DvrError(502, "dispatcharr unavailable")
         return d
 
-    async def tag(self, rid: int, extra: dict | None = None, only_scheduled: bool = False, **zapp):
+    async def offsets(self):
+        """dev106: Dispatcharr's DVR pre / post offsets in seconds (cached OFFS_TTL s). A custom_properties PATCH
+        that carries `program` makes Dispatcharr apply them to the row's start / end again; tag() sends start /
+        end shifted back by them so the window stays as it is. A failed read keeps the last known value (start:
+        0 / 0, the Dispatcharr default) for OFFS_TTL s: a refused settings read never blocks the write."""
+        t, v = self.offs
+        if time.monotonic() - t < OFFS_TTL:
+            return v
+        try:
+            d = await self.dc.get_json(CORE, timeout=TIMEOUT)
+        except Exception as e:
+            log.debug("dvr offsets: %s", type(e).__name__)
+            self.offs = (time.monotonic(), v)
+            return v
+        rows = d.get("results") if isinstance(d, dict) else d
+        val = {}
+        for r in rows if isinstance(rows, list) else ():
+            if isinstance(r, dict) and r.get("key") == "dvr_settings":
+                val = r.get("value")
+                if isinstance(val, str):
+                    try:
+                        val = json.loads(val)
+                    except ValueError:
+                        val = {}
+                break
+        val = val if isinstance(val, dict) else {}
+
+        def mins(k):
+            try:
+                return max(0, int(val.get(k) or 0)) * 60
+            except (TypeError, ValueError):
+                return 0
+
+        v = (mins("pre_offset_minutes"), mins("post_offset_minutes"))
+        self.offs = (time.monotonic(), v)
+        return v
+
+    async def tag(self, rid: int, extra: dict | None = None, only_scheduled: bool = False, kid: bool = False,
+                  **zapp):
         """Merge keys into custom_properties.zapp (and `extra` top-level keys) without touching the others:
-        read-modify-write. Server-owned keys are left out (Dispatcharr keeps its own). only_scheduled: False (no
-        write) when the recording is no longer scheduled."""
+        read-modify-write (Dispatcharr replaces the whole dict on PATCH, so it must be sent whole). Server-owned
+        keys are left out (Dispatcharr keeps its own). only_scheduled: False (no write) when the recording is no
+        longer scheduled.
+        dev106: kid = the kid mark (UI): refused 409 while recording (reason "recording": a PATCH there would clamp
+        its start to now) and once finished (reason "finished": Dispatcharr refuses a row whose end passed); no
+        write when the mark is already so. A row with `program` gets start / end sent shifted back by the DVR
+        offsets (Dispatcharr re-applies them on such a PATCH). An offsets read that went to Dispatcharr is followed
+        by a fresh row read, so status / byte counts written meanwhile are not sent back stale."""
         d = await self.raw(rid)
-        cp = d.get("custom_properties")
-        cp = dict(cp) if isinstance(cp, dict) else {}
-        if only_scheduled and str(cp.get("status") or "scheduled").lower() != "scheduled":
-            return False
+        for attempt in (0, 1):
+            cp = d.get("custom_properties")
+            cp = dict(cp) if isinstance(cp, dict) else {}
+            st = str(cp.get("status") or "scheduled").lower()
+            if only_scheduled and st != "scheduled":
+                return False
+            z = cp.get("zapp")
+            z = z if isinstance(z, dict) else {}
+            if kid:
+                now = time.time()
+                s0, e0 = _ts(d.get("start_time")), _ts(d.get("end_time"))
+                if st in FINISHED or st == "failed" or (e0 is not None and e0 <= now):
+                    raise DvrError(409, "recording finished: Dispatcharr does not allow changes", "finished")
+                if st == "recording" or (s0 is not None and s0 <= now):
+                    raise DvrError(409, "recording in progress: change it after it ends", "recording")
+                if all(z.get(k) == v for k, v in zapp.items()):
+                    row = normalize(d)
+                    self._put_row(rid, row)
+                    return row  # already so: no write
+            prog = isinstance(cp.get("program"), dict)
+            cached = time.monotonic() - self.offs[0] < OFFS_TTL
+            pre, post = await self.offsets() if prog else (0, 0)
+            if prog and not cached and attempt == 0:
+                d = await self.raw(rid)  # time passed on a Dispatcharr read: build from a fresh row
+                continue
+            break
         for k in SERVER_KEYS:
             cp.pop(k, None)
-        z = cp.get("zapp")
-        cp["zapp"] = {**(z if isinstance(z, dict) else {}), **zapp}
+        cp["zapp"] = {**z, **zapp}
         if extra:
             cp.update(extra)
-        r = await self.dc.patch(self._base(rid), json={"custom_properties": cp}, timeout=TIMEOUT)
+        body = {"custom_properties": cp}
+        if pre or post:
+            s0, e0 = _ts(d.get("start_time")), _ts(d.get("end_time"))
+            if s0 is not None and e0 is not None:
+                body["start_time"], body["end_time"] = iso(s0 + pre), iso(e0 - post)
+        r = await self.dc.patch(self._base(rid), json=body, timeout=TIMEOUT)
         check(r, "change")
         try:
             row = normalize(r.json())

@@ -37,6 +37,8 @@ def _fwd(client_ip):
 
 PROBE_EVERY = 5.0  # s between health probes while down
 PROBE_TIMEOUT = 3.0
+LOGIN_TIMEOUT = 8.0  # dev106: s for one service login / token refresh (was the 30 s client default)
+LOCK_WAIT = LOGIN_TIMEOUT + 2  # s a call that needs a new token waits for another call's login, then fails fast
 
 
 class _Track(httpx.AsyncBaseTransport):
@@ -71,6 +73,8 @@ class Dispatcharr:
         self._access = None
         self._refresh = None
         self._exp = 0.0
+        self._gen = 0  # dev106: bumped on every new token: a 401 re-logs in only if no one else did meanwhile
+        self._fail = None  # dev106: (monotonic, error) of the last failed login: callers queued behind it fail fast
         self._lock = asyncio.Lock()
         self.down_since = None  # epoch s of the first failed call, None = reachable
         self._probe_lock = asyncio.Lock()
@@ -99,7 +103,7 @@ class Dispatcharr:
 
     async def _login(self):
         r = await self.http.post(
-            "/api/accounts/token/", json={"username": self._user, "password": self._pass}
+            "/api/accounts/token/", json={"username": self._user, "password": self._pass}, timeout=LOGIN_TIMEOUT
         )
         if r.status_code in (400, 401, 403):
             self.auth_ok = False
@@ -107,6 +111,7 @@ class Dispatcharr:
         data = r.json()
         self._access, self._refresh = data["access"], data["refresh"]
         self._exp = _jwt_exp(self._access)
+        self._gen += 1
         self.auth_ok = True
 
     async def user_login(self, username: str, password: str, client_ip: str | None = None) -> dict:
@@ -172,32 +177,65 @@ class Dispatcharr:
 
     async def _renew(self):
         if self._refresh:
-            r = await self.http.post("/api/accounts/token/refresh/", json={"refresh": self._refresh})
+            r = await self.http.post("/api/accounts/token/refresh/", json={"refresh": self._refresh},
+                                     timeout=LOGIN_TIMEOUT)
             if r.status_code == 200:
                 data = r.json()
                 self._access = data["access"]
                 self._refresh = data.get("refresh", self._refresh)
                 self._exp = _jwt_exp(self._access)
+                self._gen += 1
                 self.auth_ok = True
                 return
         await self._login()
 
+    def _fresh(self, stale) -> bool:
+        """The current token is usable: set, not near expiry, and not the one a 401 just refused (gen `stale`)."""
+        return bool(self._access) and self._gen != stale and self._exp - time.time() >= 60
+
+    async def _tok(self, stale=None):
+        """(token, generation). No lock while the token is good (a slow login never holds up other calls).
+        stale = generation a 401 refused: a new login only when nobody replaced that token meanwhile, so N
+        parallel 401s cost one login. A call queued behind a login that failed fails at once with that error;
+        the lock is waited for LOCK_WAIT s at most (then httpx.ConnectTimeout)."""
+        if self._fresh(stale):
+            return self._access, self._gen
+        t0 = time.monotonic()
+        try:
+            await asyncio.wait_for(self._lock.acquire(), LOCK_WAIT)
+        except asyncio.TimeoutError:
+            raise httpx.ConnectTimeout("dispatcharr login busy") from None
+        try:
+            if self._fresh(stale):
+                return self._access, self._gen
+            if self._fail is not None and self._fail[0] >= t0:
+                raise self._fail[1]  # the login this call waited for just failed: same answer, no 2nd try
+            try:
+                if not self._access or (stale is not None and self._gen == stale):
+                    await self._login()
+                else:
+                    await self._renew()
+            except Exception as e:
+                self._fail = (time.monotonic(), e)
+                raise
+            self._fail = None
+            return self._access, self._gen
+        finally:
+            self._lock.release()
+
     async def token(self, force: bool = False) -> str:
-        async with self._lock:
-            if force or not self._access:
-                await self._login()
-            elif self._exp - time.time() < 60:
-                await self._renew()
-            return self._access
+        return (await self._tok(self._gen if force else None))[0]
 
     async def _req(self, method: str, path: str, headers: dict | None = None, **kw) -> httpx.Response:
-        """Request with auth; one re-login retry on 401."""
+        """Request with auth; one re-login retry on 401 (shared by every call that got a 401 on that token)."""
+        stale = None
         for attempt in (0, 1):
-            tok = await self.token(force=attempt == 1)
+            tok, gen = await self._tok(stale)
             r = await self.http.request(method, path, headers={**(headers or {}), "Authorization": f"Bearer {tok}"},
                                         **kw)
             if r.status_code != 401:
                 return r
+            stale = gen
         return r
 
     async def get(self, path: str, **kw) -> httpx.Response:

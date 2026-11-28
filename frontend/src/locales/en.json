@@ -1629,6 +1629,8 @@
       "deleted": "Recording deleted",
       "kidOn": "Kids can watch this recording",
       "kidOff": "Hidden from kids",
+      "kidRecording": "Kids mark not changed: recording in progress (change it after it ends)",
+      "kidFinished": "Kids mark not changed: Dispatcharr does not allow changes to a finished recording",
       "ruleOn": "Recording series: {title}",
       "ruleExists": "Already recording series: {title}",
       "ruleOff": "Series rule removed",

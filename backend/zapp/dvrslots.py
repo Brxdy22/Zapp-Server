@@ -45,7 +45,7 @@ DEFER_STEP = 60  # s a start moves per defer
 RETRY = 3  # s: dev105 re-try pace while a due start is undecided (check / list / defer failed); never a spin
 WARN_EVERY = 60  # s: one warning per recording per minute while it is re-tried (no log spam)
 DEFER_LEAD = 15  # s before a deferred start it is checked again
-RESERVE = 180  # s after its start a slot freed by "allow" stays held for the recording
+RESERVE = 180  # s after its start a slot freed by "allow" / found free at T-90 stays held for the recording
 
 
 def _id(v):
@@ -180,7 +180,10 @@ class Guard:
         self.retry_defer: set = set()  # dev105: (id, start) decided "defer" whose move failed: moved again
         self.warned: dict = {}  # dev105: recording id -> last retry warning at
         self.deferring: set = set()  # recording ids deferred (skip / no answer / no Zapp viewer): no new ask
-        self.reserved: dict = {}  # account -> (recording id, held until, title, channel): slot freed by an allow
+        # dev106: recording id -> (account, held until, title, channel): the slot an allow freed or a T-90 "ok" found
+        # free, held until the row shows recording / goes, or start + RESERVE. Live cold starts and new VOD plays
+        # on that account check it (blocker / vod_blocker): memory only, no Dispatcharr call while none is held.
+        self.reserved: dict = {}
 
     # ---------- inputs ----------
     def _s(self) -> dict:
@@ -289,11 +292,15 @@ class Guard:
             names.setdefault(u, str(getattr(jobs[u], "name", "") or "")[:80])
         return {"live": live, "zapp": zapp, "vod": await self._vod(p2a), "names": names}
 
-    async def check(self, ch: int, start: int, end: int, rec_id=None, rows=None, use=None) -> dict:
-        """The verdict for one window (S3's schedule dialog calls this through POST /api/dvr/guard/check)."""
+    async def check(self, ch, start: int, end: int, rec_id=None, rows=None, use=None, accts=None) -> dict:
+        """The verdict for one window (S3's schedule dialog calls this through POST /api/dvr/guard/check).
+        dev106: accts given (ch None) = one new stream on those accounts (a VOD play), no channel read."""
         if rows is None:
             rows = await self.dvr.list()
-        accts, uuid, name = await self.chan(ch)
+        if accts is None:
+            accts, uuid, name = await self.chan(ch)
+        else:
+            uuid, name = None, ""
         chacct, uuids = {ch: accts}, {ch: uuid}
         for r in rows:  # only other recordings overlapping this window need their channel's account
             c = r.get("ch")
@@ -397,8 +404,7 @@ class Guard:
                     retry = True
         for k in [k for k, t in self.done.items() if now - t > HORIZON]:
             del self.done[k]
-        for a in [a for a, x in self.reserved.items() if x[1] < now]:
-            del self.reserved[a]
+        self._holds(now)
         live = {(r["id"], r["start"]) for r in self._rows() if now <= r["start"]}
         self.retry_defer &= live  # start passed (or row gone): stop re-trying
         for k in [k for k, t in self.warned.items() if now - t > HORIZON]:
@@ -450,6 +456,8 @@ class Guard:
         if v["ok"]:
             act, text = "allow", f"{v['reason']} -> allow"
             self.deferring.discard(r["id"])
+            if on:  # dev106: hold the slot until the row shows recording (a cold start before that would take it)
+                self.reserved[r["id"]] = (v.get("account"), r["start"] + RESERVE, r.get("title") or "", r["ch"])
         elif not on:  # S2 dry run
             who = ", ".join(v["viewers"]) or "?"
             act = "ask"
@@ -560,7 +568,7 @@ class Guard:
                 if drop:
                     drop(job)  # upstream closed first (Remux.stop): the slot frees now
             self.deferring.discard(rid)
-            self.reserved[a["account"]] = (rid, a["start"] + RESERVE, a["title"], a["ch"])
+            self.reserved[rid] = (a["account"], a["start"] + RESERVE, a["title"], a["ch"])
             self._note(a, "allow", f"viewer allowed: stopped {name or '?'}", now)
             log.info("dvr guard: recording %s: viewer allowed, live %s stopped", rid, name or "?")
             return {"answer": "allow", "stopped": name}
@@ -576,7 +584,7 @@ class Guard:
         rows = getattr(self.dvr, "rows", None) or ()
         recs = [r for r in rows if r.get("status") == "recording" and r.get("ch") and r["ch"] != ch]
         now = self.clock() if now is None else now
-        res = {a: x for a, x in self.reserved.items() if x[1] >= now and x[3] != ch}
+        res = {rid: x for rid, x in self._holds(now).items() if x[3] != ch}
         if not recs and not res:
             return None
         if not self.on():
@@ -594,17 +602,43 @@ class Guard:
             _, u, _ = await self.chan(r["ch"])
             if u and u in hold:
                 return {"rec": r["id"], "title": r.get("title") or ""}
-        x = res.get(v["account"])
-        if x:
-            return {"rec": x[0], "title": x[2]}
+        for rid, x in res.items():
+            if x[0] is not None and x[0] == v["account"]:
+                return {"rec": rid, "title": x[2]}
         return None
+
+    def _holds(self, now) -> dict:
+        """dev106: held slots still due (prunes in place): a hold goes at start + RESERVE, or once the cached list
+        shows its row recording (the running recording counts itself from then on), finished / failed, or gone."""
+        if not self.reserved:
+            return self.reserved
+        rows = getattr(self.dvr, "rows", None)
+        by = {r.get("id"): r for r in rows} if isinstance(rows, list) else None
+        for rid, x in list(self.reserved.items()):
+            r = by.get(rid) if by is not None else None
+            if x[1] < now or (by is not None and (r is None or r.get("status") != "scheduled")):
+                del self.reserved[rid]
+        return self.reserved
+
+    async def vod_blocker(self, account, now: float | None = None):
+        """dev106: a new VOD play on `account` while a slot there is held for a recording about to start: {rec,
+        title} when that account has no room left for one more stream (the held recording counted), else None.
+        No hold on the account = None at once (no call)."""
+        now = self.clock() if now is None else now
+        hs = [(rid, x) for rid, x in self._holds(now).items() if x[0] is not None and x[0] == account]
+        if not hs or not self.on():
+            return None
+        rows = list(getattr(self.dvr, "rows", None) or ())
+        v = await self.check(None, int(now), int(now) + 120, rows=rows, use=await self.usage(), accts=[account])
+        if v["ok"]:
+            return None
+        return {"rec": hs[0][0], "title": hs[0][1][2]}
 
     def forget(self, rid: int):
         """A recording stopped / deleted through Zapp: its ask and held slot go."""
         self.asks.pop(rid, None)
         self.deferring.discard(rid)
-        for a in [a for a, x in self.reserved.items() if x[0] == rid]:
-            del self.reserved[a]
+        self.reserved.pop(rid, None)
 
     def poke(self):
         """Re-plan now (S3 calls this after a Zapp write)."""

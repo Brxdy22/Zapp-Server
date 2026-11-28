@@ -70,9 +70,10 @@ class Overloaded(Exception):
 class SourceBusy(Exception):
     """The picked source has no free slot (an explicit pick: no silent fallback to another source)."""
 
-    def __init__(self, account):
+    def __init__(self, account, rec=None):
         super().__init__(f"source {account} busy")
         self.account = account
+        self.rec = rec  # dev106: {rec, title} when the slot is held for a recording about to start
 
 
 # Upstream 5xx (not a BUSY answer): the title's source is held for DOWN_STEPS[n] s after its n-th failure in a row;
@@ -484,6 +485,7 @@ class Vod:
         self.quality = None  # set by main: quality.Quality (badges from the probes played titles get anyway)
         self.picked = None  # set by sources.py: async key -> the account picked by hand (None: auto / order)
         self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
+        self.guard = None  # dev106: set by main: dvrslots.Guard (vod_blocker: a slot held for a starting recording)
         self.closed_at: dict = {}  # account -> last session close (GAP)
         self.down: dict = {}  # (title, account) -> [5xx in a row, held until, last status]
         self.lists: dict[str, tuple[float, object]] = {}
@@ -595,23 +597,38 @@ class Vod:
         """Before a new session: the title's account has a free slot, else move to a source that has one
         (this title only; nothing running stops). Hand-picked or none free: SourceBusy. In memory, no
         request unless the account is full."""
-        if self.limit is None or self.session(mid, v) is not None:
+        if (self.limit is None and self.guard is None) or self.session(mid, v) is not None:
             return
         _, rel = await self._meta(mid)
         a = rel.get("account")
-        if a is None or not self.full(a):
+        if a is None:
             return
-        if self.picked and await self.picked(mid) == a:
-            raise SourceBusy(a)
+        rb = await self._rec_hold(a)  # dev106: a slot held for a recording about to start counts as full
+        if rb is None and (self.limit is None or not self.full(a)):
+            return
+        if (self.picked and await self.picked(mid) == a) or self.reroute is None:
+            raise SourceBusy(a, rb)
         avoid = {b for b in {s.actual if s.actual is not None else s.account for s in self.sources.values()}
-                 if b is not None and self.full(b)}
-        new = await self.reroute(mid, avoid) if self.reroute else None
-        if not new or new.get("account") in avoid or new.get("account") is None:
-            log.info("%s: every source is busy (provider connection limit)", mid)
-            raise SourceBusy(a)
+                 if b is not None and self.limit is not None and self.full(b)}
+        if rb is not None:
+            avoid.add(a)
+        new = await self.reroute(mid, avoid)
+        b = new.get("account") if new else None
+        if b is None or b in avoid or (b != a and await self._rec_hold(b) is not None):
+            log.info("%s: every source is busy (provider connection limit or a starting recording)", mid)
+            raise SourceBusy(a, rb)
         log.info("%s: source %s full, playing %s", mid, a, new.get("account"))
         self.gen[mid] = self.gen.get(mid, 0) + 1  # a probe of the old source is not shared
         self.meta[mid] = (self.meta[mid][0], new)
+
+    async def _rec_hold(self, account):
+        """dev106: Guard.vod_blocker for this account (None: no hold / guard off / guard slow: unchanged)."""
+        if self.guard is None:
+            return None
+        try:
+            return await asyncio.wait_for(self.guard.vod_blocker(account), 2)
+        except Exception:
+            return None
 
     async def source(self, mid, v: str = "") -> Source:
         loop = asyncio.get_running_loop()

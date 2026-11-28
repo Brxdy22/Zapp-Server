@@ -470,9 +470,14 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.dc.calls[-1][2], {"extra_minutes": 1})
         for bad in ({}, {"kid_ok": 1}, {"kid_ok": "true"}):
             self.assertEqual(self.c.patch(f"/api/dvr/{rid}/kid", json=bad).status_code, 400, bad)
-        r = self.c.patch(f"/api/dvr/{rid}/kid", json={"kid_ok": True})
+        n = len([c for c in self.dc.calls if c[0] == "PATCH"])
+        r = self.c.patch(f"/api/dvr/{rid}/kid", json={"kid_ok": True})  # dev106: recording = refused, no write
+        self.assertEqual((r.status_code, r.json()["reason"]), (409, "recording"), r.text)
+        self.assertEqual(len([c for c in self.dc.calls if c[0] == "PATCH"]), n)
+        sid = self.dc.add(1, now + 600, now + 1200, "scheduled", zapp={"pid": 4})
+        r = self.c.patch(f"/api/dvr/{sid}/kid", json={"kid_ok": True})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(self.dc.recs[rid]["custom_properties"]["zapp"], {"pid": 4, "kid_ok": True})
+        self.assertEqual(self.dc.recs[sid]["custom_properties"]["zapp"], {"pid": 4, "kid_ok": True})
         self.assertNotIn("/data/", r.text)
         self.assertEqual(self.c.post(f"/api/dvr/{rid}/stop").status_code, 200)
         r = self.c.post(f"/api/dvr/{rid}/stop")
@@ -576,7 +581,7 @@ class Routes(unittest.TestCase):
         """dev105: a kid mark taken away holds at once (cached row updated, a list read across the write is not
         kept as fresh), so the recording is no longer playable for kids."""
         now = int(time.time())
-        rid = self.dc.add(1, now - 600, now - 60, "completed", zapp={"kid_ok": True})
+        rid = self.dc.add(1, now + 600, now + 1200, "scheduled", zapp={"kid_ok": True})  # dev106: finished = 409
         run(self.d.list())
         self.assertTrue(run(self.d.get(rid))["kid_ok"])
         g = self.d.gen

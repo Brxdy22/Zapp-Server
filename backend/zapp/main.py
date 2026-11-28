@@ -164,7 +164,8 @@ def _pub(v: dict) -> dict:
 
 def _dvr_err(e):
     if isinstance(e, dvr.DvrError):
-        return JSONResponse({"error": e.msg}, status_code=e.status, headers={"Cache-Control": "no-store"})
+        b = {"error": e.msg} | ({"reason": e.reason} if e.reason else {})
+        return JSONResponse(b, status_code=e.status, headers={"Cache-Control": "no-store"})
     logging.getLogger("zapp.dvr").warning("dvr write: %s", type(e).__name__)
     return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502, headers={"Cache-Control": "no-store"})
 
@@ -739,7 +740,7 @@ async def dvr_kid(request):
         return JSONResponse({"error": "bad body"}, status_code=400)
 
     async def go(d, rid):
-        return {"item": await d.tag(rid, kid_ok=k)}
+        return {"item": await d.tag(rid, kid=True, kid_ok=k)}
 
     return await _dvr_write(request, go)
 
@@ -1323,7 +1324,7 @@ async def vod_info(request):
         if isinstance(mid, str):  # episode: series + next/previous (fresh, not part of the probe cache)
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
     except SourceBusy as e:
-        return _busy(e.account)
+        return _busy(e.account, e.rec)
     except UpstreamDown as e:
         return _held(e)
     except Exception as e:
@@ -1342,10 +1343,13 @@ async def vod_info(request):
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
 
-def _busy(account):
-    """503 for a picked source with no free slot: the player says "Source busy" with a retry (no fallback)."""
-    return JSONResponse({"error": "source busy", "reason": "busy", "account": account}, status_code=503,
-                        headers={"Cache-Control": "no-store"})
+def _busy(account, rec=None):
+    """503 for a picked source with no free slot: the player says "Source busy" with a retry (no fallback).
+    dev106: rec = {rec, title} when the slot is held for a recording about to start (same retry loop)."""
+    d = {"error": "source busy", "reason": "busy", "account": account}
+    if rec:
+        d |= {"rec": rec.get("rec"), "title": rec.get("title") or ""}
+    return JSONResponse(d, status_code=503, headers={"Cache-Control": "no-store"})
 
 
 def _upstream_busy(vod, mid, v=""):
@@ -1639,7 +1643,7 @@ async def vod_play(request):
     try:
         info = await vod.info(mid, v=_vid(request))
     except SourceBusy as e:
-        return _busy(e.account)
+        return _busy(e.account, e.rec)
     except UpstreamDown as e:
         return _held(e)
     except Exception as e:
@@ -1935,6 +1939,7 @@ async def lifespan(app):
     _remap_setup(app.state)
     app.state.dvrguard = dvrslots.Guard(app.state.dc, app.state.dvr, app.state.live, app.state.sources,
                                         app.state.settings, app.state.channels, app.state.srcinfo)
+    app.state.vod.guard = app.state.dvrguard  # dev106: new VOD plays respect a slot held for a starting recording
     app.state.dvrguard.start()  # T-90 s watchdog (dev97: asks / defers; dvrGuard off = dry run log)
     st = app.state.stats
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))
