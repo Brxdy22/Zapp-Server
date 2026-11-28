@@ -22,6 +22,7 @@
   import { isColl, collSets, groupOk, collItems, memberOf } from './chancoll.js';
   import { RC } from './recent.svelte.js';
   import { hasRem, toggleReminder } from './reminders.svelte.js';
+  import { DV, fromGuide, recMark, record, cancelRec, stopRec, progBody } from './dvr.svelte.js';
   import Star from './Star.svelte';
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
@@ -115,7 +116,7 @@
   function loadGuide(after) {
     const h = todayH ? Math.max(12, todayHours(Date.now() - HOUR, Date.now()) || 12) : 12;
     fetch(`/api/guide?hours=${h}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((r) => (r.ok ? (fromGuide(r), r.json()) : Promise.reject(r.status))) // dev97: DVR markers (header)
       .then((g) => {
         if (view == null) selS = rows[sel.r]?.progs[sel.p]?.s ?? null;
         guide = g;
@@ -231,7 +232,7 @@
     loadingDay = day;
     const c = (ctrl = new AbortController());
     fetch(`/api/guide?${k}`, { signal: c.signal })
-      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then((r) => (r.ok ? (fromGuide(r), r.json()) : Promise.reject(r.status)))
       .then((g) => {
         if (ctrl !== c) return;
         ctrl = null;
@@ -794,6 +795,13 @@
     items.push({ label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) });
     if (prog && remOk(prog, Date.now()))
       items.push({ label: tt(hasRem(ch.id, prog.s) ? 'guide.remindOff' : 'guide.remind'), run: () => toggleReminder(ch, prog) });
+    // dev97 DVR (main profile only: DV.ok is never set for kids or while the DVR is unreachable)
+    if (DV.ok && prog && !prog.none && prog.e > Date.now()) {
+      const m = recMark(ch.id, prog.s, prog.e);
+      if (!m) items.push({ label: tt('guide.rec'), run: () => record(progBody(ch, prog)) });
+      else if (m.rec) items.push({ label: tt('guide.recStop'), run: () => stopRec(m.id) });
+      else items.push({ label: tt('guide.recCancel'), run: () => cancelRec(m.id) });
+    }
     // Hide (Settings > Hidden brings it back): this profile only, the row leaves the list at once
     items.push({ label: tt('guide.hideCh'), run: () => hideIt('channel', ch.id) });
     const chip = ch.group_id != null && chipSet.chips.find((g) => g.id === chipOf(chipSet.of, ch.group_id));
@@ -1140,6 +1148,7 @@
                 data-r={i}
                 data-p={p.j}
                 class:rem={!p.none && hasRem(row.ch.id, p.s)}
+                class:rec={DV.ok && !p.none && !!recMark(row.ch.id, p.s, p.e)}
                 style="left:calc(var(--cw) + {p.x}px);width:{p.w}px"
                 tabindex="-1"
                 onclick={() => {
@@ -1688,6 +1697,20 @@
     cursor: pointer;
     contain: strict;
     font-variant-numeric: tabular-nums;
+  }
+  .prog.rec::before {
+    /* dev97: scheduled / recording (DVR) */
+    content: '';
+    position: absolute;
+    top: 5px;
+    right: 15px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #e53935;
+  }
+  .prog.rec:not(.rem)::before {
+    right: 5px;
   }
   .prog.rem::after {
     /* reminder set (Settings > Reminders) */

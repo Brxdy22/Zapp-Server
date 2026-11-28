@@ -18,9 +18,13 @@ class Body:
         self.gz = gzip.compress(self.raw, 6) if len(self.raw) >= 1024 else None
         self.etag = 'W/"' + hashlib.blake2b(self.raw, digest_size=12).hexdigest() + '"'
 
-    def response(self, request, cc: str = "no-cache") -> Response:
-        h = {"ETag": self.etag, "Cache-Control": cc, "Vary": "Accept-Encoding"}
-        if self.etag in request.headers.get("if-none-match", ""):
+    def response(self, request, cc: str = "no-cache", extra: dict | None = None, tag: str = "") -> Response:
+        """extra: more headers (304 too); tag: folded into the ETag (dev97 guide DVR markers beside the body)."""
+        et = self.etag if not tag else f'{self.etag[:-1]}-{tag}"'
+        h = {"ETag": et, "Cache-Control": cc, "Vary": "Accept-Encoding"}
+        if extra:
+            h.update(extra)
+        if et in request.headers.get("if-none-match", ""):
             return Response(status_code=304, headers=h)
         if self.gz is not None and "gzip" in request.headers.get("accept-encoding", ""):
             h["Content-Encoding"] = "gzip"

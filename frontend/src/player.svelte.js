@@ -93,6 +93,7 @@ class Tile {
   autoMuted = $state(false);
   wait = $state(false); // live stalled > STALL_MS while meant to play: "Reconnecting..." chip
   slow = $state(false); // cold start with no picture after SLOW_MS: "Still trying" note + Retry (no endless spinner)
+  rec = $state.raw(null); // dev97: start refused because a recording holds the slot: { id, title } (Stop recording)
   src = $state.raw(null); // while slow: { n, m } = Dispatcharr source n of m (GET /api/live/<id>/source), else null
 }
 const STALL_MS = 3000;
@@ -388,6 +389,7 @@ function reasonText(why) {
   if (why.reason === 'busy') return tt('player.err.busy');
   if (why.reason === 'limit') return tt('player.err.limit', { max: why.max ?? 2 });
   if (why.reason === 'cooldown') return tt('player.err.cooldown');
+  if (why.reason === 'recording') return tt('player.err.recording', { title: why.title || '?' });
   if (why.reason === 'no data') return tt('player.err.noData');
   return (why.status ? tt('player.err.sourceHttp', { status: why.status }) : tt('player.err.source')) + (why.detail ? `: ${why.detail}` : '');
 }
@@ -447,6 +449,7 @@ export function playIn(i, ch, rebuild = false) {
   nightStart(video); // dev93: the profile's night preset (Off: one compare, nothing loaded)
   T[i].blocked = false;
   T[i].error = '';
+  T[i].rec = null;
   if (!rebuild || !r.sid) {
     r.sid = `${PAGE}${i}${(++SID).toString(36)}`;
     r.cool = false;
@@ -500,12 +503,14 @@ export function playIn(i, ch, rebuild = false) {
       const why = code === 502 || code === 503 ? serverReason(d) : null;
       // Busy provider: retrying fast only fights for the same slot. Live limit / cool-down: the server started
       // nothing; retrying only asks again (the viewer closes a stream or presses Retry)
-      const stop = why?.reason === 'busy' || why?.reason === 'limit' || why?.reason === 'cooldown';
+      // dev97 recording: a DVR recording holds the slot (Stop recording / Cancel on the overlay)
+      const stop = why?.reason === 'busy' || why?.reason === 'limit' || why?.reason === 'cooldown' || why?.reason === 'recording';
       if (why?.reason === 'cooldown') r.cool = true;
       if (stop || r.tries++ >= 5) {
         h.destroy();
         r.hls = null;
         T[i].error = reasonText(why) || `${d.type}: ${d.details}${code ? ` (HTTP ${code})` : ''}`;
+        T[i].rec = why?.reason === 'recording' && Number.isInteger(why.rec) ? { id: why.rec, title: why.title || '' } : null;
         unslow(i);
         return;
       }
@@ -599,6 +604,7 @@ export function closeTile(i = P.active) {
   stopHls(i);
   T[i].ch = null;
   T[i].error = '';
+  T[i].rec = null;
   T[i].blocked = false;
   if (i === P.active) {
     // TV: sound goes to the newest tile left (last in screen order)
@@ -625,7 +631,7 @@ export function exit() {
     stopHls(i);
     R[i].pend = null;
     R[i].dvr = false;
-    Object.assign(T[i], { ch: null, error: '', blocked: false, autoMuted: false, wait: false });
+    Object.assign(T[i], { ch: null, error: '', rec: null, blocked: false, autoMuted: false, wait: false });
   }
   P.active = 0;
   setSpot(-1);

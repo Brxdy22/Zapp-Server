@@ -320,7 +320,11 @@
       "night": "Night"
     },
     "on": "On",
-    "off": "Off"
+    "off": "Off",
+    "rec": "Record (to programme end)",
+    "recCancel": "Cancel recording",
+    "recExtend": "+30 min",
+    "recStop": "Stop recording"
   },
   "badge": {
     "subs": "SUBS",
@@ -847,7 +851,10 @@
       "kid": "This channel is not allowed in this profile.",
       "full": "That collection is full.",
       "pill": "Your collection"
-    }
+    },
+    "rec": "Record",
+    "recCancel": "Cancel recording",
+    "recStop": "Stop recording"
   },
   "dash": {
     "tabCatalog": "Catalog",
@@ -1201,9 +1208,15 @@
       "source": "Source error",
       "sourceHttp": "Source error (HTTP {status})",
       "load": "Could not load the player. Reload the page.",
-      "media": "Playback failed (media error {code}{msg})"
+      "media": "Playback failed (media error {code}{msg})",
+      "recording": "Slot used by recording {title}"
     },
-    "mvAria": "Multiview: arrows move, OK picks the sound, hold OK for tile options"
+    "mvAria": "Multiview: arrows move, OK picks the sound, hold OK for tile options",
+    "rec": "Record (to programme end)",
+    "recExtend": "Extend recording +30 min",
+    "recStop": "Stop recording",
+    "recCancel": "Cancel recording",
+    "recOn": "Recording"
   },
   "shelf": {
     "empty": "None in library",
@@ -1568,6 +1581,29 @@
       "full": "That collection is full (500 channels).",
       "kid": "This channel is not allowed in this profile.",
       "error": "Could not reach the server."
+    }
+  },
+  "dvr": {
+    "conflictTitle": "Record anyway?",
+    "conflictRecs": {
+      "one": "{n} recording already at that time on this source. Record anyway?",
+      "other": "{n} recordings already at that time on this source. Record anyway?"
+    },
+    "conflictFull": "This source is full at that time ({n} in use). Record anyway?",
+    "recordAnyway": "Record anyway",
+    "askTitle": "Recording {title} needs a slot",
+    "askText": "It records on {rec}. Allow stops {channel} on this player; Skip moves the recording back until a slot frees.",
+    "askLeft": "No answer in {n} s = Skip",
+    "skip": "Skip recording",
+    "allow": "Allow (stop {channel})",
+    "toast": {
+      "scheduled": "Recording scheduled: {title}",
+      "stopped": "Recording stopped",
+      "extended": "Recording extended by {n} min",
+      "cancelled": "Recording cancelled",
+      "allowed": "Recording {title} starts",
+      "skipped": "Recording moved back",
+      "failed": "DVR: {error}"
     }
   }
 }

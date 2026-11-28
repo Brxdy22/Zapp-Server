@@ -209,6 +209,12 @@ class Dispatcharr:
     async def put(self, path: str, **kw) -> httpx.Response:
         return await self._req("PUT", path, **kw)
 
+    async def patch(self, path: str, **kw) -> httpx.Response:
+        return await self._req("PATCH", path, **kw)
+
+    async def delete(self, path: str, **kw) -> httpx.Response:
+        return await self._req("DELETE", path, **kw)
+
     async def get_json(self, path: str, **kw):
         r = await self.get(path, **kw)
         r.raise_for_status()

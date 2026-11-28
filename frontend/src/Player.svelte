@@ -17,6 +17,7 @@
   import { t as tt, lazy } from './i18n.svelte.js';
   import { openActs } from './watch.svelte.js';
   import { isFav, toggleFav } from './data.svelte.js';
+  import { DV, recNow, askWatch, record, extendRec, stopRec, cancelRec } from './dvr.svelte.js';
 
   let box; // moved between Live dock and floating layer; never remounted
   let layer;
@@ -300,8 +301,29 @@
       { label: tt('guide.actFull'), run: () => toFull(true) },
       { label: tt('guide.actMv'), run: () => import('./mvtv.js').then((m) => m.startPick()) },
       { label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) },
+      ...recActs(ch),
       { label: tt('guide.actStop'), run: exit },
     ]);
+  }
+  // dev97 DVR (main profile, DVR reachable): Record = now to the programme end; while recording: Extend +30, Stop
+  function recActs(ch) {
+    if (!DV.ok) return [];
+    const m = recNow(ch.id);
+    if (!m) return [{ label: tt('player.rec'), run: () => record({ ch: ch.id, title: ch.name }) }];
+    if (!m.rec) return [{ label: tt('player.recCancel'), run: () => cancelRec(m.id) }];
+    return [
+      { label: tt('player.recExtend'), run: () => extendRec(m.id, 30) },
+      { label: tt('player.recStop'), run: () => stopRec(m.id) },
+    ];
+  }
+  // slot asks: read only while a player is open (dvr.svelte.js also needs a start within 5 min)
+  $effect(() => {
+    const on = show && DV.ok;
+    untrack(() => askWatch(on));
+  });
+  const recOn = $derived(DV.ok && !!P.ch && !P.off && !!recNow(P.ch.id));
+  async function stopThen(i, id) {
+    if ((await stopRec(id)) === 'ok') setTimeout(() => retry(i), 1500); // the recording's client leaves first
   }
 
   const multi = $derived(!TV && docked && P.layout > 1); // TV: mvOn, MvTv.svelte
@@ -524,11 +546,19 @@
                screen, whose seeks still count as a rewind: player.svelte.js onSeek) -->
           <SeekBar dock={docked} onfull={fullscreen} />
         {/if}
+        {#if act && recOn && !t.error}<span class="recdot" role="img" aria-label={tt('player.recOn')} title={tt('player.recOn')}></span>{/if}
         {#if t.error}
           <div class="err" role="alert">
             <p>{tt('player.failed')}</p>
             <small>{t.error}</small>
-            <button class="retry" onclick={() => retry(i)}>{tt('player.retry')}</button>
+            {#if t.rec}
+              <div class="recacts">
+                <button class="retry" onclick={() => stopThen(i, t.rec.id)} onpointerdown={(e) => e.stopPropagation()}>{tt('player.recStop')}</button>
+                <button class="retry" onclick={() => closeTile(i)} onpointerdown={(e) => e.stopPropagation()}>{tt('common.cancel')}</button>
+              </div>
+            {:else}
+              <button class="retry" onclick={() => retry(i)}>{tt('player.retry')}</button>
+            {/if}
           </div>
         {:else if t.wait}
           <div class="wait" role="status">{tt('player.reconnecting')}</div>
@@ -854,6 +884,22 @@
     color: #eee;
     background: rgba(0, 0, 0, 0.7);
     pointer-events: none;
+  }
+  .recdot {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 3;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #e53935;
+    box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+  .recacts {
+    display: flex;
+    gap: 8px;
   }
   .err {
     position: absolute;

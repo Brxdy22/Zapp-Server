@@ -7,10 +7,17 @@ any URL ever leaves this module: posters go through Zapp's own logo proxy (/api/
 One list cached TTL s for every caller (Recordings page, guide markers, Server tab later); invalidate() drops it
 (later stages call it after every Zapp write). Kids: only rows an adult marked custom_properties.zapp.kid_ok.
 
+S3 (dev97) writes: create (EPG-based when a programme is given, else a manual range), stop, extend, delete,
+the Zapp tag custom_properties.zapp (read-modify-write: other keys kept) and the guard's start move. Every write
+drops the cached list. Dispatcharr errors come back as DvrError with a short clean message (never its body text
+verbatim: it may carry paths).
+
 Disk free: the recordings folder when Zapp can see it (DVR_DIR), else Zapp's data dir (same volume on this host;
 the recordings folder is not mounted into Zapp on purpose: API only)."""
 import asyncio
 import datetime as dt
+import hashlib
+import json
 import logging
 import os
 import shutil
@@ -23,6 +30,78 @@ PATH = "/api/channels/recordings/"
 TTL = 10.0
 STATUSES = ("scheduled", "recording", "completed", "stopped", "interrupted", "failed")
 GB = 1024 ** 3
+ACTIVE = ("scheduled", "recording")
+SERVER_KEYS = ("file_path", "_hls_dir", "file_name", "file_url", "output_file_url")  # Dispatcharr-owned, never sent
+PROG_KEYS = {"id": 0, "title": 300, "sub_title": 300, "description": 2000, "start_time": 40, "end_time": 40,
+             "tvg_id": 200}
+TIMEOUT = 10
+
+
+class DvrError(Exception):
+    def __init__(self, status: int, msg: str):
+        super().__init__(msg)
+        self.status = status
+        self.msg = msg
+
+
+def iso(t: int) -> str:
+    """epoch s -> ISO UTC (what Dispatcharr's DRF DateTimeField reads)."""
+    return dt.datetime.fromtimestamp(int(t), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def clean_program(p) -> dict | None:
+    """The guide's programme for an EPG-based recording: known keys only, strings capped, None when unusable."""
+    if not isinstance(p, dict):
+        return None
+    out = {}
+    for k, n in PROG_KEYS.items():
+        v = p.get(k)
+        if k == "id":
+            if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+                out[k] = v
+        elif isinstance(v, str) and v.strip():
+            out[k] = v.strip()[:n]
+    return out if out.get("title") else None
+
+
+def _detail(r) -> str:
+    """A short refusal reason from a Dispatcharr error body, only the known safe ones."""
+    try:
+        d = r.json()
+    except Exception:
+        return ""
+    txt = json_text(d).lower()
+    if "end time must be in the future" in txt:
+        return "programme already ended"
+    if "extra_minutes" in txt:
+        return "bad extra minutes"
+    if "already" in txt or "terminal" in txt or "not recording" in txt:
+        return "recording already finished"
+    return ""
+
+
+def json_text(d) -> str:
+    if isinstance(d, str):
+        return d
+    if isinstance(d, dict):
+        return " ".join(json_text(v) for v in d.values())
+    if isinstance(d, list):
+        return " ".join(json_text(v) for v in d)
+    return ""
+
+
+def check(r, what: str):
+    """Raise DvrError for a non-2xx Dispatcharr answer: 404 / 409 pass through, other 4xx = 400, 5xx = 502."""
+    c = r.status_code
+    if 200 <= c < 300:
+        return
+    if c == 404:
+        raise DvrError(404, "recording not found")
+    if c == 409:
+        raise DvrError(409, _detail(r) or "recording already finished")
+    if 400 <= c < 500:
+        raise DvrError(400, _detail(r) or f"Dispatcharr refused the {what}")
+    raise DvrError(502, "dispatcharr unavailable")
 
 
 def _ts(v):
@@ -131,6 +210,8 @@ class Dvr:
         self.lock = asyncio.Lock()
         self.rows = None  # normalized, newest start first
         self.fetched = float("-inf")
+        self.ok = False  # the last list read worked (the UI shows DVR actions only then)
+        self.mk = (None, None)  # (rows, (header json, etag tag)) guide markers memo
 
     def invalidate(self):
         """Drop the cached list (call after every Zapp write)."""
@@ -154,7 +235,9 @@ class Dvr:
                 return self.rows
             try:
                 self.rows = await self._fetch()
+                self.ok = True
             except Exception as e:
+                self.ok = False
                 if self.rows is None:
                     raise
                 log.warning("recordings refresh failed: %s", type(e).__name__)
@@ -179,3 +262,106 @@ class Dvr:
         free = await asyncio.to_thread(self.free_gb)
         return {"count": c["total"], "recording": c["recording"], "scheduled": c["scheduled"], "free_gb": free,
                 "disk": self.disk_src}
+
+    # ---------- guide markers (dev97) ----------
+    def marks(self):
+        """(json, tag) of [[ch, start, end, id, 1 if recording else 0], ...] for scheduled / recording rows, from the
+        cached list only (never fetches); memo per list object. None: no usable list (DVR unreachable)."""
+        rows = self.rows
+        if rows is None or not self.ok:
+            return None
+        if self.mk[0] is rows:
+            return self.mk[1]
+        m = [[r["ch"], r["start"], r["end"], r["id"], 1 if r["status"] == "recording" else 0] for r in rows
+             if r["status"] in ACTIVE and r["ch"] and r["start"] is not None and r["end"] is not None][:200]
+        j = json.dumps(m, separators=(",", ":"))
+        tag = hashlib.blake2b(j.encode(), digest_size=6).hexdigest() if m else ""
+        self.mk = (rows, (j, tag))
+        return self.mk[1]
+
+    # ---------- writes (dev97) ----------
+    def _base(self, rid: int) -> str:
+        return f"{PATH}{int(rid)}/"
+
+    async def _done(self):
+        """After a write: fresh list now (guide markers, the guard), a failed read keeps the old one."""
+        self.invalidate()
+        try:
+            await self.list()
+        except Exception as e:
+            log.debug("recordings re-read: %s", type(e).__name__)
+
+    async def create(self, ch: int, start: int, end: int, program: dict | None, kid_ok: bool) -> dict:
+        cp = {"zapp": {"kid_ok": bool(kid_ok)}}
+        if program:
+            cp["program"] = program
+        body = {"channel": int(ch), "start_time": iso(start), "end_time": iso(end), "custom_properties": cp}
+        r = await self.dc.post(PATH, json=body, timeout=TIMEOUT)
+        check(r, "recording")
+        try:
+            row = normalize(r.json())
+        except Exception:
+            row = None
+        await self._done()
+        log.info("dvr: recording %s scheduled on channel %s (%s..%s)", row and row["id"], ch, iso(start), iso(end))
+        return row
+
+    async def stop(self, rid: int):
+        r = await self.dc.post(self._base(rid) + "stop/", timeout=TIMEOUT)
+        check(r, "stop")
+        await self._done()
+
+    async def extend(self, rid: int, minutes: int):
+        r = await self.dc.post(self._base(rid) + "extend/", json={"extra_minutes": int(minutes)}, timeout=TIMEOUT)
+        check(r, "extend")
+        await self._done()
+
+    async def delete(self, rid: int):
+        r = await self.dc.delete(self._base(rid), timeout=TIMEOUT)
+        check(r, "delete")
+        await self._done()
+
+    async def raw(self, rid: int) -> dict:
+        r = await self.dc.get(self._base(rid), timeout=TIMEOUT)
+        check(r, "read")
+        d = r.json()
+        if not isinstance(d, dict):
+            raise DvrError(502, "dispatcharr unavailable")
+        return d
+
+    async def tag(self, rid: int, extra: dict | None = None, only_scheduled: bool = False, **zapp):
+        """Merge keys into custom_properties.zapp (and `extra` top-level keys) without touching the others:
+        read-modify-write. Server-owned keys are left out (Dispatcharr keeps its own). only_scheduled: False (no
+        write) when the recording is no longer scheduled."""
+        d = await self.raw(rid)
+        cp = d.get("custom_properties")
+        cp = dict(cp) if isinstance(cp, dict) else {}
+        if only_scheduled and str(cp.get("status") or "scheduled").lower() != "scheduled":
+            return False
+        for k in SERVER_KEYS:
+            cp.pop(k, None)
+        z = cp.get("zapp")
+        cp["zapp"] = {**(z if isinstance(z, dict) else {}), **zapp}
+        if extra:
+            cp.update(extra)
+        r = await self.dc.patch(self._base(rid), json={"custom_properties": cp}, timeout=TIMEOUT)
+        check(r, "change")
+        try:
+            row = normalize(r.json())
+        except Exception:
+            row = None
+        await self._done()
+        return row
+
+    async def move_start(self, rid: int, start: int) -> bool:
+        """Guard defer: start moved forward, only while still scheduled (Dispatcharr ignores a start change once
+        recording). False = not moved (already recording / finished)."""
+        d = await self.raw(rid)
+        cp = d.get("custom_properties") if isinstance(d.get("custom_properties"), dict) else {}
+        st = str(cp.get("status") or "scheduled").lower()
+        if st != "scheduled":
+            return False
+        r = await self.dc.patch(self._base(rid), json={"start_time": iso(start)}, timeout=TIMEOUT)
+        check(r, "change")
+        await self._done()
+        return True

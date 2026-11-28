@@ -175,7 +175,7 @@ class Watchdog(unittest.TestCase):
         chans = {10: chan("u10", "Sports One", A)}
         status = {"channels": [{"channel_id": "u20", "m3u_profile_id": 51, "channel_name": "News"},
                                {"channel_id": "u30", "m3u_profile_id": 51, "channel_name": "Movies"}]}
-        g, dc, dv = guard(rows, chans, status)
+        g, dc, dv = guard(rows, chans, status, dvrGuard=False)  # dev97: off = this S2 dry run (on: asks / defers)
         with self.assertLogs("zapp.dvrslots", "INFO") as lg:
             w = asyncio.run(g.tick(NOW))  # T-300: nothing due; wakes again in <= 30 s
             self.assertEqual(w, dvrslots.IDLE)
@@ -216,9 +216,15 @@ class Watchdog(unittest.TestCase):
         self.assertLessEqual(dv.calls, 600 // dvrslots.LIST_IDLE + 1)  # recordings list only, sparse
 
     def test_guard_off(self):
-        g, dc, dv = guard([row(1, 10, NOW + 30, NOW + 600)], dvrGuard=False)
-        self.assertEqual(asyncio.run(g.tick(NOW)), dvrslots.IDLE)
-        self.assertEqual((dv.calls, dc.paths, len(g.decisions)), (0, [], 0))
+        # dev97: off = dry run (decision logged, nothing asked, nothing moved, no writes)
+        g, dc, dv = guard([row(1, 10, NOW + 30, NOW + 600)], {10: chan("u10", "X", A)},
+                          {"channels": [{"channel_id": "u20", "m3u_profile_id": 51},
+                                        {"channel_id": "u30", "m3u_profile_id": 51}]}, dvrGuard=False)
+        asyncio.run(g.tick(NOW))
+        self.assertEqual((g.decisions[-1]["decision"], g.asks, g.deferring), ("ask", {}, set()))
+        self.assertIn("would ask", g.decisions[-1]["text"])
+        for p in dc.paths:
+            self.assertTrue(p in ("/proxy/ts/status", "/proxy/vod/stats/") or p.startswith("/api/channels/channels/"))
 
     def test_check_overlap_and_cache(self):
         rows = [row(1, 11, NOW, NOW + 600), row(2, 12, NOW + 100, NOW + 500)]

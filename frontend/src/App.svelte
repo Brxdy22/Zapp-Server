@@ -6,6 +6,7 @@
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
   import { AM } from './watch.svelte.js';
+  import { DV } from './dvr.svelte.js';
   import { P, exit as exitLive } from './player.svelte.js';
   import { TV } from './tv.js';
   import { HOLD_HREF } from './holdhref.js';
@@ -229,6 +230,11 @@
   <!-- action menu of a "more" button (Continue watching / watched marks) -->
   {#await lazy(import('./ActMenu.svelte'), 'watch') then M}{#key AM.n}<M.default />{/key}{/await}
 {/if}
+{#if DV.dlg}
+  <!-- dev97 DVR consent (schedule conflict / T-90 s slot ask): lazy chunk, one at a time -->
+  {#await lazy(import('./DvrDialog.svelte'), 'dvr') then M}{#key DV.dlg.n}<M.default />{/key}{/await}
+{/if}
+{#if DV.msg}<div class="dvrmsg" role="status">{t(DV.msg.key, DV.msg.vars)}</div>{/if}
 {#if V.id}
   <!-- one title at a time: a new id remounts (old one stops + releases first) -->
   {#await lazy(import('./VodPlayer.svelte'), 'vod', 'providers', 'tracks') then M}
@@ -291,6 +297,21 @@
     }
   }
   /* in the flow, fixed height (.app.out takes it off the page height); z-index: still over full-screen players */
+  .dvrmsg {
+    position: fixed;
+    left: 50%;
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: 1001;
+    max-width: min(520px, calc(100vw - 32px));
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+  }
   .outage {
     position: relative;
     z-index: 90;

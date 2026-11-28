@@ -21,6 +21,7 @@ export const SHELL = [
   'badge', // dev93: Subs / New tile badges (Shelf, grids, title page; 4 short strings)
   'tools.aspect', // dev93: picture shape key (A) label on the live / VOD player
   'tools.mode',
+  'dvr.toast', // dev97: DVR action toasts (App.svelte, after a Record / Stop / Cancel from the guide or player)
 ];
 
 const get = (o, path) => path.reduce((v, k) => (v && typeof v === 'object' ? v[k] : undefined), o);

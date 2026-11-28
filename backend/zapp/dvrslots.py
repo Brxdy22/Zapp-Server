@@ -13,6 +13,15 @@ real numbers (setting dvrSlots) and predicts.
   stopped, no toast. Nothing here is on a hot path (guide body, playback poll): the watchdog sleeps >= 30 s while no
   start is near and reads only the recordings list (dvr.py) while nothing is scheduled.
 
+S3 (dev97) acts (setting dvrGuard on; off = the S2 dry run, log only): at T-90 a conflict with a Zapp viewer on that
+account publishes a slot ask (GET /api/dvr/asks) the viewers' players show; allow = Zapp stops that viewer's live
+job and the slot is held for the recording; skip or no answer in ASK_TTL s = the start is moved DEFER_STEP s
+forward (PATCH, only while still scheduled) and checked again each minute until a slot frees; once less than a
+minute would be left the recording is tagged zapp.skipped (status stopped: Dispatcharr's run_recording skips it).
+No Zapp viewer on the account (other recordings, outside viewers, VOD) = deferred without asking. A viewer is NEVER
+stopped without an explicit allow. Reverse case (blocker): a cold live start on an account a recording fills is
+refused with the recording named.
+
 Never copies account names, URLs or credentials: accounts are ids only."""
 import asyncio
 import collections
@@ -31,6 +40,10 @@ TIMEOUT = 5
 KEEP = 50  # decisions kept in memory
 HORIZON = 86400  # s of upcoming starts shown by the route
 ACTIVE = ("scheduled", "recording")
+ASK_TTL = 60  # s a slot ask waits for an answer (then skip)
+DEFER_STEP = 60  # s a start moves per defer
+DEFER_LEAD = 15  # s before a deferred start it is checked again
+RESERVE = 180  # s after its start a slot freed by "allow" stays held for the recording
 
 
 def _id(v):
@@ -144,6 +157,9 @@ class Guard:
         self.listed = float("-inf")  # clock of the guard's last recordings list read
         self.task = None
         self.wake = asyncio.Event()
+        self.asks: dict = {}  # recording id -> pending slot ask (dev97)
+        self.deferring: set = set()  # recording ids deferred (skip / no answer / no Zapp viewer): no new ask
+        self.reserved: dict = {}  # account -> (recording id, held until, title, channel): slot freed by an allow
 
     # ---------- inputs ----------
     def _s(self) -> dict:
@@ -268,7 +284,10 @@ class Guard:
         v = predict(ch, start, end, accts, rows, chacct, uuids, use["live"], use["zapp"], use["vod"],
                     self.real(), self.dlimits(), rec_id)
         v["channel"] = name
-        v["viewers"] = [use["names"].get(u) or u for u in v.pop("holders")]
+        hold = v.pop("holders")
+        v["viewers"] = [use["names"].get(u) or u for u in hold]
+        v["_holders"] = hold  # internal (uuids): routes drop "_" keys
+        v["_zapp"] = [u for u in hold if u in use["zapp"]]
         if v["reason"] == "no limit known":
             log.info("dvr guard: account %s has no slot limit known (set dvrSlots)", v["account"])
         return v
@@ -278,11 +297,22 @@ class Guard:
         return [r for r in (getattr(self.dvr, "rows", None) or []) if r.get("status") == "scheduled"
                 and r.get("start") is not None and r.get("end") is not None]
 
+    def _lead(self, r) -> int:
+        return DEFER_LEAD if r["id"] in self.deferring else LEAD
+
+    def _row(self, rid):
+        for r in getattr(self.dvr, "rows", None) or ():
+            if r.get("id") == rid:
+                return r
+        return None
+
     async def tick(self, now: float | None = None) -> float:
-        """One watchdog pass: decide every start due within LEAD s; return seconds to sleep."""
+        """One watchdog pass: decide every start due within LEAD s (deferred ones DEFER_LEAD s), handle slot asks
+        that ran out; return seconds to sleep."""
         now = self.clock() if now is None else now
-        if not self.on():
-            return IDLE
+        on = self.on()
+        if not on:
+            self.asks.clear()
         every = LIST_EVERY if self._rows() else LIST_IDLE
         if now - self.listed >= every:
             self.listed = now
@@ -290,40 +320,191 @@ class Guard:
                 await self.dvr.list()
             except Exception as e:
                 log.debug("recordings list: %s", type(e).__name__)
+        for rid, a in list(self.asks.items()):  # no answer in time = skip (never allow)
+            if now >= a["expires"]:
+                del self.asks[rid]
+                r = self._row(rid)
+                self._note(r or a, "defer", "no answer: start moved back", now)
+                if r is not None and r.get("status") == "scheduled":
+                    await self._defer(r, now)
         rows = self._rows()
-        due = [r for r in rows if r["start"] - LEAD <= now <= r["start"] and (r["id"], r["start"]) not in self.done]
+        due = [r for r in rows if r["start"] - self._lead(r) <= now <= r["start"] and (r["id"], r["start"]) not in self.done
+               and r["id"] not in self.asks]
         if due:
             use = await self.usage()
             allrows = getattr(self.dvr, "rows", None) or []
             for r in sorted(due, key=lambda r: r["start"]):
+                # only recordings that hold a slot by then count: running ones and those starting earlier (same
+                # start: lower id). A later one yields, so three at once on a 2-slot account defer only the third.
+                prior = [x for x in allrows if x.get("status") == "recording"
+                         or (x.get("start") or 0, x.get("id") or 0) < (r["start"], r["id"])]
                 try:
-                    v = await self.check(r["ch"], r["start"], r["end"], r["id"], allrows, use)
+                    v = await self.check(r["ch"], r["start"], r["end"], r["id"], prior, use)
                 except Exception as e:
                     log.warning("dvr guard check %s: %s", r["id"], type(e).__name__)
                     continue
                 self.done[(r["id"], r["start"])] = now
-                self._decide(r, v, now)
+                await self._decide(r, v, now, on)
         for k in [k for k, t in self.done.items() if now - t > HORIZON]:
             del self.done[k]
-        nxt = [r["start"] - LEAD for r in rows if r["start"] - LEAD > now and (r["id"], r["start"]) not in self.done]
+        for a in [a for a, x in self.reserved.items() if x[1] < now]:
+            del self.reserved[a]
+        rows = self._rows()
+        nxt = [r["start"] - self._lead(r) for r in rows
+               if r["start"] - self._lead(r) > now and (r["id"], r["start"]) not in self.done]
+        nxt += [a["expires"] for a in self.asks.values()]
         wait = min(nxt) - now if nxt else IDLE
         return max(1.0, min(IDLE, wait))
 
-    def _decide(self, r, v, now):
+    def _note(self, r, act, text, now, v=None):
+        v = v or {}
+        d = {"at": int(now), "id": r.get("id") or r.get("rec"), "ch": r.get("ch"), "channel": v.get("channel") or r.get("channel") or "",
+             "title": r.get("title"), "start": r.get("start"), "end": r.get("end"), "account": v.get("account", r.get("account")),
+             "used": v.get("used"), "limit": v.get("limit"), "shared": v.get("shared", False), "ok": v.get("ok", False),
+             "overlaps": v.get("overlaps", []), "viewers": v.get("viewers", []), "reason": v.get("reason", ""),
+             "decision": act, "text": text}
+        self.decisions.append(d)
+        return d
+
+    async def _decide(self, r, v, now, on=True):
+        zh = v.get("_zapp") or []
         if v["ok"]:
             act, text = "allow", f"{v['reason']} -> allow"
-        else:
+            self.deferring.discard(r["id"])
+        elif not on:  # S2 dry run
             who = ", ".join(v["viewers"]) or "?"
             act = "ask"
             text = f"would ask viewers on {who}: allow/skip (no answer = skip, start moved back)"
-        d = {"at": int(now), "id": r["id"], "ch": r["ch"], "channel": v.get("channel") or "", "title": r.get("title"),
-             "start": r["start"], "end": r["end"], "account": v["account"], "used": v["used"], "limit": v["limit"],
-             "shared": v["shared"], "ok": v["ok"], "overlaps": v["overlaps"], "viewers": v["viewers"],
-             "reason": v["reason"], "decision": act, "text": text}
-        self.decisions.append(d)
-        log.info("dvr guard (dry run): recording %s on %s at %s, account %s %s/%s: %s", r["id"],
+        elif r["id"] in self.deferring or not zh:
+            act = "defer"
+            text = "still no free slot: start moved back" if r["id"] in self.deferring else (
+                "no Zapp viewer to ask (" + (", ".join(v["viewers"]) or "other recordings") + "): start moved back")
+        else:
+            act = "ask"
+            by = {}
+            for c, (_, _, u, n) in self.chans.items():
+                if u:
+                    by[u] = (c, n)
+            for c, row in (getattr(self.channels, "by_id", None) or {}).items():
+                u = row.get("uuid") if isinstance(row, dict) else None
+                if u and u not in by:
+                    by[u] = (c, str(row.get("name") or "")[:80])
+            names = [v["viewers"][v["_holders"].index(u)] if u in v["_holders"] else u for u in zh]
+            self.asks[r["id"]] = {"rec": r["id"], "title": r.get("title") or "", "channel": v.get("channel") or "",
+                                  "ch": r["ch"], "start": r["start"], "end": r["end"], "account": v["account"],
+                                  "victim_channel": ", ".join(names),
+                                  "victims": [by[u][0] for u in zh if u in by], "_uuids": list(zh),
+                                  "expires": int(now) + ASK_TTL}
+            text = f"asking viewers on {', '.join(names)}: allow/skip ({ASK_TTL} s, no answer = skip)"
+        d = self._note(r, act, text, now, v)
+        log.info("dvr guard%s: recording %s on %s at %s, account %s %s/%s: %s", "" if on else " (dry run)", r["id"],
                  d["channel"] or r["ch"], time.strftime("%H:%M", time.localtime(r["start"])), v["account"], v["used"],
                  v["limit"] if v["limit"] is not None else "-", text)
+        if on and act == "defer":
+            await self._defer(r, now)
+
+    async def _defer(self, r, now) -> str:
+        """Move the start DEFER_STEP s forward (only while scheduled); less than a minute left = skipped."""
+        rid = r["id"]
+        self.deferring.add(rid)
+        new = max(int(r["start"]), int(now)) + DEFER_STEP
+        try:
+            if r.get("end") is not None and new >= r["end"] - DEFER_STEP:
+                ok = await self.dvr.tag(rid, {"status": "stopped"}, only_scheduled=True, skipped=True)
+                self.deferring.discard(rid)
+                if ok is False:
+                    return "recording"
+                log.info("dvr guard: recording %s skipped (no free slot before its end)", rid)
+                self._note(r, "skipped", "no free slot before the end: skipped", now)
+                return "skipped"
+            moved = await self.dvr.move_start(rid, new)
+        except Exception as e:
+            log.warning("dvr guard defer %s: %s", rid, type(e).__name__)
+            return "failed"
+        if not moved:
+            self.deferring.discard(rid)
+            return "recording"
+        log.info("dvr guard: recording %s start moved to %s (no free slot)", rid,
+                 time.strftime("%H:%M:%S", time.localtime(new)))
+        self.listed = float("-inf")
+        return "moved"
+
+    # ---------- slot asks (dev97) ----------
+    def asks_list(self, now: float | None = None) -> list:
+        now = self.clock() if now is None else now
+        return [{k: v for k, v in a.items() if not k.startswith("_") and k not in ("start", "end", "ch")}
+                | {"left": max(0, int(a["expires"] - now))} for a in self.asks.values() if a["expires"] > now]
+
+    async def answer(self, rid: int, ans: str, ch=None):
+        """A viewer's answer: allow = stop that viewer's live job (the existing live stop path), the slot is held
+        for the recording; skip = defer. None = no such ask (answered elsewhere / ran out)."""
+        a = self.asks.get(rid)
+        now = self.clock()
+        if a is None or a["expires"] <= now:
+            return None
+        del self.asks[rid]
+        if ans == "allow":
+            uuids = a["_uuids"]
+            want = None
+            if ch is not None:
+                hit = self.chans.get(ch)
+                row = (getattr(self.channels, "by_id", None) or {}).get(ch) or {}
+                want = (hit[2] if hit else None) or row.get("uuid")
+            u = want if want in uuids else (uuids[0] if uuids else None)
+            jobs = getattr(self.live, "jobs", None) or {}
+            job = jobs.get(u) if u else None
+            name = ""
+            if job is not None:
+                name = str(getattr(job, "name", "") or "")
+                drop = getattr(self.live, "_drop", None)
+                if drop:
+                    drop(job)  # upstream closed first (Remux.stop): the slot frees now
+            self.deferring.discard(rid)
+            self.reserved[a["account"]] = (rid, a["start"] + RESERVE, a["title"], a["ch"])
+            self._note(a, "allow", f"viewer allowed: stopped {name or '?'}", now)
+            log.info("dvr guard: recording %s: viewer allowed, live %s stopped", rid, name or "?")
+            return {"answer": "allow", "stopped": name}
+        self.deferring.add(rid)
+        self._note(a, "defer", "viewer skipped: start moved back", now)
+        r = self._row(rid)
+        res = await self._defer(r, now) if r is not None and r.get("status") == "scheduled" else "gone"
+        return {"answer": "skip", "defer": res}
+
+    async def blocker(self, ch: int, vid=None, now: float | None = None):
+        """Reverse case: a cold live start of `ch` on an account a recording fills (or a slot an allow freed for
+        one). {rec, title} or None. Cheap when no recording runs: a scan of the cached list, no calls."""
+        rows = getattr(self.dvr, "rows", None) or ()
+        recs = [r for r in rows if r.get("status") == "recording" and r.get("ch") and r["ch"] != ch]
+        now = self.clock() if now is None else now
+        res = {a: x for a, x in self.reserved.items() if x[1] >= now and x[3] != ch}
+        if not recs and not res:
+            return None
+        if not self.on():
+            return None
+        use = await self.usage()
+        mine = {u for u, j in (getattr(self.live, "jobs", None) or {}).items()
+                if vid and set(getattr(j, "viewers", None) or ()) <= {vid}}  # this tile's own job: it leaves on zap
+        if mine:
+            use = {**use, "zapp": use["zapp"] - mine, "live": {u: a for u, a in use["live"].items() if u not in mine}}
+        v = await self.check(ch, int(now), int(now) + 120, rows=list(rows), use=use)
+        if v["ok"]:
+            return None
+        hold = set(v.get("_holders") or ())
+        for r in recs:
+            _, u, _ = await self.chan(r["ch"])
+            if u and u in hold:
+                return {"rec": r["id"], "title": r.get("title") or ""}
+        x = res.get(v["account"])
+        if x:
+            return {"rec": x[0], "title": x[2]}
+        return None
+
+    def forget(self, rid: int):
+        """A recording stopped / deleted through Zapp: its ask and held slot go."""
+        self.asks.pop(rid, None)
+        self.deferring.discard(rid)
+        for a in [a for a, x in self.reserved.items() if x[0] == rid]:
+            del self.reserved[a]
 
     def poke(self):
         """Re-plan now (S3 calls this after a Zapp write)."""

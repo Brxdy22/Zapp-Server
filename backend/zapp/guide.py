@@ -397,6 +397,19 @@ class Guide:
         self.cbodies.put(k, (data, b))
         return b
 
+    async def now_prog(self, cid: int, t: float):
+        """dev97: the programme on air at t on channel cid (guide times, offsets applied) from the data in memory, or
+        None (no fetch: the live Record falls back to one hour)."""
+        data = self.data
+        if not data:
+            return None
+        v = await self.view(data)
+        at = _iso(dt.datetime.fromtimestamp(t, dt.timezone.utc))
+        for p in v.get(str(cid)) or ():
+            if p["start"] <= at < p["end"]:
+                return p
+        return None
+
     async def close(self):
         if self.task and not self.task.done():
             self.task.cancel()

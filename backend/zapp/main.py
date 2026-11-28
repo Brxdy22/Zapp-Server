@@ -145,7 +145,165 @@ async def dvr_guard_check(request):
         v = await g.check(ch, start, end, rid)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
-    return JSONResponse(v, headers={"Cache-Control": "no-store"})
+    return JSONResponse(_pub(v), headers={"Cache-Control": "no-store"})
+
+
+def _pub(v: dict) -> dict:
+    """A guard verdict without its internal ("_") keys (channel uuids)."""
+    return {k: x for k, x in v.items() if not k.startswith("_")}
+
+
+def _dvr_err(e):
+    if isinstance(e, dvr.DvrError):
+        return JSONResponse({"error": e.msg}, status_code=e.status, headers={"Cache-Control": "no-store"})
+    logging.getLogger("zapp.dvr").warning("dvr write: %s", type(e).__name__)
+    return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502, headers={"Cache-Control": "no-store"})
+
+
+_NS = {"Cache-Control": "no-store"}
+
+
+async def dvr_record(request):
+    """dev97 POST {ch, start?, end?, program?, kid_ok?, confirm?} (Unix s): schedule a recording. The slot guard
+    predicts first (when dvrGuard is on): a conflict is NOT created but answered 409 {conflict} unless confirm=true
+    (the user accepted "N recordings already at that time"). No end: now to the end of the programme on air (guide),
+    else one hour. A past start is clamped to now. Kids: 403 (kids.py)."""
+    st = request.app.state
+    d, g = getattr(st, "dvr", None), getattr(st, "dvrguard", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    b = await _small_json(request, 8192)
+    b = b if isinstance(b, dict) else None
+    if b is None:
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    ch, start, end, kid = b.get("ch"), b.get("start"), b.get("end"), b.get("kid_ok", False)
+    pr = b.get("program")
+    if not (_posint(ch) and (start is None or _posint(start)) and (end is None or _posint(end))
+            and isinstance(kid, bool) and (pr is None or isinstance(pr, dict))
+            and isinstance(b.get("confirm", False), bool)):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    c = await st.channels.find(ch)
+    if not c:
+        return JSONResponse({"error": "channel not found"}, status_code=404)
+    now = int(time.time())
+    start = max(start or now, now)
+    prog = dvr.clean_program(pr)
+    if end is None:
+        gd = getattr(st, "guide", None)
+        p = None
+        if gd is not None:
+            try:
+                p = await gd.now_prog(ch, now)
+            except Exception:
+                p = None
+        if p:
+            end = dvr._ts(p["end"])
+            prog = prog or dvr.clean_program({"title": p.get("title"), "description": p.get("description"),
+                                              "start_time": p.get("start"), "end_time": p.get("end")})
+        end = end or now + 3600
+    if end <= now:
+        return JSONResponse({"error": "programme already ended"}, status_code=400)
+    if not start < end <= start + 86400:
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    if prog and "tvg_id" not in prog and isinstance(c.get("tvg_id"), str) and c["tvg_id"]:
+        prog["tvg_id"] = c["tvg_id"][:200]
+    v = None
+    if g is not None and g.on():
+        try:
+            v = await g.check(ch, start, end)
+        except Exception as e:  # guard inputs down: Dispatcharr decides (the create says if it is down)
+            logging.getLogger("zapp.dvr").warning("dvr record check: %s", type(e).__name__)
+        if v is not None and not v["ok"] and b.get("confirm") is not True:
+            cf = {k: v.get(k) for k in ("account", "used", "limit", "overlaps", "reason", "viewers")}
+            return JSONResponse({"error": "slot conflict", "conflict": cf}, status_code=409, headers=_NS)
+    try:
+        row = await d.create(ch, start, end, prog, kid)
+    except Exception as e:
+        return _dvr_err(e)
+    if g is not None:
+        g.poke()
+    return JSONResponse({"item": row, "conflict": bool(v is not None and not v["ok"])}, headers=_NS)
+
+
+async def _dvr_write(request, fn):
+    st = request.app.state
+    d, g = getattr(st, "dvr", None), getattr(st, "dvrguard", None)
+    if d is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    rid = request.path_params["rid"]
+    if not _posint(rid):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    try:
+        out = await fn(d, rid)
+    except Exception as e:
+        return _dvr_err(e)
+    if g is not None:
+        if request.method == "DELETE" or request.url.path.endswith("/stop"):
+            g.forget(rid)  # its ask / held slot go with it
+        g.poke()
+    return JSONResponse(out if isinstance(out, dict) else {"ok": True}, headers=_NS)
+
+
+async def dvr_stop(request):
+    """dev97 POST: stop a running recording early (file kept). 404 / 409 (already finished) pass through."""
+    return await _dvr_write(request, lambda d, rid: d.stop(rid))
+
+
+async def dvr_extend(request):
+    """dev97 POST {extra_minutes} (int, clamped 1..240): a running recording ends later (no interruption)."""
+    b = await _small_json(request, 256)
+    m = b.get("extra_minutes") if isinstance(b, dict) else None
+    if not (isinstance(m, int) and not isinstance(m, bool)):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    m = min(240, max(1, m))
+    return await _dvr_write(request, lambda d, rid: d.extend(rid, m))
+
+
+async def dvr_delete(request):
+    """dev97 DELETE: cancel a scheduled recording or delete a finished one (Dispatcharr removes its file)."""
+    return await _dvr_write(request, lambda d, rid: d.delete(rid))
+
+
+async def dvr_kid(request):
+    """dev97 PATCH {kid_ok: bool}: custom_properties.zapp.kid_ok, other keys kept (read-modify-write)."""
+    b = await _small_json(request, 256)
+    k = b.get("kid_ok") if isinstance(b, dict) else None
+    if not isinstance(k, bool):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+
+    async def go(d, rid):
+        return {"item": await d.tag(rid, kid_ok=k)}
+
+    return await _dvr_write(request, go)
+
+
+async def dvr_asks(request):
+    """dev97 GET: pending slot asks [{rec, title, channel, account, victim_channel, victims, expires, left}]. Memory
+    only (no Dispatcharr call): players poll it only near a scheduled start. Kids: 403."""
+    g = getattr(request.app.state, "dvrguard", None)
+    if g is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    return JSONResponse({"asks": g.asks_list()}, headers=_NS)
+
+
+async def dvr_ask(request):
+    """dev97 POST {answer: allow|skip, ch?}: a viewer's answer to a slot ask. allow stops that viewer's live job
+    (ch = the channel this player shows); skip defers the recording. 404 = no such ask (answered or ran out)."""
+    g = getattr(request.app.state, "dvrguard", None)
+    if g is None:
+        return JSONResponse({"error": "dvr unavailable"}, status_code=503)
+    b = await _small_json(request, 256)
+    a = b.get("answer") if isinstance(b, dict) else None
+    ch = b.get("ch") if isinstance(b, dict) else None
+    if a not in ("allow", "skip") or not (ch is None or _posint(ch)):
+        return JSONResponse({"error": "bad body"}, status_code=400)
+    try:
+        r = await g.answer(request.path_params["rid"], a, ch)
+    except Exception as e:
+        return _dvr_err(e)
+    if r is None:
+        return JSONResponse({"error": "no such question"}, status_code=404, headers=_NS)
+    return JSONResponse(r, headers=_NS)
 
 
 _kid_only = {}  # pid -> (channel view, frozenset of its channel ids as str)
@@ -167,6 +325,18 @@ async def _guide_only(request):
     return hit[1]
 
 
+def _dvr_marks(request):
+    """(json, etag tag) of the DVR markers for the guide, None for kid profiles or when the DVR list is not usable.
+    From the cached list only (dvr.py memo per list): no call, no per-cell work."""
+    d = getattr(request.app.state, "dvr", None)
+    if d is None:
+        return None
+    k = getattr(request.app.state, "kids", None)
+    if k is not None and k.is_kid(_pid(request)):
+        return None
+    return d.marks()
+
+
 async def guide(request):
     """?hours=N (1..26): now-1 h..now+N h (first paint, Today). ?start=<UTC ISO>&hours=N: one local day
     (day pills), guide.chunk_window rules; 400 when outside them."""
@@ -185,6 +355,9 @@ async def guide(request):
         only = await _guide_only(request)
         g = request.app.state.guide
         b = await (g.range_body(*win, only) if win else g.body(hours, only))
+        mk = _dvr_marks(request)
+        if mk is not None:  # dev97: DVR markers beside the body (header), the body itself untouched
+            return b.response(request, extra={"X-Zapp-Dvr": mk[0]}, tag=mk[1])
         return b.response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
@@ -367,6 +540,17 @@ async def live_playlist(request):
     al = al if zsettings._LANG.fullmatch(al) else ""
     s = request.query_params.get("s", "")
     s = s[:32] if s.isalnum() else ""
+    g = getattr(request.app.state, "dvrguard", None)
+    if g is not None and ch["uuid"] not in request.app.state.live.jobs:  # cold start only: joining costs no slot
+        try:
+            rb = await asyncio.wait_for(g.blocker(ch["id"], _vid(request)), 2)
+        except Exception:
+            rb = None  # guard inputs slow / down: unchanged behaviour
+        if rb:
+            t = rb["title"] or "?"
+            return JSONResponse({"reason": "recording", "rec": rb["rec"], "title": rb["title"],
+                                 "error": f"Slot used by recording {t}", "detail": ""}, status_code=503,
+                                headers={"Cache-Control": "no-store", "Retry-After": "30"})
     body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"], a, al, s)
     if body is None:
         if why.get("reason") in ("limit", "cooldown"):  # nothing started upstream: no play log row either
@@ -1220,7 +1404,7 @@ async def lifespan(app):
     _remap_setup(app.state)
     app.state.dvrguard = dvrslots.Guard(app.state.dc, app.state.dvr, app.state.live, app.state.sources,
                                         app.state.settings, app.state.channels, app.state.srcinfo)
-    app.state.dvrguard.start()  # dev96 T-90 s watchdog, log only
+    app.state.dvrguard.start()  # T-90 s watchdog (dev97: asks / defers; dvrGuard off = dry run log)
     st = app.state.stats
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))
     try:
@@ -1360,6 +1544,13 @@ app = Starlette(
         Route("/api/dvr/status", dvr_status),
         Route("/api/dvr/guard", dvr_guard),
         Route("/api/dvr/guard/check", dvr_guard_check, methods=["POST"]),
+        Route("/api/dvr/record", dvr_record, methods=["POST"]),
+        Route("/api/dvr/asks", dvr_asks),
+        Route("/api/dvr/asks/{rid:int}", dvr_ask, methods=["POST"]),
+        Route("/api/dvr/{rid:int}/stop", dvr_stop, methods=["POST"]),
+        Route("/api/dvr/{rid:int}/extend", dvr_extend, methods=["POST"]),
+        Route("/api/dvr/{rid:int}/kid", dvr_kid, methods=["PATCH"]),
+        Route("/api/dvr/{rid:int}", dvr_delete, methods=["DELETE"]),
         Route("/api/playback", playback),
         Route("/api/dashboard/layout", dashboard_layout, methods=["GET", "PUT", "DELETE"]),
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),
