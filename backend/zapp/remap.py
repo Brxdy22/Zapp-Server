@@ -441,7 +441,7 @@ def _info_names(conn, ids) -> dict:
 
 def run_path(path, kind, stamp, rescue=None) -> dict:
     """run() on a short connection of its own (worker thread): the shared write connection is never held."""
-    c = sqlite3.connect(path, timeout=10, isolation_level=None)
+    c = dbm.open_file(path, timeout=10, isolation_level=None)
     try:
         c.execute(f"PRAGMA busy_timeout = {dbm.STATS_BUSY_MS}")
         return run(c, kind, stamp, rescue)

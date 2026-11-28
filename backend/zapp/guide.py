@@ -18,6 +18,7 @@ import json
 import logging
 import time
 
+from . import db as dbm
 from .body import Body, Lru
 
 TTL = 600
@@ -301,8 +302,8 @@ class Guide:
         self.fails, self.next_try = 0, 0.0
         now = time.time()
         raw = await asyncio.to_thread(json.dumps, data)
-        self.conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)", (KEY, raw, now))
-        self.conn.commit()
+        await dbm.write_off(self.conn, "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
+                            (KEY, raw, now))  # dev108: worker thread, own connection
         old = self.data
         self.data, self.fetched = data, now
         self.memo.clear()

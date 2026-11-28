@@ -119,10 +119,39 @@ def tend(conn) -> bool:
     return True
 
 
+def open_file(path, **kw) -> sqlite3.Connection:
+    """sqlite3.connect() + synchronous=NORMAL (dev108). With WAL that is still crash-safe (a power cut can lose
+    the last commits, never corrupts); FULL fsyncs the WAL on every commit, NORMAL only at checkpoints."""
+    c = sqlite3.connect(path, **kw)
+    c.execute("PRAGMA synchronous = NORMAL")
+    return c
+
+
+def _write_file(path, sql, params):
+    c = open_file(path, timeout=10)
+    try:
+        c.execute(f"PRAGMA busy_timeout = {STATS_BUSY_MS}")
+        with c:
+            c.execute(sql, params)
+    finally:
+        c.close()
+
+
+async def write_off(conn, sql, params=()):
+    """One big write (guide blob: several MB) + commit in a worker thread on a short connection of its own, so
+    neither the event loop nor the shared connection's mutex is held for it. Plain connections (tests): inline."""
+    path = getattr(conn, "_path", None)
+    if path is None:
+        conn.execute(sql, params)
+        conn.commit()
+        return
+    await asyncio.to_thread(_write_file, str(path), sql, params)
+
+
 def checkpoint(path) -> tuple:
     """PASSIVE WAL checkpoint on a short connection of its own (never holds the shared connection's mutex,
     never waits for readers or writers). -> (busy, wal frames, frames checkpointed)."""
-    c = sqlite3.connect(path, timeout=1)
+    c = open_file(path, timeout=1)
     try:
         return tuple(c.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone())
     finally:
@@ -169,7 +198,7 @@ class Conn(Safe):
         """This thread's read-only connection (made on first use)."""
         c = getattr(self._local, "c", None)
         if c is None:
-            c = sqlite3.connect(self._path, check_same_thread=False)  # closed from close(), any thread
+            c = open_file(self._path, check_same_thread=False)  # closed from close(), any thread
             c.execute(f"PRAGMA busy_timeout = {STATS_BUSY_MS}")
             c.execute("PRAGMA query_only = 1")
             self._local.c = c
@@ -494,7 +523,7 @@ def v2_indexes(conn):
 def connect(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
     path = data_dir / "zapp.db"
-    conn = sqlite3.connect(path, check_same_thread=False, factory=Conn)
+    conn = open_file(path, check_same_thread=False, factory=Conn)
     conn._setup_readers(path)
     conn.execute(f"PRAGMA busy_timeout = {BUSY_MS}")
     conn.execute("PRAGMA journal_mode=WAL")

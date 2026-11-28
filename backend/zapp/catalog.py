@@ -19,12 +19,14 @@ import asyncio
 import json
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from datetime import datetime
 
 from . import db as dbm
 from . import remap
+from .dispatcharr import ajson
 from .body import Body, Lru
 from .search import APOS, fold, qforms, unaccent
 from .titles import clean, disp
@@ -367,7 +369,7 @@ class Catalog:
             r = await self.dc.get("/api/vod/categories/", params={"category_type": ct})
             if r.status_code != 200:
                 return None
-            d = r.json()
+            d = await ajson(r)
         except Exception as e:
             log.info("vod categories: %s", type(e).__name__)
             return None
@@ -385,6 +387,26 @@ class Catalog:
         k = self.k
         t0 = time.time()
         stamp = t0
+        w = self._writer()
+        wlock = threading.Lock()  # held by the thread using w: a cancelled build closes w only after it
+
+        def call(fn, *a):
+            with wlock:
+                return fn(w, *a)
+
+        def shut():
+            with wlock:
+                w.close()  # a transaction left open by a failed write is rolled back
+
+        async def wr(fn, *a):
+            """fn(connection, *a): the build's own connection in a worker thread (dev108: the page writes and the
+            full-table TMDB UPDATE, ~0.4 s, no longer run on the event loop); plain connections (tests): inline."""
+            if w is None:
+                return fn(self.db, *a)
+            if self.db.in_transaction:  # as _remap: a write left open on the shared connection would hold
+                self.db.commit()        # the write lock the build thread waits for
+            return await asyncio.to_thread(call, fn, *a)
+
         try:
             async def fetch(n, extra=None, size=100):
                 # created_at: Dispatcharr ignores "id" (not an ordering field) and pages by name; new titles land
@@ -395,7 +417,7 @@ class Catalog:
                     if r.status_code == 404:
                         return {}
                     if r.status_code == 200:
-                        return r.json()
+                        return await ajson(r)
                     await asyncio.sleep(1 + attempt)
                 r.raise_for_status()
 
@@ -410,33 +432,38 @@ class Catalog:
             lnk = (f"INSERT INTO {k.link} (cat, {k.col}, seen) VALUES (?,?,?) "
                    f"ON CONFLICT(cat, {k.col}) DO UPDATE SET seen=excluded.seen")
 
-            def store(d, cid):
+            def store(c, part):
+                """part: [(category id, answer)] -> rows of all of them, one commit (build writer thread)."""
                 rows, links = [], []
-                for m in (d or {}).get("results") or []:
-                    year, extra, dg = k.row(m)
-                    rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name"), year), year,
-                                 _num(m.get("rating")), _tid(m.get("tmdb_id")), (m.get("logo") or {}).get("id"),
-                                 _ts(m.get("created_at")), extra, dg, stamp, fold(m.get("name")),
-                                 _qual(m.get("name"), year)))
-                    if cid:
-                        links.append((cid, m["id"], stamp))
-                    seen.add(m["id"])
-                self.db.executemany(ins, rows)
-                if links:
-                    self.db.executemany(lnk, links)
+                for cid, d in part:
+                    for m in (d or {}).get("results") or []:
+                        year, extra, dg = k.row(m)
+                        rows.append((m["id"], m.get("uuid"), m.get("name") or "", _sname(m.get("name"), year), year,
+                                     _num(m.get("rating")), _tid(m.get("tmdb_id")), (m.get("logo") or {}).get("id"),
+                                     _ts(m.get("created_at")), extra, dg, stamp, fold(m.get("name")),
+                                     _qual(m.get("name"), year)))
+                        if cid:
+                            links.append((cid, m["id"], stamp))
+                        seen.add(m["id"])
+                    # executemany per answer, as before (same row order, same conflict outcomes)
+                    c.executemany(ins, rows)
+                    if links:
+                        c.executemany(lnk, links)
+                    rows, links = [], []
+                c.commit()
 
             async def run(jobs):
-                """jobs: [(page, extra params, category id)], 4 in flight; returns the answers."""
+                """jobs: [(page, extra params, category id)], 4 in flight; returns each answer's "count" only
+                (dev108: the pages themselves are not kept: a full build held every page of the list in RAM)."""
                 nonlocal calls
                 out = []
                 for i in range(0, len(jobs), 4):
                     part = jobs[i:i + 4]
                     ds = await asyncio.gather(*(fetch(n, ex) for n, ex, _ in part))
                     calls += len(part)
-                    for (_, _, cid), d in zip(part, ds):
-                        store(d, cid)
-                    self.db.commit()
-                    out += ds
+                    await wr(store, [(cid, d) for (_, _, cid), d in zip(part, ds)])
+                    out += [int((d or {}).get("count") or 0) for d in ds]
+                    del ds
                     await asyncio.sleep(0)
                 return out
 
@@ -445,8 +472,8 @@ class Catalog:
             if cats:
                 q = lambda name: {"category": f"{name}|{k.ctype}"}  # noqa: E731
                 firsts = await run([(1, q(name), cid) for cid, name, _ in cats])
-                rest = [(p, q(name), cid) for (cid, name, _), d in zip(cats, firsts)
-                        for p in range(2, -(-int((d or {}).get("count") or 0) // 100) + 1)]
+                rest = [(p, q(name), cid) for (cid, name, _), cnt in zip(cats, firsts)
+                        for p in range(2, -(-cnt // 100) + 1)]
                 await run(rest)
             if total and len(seen) < total:  # no categories, or titles in none of them
                 log.info("%s index: %d of %d in categories, paging the full list", k.noun, len(seen), total)
@@ -454,17 +481,11 @@ class Catalog:
             n = len(seen)
             if n:
                 await self._remap(stamp)  # BEFORE the delete: stale rows still hold their name / year / tmdb id
-                self.db.execute(f"DELETE FROM {k.table} WHERE seen < ?", (stamp,))
-                if cats:
-                    order = sorted(cats, key=lambda c: (c[1].casefold() == "uncategorized", c[1].casefold(), c[0]))
-                    self.db.execute(f"DELETE FROM {k.cats}")
-                    self.db.executemany(f"INSERT INTO {k.cats} (id, name, enabled, ord) VALUES (?,?,?,?)",
-                                        [(c[0], c[1], c[2], i) for i, c in enumerate(order)])
-                    self.db.execute(f"DELETE FROM {k.link} WHERE seen < ?", (stamp,))
-                self.db.execute(self.apply)
-                self.built_at = time.time()
-                self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (k.built, str(self.built_at)))
-                self.db.commit()
+                order = (sorted(cats, key=lambda c: (c[1].casefold() == "uncategorized", c[1].casefold(), c[0]))
+                         if cats else None)
+                built = time.time()
+                await wr(self._finish, stamp, order, built)
+                self.built_at = built
                 self._bump(True)
                 self.recat = False
                 for f in self.on_built:
@@ -481,6 +502,44 @@ class Catalog:
         except Exception as e:
             self.build_fail = time.time()
             log.warning("%s index build failed: %s (retry in 60 s)", k.noun, type(e).__name__)
+        finally:
+            if w is not None:
+                if wlock.acquire(blocking=False):  # no thread on it (the usual case): close here
+                    try:
+                        w.close()
+                    except Exception:
+                        pass
+                    finally:
+                        wlock.release()
+                else:  # cancelled while a write runs: the thread closes it when done
+                    threading.Thread(target=shut, daemon=True).start()
+
+    def _writer(self):
+        """A short write connection of the build's own (WAL: readers and the shared connection keep working; the
+        readers see each committed page batch and the final swap as one transaction, as before), or None."""
+        path = getattr(self.db, "_path", None)
+        if path is None:
+            return None
+        c = dbm.open_file(str(path), timeout=10, check_same_thread=False)  # to_thread: any worker thread
+        c.execute(f"PRAGMA busy_timeout = {dbm.STATS_BUSY_MS}")
+        return c
+
+    def _finish(self, c, stamp, order, built):
+        """The build's last transaction: stale rows / categories / links out, TMDB data applied, built stamp."""
+        k = self.k
+        try:
+            c.execute(f"DELETE FROM {k.table} WHERE seen < ?", (stamp,))
+            if order is not None:
+                c.execute(f"DELETE FROM {k.cats}")
+                c.executemany(f"INSERT INTO {k.cats} (id, name, enabled, ord) VALUES (?,?,?,?)",
+                              [(x[0], x[1], x[2], i) for i, x in enumerate(order)])
+                c.execute(f"DELETE FROM {k.link} WHERE seen < ?", (stamp,))
+            c.execute(self.apply)
+            c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (k.built, str(built)))
+            c.commit()
+        except BaseException:
+            c.rollback()
+            raise
 
     async def _remap(self, stamp):
         """remap.run for this kind: old ids of titles Dispatcharr made again -> their new ids, user rows rewritten.

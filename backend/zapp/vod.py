@@ -39,6 +39,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from .dispatcharr import ajson
 from .quality import video_extra
 
 log = logging.getLogger("zapp.vod")
@@ -514,7 +515,7 @@ class Vod:
             d = {"count": 0, "results": [], "next": None}
         else:
             r.raise_for_status()
-            d = r.json()
+            d = await ajson(r)
         out = {"count": d.get("count", 0), "page": page, "more": bool(d.get("next")),
                "items": [self._item(m) for m in d.get("results") or []]}
         body = Body(out)

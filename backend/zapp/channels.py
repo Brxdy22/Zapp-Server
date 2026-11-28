@@ -6,6 +6,7 @@ import json
 import logging
 import time
 
+from . import db as dbm
 from .search import unaccent
 
 TTL = 300
@@ -261,11 +262,9 @@ class Channels:
             except Exception:
                 log.warning("channel id remap failed", exc_info=True)
             now = time.time()
-            self.conn.execute(
-                "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
-                (KEY, json.dumps(data), now),
-            )
-            self.conn.commit()
+            raw = await asyncio.to_thread(json.dumps, data)  # dev108: MB-sized blob, dump + write off the loop
+            await dbm.write_off(self.conn, "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
+                                (KEY, raw, now))
             self._set(data, now)
         except Exception:
             if self.data is None:

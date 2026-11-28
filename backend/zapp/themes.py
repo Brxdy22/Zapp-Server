@@ -375,7 +375,7 @@ class Themes:
         path = getattr(self.db, "_path", None)
         if path is None:
             return self.db, False
-        c = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
+        c = dbm.open_file(path, timeout=30, isolation_level=None, check_same_thread=False)
         return c, True
 
     def _apply(self, w, sk, table, cols, docs, old, own):

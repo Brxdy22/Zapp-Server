@@ -117,7 +117,7 @@ class Trend:
         path = getattr(self.db, "_path", None)
         if path is None:
             return self.db, False
-        return sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False), True
+        return dbm.open_file(path, timeout=30, isolation_level=None, check_same_thread=False), True
 
     def write(self, lists: dict) -> dict:
         """{table: [tmdb ids, hottest first]} -> per table one transaction: clear old ranks, set new ones

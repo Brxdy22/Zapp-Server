@@ -72,7 +72,7 @@ class Stats:
     def __init__(self, state, data_dir: Path, tmp_root: Path):
         self.s = state  # app.state: live, vod, channels, catalog, series, dc
         self.tmp_root = tmp_root
-        self.conn = sqlite3.connect(data_dir / "zapp.db", check_same_thread=False, timeout=10, factory=dbm.Safe)
+        self.conn = dbm.open_file(data_dir / "zapp.db", check_same_thread=False, timeout=10, factory=dbm.Safe)
         self.conn.execute(f"PRAGMA busy_timeout = {dbm.STATS_BUSY_MS}")
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)

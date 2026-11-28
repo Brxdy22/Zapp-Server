@@ -8,6 +8,25 @@ import time
 import httpx
 
 
+JSON_THREAD = 64 * 1024  # bytes: a body this big is parsed in a worker thread, off the event loop (dev108)
+
+
+def _blen(r) -> int:
+    try:
+        return len(r.content)
+    except Exception:  # fakes / streamed responses: inline, as before
+        return 0
+
+
+async def ajson(r):
+    """r.json(), parsed in a worker thread when the body is above JSON_THREAD (channel list, EPG data,
+    recordings, VOD pages: up to several MB, ~10-100 ms of pure CPU that stalled live segment serving).
+    Small bodies stay inline (a thread hop costs more than the parse)."""
+    if _blen(r) > JSON_THREAD:
+        return await asyncio.to_thread(r.json)
+    return r.json()
+
+
 def _jwt_exp(token: str) -> float:
     try:
         payload = token.split(".")[1]
@@ -256,7 +275,7 @@ class Dispatcharr:
     async def get_json(self, path: str, **kw):
         r = await self.get(path, **kw)
         r.raise_for_status()
-        return r.json()
+        return await ajson(r)
 
     async def open_stream(self, path: str, headers: dict | None = None) -> httpx.Response:
         """Streaming GET with auth (caller must aclose)."""

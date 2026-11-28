@@ -252,6 +252,7 @@ class Remux:
         self.discs = [self.start_seq]  # first segment of each run (discont_start: the job's first one too)
         self.past = []  # [(seq, lines)] segments of earlier runs, oldest first
         self.head = []  # playlist header of the last finished run (served while the next run has none yet)
+        self.pl_memo = None  # (inputs, served playlist bytes): composed()
         self.served = 0  # segments served (0 = nobody plays it)
         self.seen: set[str] = set()  # cold-start keys (viewer + start id) that asked for this job
 
@@ -629,6 +630,23 @@ def _compose(text: str, keep: int, discs=(), past=(), head=None, min_seq: int | 
     return "\n".join(out) + "\n"
 
 
+def composed(job, text: str, keep: int = LIVE_SEGS) -> bytes:
+    """_compose(...).encode() of job's state, memoised on the job (dev108): every tile / viewer of a channel polls
+    the playlist every ~2 s and the answer only changes when a segment lands, a run starts, or a prune moves
+    min_seq. The key holds every input by value: the ffmpeg playlist text itself (a new segment = new text), the
+    run starts, the earlier runs' segments (only ever appended at the end or dropped at the head, and a seq's
+    lines never change, so length + first + last seq name them), the kept header, min_seq and keep."""
+    past = job.past
+    key = (text, keep, tuple(job.discs), len(past), past[0][0] if past else None, past[-1][0] if past else None,
+           tuple(job.head or ()), job.min_seq)
+    m = getattr(job, "pl_memo", None)
+    if m is not None and m[0] == key:
+        return m[1]
+    b = _compose(text, keep, job.discs, past, job.head, job.min_seq).encode()
+    job.pl_memo = (key, b)
+    return b
+
+
 def channel_cap(total: int | None, max_live: int, env_mb: str | None = None) -> int:
     """Per-channel segment bytes: LIVE_CHANNEL_MB if set, else the tmp dir size (total) minus the VOD reserve,
     split over the live slots + one channel on its way out (a zap overlaps them); no live cap (0) counts 4."""
@@ -871,7 +889,7 @@ class Live:
             if (text or job.past) and self._caught_up(job, text):
                 if time.time() - mtime > 4:  # upstream stall: keep the job, it may recover
                     job.last = time.time()
-                return _compose(text, LIVE_SEGS, job.discs, job.past, job.head, job.min_seq).encode(), None
+                return composed(job, text), None
             if not job.alive:
                 return None, job.fail or {"reason": "no data"}
             await asyncio.sleep(0.2)
