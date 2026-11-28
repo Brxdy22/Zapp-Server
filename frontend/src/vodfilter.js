@@ -1,5 +1,6 @@
 // Movies/Series sort + Refine menu: pure helpers (no Svelte, unit-tested in vodfilter.test.js).
 // Sort keys are the backend's (catalog._sorts); `year`/`year_asc` stay valid for old links.
+import { normQ } from './searchq.js';
 
 // default when no sort was saved for the tab (sortpref.js keeps the last pick per tab and profile)
 export const DEF_SORT = 'popular';
@@ -60,6 +61,48 @@ export function refineApi(p, f) {
 export const parseColl = (p, movies = true) => movies && p.get('coll') === '1';
 export function collQ(p, on) {
   if (on) p.set('coll', '1');
+}
+
+// dev111: the whole grid filter <-> hash / API query (Movies.svelte and the smart home rows share these, so a
+// saved row asks the server exactly what the grid asks). f: {sort, r, ws, q, c, yf, yt, g: [], gm, coll}.
+export const yr = (v) => (/^\d{4}$/.test(String(v ?? '').trim()) ? String(v).trim() : '');
+export function parseFilter(p, def = DEF_SORT, movies = true) {
+  return {
+    ...parseRefine(p, def), // sort, r (minr, or r on old links), ws
+    q: p.get('q') || '',
+    c: p.get('c') || '',
+    yf: p.get('yf') || '',
+    yt: p.get('yt') || '',
+    g: (p.get('g') || '').split(',').filter(Boolean),
+    gm: p.get('gm') === 'any' ? 'any' : 'all',
+    coll: parseColl(p, movies),
+  };
+}
+// API query (no page) of a filter state
+export function filterApi(f) {
+  const p = new URLSearchParams();
+  refineApi(p, f);
+  if (normQ(f.q)) p.set('q', normQ(f.q));
+  if (f.c) p.set('category', f.c);
+  if (yr(f.yf)) p.set('year_from', yr(f.yf));
+  if (yr(f.yt)) p.set('year_to', yr(f.yt));
+  if (f.g.length) p.set('genre', f.g.join(','));
+  if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
+  collQ(p, f.coll);
+  return p.toString();
+}
+// hash query of a filter state (def: the tab's saved sort, left out; null = always written)
+export function filterHash(f, def = DEF_SORT) {
+  const p = new URLSearchParams();
+  refineHash(p, f, def);
+  if (normQ(f.q)) p.set('q', normQ(f.q));
+  if (f.c) p.set('c', f.c);
+  if (yr(f.yf)) p.set('yf', yr(f.yf));
+  if (yr(f.yt)) p.set('yt', yr(f.yt));
+  if (f.g.length) p.set('g', f.g.join(','));
+  if (f.gm === 'any') p.set('gm', 'any');
+  collQ(p, f.coll);
+  return p.toString();
 }
 
 // Count of Refine filters on (the pill badge)

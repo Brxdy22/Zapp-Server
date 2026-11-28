@@ -586,6 +586,9 @@
       "splitDesc": "Live TV, movies and episodes share",
       "because": "Because you watched",
       "becauseDesc": "Up to 3 rows of picks like your latest watched titles",
+      "smart": "My rows",
+      "smartDesc": "Your saved Refine filters as rows (Movies or Series > Refine > Save as home row)",
+      "smartNone": "No saved rows yet. On Movies or Series pick filters, then Refine > Save as home row.",
       "collections": "Collections",
       "collectionsDesc": "Movie collections in the library, ones you watched lately first",
       "new": "New releases",
@@ -1742,5 +1745,43 @@
     "ruleDelUp": "Also remove upcoming recordings",
     "ruleAria": "Series rule: {title}",
     "seriesTag": "Series"
+  },
+  "smart": {
+    "save": "Save as home row…",
+    "title": "Save as home row",
+    "hint": "Shows on Home (Dashboard > Catalog) with the first 20 matches. Manage in Settings > Home rows.",
+    "name": "Row name",
+    "saveBtn": "Save row",
+    "saved": "Saved. It shows on Home.",
+    "movies": "movies",
+    "series": "series",
+    "inColl": "in a collection",
+    "set": {
+      "title": "Home rows",
+      "hint": "Your saved Refine filters, shown as rows on Home in this order (this profile). Save one from Movies or Series > Refine > Save as home row.",
+      "none": "No saved rows yet.",
+      "count": "{n} of {max}",
+      "show": "Show",
+      "hidden": "Hidden",
+      "rename": "Rename",
+      "renameT": "Rename row",
+      "del": "Delete",
+      "delYes": "Yes, delete",
+      "open": "Open",
+      "up": "Move {name} up",
+      "down": "Move {name} down",
+      "grabHint": "OK to pick up, Up / Down to move, OK to drop",
+      "kind": {
+        "movie": "Movies",
+        "series": "Series"
+      }
+    },
+    "err": {
+      "empty": "Type a name.",
+      "long": "Name too long (40 characters at most).",
+      "exists": "A row with that name exists.",
+      "limit": "12 rows at most. Delete one in Settings > Home rows.",
+      "error": "Could not reach the server."
+    }
   }
 }

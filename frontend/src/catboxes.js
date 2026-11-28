@@ -44,6 +44,7 @@ export const CAT_BOXES = {
   charts: tx('catalog.box.charts', 'catalog.box.chartsDesc', { sub: D30 }),
   heatmap: tx('catalog.box.heatmap', 'catalog.box.heatmapDesc', { sub: D30 }),
   split: tx('catalog.box.split', 'catalog.box.splitDesc', { sub: D30 }),
+  smart: tx('catalog.box.smart', 'catalog.box.smartDesc', { plain: true, nohead: true }), // dev111: saved smart rows
   because: tx('catalog.box.because', 'catalog.box.becauseDesc', { plain: true, nohead: true }),
   collections: tx('catalog.box.collections', 'catalog.box.collectionsDesc', { plain: true }),
   new: tx('catalog.box.new', 'catalog.box.newDesc', { plain: true }),
@@ -62,8 +63,11 @@ const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', '
 // Default view (Apple TV+ style, 0.5): billboard, Continue watching, Top 10 movies / series, new rows,
 // Live cards, genre tiles, genre rows, then the stats boxes. The mixed Top 10 (popular) and other genres
 // via Add box. A saved custom layout keeps its own order (new boxes wait in Add box).
-export const CAT_DEFAULTS = ['hero', 'continue', 'nowplaying', 'top-movies', 'top-series', 'new', 'because',
+export const CAT_DEFAULTS = ['hero', 'continue', 'smart', 'nowplaying', 'top-movies', 'top-series', 'new', 'because',
   'collections', 'recent-channels', 'genres', 'added', ...GENRES_ON, ...OLD.slice(2, 3), ...OLD.slice(5)];
+
+// dev111: boxes a saved custom Catalog layout gets too (boxauto.withAuto), unless removed there
+export const CAT_AUTO = ['smart'];
 
 // Streaming service sub tab boxes (one saved layout per service, same engine as the All tab).
 export const SVC_BOXES = {

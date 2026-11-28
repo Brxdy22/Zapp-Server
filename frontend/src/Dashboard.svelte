@@ -5,7 +5,7 @@
   import { Layout } from './boxes.svelte.js';
   import ProfileFilter from './ProfileFilter.svelte';
   import { scopeQ } from './profiles.svelte.js';
-  import { CAT_BOXES, CAT_DEFAULTS, SVC_BOXES, SVC_DEFAULTS, cachedServices, loadServices, tx } from './catboxes.js';
+  import { CAT_BOXES, CAT_DEFAULTS, CAT_AUTO, SVC_BOXES, SVC_DEFAULTS, cachedServices, loadServices, tx } from './catboxes.js';
   import { t, tp } from './i18n.svelte.js';
   import BoxGrid from './BoxGrid.svelte';
   import LayoutBar from './LayoutBar.svelte';
@@ -140,7 +140,7 @@
   // Layout engine shared with the Catalog tab (boxes.svelte.js). Server keeps its original storage keys
   // (zapp.dashboard.*) and server copy (/api/dashboard/layout); Catalog has its own (zapp.dashcat.*, ?tab=catalog).
   const srv = new Layout({ boxes: BOXES, defaults: PANEL_IDS, prefix: 'zapp.dashboard', tab: 'server' });
-  const cat = new Layout({ boxes: CAT_BOXES, defaults: CAT_DEFAULTS, prefix: 'zapp.dashcat', tab: 'catalog' });
+  const cat = new Layout({ boxes: CAT_BOXES, defaults: CAT_DEFAULTS, prefix: 'zapp.dashcat', tab: 'catalog', auto: CAT_AUTO });
   // last known services (localStorage): the sub tab bar on first paint
   let services = $state.raw(cachedServices());
   let svcFetched = false;

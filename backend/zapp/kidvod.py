@@ -10,7 +10,7 @@ whose caps allow some VOD (main.app middleware); everyone else never reaches thi
    played, History, My Zapp /api/playback, person pages, title pages): every card {kind: movie|series|episode,
    id} outside the allowed sets is dropped wherever it sits; person pages filter their two id lists. The
    request goes in without Accept-Encoding / If-None-Match so the body comes back plain, then is re-encoded.
-   The grid lists (/api/vod/movies, /api/vod/series) are filtered in SQL (catalog.list cap) so paging holds.
+   The grid lists (/api/vod/movies, /api/vod/series, dev111 smart rows .../row) are filtered in SQL (catalog.list cap) so paging holds.
 Allowed sets: certs.Certs.aallowed (memo per cap and ratings generation).
 """
 import json
@@ -19,7 +19,7 @@ import re
 from . import kids
 
 _ID = re.compile(r"^/api/vod/(movies|series|episodes)/(\d+)(?:/|$)")
-LISTS = ("/api/vod/movies", "/api/vod/series")
+LISTS = ("/api/vod/movies", "/api/vod/series", "/api/vod/movies/row", "/api/vod/series/row")  # dev111 rows: SQL cap too
 FILTER = ("/api/vod/", "/api/search", "/api/history", "/api/playback")
 _DROP_IN = {b"accept-encoding", b"if-none-match"}
 _DROP_OUT = {b"content-length", b"etag", b"content-encoding"}

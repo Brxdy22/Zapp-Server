@@ -123,6 +123,7 @@ FEW_VOTES = 25  # TMDB votes below this: sorted after real ratings
 OVERLAP_POOL = 2000  # most popular titles scored for the genre-overlap fallback
 GEN_EVERY = 300  # during the fill, cached bodies (lists, shelves, search) are dropped at most this often
 BODIES_MAX = 400  # grid list bodies kept (LRU)
+ROW_N = 20  # dev111 smart home row: cards per row (grid page 1, first ROW_N)
 
 
 def _sorts(yc):
@@ -714,6 +715,24 @@ class Catalog:
         if kw.get("coll"):
             kw["coll"] = self._coll_stamp()
         return await self._memo(self._list_key(**kw), self.list, **kw)
+
+    async def arow(self, n=ROW_N, **kw) -> Body:
+        """dev111 smart home row: the first n cards of grid page 1 for the same filter (same alist key, so the
+        same SQL, kid cap and memo; "See all" then opens on a memo hit). Own small memo per list key."""
+        if kw.get("coll"):
+            kw["coll"] = self._coll_stamp()
+        kw["page"] = 1
+        key = "\0row|" + self._list_key(**kw)
+        hit = self.bodies.get(key)
+        if hit is not None:
+            return hit
+        gen = self.gen
+        b = await self._memo(self._list_key(**kw), self.list, **kw)
+        o = json.loads(b.raw)
+        items = o.get("items") or []
+        out = Body({"count": o.get("count", 0), "items": items[:n], "index": True})
+        out.pids = tuple(i["poster"] for i in items[:n] if i.get("poster"))
+        return self._keep(gen, key, out)
 
     def _coll_stamp(self):
         """coll= filter value: 1 + the collections table generation (movies only; series: 0, no filter)."""

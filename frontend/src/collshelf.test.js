@@ -55,8 +55,9 @@ test('In a collection chip: hash + API coll=1, Movies only', () => {
   collQ(p2, false);
   assert.equal(p2.toString(), '');
   const mv = src('./Movies.svelte');
-  assert.match(mv, /coll: parseColl\(p, movies\)/);
+  const vf = src('./vodfilter.js'); // dev111: the hash / API builders moved here (shared with smart rows)
+  assert.match(vf, /coll: parseColl\(p, movies\)/);
   assert.match(mv, /\{#if movies\}\s*<button class="incoll" class:on=\{f\.coll\}/);
   assert.match(mv, /f\.g\.length \+ \(f\.coll \? 1 : 0\)/); // counts as a filter (Reset clears it)
-  assert.equal((mv.match(/collQ\(p, f\.coll\);/g) || []).length, 2); // api() and hashQ()
+  assert.equal((vf.match(/collQ\(p, f\.coll\);/g) || []).length, 2); // filterApi() and filterHash()
 });

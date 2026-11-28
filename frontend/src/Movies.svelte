@@ -21,8 +21,8 @@
   import { endWatch } from './endwatch.js';
   import { normQ, hiddenBy, searchAll } from './searchq.js';
   import { refetchPages, mergePages } from './pages.js';
-  import { t, tp } from './i18n.svelte.js';
-  import { parseRefine, refineHash, refineApi, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark, parseColl, collQ } from './vodfilter.js';
+  import { t, tp, lazy } from './i18n.svelte.js';
+  import { parseFilter, filterApi, filterHash, yr, refineCount, okSort, okRating, okWatch, sortForQuery, REL, seriesMarks, seriesMark } from './vodfilter.js';
   import { rz, TV } from './tv.js';
   import { tileChips, chipTitle, infoChips } from './qbadge.js';
   import { savedSort, saveSort } from './sortpref.js';
@@ -62,17 +62,7 @@
       } catch {}
       return { ...DEF, sort: dsort };
     }
-    const p = new URLSearchParams(location.hash.slice(i + 1));
-    return {
-      ...parseRefine(p, dsort), // sort, r (minr, or r on old links), ws
-      q: p.get('q') || '',
-      c: p.get('c') || '',
-      yf: p.get('yf') || '',
-      yt: p.get('yt') || '',
-      g: (p.get('g') || '').split(',').filter(Boolean),
-      gm: p.get('gm') === 'any' ? 'any' : 'all',
-      coll: parseColl(p, movies),
-    };
+    return parseFilter(new URLSearchParams(location.hash.slice(i + 1)), dsort, movies);
   }
 
   const f = $state(fromHash());
@@ -105,32 +95,8 @@
   let gen = 0;
 
   const YEARS = Array.from({ length: new Date().getFullYear() + 2 - 1900 }, (_, i) => new Date().getFullYear() + 1 - i);
-  const yr = (v) => (/^\d{4}$/.test(String(v).trim()) ? String(v).trim() : '');
-  // API query (without page) and the hash query, both from the filter state
-  function api() {
-    const p = new URLSearchParams();
-    refineApi(p, f);
-    if (normQ(f.q)) p.set('q', normQ(f.q));
-    if (f.c) p.set('category', f.c);
-    if (yr(f.yf)) p.set('year_from', yr(f.yf));
-    if (yr(f.yt)) p.set('year_to', yr(f.yt));
-    if (f.g.length) p.set('genre', f.g.join(','));
-    if (f.g.length > 1 && f.gm === 'any') p.set('gmode', 'any');
-    collQ(p, f.coll);
-    return p.toString();
-  }
-  function hashQ() {
-    const p = new URLSearchParams();
-    refineHash(p, f, dsort);
-    if (normQ(f.q)) p.set('q', normQ(f.q));
-    if (f.c) p.set('c', f.c);
-    if (yr(f.yf)) p.set('yf', yr(f.yf));
-    if (yr(f.yt)) p.set('yt', yr(f.yt));
-    if (f.g.length) p.set('g', f.g.join(','));
-    if (f.gm === 'any') p.set('gm', 'any');
-    collQ(p, f.coll);
-    return p.toString();
-  }
+  const api = () => filterApi(f); // API query (without page) and the hash query, both from the filter state
+  const hashQ = () => filterHash(f, dsort);
   const key = $derived(api());
   const active = $derived(
     (yr(f.yf) ? 1 : 0) + (yr(f.yt) ? 1 : 0) + f.g.length + (f.coll ? 1 : 0),
@@ -153,6 +119,24 @@
     const el = menuAt;
     menuAt = null;
     if (focus) el?.focus();
+  }
+  // dev111 (F3): Refine > Save as home row: name dialog (own lazy chunk + 'smart' strings), saved in profile prefs
+  let Save = $state(null);
+  let saveName = $state('');
+  let savedMsg = $state(false);
+  async function openSave() {
+    const [m, sm] = await Promise.all([lazy(import('./SmartName.svelte'), 'smart'), import('./smartrows.js')]);
+    saveName = sm.suggestName(f, K.page === 'series' ? 'series' : 'movie', t);
+    Save = m.default;
+  }
+  async function saveRow(name) {
+    const { saveRow: put } = await import('./smartrows.svelte.js');
+    const ok = await put(name, K.page === 'series' ? 'series' : 'movie', { ...f, g: [...f.g] });
+    if (!ok) return 'error';
+    Save = null;
+    savedMsg = true;
+    setTimeout(() => (savedMsg = false), 3000);
+    return '';
   }
   function setRefine(field, v) {
     if (f[field] === v) return;
@@ -403,8 +387,10 @@
 <svelte:window onclick={(e) => gOpen && !e.target.closest?.('.genres') && (gOpen = false)} />
 
 {#if Menu && menuAt}
-  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} hasQ={!!normQ(f.q)} onset={setRefine} onclose={closeMenu} />
+  <Menu anchor={menuAt} sort={f.sort} r={f.r} ws={f.ws} {idx} hasQ={!!normQ(f.q)} onset={setRefine} onclose={closeMenu} onsaverow={openSave} />
 {/if}
+{#if Save}<Save value={saveName} onsave={saveRow} oncancel={() => (Save = null)} />{/if}
+{#if savedMsg}<p class="srsaved" role="status">{t('smart.saved')}</p>{/if}
 
 <div class="vod" bind:this={box}>
   <!-- svelte-ignore a11y_no_static_element_interactions (TV D-pad: down into Continue watching) -->
@@ -918,5 +904,18 @@
       grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
       gap: 12px 8px;
     }
+  }
+  .srsaved {
+    position: fixed;
+    left: 50%;
+    bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: 80;
+    margin: 0;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
   }
 </style>

@@ -301,6 +301,8 @@
       {#if shows(who, 'epgoff')}{#if !TV}{#await lazy(import('./EpgOffset.svelte'), 'epgoff') then M}<M.default />{/await}{/if}{/if}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
+      <!-- dev111 (F3): saved smart home rows of this profile -->
+      {#await lazy(import('./SmartSettings.svelte'), 'smart', 'vodfilter') then M}<M.default />{/await}
       </div>
     </div>
     <div class="grp" data-grp="look">

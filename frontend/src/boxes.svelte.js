@@ -1,5 +1,6 @@
 import { sfx } from './profiles.svelte.js';
 import { TV } from './tv.js';
+import { withAuto } from './boxauto.js';
 // Box layout engine shared by the Dashboard tabs (Server, Catalog): visible boxes in order, manual sizes,
 // lock, working copy in localStorage (instant first paint), saved copy on the server
 // (/api/dashboard/layout?tab=<tab>, shared by every browser). Nothing here runs on poll: layout changes
@@ -42,7 +43,7 @@ export class Layout {
   dropAfter = $state(false);
   dropRow = $state(false); // boxes side by side: indicator on left/right edge
 
-  constructor({ boxes, defaults, prefix, tab }) {
+  constructor({ boxes, defaults, prefix, tab, auto = [] }) {
     this.boxes = boxes;
     this.ids = Object.keys(boxes);
     this.defaults = defaults;
@@ -54,7 +55,9 @@ export class Layout {
       sizes: `${prefix}.sizes`,
       locked: `${prefix}.locked`,
       saved: `${prefix}.saved`,
+      noauto: `${prefix}.noauto`, // dev111: auto boxes the user removed (never put back by withAuto)
     };
+    this.auto = auto;
     // Unknown ids (boxes that no longer exist, e.g. the old Catalog 'svc:<Service>' boxes) are dropped
     // everywhere: working copy, sizes and saved copy, so they leave no gap and no false "unsaved" state.
     this.ok = (x) => typeof x === 'string' && Object.hasOwn(boxes, x);
@@ -93,7 +96,14 @@ export class Layout {
   #loadOrder() {
     const shown = uniq(read(this.keys.boxes), this.ok) ?? this.defaults;
     const known = uniq(read(this.keys.order), (x) => shown.includes(x)) ?? [];
-    return [...known, ...shown.filter((x) => !known.includes(x))];
+    return this.#auto([...known, ...shown.filter((x) => !known.includes(x))]);
+  }
+  #noauto() {
+    const v = read(this.keys.noauto);
+    return Array.isArray(v) ? v : [];
+  }
+  #auto(o) {
+    return this.auto.length ? withAuto(o, this.auto.filter(this.ok), this.#noauto()) : o;
   }
   #saveOrder(o) {
     store(this.keys.order, o, o.join() === this.defaults.join());
@@ -123,7 +133,7 @@ export class Layout {
   }
   #cleanLayout(l) {
     if (!l || !Array.isArray(l.order)) return null;
-    return { order: uniq(l.order, this.ok), sizes: this.#cleanSizes(l.sizes), locked: l.locked === true };
+    return { order: this.#auto(uniq(l.order, this.ok)), sizes: this.#cleanSizes(l.sizes), locked: l.locked === true };
   }
 
   // Lock: freezes the layout (no drag, resize, add/remove, reset). Part of the layout, so it is saved too.
@@ -232,7 +242,14 @@ export class Layout {
   dragEnd() {
     this.armId = this.dragId = this.dropId = null;
   }
+  #setNoauto(id, on) {
+    if (!this.auto.includes(id)) return;
+    const v = this.#noauto().filter((x) => x !== id);
+    if (on) v.push(id);
+    store(this.keys.noauto, v, !v.length);
+  }
   resetLayout() {
+    store(this.keys.noauto, null, true);
     this.order = [...this.defaults];
     this.#saveOrder(this.order);
     this.sizes = {};
@@ -240,10 +257,12 @@ export class Layout {
   }
   addBox(id) {
     if (this.order.includes(id)) return;
+    this.#setNoauto(id, false);
     this.order = [...this.order, id];
     this.#saveOrder(this.order);
   }
   removeBox(id) {
+    this.#setNoauto(id, true);
     this.order = this.order.filter((x) => x !== id);
     this.#saveOrder(this.order);
     if (this.sizes[id]) this.resizeReset(id); // re-added box starts at auto size

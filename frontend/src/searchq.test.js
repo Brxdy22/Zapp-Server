@@ -44,7 +44,7 @@ test('Movies / Series grid and the Dashboard box share the cleanup; grid input i
   assert.match(cs, /const text = normQ\(q\)/);
   assert.match(mv, /from '\.\/searchq\.js'/);
   assert.doesNotMatch(mv, /f\.q\.trim\(\)/); // every query use goes through normQ
-  assert.match(mv, /p\.set\('q', normQ\(f\.q\)\)/);
+  assert.match(src('./vodfilter.js'), /p\.set\('q', normQ\(f\.q\)\)/); // dev111: builders in vodfilter.js
   const input = mv.match(/<input type="search"[^>]*>/s)[0];
   assert.match(input, /spellcheck="false"/);
   assert.match(input, /autocomplete="off"/);

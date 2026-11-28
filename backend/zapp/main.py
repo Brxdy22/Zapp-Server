@@ -1163,6 +1163,35 @@ async def vod_series(request):
     return await _vod_list(request, "series")
 
 
+async def _list_kw(request, kind, q, search, page):
+    """Grid filter kwargs (catalog.list) from the query: shared by the grid and the dev111 smart rows, so a row
+    runs exactly the grid's query (same SQL, kid cap, memo key)."""
+    sort = q.get("sort", "year")
+    try:
+        rating = float(q.get("min_rating") or 0)
+    except ValueError:
+        rating = 0
+    genres = tuple(sorted({g.strip()[:40] for g in q.get("genre", "").split(",") if g.strip()}))[:10]
+    kw = dict(sort=sort if sort in SORTS else "year", q=search,
+              year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
+              min_rating=rating if 0 < rating <= 10 else None, genres=genres,
+              all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
+              category=(q.get("category") or "").strip()[:200], coll=1 if q.get("coll") == "1" else 0)  # q4k (4K chip) gone since dev52: ignored
+    ws = q.get("ws", "")
+    pb = getattr(request.app.state, "playback", None)
+    if ws in WATCH and pb:  # profile-scoped played marks (memo until a progress change)
+        pid = _pid(request)
+        marks = pb.marks_memo.get(pid) or await asyncio.to_thread(pb.watch_marks, pid)
+        kw.update(ws=ws, marks=marks[kind])
+    kd = getattr(request.app.state, "kids", None)
+    if kd is not None and kd.cfg:
+        r = kd.ranks.get(_pid(request))
+        if r is not None:  # kid profile: its age cap in SQL (0 = none: refused before reaching here)
+            ce = request.app.state.certs
+            kw.update(cap=r[0] if kind == "movie" else r[1], capgen=ce.gen)
+    return kw
+
+
 async def _vod_list(request, kind):
     """Movies/Series grid: local index (sort/filter/search in SQL); straight
     from Dispatcharr (search + year order only) until the first index build ends."""
@@ -1174,29 +1203,7 @@ async def _vod_list(request, kind):
         page = 1
     cat = _cat(request, kind)
     if cat.ready:
-        sort = q.get("sort", "year")
-        try:
-            rating = float(q.get("min_rating") or 0)
-        except ValueError:
-            rating = 0
-        genres = tuple(sorted({g.strip()[:40] for g in q.get("genre", "").split(",") if g.strip()}))[:10]
-        kw = dict(sort=sort if sort in SORTS else "year", q=search,
-                  year_from=_int(q.get("year_from"), 1800, 2200), year_to=_int(q.get("year_to"), 1800, 2200),
-                  min_rating=rating if 0 < rating <= 10 else None, genres=genres,
-                  all_genres=q.get("gmode") != "any", tmdb=q.get("tmdb") == "1", page=page,
-                  category=(q.get("category") or "").strip()[:200], coll=1 if q.get("coll") == "1" else 0)  # q4k (4K chip) gone since dev52: ignored
-        ws = q.get("ws", "")
-        pb = getattr(request.app.state, "playback", None)
-        if ws in WATCH and pb:  # profile-scoped played marks (memo until a progress change)
-            pid = _pid(request)
-            marks = pb.marks_memo.get(pid) or await asyncio.to_thread(pb.watch_marks, pid)
-            kw.update(ws=ws, marks=marks[kind])
-        kd = getattr(request.app.state, "kids", None)
-        if kd is not None and kd.cfg:
-            r = kd.ranks.get(_pid(request))
-            if r is not None:  # kid profile: its age cap in SQL (0 = none: refused before reaching here)
-                ce = request.app.state.certs
-                kw.update(cap=r[0] if kind == "movie" else r[1], capgen=ce.gen)
+        kw = await _list_kw(request, kind, q, search, page)
         b = await cat.alist(**kw)  # memo hit on the loop, cold build on the read pool
         # warm this page's posters (12 at once) now; the next page (body + posters) after the answer
         posters = request.app.state.posters
@@ -1212,6 +1219,32 @@ async def _vod_list(request, kind):
         return (await request.app.state.vod.movies(search, min(page, 1000), cat.k.path)).response(request)
     except Exception:
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+
+
+async def vod_movies_row(request):
+    return await _vod_row(request, "movie")
+
+
+async def vod_series_row(request):
+    return await _vod_row(request, "series")
+
+
+async def _vod_row(request, kind):
+    """dev111 smart home row (saved Refine filter, prefs smartRows): the grid's query (same params as
+    /api/vod/movies|series, _list_kw) -> {count, items: first ROW_N cards}; memo per filter + kid cap, ETag/304.
+    Before the first index build, or a kid profile without a cap for this kind: empty (the row hides)."""
+    q = request.query_params
+    cat = _cat(request, kind)
+    empty = JSONResponse({"count": 0, "items": [], "index": cat.ready}, headers={"Cache-Control": "no-store"})
+    if not cat.ready:
+        return empty
+    kw = await _list_kw(request, kind, q, clean_q(q.get("q") or ""), 1)
+    kd = getattr(request.app.state, "kids", None)
+    if kd is not None and kd.is_kid(_pid(request)) and not kw.get("cap"):
+        return empty  # belt and braces: kids.refuse already stops a kind the kid cap shuts
+    b = await cat.arow(**kw)
+    request.app.state.posters.prefetch(b.pids)
+    return b.response(request)
 
 
 _tasks = set()  # strong refs of fire-and-forget tasks
@@ -2158,6 +2191,8 @@ app = Starlette(
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),
         Route("/api/vod/movies", vod_movies),
+        Route("/api/vod/movies/row", vod_movies_row),
+        Route("/api/vod/series/row", vod_series_row),
         Route("/api/vod/genres", vod_genres),
         Route("/api/vod/categories", vod_categories),
         Route("/api/vod/fill", vod_fill),

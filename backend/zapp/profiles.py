@@ -20,6 +20,7 @@ GET    /api/profiles/prefs        -> {"prefs": {...}} of the active profile (dev
        meta row <layout_prefix>prefs (dropped with the profile); held in memory, also sent with GET /api/profiles
        ("prefs"), so the player knows them without another request. dev110: avOffsetMs (0..500 step 50, audio delay),
        webText (s|m|l|xl), chanOrder ({"fav" | "n:<collection name casefolded>": [uuid, ...]}, custom order).
+       dev111: smartRows ([{id, name, kind: movie|series, on, f: {sort, minr, ws, q, c, yf, yt, g, gm, coll}}], <= 12).
 Device tokens: GET lists every profile (0.6-dev50: the TV switches with POST /api/profiles/switch, kids.py);
 create / edit / delete are 403. Kid profiles, PIN, Settings lock: kids.py.
 """
@@ -76,11 +77,97 @@ def _order(v):
     return out
 
 
+# dev111 smartRows: saved Refine filters shown as rows on the Catalog home ([{id, name, kind, on, f}], list order)
+SMART_MAX = 12
+SMART_NAME = 40
+_SMART_ID = re.compile(r"^[a-z0-9]{1,12}$")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]+")
+# f: the Movies/Series hash filter keys (frontend vodfilter.js smart*), each with its cleaner; unknown keys dropped
+_SORTS = ("relevance", "added", "added_asc", "name", "name_desc", "rating", "rating_asc", "popular", "trending",
+          "year", "year_asc")
+
+
+def _s(n):
+    return lambda v: (_CTRL.sub(" ", v).strip()[:n] or None) if isinstance(v, str) else None
+
+
+def _yr(v):
+    return str(v) if isinstance(v, str) and re.fullmatch(r"(18|19|20|21)\d\d", v) else None
+
+
+def _minr(v):
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if isinstance(v, str) and 0 < n <= 10 and len(v) <= 4 else None
+
+
+def _genres(v):
+    if not isinstance(v, list):
+        return None
+    g = [x.strip()[:40] for x in v if isinstance(x, str) and x.strip() and not _CTRL.search(x)][:10]
+    return list(dict.fromkeys(g)) or None
+
+
+SMART_F = {
+    "sort": lambda v: v if v in _SORTS else None,
+    "minr": _minr,
+    "ws": lambda v: v if v in ("unwatched", "progress", "watched") else None,
+    "q": _s(100),
+    "c": _s(200),
+    "yf": _yr,
+    "yt": _yr,
+    "g": _genres,
+    "gm": lambda v: v if v == "any" else None,
+    "coll": lambda v: "1" if v == "1" else None,
+}
+
+
+def smart_name(v):
+    """Row name: control chars out, spaces folded, 1..SMART_NAME chars, or None."""
+    if not isinstance(v, str):
+        return None
+    n = " ".join(_CTRL.sub(" ", v).split())[:SMART_NAME].strip()
+    return n or None
+
+
+def _smart(v):
+    """dev111 smartRows cleaner: rows with a bad id / name / kind are dropped, unknown keys (row and filter) dropped,
+    bad filter values dropped, duplicate ids keep the first, capped at SMART_MAX. Only a non-list is refused."""
+    if not isinstance(v, list):
+        return None
+    out, ids = [], set()
+    for r in v:
+        if not isinstance(r, dict):
+            continue
+        rid, name, kind = r.get("id"), smart_name(r.get("name")), r.get("kind")
+        if not isinstance(rid, str) or not _SMART_ID.match(rid) or rid in ids or not name or kind not in ("movie", "series"):
+            continue
+        f = {}
+        src = r.get("f") if isinstance(r.get("f"), dict) else {}
+        for k, fn in SMART_F.items():
+            if k in src:
+                x = fn(src[k])
+                if x is not None:
+                    f[k] = x
+        if kind == "series":
+            f.pop("coll", None)  # series never filter on collections (vodfilter.parseColl)
+        if f.get("sort") == "relevance" and not f.get("q"):
+            f["sort"] = "popular"  # Best match needs a query
+        ids.add(rid)
+        out.append({"id": rid, "name": name, "kind": kind, "on": r.get("on") is not False, "f": f})
+        if len(out) >= SMART_MAX:
+            break
+    return out
+
+
 PREFS = {
     "night": ("off", "subtle", "balanced", "night"),
     "avOffsetMs": _av,  # dev110
     "webText": ("s", "m", "l", "xl"),  # dev110: web text size (TV keeps its own per-device zapp.tvtext)
     "chanOrder": _order,  # dev110
+    "smartRows": _smart,  # dev111
 }
 
 

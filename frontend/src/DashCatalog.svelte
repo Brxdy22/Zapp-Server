@@ -12,6 +12,9 @@
   import BoxGrid from './BoxGrid.svelte';
   import Billboard from './Billboard.svelte';
   import Shelf from './Shelf.svelte';
+  import SmartRow from './SmartRow.svelte';
+  import { rows as smartRows } from './smartrows.svelte.js';
+  import { shown as smartShown } from './smartrows.js';
   import ProfileFilter from './ProfileFilter.svelte';
   import { scopeQ } from './profiles.svelte.js';
   import { t, tp } from './i18n.svelte.js';
@@ -467,6 +470,13 @@
       <Shelf id="because" seed={s} {top} portrait hideEmpty oncount={(n) => (becN[s] = n)} />
     {/each}
     {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">{t('dash.cat.becauseNone')}</p>{/if}
+  {:else if id === 'smart'}
+    <!-- dev111 (F3): the profile's saved smart rows, saved order; none (or all empty): the locked box hides -->
+    {@const sr = smartShown(smartRows())}
+    <div class="smartbox" class:shelf-void={!sr.length}>
+      {#each sr as r (r.id)}<SmartRow row={r} />{/each}
+      {#if !sr.length}<p class="muted small">{t('catalog.box.smartNone')}</p>{/if}
+    </div>
   {:else if id === 'collections'}
     <Shelf id="collections" idle />
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
@@ -1089,5 +1099,14 @@
     .hlogo {
       width: 110px;
     }
+  }
+  /* dev111: smart rows stacked; the locked box hides when every row came back empty */
+  .smartbox {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  :global(.grid.locked > section:has(.smartbox):not(:has(.sr:not(.gone)))) {
+    display: none;
   }
 </style>
