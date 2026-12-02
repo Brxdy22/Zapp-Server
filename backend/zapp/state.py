@@ -332,7 +332,7 @@ def apply(conn, data, mode) -> list:
     made = []
     try:
         if mode == "replace":
-            conn.execute("DELETE FROM settings WHERE key NOT LIKE 'osubs.%'")  # dev114: keep the subtitle key
+            conn.execute("DELETE FROM settings WHERE key NOT LIKE 'osubs.%' AND key NOT LIKE 'trakt.%'")  # dev114/116 keys
         for pid, fp in data["targets"]:
             if pid is None:
                 cur = conn.execute("INSERT INTO profiles (name, color, emoji, created) VALUES (?, ?, ?, ?)",

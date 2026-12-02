@@ -16,7 +16,7 @@
   import { rows as smartRows } from './smartrows.svelte.js';
   import { shown as smartShown } from './smartrows.js';
   import ProfileFilter from './ProfileFilter.svelte';
-  import { scopeQ } from './profiles.svelte.js';
+  import { scopeQ, P as PF } from './profiles.svelte.js';
   import { t, tp } from './i18n.svelte.js';
   import WideRow from './WideRow.svelte';
   import GenreTiles from './GenreTiles.svelte';
@@ -479,6 +479,11 @@
     </div>
   {:else if id === 'collections'}
     <Shelf id="collections" idle />
+  {:else if id === 'trakt'}
+    <!-- dev116 (F7): linked profiles only (P.trakt from /api/profiles); else nothing asked, the locked box hides -->
+    {#if PF.trakt === 2}
+      {#await import('./trakt.svelte.js') then T}<Shelf id="trakt" idList={T.TK} empty={t('catalog.box.traktNone')} idle />{/await}
+    {:else}<p class="muted small shelf-void">{t('catalog.box.traktDesc')}</p>{/if}
   {:else if id === 'new' || id === 'added' || id.startsWith('g:')}
     <Shelf {id} {top} portrait />
   {:else if id === 'continue'}

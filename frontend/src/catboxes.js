@@ -47,6 +47,7 @@ export const CAT_BOXES = {
   smart: tx('catalog.box.smart', 'catalog.box.smartDesc', { plain: true, nohead: true }), // dev111: saved smart rows
   because: tx('catalog.box.because', 'catalog.box.becauseDesc', { plain: true, nohead: true }),
   collections: tx('catalog.box.collections', 'catalog.box.collectionsDesc', { plain: true }),
+  trakt: tx('catalog.box.trakt', 'catalog.box.traktDesc', { plain: true }), // dev116: Trakt watchlist (linked only)
   new: tx('catalog.box.new', 'catalog.box.newDesc', { plain: true }),
   added: tx('catalog.box.added', 'catalog.box.addedDesc', { plain: true }),
   library: tx('catalog.box.library', 'catalog.box.libraryDesc', { small: true }),
@@ -63,11 +64,11 @@ const GENRES_ON = ['Action', 'Comedy', 'Drama', 'Thriller', 'Science Fiction', '
 // Default view (Apple TV+ style, 0.5): billboard, Continue watching, Top 10 movies / series, new rows,
 // Live cards, genre tiles, genre rows, then the stats boxes. The mixed Top 10 (popular) and other genres
 // via Add box. A saved custom layout keeps its own order (new boxes wait in Add box).
-export const CAT_DEFAULTS = ['hero', 'continue', 'smart', 'nowplaying', 'top-movies', 'top-series', 'new', 'because',
+export const CAT_DEFAULTS = ['hero', 'continue', 'smart', 'trakt', 'nowplaying', 'top-movies', 'top-series', 'new', 'because',
   'collections', 'recent-channels', 'genres', 'added', ...GENRES_ON, ...OLD.slice(2, 3), ...OLD.slice(5)];
 
 // dev111: boxes a saved custom Catalog layout gets too (boxauto.withAuto), unless removed there
-export const CAT_AUTO = ['smart'];
+export const CAT_AUTO = ['smart', 'trakt']; // dev116: + Trakt watchlist
 
 // Streaming service sub tab boxes (one saved layout per service, same engine as the All tab).
 export const SVC_BOXES = {

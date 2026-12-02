@@ -349,6 +349,51 @@ class Shelves:
         self.liked_body.pop(pid, None)
         return True
 
+    # ---------- dev116 (F7): TMDB id lookups for the Trakt watchlist (scrobble.py; read pool) ----------
+    def tmdb_of(self, kind, i):
+        """(found, tmdb id or None) of one library title."""
+        if kind not in KINDS:
+            return False, None
+        cat = self._cat(kind)
+        try:
+            r = dbm.reader(cat.db).execute(f"SELECT tmdb_id FROM {cat.k.table} WHERE id = ?", (i,)).fetchone()
+        except Exception:  # index not built yet
+            return False, None
+        return (True, r[0] or None) if r else (False, None)
+
+    def cards_of(self, pairs) -> list:
+        """[(kind, id)] -> lean cards in the same order (titles gone from the library left out)."""
+        by = {}
+        for kind in KINDS:
+            ids = [i for k, i in pairs if k == kind]
+            if not ids:
+                continue
+            cat = self._cat(kind)
+            got = dbm.reader(cat.db).execute(
+                f"SELECT {cat._ccols()} FROM {cat.k.table} WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+            by.update({(kind, c["id"]): c for c in cat.cards(got)})
+        return [by[k] for k in pairs if k in by]
+
+    def by_tmdb(self, pairs) -> list:
+        """[(kind, tmdb id)] -> [(kind, id)] of the library titles with those TMDB ids, same order; ids the library
+        lacks left out (one title per id: the lowest library id)."""
+        got = {}
+        for kind in KINDS:
+            tids = list(dict.fromkeys(t for k, t in pairs if k == kind))
+            if not tids:
+                continue
+            cat = self._cat(kind)
+            rd = dbm.reader(cat.db)
+            for n in range(0, len(tids), 500):
+                part = tids[n:n + 500]
+                try:
+                    rows = rd.execute(f"SELECT tmdb_id, MIN(id) FROM {cat.k.table} WHERE tmdb_id IN "
+                                      f"({','.join('?' * len(part))}) GROUP BY tmdb_id", part).fetchall()
+                except Exception:  # index not built yet
+                    rows = []
+                got.update({(kind, t): (kind, i) for t, i in rows})
+        return [got[p] for p in pairs if p in got]
+
     # ---------- streaming services (category names, one grouped query per kind, cached per generation) ----------
     def _services(self):
         m, s = self.s.catalog, self.s.series
@@ -476,6 +521,9 @@ class Shelves:
                 return None
             _, seen = await self._seeds(pid)
             return await co.shelf(page, pid, seen)
+        if sid == "trakt":  # dev116 (F7): Trakt watchlist titles the library has (scrobble.py, per profile)
+            tr = getattr(self.s, "trakt", None)
+            return await tr.shelf(self, page, pid) if tr is not None else None
         if sid.startswith("svc:"):
             await self.aservices()
         if not (sid in ("new", "added", "popular", "because", "later", "liked", "genres") or (sid.startswith("g:") and len(sid) > 2)

@@ -313,6 +313,10 @@
       {#if shows(who, 'epgoff')}{#if !TV}{#await lazy(import('./EpgOffset.svelte'), 'epgoff') then M}<M.default />{/await}{/if}{/if}
       <!-- dev114 (F6): online subtitles API key (admins, web only; the key is write-only) -->
       {#if shows(who, 'osubs')}{#if !TV}{#await lazy(import('./OSubsKey.svelte'), 'osubs') then M}<M.default />{/await}{/if}{/if}
+      <!-- dev116 (F7): Trakt link of this profile (web + TV, app key set) + the app key (admins, web only); never kids -->
+      {#if !PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))}
+        {#await lazy(import('./TraktSettings.svelte'), 'trakt') then M}<M.default admin={shows(who, 'trakt') && !TV} />{/await}
+      {/if}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
       <!-- dev111 (F3): saved smart home rows of this profile -->

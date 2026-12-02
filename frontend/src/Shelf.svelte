@@ -62,6 +62,7 @@
     onpick = null, // tile click with its card (title page: seed the next page), when the card has no onclick
     wait = false, // static row whose items are still loading (title page collection row): skeleton, no fetch
     idle = false, // first fetch in idle time once in range (Collections row: after the rows above, TV paint first)
+    idList = null, // dev116: a titleList store ({ready, gen, has}) for a server row other than later / liked (Trakt)
   } = $props();
 
   const MAX = grid ? 500 : 60;
@@ -87,7 +88,7 @@
   const seen = new Set();
 
   // Watch later / Liked rows: a removal leaves the row at once (the refetch after the server answer follows)
-  const lst = $derived(items ? null : id === 'later' ? LT : id === 'liked' ? LK : null);
+  const lst = $derived(items ? null : (idList ?? (id === 'later' ? LT : id === 'liked' ? LK : null)));
   const isLater = $derived(!!lst);
   // ---------- virtual grid state (grid + virtual only) ----------
   let cells = $state.raw([]); // sparse: index -> card, undefined = page not here yet

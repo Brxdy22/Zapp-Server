@@ -103,7 +103,7 @@ test('auto layout box: added once to a custom layout, never after the user remov
   assert.match(src('./Dashboard.svelte'), /tab: 'catalog', auto: CAT_AUTO/);
   const cb = src('./catboxes.js');
   assert.match(cb, /CAT_DEFAULTS = \['hero', 'continue', 'smart',/);
-  assert.match(cb, /export const CAT_AUTO = \['smart'\]/);
+  assert.match(cb, /export const CAT_AUTO = \['smart'(, 'trakt')?\]/); // dev116 adds the Trakt row
 });
 
 test('wiring: Refine save, home box, lazy row, Settings', () => {

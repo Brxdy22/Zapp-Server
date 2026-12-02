@@ -31,6 +31,7 @@ class Profiles {
   // kids.py: kids = kid profiles { "<id>": { groups: [live group ids], vod } }, pin = a household PIN is set,
   // slock = Settings lock on, lock = this browser / TV runs a kid profile (leaving needs the PIN, if one is set)
   k = $state.raw({ kids: {}, pin: false, slock: false, lock: null });
+  trakt = $state(0); // dev116: 0 no Trakt app key, 1 app set (this profile unlinked), 2 linked
 }
 export const P = new Profiles();
 
@@ -89,6 +90,7 @@ export function apply(d) {
   P.device = !!d.device;
   P.prefs = d.prefs && typeof d.prefs === 'object' ? d.prefs : null;
   P.k = { kids: d.kids || {}, pin: !!d.pin, slock: !!d.slock, lock: d.lock || null };
+  P.trakt = d.trakt | 0;
   P.loaded = true;
 }
 

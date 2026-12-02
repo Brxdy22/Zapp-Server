@@ -62,7 +62,7 @@ _NS = {"Cache-Control": "no-store"}
 # /api/playback (My Zapp rows) stays: profiles.scope_param keeps a kid on its own profile (no ?profile=all).
 DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pair/approve", "/api/stats",
         "/api/dashboard/", "/api/vod/fill", "/api/auth/sessions", "/api/vod/trailer",
-        "/api/dvr/status", "/api/dvr/guard", "/api/dvr/rules")  # dev103: series rules (also under the /api/dvr/ rule)
+        "/api/dvr/status", "/api/dvr/guard", "/api/dvr/rules", "/api/trakt")  # dev103: series rules (also under the /api/dvr/ rule)
 DVR_KID = ("/api/dvr/recordings",)  # dev97: the only DVR path a kid profile may use (kid OK rows only); every other
 # /api/dvr/ path (status, guard, record, stop, extend, delete, kid flag, asks) is refused
 # dev99: playback of one recording passes here; its handler refuses (403) a row not marked kid OK (main.py _rec_for)

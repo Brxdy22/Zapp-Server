@@ -6,7 +6,7 @@
 // a minimal Data section with just the two clear buttons.
 // Login off, or status unknown (old server, network error): everything shows; the server still decides.
 
-export const ADMIN_SECTIONS = ['profiles', 'providers', 'epgoff', 'data', 'backup', 'devices', 'dsync', 'osubs'];
+export const ADMIN_SECTIONS = ['profiles', 'providers', 'epgoff', 'data', 'backup', 'devices', 'dsync', 'osubs', 'trakt'];
 
 /** who: { enabled, user: { admin } } from /api/auth/status (session.js). */
 export const isAdmin = (who) => !who || !who.enabled || !!(who.user && who.user.admin);

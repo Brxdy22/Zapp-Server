@@ -24,7 +24,8 @@
   import { pageChips, chipTitle } from './qbadge.js';
   import { S as ST } from './settings.svelte.js';
   import { P as LP, T as LT_ } from './player.svelte.js';
-  import { kidOf } from './profiles.svelte.js';
+  import { kidOf, P as PF } from './profiles.svelte.js';
+  import { TK, loadTrakt, toggleTrakt } from './trakt.svelte.js'; // dev116 (F7) Trakt watchlist toggle
   import { gate, lookOk, manualOk } from './trgate.js';
 
   let { id, kind = 'movie' } = $props();
@@ -117,6 +118,12 @@
   });
   const later = $derived(LT.has(kind, id));
   const liked = $derived(LK.has(kind, id)); // thumbs up: local Liked list, same design
+  // dev116 (F7): Trakt watchlist toggle, only for a linked (never kid) profile; ids asked once, on first title page
+  const trk = $derived(PF.trakt === 2 && !kidOf());
+  $effect(() => {
+    if (trk) loadTrakt();
+  });
+  const onTrakt = $derived(trk && TK.has(kind, id));
 
   // Series: Play picks up after the last episode started (here or, via the played marks, on AerioTV)
   const eps = $derived(d?.seasons ? d.seasons.flatMap((x) => x.eps.map((e) => ({ ...e, s: x.n }))) : []);
@@ -374,6 +381,13 @@
           aria-label={t('title.like')} title={liked ? t('title.likeRemove') : t('title.likeAdd')}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3.5V10zM7 10l3.6-6.6a1.8 1.8 0 0 1 3.3 1.3L13 9.5h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2.2 2.2 0 0 1-2.1 1.7H7" /></svg>
         </button>
+        {#if trk}
+          <button class="play ghost trk" class:on={onTrakt} onclick={() => toggleTrakt(kind, id)} aria-pressed={onTrakt}
+            aria-label={onTrakt ? t('title.traktRemove') : t('title.traktAdd')} title={onTrakt ? t('title.traktRemove') : t('title.traktAdd')}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4.2-6 4.2z" /></svg>
+            {t('title.trakt')}
+          </button>
+        {/if}
         {#if trCan}
           <button class="play ghost trailer" onclick={trToggle}
             title={trShow ? t('title.trailerStop') : t('title.trailerTip')}>
@@ -821,8 +835,15 @@
     stroke-width: 2;
     stroke-linejoin: round;
   }
-  .play.like.on svg {
+  .play.like.on svg,
+  .play.trk.on svg {
     fill: currentColor;
+  }
+  .play.trk svg {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linejoin: round;
   }
   .actions .muted {
     font-size: 0.85rem;

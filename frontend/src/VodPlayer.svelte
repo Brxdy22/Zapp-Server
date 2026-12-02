@@ -118,14 +118,19 @@
   const fsKey = `${rkind}:${id}`;
   // "Play from start" asked for this title (FS, set by the title pages): consumed once
   const fromStart = () => FS.key === fsKey && ((FS.key = ''), true);
-  function report(beacon = false, end = false) {
+  // dev116 (F7): ev (play | pause | stop) rides on the same report; the server scrobbles it for a profile linked to
+  // Trakt (no extra request here, nothing for recordings)
+  let lastEv = '';
+  function report(beacon = false, end = false, stop = false) {
     if (!video || !startMs) return; // nothing played yet (or a resume seek still pending)
     const d = total();
     const p = end ? d : video.currentTime;
-    if (!(d > 0) || !(p > 0) || Math.abs(p - lastSent) < 1) return;
+    const ev = end || stop ? 'stop' : video.paused ? 'pause' : 'play';
+    if (!(d > 0) || !(p > 0) || (Math.abs(p - lastSent) < 1 && ev === lastEv)) return;
     lastSent = p;
+    lastEv = ev;
     lastRep = performance.now();
-    const body = JSON.stringify(rec ? { pos: Math.round(p), dur: Math.round(d) } : { kind: rkind, id: +id, sid: info?.series ?? null, pos: Math.round(p), dur: Math.round(d) });
+    const body = JSON.stringify(rec ? { pos: Math.round(p), dur: Math.round(d) } : { kind: rkind, id: +id, sid: info?.series ?? null, pos: Math.round(p), dur: Math.round(d), ev });
     const to = rec ? `${base}/resume` : '/api/vod/resume';
     if (beacon && navigator.sendBeacon?.(to, body)) return;
     fetch(to, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
@@ -815,7 +820,7 @@
     });
     // keeps playing in a background tab; closing the tab frees the stream
     const hide = () => {
-      report(true);
+      report(true, false, true);
       release(true);
     };
     // hidden (tab switch, TV home / app exit: pagehide may never come): save the spot now (beacon), keep playing
@@ -834,7 +839,7 @@
       clearTimeout(resumedT);
       clearTimeout(noteT);
       clearInterval(cdT);
-      if (!ended) report();
+      if (!ended) report(false, false, true);
       teardown();
       release(false);
     };

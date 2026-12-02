@@ -36,6 +36,7 @@ from . import settings as zsettings
 from . import trailer as trailer_mod
 from .settings import Settings
 from . import osubs as zosubs
+from . import scrobble as zscrob
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
 from .quality import Quality
@@ -1610,8 +1611,9 @@ RESUME_MAX = 512  # bytes
 
 
 async def vod_resume(request):
-    """Player position report: {"kind": "movie"|"episode", "id", "sid"?, "pos", "dur"} (s). 204.
-    Tiny, off the stream path; the player sends one every ~15 s while playing and on pause/close."""
+    """Player position report: {"kind": "movie"|"episode", "id", "sid"?, "pos", "dur", "ev"?} (s). 204.
+    Tiny, off the stream path; the player sends one every ~15 s while playing and on pause/close.
+    dev116: ev = play | pause | stop feeds the Trakt scrobble of a linked profile (queued, never awaited here)."""
     raw = await request.body()
     if len(raw) > RESUME_MAX:
         return JSONResponse({"error": "too large"}, status_code=413)
@@ -1623,11 +1625,16 @@ async def vod_resume(request):
     pid = lambda x: isinstance(x, int) and not isinstance(x, bool) and 0 < x < 2 ** 53  # noqa: E731
     if not (isinstance(d, dict) and d.get("kind") in ("movie", "episode") and pid(d.get("id"))
             and num(d.get("pos")) and num(d.get("dur")) and 0 < d["dur"] <= 2 * 86400
-            and 0 <= d["pos"] <= d["dur"] * 1.05 and (d.get("sid") is None or pid(d.get("sid")))):
+            and 0 <= d["pos"] <= d["dur"] * 1.05 and (d.get("sid") is None or pid(d.get("sid")))
+            and d.get("ev") in (None, "play", "pause", "stop")):
         return JSONResponse({"error": "bad report"}, status_code=400)
     sid = d.get("sid") if d["kind"] == "episode" else None
+    p = _pid(request)
     await asyncio.to_thread(request.app.state.playback.report, d["kind"], d["id"], sid,
-                            float(min(d["pos"], d["dur"])), float(d["dur"]), _pid(request))
+                            float(min(d["pos"], d["dur"])), float(d["dur"]), p)
+    tr = getattr(request.app.state, "trakt", None)
+    if tr is not None and d.get("ev") and tr.linked(p):  # dev116: queue only (the send runs in its own task)
+        tr.progress(p, d["kind"], d["id"], float(min(d["pos"], d["dur"])), float(d["dur"]), d["ev"])
     return Response(status_code=204)
 
 
@@ -2131,6 +2138,7 @@ async def lifespan(app):
     _quality_setup(app.state)
     app.state.settings = Settings(app.state.db)
     app.state.osubs = zosubs.OSubs(app.state.db, cfg.data_dir)  # dev114 online subtitles (off without a key)
+    app.state.trakt = zscrob.Scrobble(app.state.db, app.state)  # dev116 Trakt (off without an app key; idle unlinked)
     app.state.dvr.settings = app.state.settings  # dev104 disk guard thresholds
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.sources.limit(None)  # account connection limits: first read in the background
@@ -2182,6 +2190,7 @@ async def lifespan(app):
         await app.state.recvod.close()
         await app.state.tmdb.close()
         await app.state.osubs.close()
+        await app.state.trakt.close()
         await app.state.dc.close()
         app.state.db.close()
 
@@ -2297,6 +2306,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in kids.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in profiles.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in zscrob.ROUTES),  # dev116 Trakt
         *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in CHANCOLL_ROUTES),

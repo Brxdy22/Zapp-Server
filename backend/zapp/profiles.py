@@ -441,6 +441,9 @@ async def profiles_route(request):
     extra = k.public() if k is not None else {}
     if k is not None:
         extra["lock"] = active if k.is_kid(active) else None
+    tr = getattr(request.app.state, "trakt", None)
+    if tr is not None and tr.on and not tr.is_kid(active):  # dev116: 1 app key set, 2 this profile linked (row +
+        extra["trakt"] = 2 if tr.linked(active) else 1  # title toggle; nothing asked when absent / 1)
     if _device(request) is not None:  # 0.6-dev50: a TV may switch profiles itself (kid -> other needs the PIN)
         return JSONResponse({"profiles": pr.list(), "active": active, "chosen": True, "default": DEFAULT, "max": MAX,
                              "device": True, "prefs": pr.prefs_of(active), **extra}, headers=_NS)
@@ -492,6 +495,9 @@ async def profile_one(request):
     if k is not None:
         k.dropped(pid)
     forget(s, pid)
+    tr = getattr(s, "trakt", None)
+    if tr is not None:
+        tr.dropped(pid)  # dev116: its Trakt link goes too
     log.info("profile %s deleted (%d rows)", pid, n)
     return JSONResponse({"deleted": pid, "rows": n}, headers=_NS)
 

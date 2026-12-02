@@ -596,6 +596,9 @@
       "smartNone": "No saved rows yet. On Movies or Series pick filters, then Refine > Save as home row.",
       "collections": "Collections",
       "collectionsDesc": "Movie collections in the library, ones you watched lately first",
+      "trakt": "Trakt watchlist",
+      "traktDesc": "Titles on your Trakt watchlist that the library has (link Trakt in Settings > Trakt)",
+      "traktNone": "Nothing from your Trakt watchlist is in the library.",
       "new": "New releases",
       "newDesc": "Newest movies and series in the library, by release year",
       "added": "Recently added",
@@ -1291,6 +1294,9 @@
     "laterSave": "Save to Watch later",
     "laterAdd": "+ Watch later",
     "laterIn": "✓ In watch later",
+    "trakt": "Trakt",
+    "traktAdd": "Add to Trakt watchlist",
+    "traktRemove": "On your Trakt watchlist: remove",
     "like": "Like",
     "likeRemove": "Remove from Liked",
     "likeAdd": "I like this",
@@ -1827,6 +1833,36 @@
       "notSet": "No key: online subtitle search is off.",
       "saved": "Saved.",
       "bad": "That does not look like an API key (8 to 128 letters, digits, - or _)."
+    }
+  },
+  "trakt": {
+    "title": "Trakt",
+    "hint": "Linking sends what you watch in movies and series here to Trakt (scrobble) and shows your Trakt watchlist as a row. Nothing is imported: your Trakt history is not copied here. Live TV is never sent.",
+    "noApp": "An admin has to add a Trakt app first (below).",
+    "linked": "Linked as {user}",
+    "linkedNoUser": "Linked",
+    "link": "Link Trakt",
+    "unlink": "Unlink",
+    "cancel": "Cancel",
+    "step": "Go to {url} and enter this code:",
+    "wait": "Waiting for you to enter the code…",
+    "expired": "The code expired. Try again.",
+    "denied": "Trakt said no. Try again.",
+    "appBad": "Trakt refused the app id / secret. Check them in the admin box.",
+    "down": "Could not reach Trakt. Try again later.",
+    "kid": "Not for kid profiles.",
+    "app": {
+      "title": "Trakt app (admin)",
+      "hint": "Create an API app at trakt.tv/oauth/applications (redirect uri urn:ietf:wg:oauth:2.0:oob) and paste its Client ID and Client Secret. Kept on the server only, never shown again.",
+      "isSet": "An app is set.",
+      "notSet": "No app set: Trakt is off.",
+      "id": "Client ID",
+      "secret": "Client Secret",
+      "save": "Save app",
+      "clear": "Remove app",
+      "saved": "Saved.",
+      "bad": "That does not look like a Trakt Client ID / Secret (16 to 128 letters, digits, - or _).",
+      "warn": "A new Client ID unlinks every profile."
     }
   }
 }
