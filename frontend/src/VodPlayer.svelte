@@ -335,6 +335,7 @@
     try {
       // dev119 (F9 S3a): native possible here: /info carries the device caps (the server's native plan comes back)
       let cap = '';
+      if (TV && rec && typeof window.ZappApp?.np === 'function') engSet(false, 'rec'); // dev122: said, not silent
       if (npApp() && !webOnly) {
         const why = !full ? 'full' : m !== 'auto' ? 'mode' : window.ZappApp.npEnabled?.() !== true ? 'off' : '';
         if (why) engSet(false, why, m);
@@ -450,7 +451,9 @@
     engSet(true, '', `${use}${info.native.reason && info.native.reason !== 'ok' ? ` (${info.native.reason})` : ''}`);
     const path = `${base}/play?mode=auto&v=${vid}${tr.q()}&cap=${encodeURIComponent(cap)}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
     const rep = { kind: rkind, id: +id, sid: info.series ?? null };
-    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2 })) {
+    // dev122 (npVer 4): night preset + A/V delay go along and run in the app (older apps never get here with them on)
+    const fx = npm.fxNative(ver) ? { night: nightPref(), av: avPref() } : null;
+    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx })) {
       tr.attach(f, use);
       f.play();
     }
@@ -1256,7 +1259,7 @@
           <span class="grow"></span>
           <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
           {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
-          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w) }} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, npFx: () => !!nv && npm.fxNative(npm.npVer()), eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w) }} />{/await}{/if}
           {#if !TV}
             <!-- web only: a TV shows and sets the volume itself -->
             <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>

@@ -41,6 +41,8 @@
   let sub = $state.raw(null); // subfeed.js once loaded (VOD subtitles)
   let subs = $state.raw([]); // VOD subtitle choices (subChoices)
   let nat = $state(false); // native player (dev120): no speed; night / A/V move the title to the web player
+  let natFx = $state(false); // dev122: the app (npVer 4) runs night / A/V itself
+  let fxNa = $state(false); // dev122: ...but not on this audio (bitstream the TV cannot decode: mode.fx 'na')
   let elog = $state.raw([]); // engine choices (TV app with the native bridge)
   const sv = () => vod?.np?.() || video(); // engine the subtitles (and their delay) are on
 
@@ -48,6 +50,7 @@
     open = true;
     const v = video();
     nat = !!vod?.np?.();
+    natFx = nat && !!vod?.npFx?.();
     aspect = aspectOf(akey());
     speed = v?.playbackRate || 1;
     night = nightOn0(v);
@@ -117,6 +120,7 @@
     const h = f ? null : hls();
     const lv = h?.levels?.[h.currentLevel] ?? h?.levels?.[0];
     const e = vod?.eng?.();
+    fxNa = f?.mode?.fx === 'na';
     elog = e?.log?.slice(-4) || [];
     rows = infoRows({
       el: { w: v.videoWidth, h: v.videoHeight, dropped: q?.droppedVideoFrames ?? 0, total: q?.totalVideoFrames ?? 0, buf: ahead(v.buffered, v.currentTime) },
@@ -190,11 +194,25 @@
   const moveDelay = (by) => sub && (delay = sub.setSubDelay(sv(), delay + by));
   // the element's own preset when it has a graph, else the profile's (a start before the first tap runs untouched)
   const nightOn0 = (v) => (nightOf(v) !== 'off' ? nightOf(v) : nightPref());
-  // native player: saved, and on = the web player takes over (night / A/V are web only until S5)
-  const pickNight = (p) => (vod?.np?.() ? ((night = p), saveNight(p), p !== 'off' && vod.web('night')) : setNight(video(), p) && ((night = p), saveNight(p)));
+  // native player: saved, and the app applies it (npVer 4, dev122); an older app: on = the web player takes over
+  const pickNight = (p) => {
+    const f = vod?.np?.();
+    if (!f) return setNight(video(), p) && ((night = p), saveNight(p));
+    night = p;
+    saveNight(p);
+    if (vod.npFx?.()) f.night(p);
+    else if (p !== 'off') vod.web('night');
+  };
   // dev110: A/V sync. The slider takes Left / Right (TV D-pad too: the key stops here, focus stays), -/+ buttons
   // for the mouse, Reset. A failed graph (no WebAudio) keeps the old value.
-  const pickAvMs = (ms) => (vod?.np?.() ? ((av = ms), saveAv(ms), ms > 0 && vod.web('av')) : setAv(video(), ms) && ((av = ms), saveAv(ms)));
+  const pickAvMs = (ms) => {
+    const f = vod?.np?.();
+    if (!f) return setAv(video(), ms) && ((av = ms), saveAv(ms));
+    av = ms;
+    saveAv(ms);
+    if (vod.npFx?.()) f.avDelay(ms);
+    else if (ms > 0) vod.web('av');
+  };
   function avKeydown(e) {
     const n = avKey(e.key, av);
     if (n == null) return;
@@ -360,7 +378,8 @@
           <button onclick={() => pickAvMs(0)} aria-disabled={!av}>{t('settings.reset')}</button>
         </div>
         <p class="hint">{t('tools.avHint')}</p>
-        {#if nat}<p class="hint">{t('tools.avWeb')}</p>{/if}
+        {#if nat && !natFx}<p class="hint">{t('tools.avWeb')}</p>{/if}
+        {#if natFx && fxNa && av > 0}<p class="hint">{t('tools.fxNa')}</p><button class="wide" onclick={() => vod.web('fx')}>{t('tools.fxWeb')}</button>{/if}
       </section>
       <section>
         <b>{t('tools.night')}</b>
@@ -370,7 +389,8 @@
           {/each}
         </div>
         <p class="hint">{t('tools.nightHint')}</p>
-        {#if nat}<p class="hint">{t('tools.nightWeb')}</p>{/if}
+        {#if nat && !natFx}<p class="hint">{t('tools.nightWeb')}</p>{/if}
+        {#if natFx && fxNa && night !== 'off'}<p class="hint">{t('tools.fxNa')}</p><button class="wide" onclick={() => vod.web('fx')}>{t('tools.fxWeb')}</button>{/if}
       </section>
     {/if}
   </div>

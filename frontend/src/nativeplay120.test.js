@@ -254,7 +254,7 @@ test('facade S3b: open audio/text/rep/video off, pick + videoOff once per value,
   ev({ ev: 'pos', pos: 30000, dur: 60000, rate: 1, buf: -1 });
   assert.equal(v.buffered.end(0), v.currentTime);
   ev({ ev: 'mode', fps: 23.976, hdr: 'hdr10', audio: 'pass:eac3', vcodec: 'video/hevc', acodec: 'audio/eac3', dec: 'c2.x.hevc.decoder', adec: '' });
-  assert.deepEqual(v.mode, { fps: 23.976, hdr: 'hdr10', audio: 'pass:eac3', vcodec: 'video/hevc', acodec: 'audio/eac3', dec: 'c2.x.hevc.decoder', adec: '' });
+  assert.deepEqual(v.mode, { fps: 23.976, hdr: 'hdr10', audio: 'pass:eac3', vcodec: 'video/hevc', acodec: 'audio/eac3', dec: 'c2.x.hevc.decoder', adec: '', fx: '' });
   let n = 0;
   v.addEventListener('tracks', () => n++);
   ev({ ev: 'tracks', audio: [A('en', true)], text: [T('en')] });
@@ -282,8 +282,8 @@ test('engine line strings (toolbox) + mode rows', () => {
   assert.equal(engText({ n: true, why: '', arg: 'direct' }, t), 'Native player · direct');
   assert.equal(engText({ n: false, why: 'sub', arg: '' }, t), 'Web player · subtitle (TV app too old)');
   // dev121: night / A/V reasons say the web player is used
-  assert.equal(engText({ n: false, why: 'night' }, t), 'Web player · night mode uses the web player for now');
-  assert.equal(engText({ n: false, why: 'av' }, t), 'Web player · A/V delay uses the web player for now');
+  assert.equal(engText({ n: false, why: 'night' }, t), 'Web player · night mode (TV app too old)');
+  assert.equal(engText({ n: false, why: 'av' }, t), 'Web player · A/V delay (TV app too old)');
   assert.equal(engText({ n: false, why: 'full' }, t), 'Web player · not full screen');
   assert.equal(engText({ n: false, why: 'plan', arg: 'video_av1' }, t), 'Web player · server plan not ok: video_av1');
   assert.equal(engText({ n: false, why: 'err', arg: 'decoder' }, t), 'Web player · fallback after error decoder');

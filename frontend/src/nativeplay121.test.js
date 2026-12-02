@@ -56,8 +56,8 @@ test('statText + infoRows: "Playback" row after TV audio, plural, buffer class',
 });
 
 test('night / A/V reasons say the web player is used (not a mystery)', () => {
-  assert.equal(engText({ n: false, why: 'night' }, t), 'Web player · night mode uses the web player for now');
-  assert.equal(engText({ n: false, why: 'av' }, t), 'Web player · A/V delay uses the web player for now');
+  assert.equal(engText({ n: false, why: 'night' }, t), 'Web player · night mode (TV app too old)');
+  assert.equal(engText({ n: false, why: 'av' }, t), 'Web player · A/V delay (TV app too old)');
   assert.match(t('tools.nightWeb'), /web player/);
   assert.match(t('tools.avWeb'), /web player/);
   const info = { native: { ok: true, mode: 'direct' } };
@@ -73,6 +73,6 @@ test('npVer 3 (APK 0.8.2) passes every npVer >= 2 gate', () => {
 test('Toolbox wires the stats row and the native hints', () => {
   const s = src('./Toolbox.svelte');
   assert.match(s, /st: statText\(f\?\.stats, t, tp\)/);
-  assert.match(s, /\{#if nat\}<p class="hint">\{t\('tools\.nightWeb'\)\}/);
-  assert.match(s, /\{#if nat\}<p class="hint">\{t\('tools\.avWeb'\)\}/);
+  assert.match(s, /\{#if nat && !natFx\}<p class="hint">\{t\('tools\.nightWeb'\)\}/);
+  assert.match(s, /\{#if nat && !natFx\}<p class="hint">\{t\('tools\.avWeb'\)\}/);
 });

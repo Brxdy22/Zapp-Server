@@ -11,7 +11,11 @@
 // on native: embedded tracks by Exo index (open.audio/text, audio{i}, text{i}; probe order mapped by mapTracks, else
 // Exo's own list), sidecar / online WebVTT drawn here in a DOM overlay (SubLayer: one setTimeout to the next cue
 // boundary, re-armed by the app's events), buffer level from pos.buf, mode{dec,adec}, open.rep (app's final report).
+// dev122 (F9 S5/S10b, APK 0.8.3 = npVer 4, wiki "S5/S10b bridge contract"): night mode + A/V delay run in the app
+// (Media3 AudioProcessor on PCM): open.night/avdelay + live night{preset}/avdelay{ms}; mode.fx '' | pcm | na.
 import { holdAwake } from './tvawake.js';
+import { presetOf } from './nightcore.js';
+import { clampAv } from './avoffset.js';
 import { norm, sameLang } from './tracks.js';
 
 // ---------- engine choice (pure, nativeplay119.test.js) ----------
@@ -48,17 +52,20 @@ export function npVer(app = globalThis.window?.ZappApp) {
 }
 
 /** Why this start stays on the web engine ('' = native): full (not full screen), plan (server plan not ok), night,
- * av (A/V delay; both web until S5), sub / ao (subtitle / audio only on an APK without npVer 2 = S3a rule). */
+ * av (A/V delay on an APK without npVer 4; dev122: 4+ plays them natively), sub / ao (subtitle / audio only on an APK
+ * without npVer 2 = S3a rule). */
 export function engineWhy({ info, full = true, sub = -1, night = 'off', av = 0, ao = false, ver = 1 } = {}) {
   if (!full) return 'full';
   if (info?.native?.ok !== true) return 'plan';
-  if (night && night !== 'off') return 'night';
-  if (+av > 0) return 'av';
+  if (ver < 4 && night && night !== 'off') return 'night';
+  if (ver < 4 && +av > 0) return 'av';
   if (ver < 2 && sub >= 0) return 'sub';
   if (ver < 2 && ao) return 'ao';
   return '';
 }
 export const useNative = (o) => !engineWhy(o);
+/** npVer 4: night mode + A/V delay run in the app. */
+export const fxNative = (ver) => ver >= 4;
 
 // ---------- track mapping (pure) ----------
 const langOk = (a, b) => !norm(a) || !norm(b) || norm(a) === norm(b);
@@ -254,7 +261,7 @@ export class NativeVideo extends EventTarget {
   readyState = 0;
   videoWidth = 0;
   videoHeight = 0;
-  mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec, dec, adec} (toolbox line)
+  mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec, dec, adec, fx} (toolbox line)
   tracks = null; // the app's tracks event {audio, text} (npVer 2)
   stats = null; // dev121: the app's stats event {n, ms, ff, cls} (APK 0.8.2 = npVer 3; toolbox only)
   native = true;
@@ -321,6 +328,18 @@ export class NativeVideo extends EventTarget {
     if (this.#open) this.#open[type] = i; // a reopen (after the app stopped) keeps it
     if (this.#c && !this.#gone) this.#send(type, { i });
   }
+  /** npVer 4: night preset / A/V delay (ms, audio later) live in the app; sent only when it changes. */
+  night(p) {
+    this.#fx('night', 'preset', presetOf(p));
+  }
+  avDelay(ms) {
+    this.#fx('avdelay', 'ms', clampAv(ms));
+  }
+  #fx(cmd, k, v) {
+    if (!this.#open || this.#open[cmd] === undefined || this.#open[cmd] === v) return;
+    this.#open[cmd] = v; // a reopen (after the app stopped) keeps it
+    if (this.#c && !this.#gone) this.#send(cmd, { [k]: v });
+  }
   /** npVer 2: audio only (video track off) or back. */
   videoOff(on) {
     on = !!on;
@@ -331,7 +350,7 @@ export class NativeVideo extends EventTarget {
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
@@ -353,6 +372,8 @@ export class NativeVideo extends EventTarget {
     const r = rep && (rep.kind === 'movie' || rep.kind === 'episode') && Number.isSafeInteger(rep.id) && rep.id > 0
       ? { kind: rep.kind, id: rep.id, sid: Number.isSafeInteger(rep.sid) && rep.sid > 0 ? rep.sid : null } : null;
     this.#open = { path, kind, fmt, startMs: st, live: false, latency: null, ...this.#last, title: String(title || '').slice(0, 200), id: this.id, rep: r };
+    // dev122: fx only for an app with npVer 4 (older apps: open unchanged, night / A/V never reach native there)
+    if (fx) Object.assign(this.#open, { night: presetOf(fx.night), avdelay: clampAv(fx.av) });
     const d = this.#doc;
     if (d) {
       if (!styled && d.head) {
@@ -451,7 +472,7 @@ export class NativeVideo extends EventTarget {
         this.videoHeight = +e.h || 0;
         return;
       case 'mode':
-        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec };
+        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec, fx: e.fx || '' };
         return;
       case 'stats':
         // dev121: per-play stall metrics (toolbox row); no event fired, the toolbox reads it on its 2 s tick
