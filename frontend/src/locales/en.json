@@ -1407,6 +1407,7 @@
     "buffering": "Buffering…",
     "retrying": "Retrying…",
     "retryIn": "Retrying… next try in {n} s (round {round})",
+    "npWeb": "Web player used",
     "err": {
       "network": "Could not reach the source. Check the connection, then retry.",
       "generic": "Playback stopped with an error.",

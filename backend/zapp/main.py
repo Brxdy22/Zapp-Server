@@ -1885,14 +1885,16 @@ async def vod_play(request):
             return _busy(b)
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
+    # dev118 (F9 S2) native plan for a valid ?cap= (none / bad cap = None: every answer below byte for byte as before)
+    n = znative.answer(info, request.query_params.get("cap"))
     if mode == "auto":
-        mode = info["auto"]
+        # dev119 (F9 S3a): the TV app's native player sends cap: auto = its plan (direct / remux / transcode) when ok
+        mode = n["mode"] if n is not None and n.get("ok") and n.get("mode") in MODES else info["auto"]
     if a >= len((info.get("tracks") or {}).get("audio") or ()):
         a = 0
     if mode == "direct" and a:
         mode = "remux"  # direct play cannot pick an audio track
     request.app.state.stats.note(f"v:{mid}", _pid(request))  # play log row for this profile
-    n = znative.answer(info, request.query_params.get("cap"))  # dev118 (F9 S2): header only, mode unchanged
     if mode == "direct":
         r = await _byte_proxy(request, mid, True)
         if n is not None:

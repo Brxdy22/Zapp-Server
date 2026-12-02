@@ -288,9 +288,9 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("x-zapp-native", r.headers)
             r = await main.vod_play(self.req(qs + b"&cap=" + FIRE.encode()))
             self.assertEqual(r.headers["x-zapp-native"], "direct;ok;1")
-            if mode == "remux":  # auto still = the browser pick, cap or not
-                self.assertEqual(r.headers["x-zapp-mode"], "remux")
-                self.assertEqual([a[1] for a in self.started], ["remux", "remux"])
+            if mode == "remux":  # no cap: auto = the browser pick; dev119 (S3a): with an ok cap auto = native plan
+                self.assertNotIn("x-zapp-mode", r.headers)  # direct (byte proxy), see test_native119
+                self.assertEqual([a[1] for a in self.started], ["remux"])
         r = await main.vod_play(self.req(b"mode=direct&cap=v:h264"))
         self.assertEqual(r.headers["x-zapp-native"], "transcode;video_hevc10,no_aac;0")
 

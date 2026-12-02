@@ -49,6 +49,6 @@ test('VodPlayer: mouse wake stays one light handler on the player root, controls
   assert.ok(st > 0 && vp.indexOf('<div class="top">', st) > st && vp.indexOf('<div class="bar"', st) > st);
   // no native controls attribute in the markup (only the stand-in above, set at run time)
   const tag = vp.slice(vp.indexOf('<video\n'), vp.indexOf('></video>'));
-  assert.match(tag, /bind:this=\{video\}/);
+  assert.match(tag, /bind:this=\{vel\}/); // dev119: video = vel or the native facade
   assert.doesNotMatch(tag, /\scontrols[\s=>]/);
 });

@@ -92,7 +92,8 @@ test('VodPlayer wiring: releases before reopening, keeps the spot, no timers on 
   assert.match(later, /rel\.then\(\(\) => my === token && start\(mode\)\)/); // reopen only after the release
   assert.match(later, /resumeAt = p/); // last spot, not from the start
   assert.match(s, /clearTimeout\(retryT\);\n\s*clearInterval\(retryI\);\n\s*clearTimeout\(stallT\);/); // teardown drops a pending retry
-  assert.match(s, /onwaiting=\{\(\) => \(\(buffering = true\), \(steadyAt = 0\), armStall\(\)\)\}/);
+  assert.match(s, /const onWaiting = \(\) => \(\(buffering = true\), \(steadyAt = 0\), armStall\(\)\);/); // dev119: named (native facade too)
+  assert.match(s, /onwaiting=\{onWaiting\}/);
   assert.doesNotMatch(s, /error = tt\(d\.type === Hls/); // fatal hls errors go through fail()
   const rnd = s.slice(s.indexOf('function round('), s.indexOf('function armStall('));
   assert.ok(rnd.indexOf('teardown()') < rnd.indexOf('release(false)'), 'loop: old stream stops first');
@@ -151,7 +152,7 @@ test('dev78 start watchdog: no endless Starting', () => {
   assert.ok(START_MS >= 60000 && START_MS <= 120000);
   const v = src('./VodPlayer.svelte');
   assert.match(v, /startT = setTimeout\(/);
-  assert.match(v, /!startMs && video && !video\.paused\) fail\('net', tt\('vod\.err\.start'\)/);
+  assert.match(v, /!startMs && video && !video\.paused\) video === nv \? toWeb\(true\) : fail\('net', tt\('vod\.err\.start'\)/); // dev119: native -> web
   assert.match(v, /clearTimeout\(startT\);\n    steadyAt = 0;/); // teardown
-  assert.match(v, /clearTimeout\(startT\);\n        steadyAt = performance\.now\(\);/); // onplaying
+  assert.match(v, /clearTimeout\(startT\);\n    steadyAt = performance\.now\(\);/); // onPlaying (dev119: named)
 });
