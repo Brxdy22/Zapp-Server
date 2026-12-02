@@ -1793,5 +1793,40 @@
       "limit": "12 rows at most. Delete one in Settings > Home rows.",
       "error": "Could not reach the server."
     }
+  },
+  "osubs": {
+    "search": "Search online…",
+    "online": "online",
+    "title": "Search subtitles online",
+    "lang": "Language",
+    "searching": "Searching…",
+    "none": "No subtitles found for this title in that language.",
+    "results": "Results",
+    "hi": "HI",
+    "hiLong": "For the hearing impaired",
+    "dl": "{n} downloads",
+    "getting": "Downloading…",
+    "note": "Subtitles from SubDL. Timing may differ from this version of the title: fix it with the subtitle delay in the tools menu.",
+    "err": {
+      "off": "Online subtitles are off. An admin can turn them on in Settings.",
+      "key": "The subtitle service refused the API key. An admin can check it in Settings.",
+      "kid": "Not available on this profile.",
+      "down": "The subtitle service did not answer. Try again later.",
+      "pack": "That download is a season pack without this episode. Pick another one.",
+      "big": "That download is too large.",
+      "bad": "That download is not a usable subtitle file. Pick another one.",
+      "empty": "That download has no subtitles in it. Pick another one."
+    },
+    "set": {
+      "title": "Online subtitles",
+      "hint": "Search subtitles for movies and episodes from the player (Audio and subtitles > Search online…). Needs a free SubDL API key (subdl.com, sign up, then your account's API key). Stored on this server only, never shown again. Kid profiles can use subtitles already downloaded, but not search.",
+      "placeholder": "SubDL API key",
+      "save": "Save key",
+      "clear": "Remove key",
+      "isSet": "A key is set: online subtitle search is on.",
+      "notSet": "No key: online subtitle search is off.",
+      "saved": "Saved.",
+      "bad": "That does not look like an API key (8 to 128 letters, digits, - or _)."
+    }
   }
 }

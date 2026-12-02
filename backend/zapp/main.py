@@ -35,6 +35,7 @@ from .themes import Themes
 from . import settings as zsettings
 from . import trailer as trailer_mod
 from .settings import Settings
+from . import osubs as zosubs
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
 from .quality import Quality
@@ -1406,7 +1407,140 @@ async def vod_info(request):
                                   int(mid[1:]) if ep else mid, _pid(request))
     if res:
         info = {**info, "resume": res}
+    os_ = getattr(request.app.state, "osubs", None)
+    if os_ is not None:  # dev114 (F6): cached online subs + this profile's pick (one indexed read; none = no field)
+        k = request.app.state.kids if hasattr(request.app.state, "kids") else None
+        o = os_.info_of(mid, _pid(request), k is not None and k.is_kid(_pid(request)))
+        if o is not None:
+            info = {**info, "osubs": o}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
+
+
+# ---------- dev114 (F6): online subtitles ----------
+_OS_ERR = {"off": 404, "kid": 403, "bad": 400, "big": 422, "pack": 422, "empty": 422, "key": 502, "down": 502}
+
+
+def _os_err(code):
+    return JSONResponse({"error": code}, status_code=_OS_ERR.get(code, 400), headers={"Cache-Control": "no-store"})
+
+
+def _os_ctx(request, search=False):
+    """(service, error response or None). search=True: kid profiles refused (cached subs only for kids)."""
+    os_ = getattr(request.app.state, "osubs", None)
+    if os_ is None:
+        return None, _os_err("off")
+    if search:
+        k = getattr(request.app.state, "kids", None)
+        if k is not None and k.is_kid(_pid(request)):
+            return os_, _os_err("kid")
+        if not os_.on:
+            return os_, _os_err("off")
+    return os_, None
+
+
+async def osubs_key(request):
+    """GET /api/settings/osubs -> {"set": bool, "provider"} (never the key). PUT {"key": str} (admin; "" clears)."""
+    os_ = getattr(request.app.state, "osubs", None)
+    h = {"Cache-Control": "no-store"}
+    if os_ is None:
+        return JSONResponse({"set": False, "provider": ""}, headers=h)
+    if request.method == "PUT":
+        raw = await _capped_body(request, 1024)
+        try:
+            v = json.loads(raw) if raw is not None else None
+        except ValueError:
+            v = None
+        key = v.get("key") if isinstance(v, dict) else None
+        key = key.strip() if isinstance(key, str) else None
+        if key is None or (key and not zosubs.ok_key(key)):
+            return JSONResponse({"error": "bad key"}, status_code=400, headers=h)
+        os_.set_key(key)
+        _log.info("online subtitles key %s", "set" if key else "cleared")
+    return JSONResponse(os_.status(), headers=h)
+
+
+async def osubs_search(request):
+    """GET /api/vod/{movies|episodes}/<id>/osubs/search?lang=en,de -> {"items": [{ref, name, lang, hi, dl}],
+    "q": {kind, name, year, season, episode}}. Not for kid profiles."""
+    os_, err = _os_ctx(request, True)
+    if err:
+        return err
+    mid = _key(request)
+    langs = zosubs.clean_langs(request.query_params.get("lang", ""))
+    try:
+        q = await zosubs.query_of(request.app.state, mid)
+        items = await os_.search(mid, q, langs)
+    except zosubs.SubError as e:
+        return _os_err(e.code)
+    except Exception as e:
+        _log.warning("subtitle search %s: %s", mid, type(e).__name__)
+        return _os_err("down")
+    shown = {k: q.get(k) for k in ("kind", "name", "year", "season", "episode")}
+    return JSONResponse({"items": items, "q": shown}, headers={"Cache-Control": "no-store"})
+
+
+async def osubs_get(request):
+    """POST .../osubs/get {"ref"}: download + convert + cache one result of this title's search -> {"sub": {id,
+    lang, name, hi}}; it becomes this profile's pick. Not for kid profiles."""
+    os_, err = _os_ctx(request, True)
+    if err:
+        return err
+    mid = _key(request)
+    raw = await _capped_body(request, 1024)
+    try:
+        ref = (json.loads(raw) or {}).get("ref") if raw is not None else None
+    except (ValueError, AttributeError):
+        ref = None
+    if not isinstance(ref, str):
+        return _os_err("bad")
+    try:
+        q = await zosubs.query_of(request.app.state, mid)
+        sub = await os_.get(mid, ref, q)
+        os_.set_pick(mid, _pid(request), sub["id"])
+    except zosubs.SubError as e:
+        return _os_err(e.code)
+    except Exception as e:
+        _log.warning("subtitle download %s: %s", mid, type(e).__name__)
+        return _os_err("down")
+    return JSONResponse({"sub": sub}, headers={"Cache-Control": "no-store"})
+
+
+async def osubs_pick(request):
+    """PUT .../osubs/pick {"id": sub id | null}: this profile's remembered online sub for the title (kids too)."""
+    os_, err = _os_ctx(request)
+    if err:
+        return err
+    raw = await _capped_body(request, 256)
+    try:
+        v = json.loads(raw) if raw is not None else None
+    except ValueError:
+        v = None
+    if not isinstance(v, dict) or "id" not in v:
+        return _os_err("bad")
+    try:
+        os_.set_pick(_key(request), _pid(request), v["id"])
+    except zosubs.SubError as e:
+        return _os_err(e.code)
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+async def osubs_file(request):
+    """GET .../osubs/<sid>.vtt: one cached WebVTT of this title (kids too: kidvod title gate in front)."""
+    os_, err = _os_ctx(request)
+    if err:
+        return err
+    sid = request.path_params["sid"]
+    f = os_.path_of(_key(request), sid)
+    if f is None:
+        return JSONResponse({"error": "not found"}, status_code=404, headers={"Cache-Control": "no-store"})
+    try:
+        body = await asyncio.to_thread(f.read_bytes)
+    except OSError:
+        return JSONResponse({"error": "not found"}, status_code=404, headers={"Cache-Control": "no-store"})
+    h = {"ETag": f'"{sid}"', "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"}
+    if request.headers.get("if-none-match") == h["ETag"]:
+        return Response(status_code=304, headers=h)
+    return Response(body, media_type="text/vtt; charset=utf-8", headers=h)
 
 
 def marks_body(info) -> bytes:
@@ -1996,6 +2130,7 @@ async def lifespan(app):
     app.state.search = Search(app.state)
     _quality_setup(app.state)
     app.state.settings = Settings(app.state.db)
+    app.state.osubs = zosubs.OSubs(app.state.db, cfg.data_dir)  # dev114 online subtitles (off without a key)
     app.state.dvr.settings = app.state.settings  # dev104 disk guard thresholds
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.sources.limit(None)  # account connection limits: first read in the background
@@ -2046,6 +2181,7 @@ async def lifespan(app):
         await app.state.vod.close()
         await app.state.recvod.close()
         await app.state.tmdb.close()
+        await app.state.osubs.close()
         await app.state.dc.close()
         app.state.db.close()
 
@@ -2192,6 +2328,7 @@ app = Starlette(
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),
         Route("/api/settings/action/{name}", settings_action, methods=["POST"]),
         Route("/api/settings/epg-sources", epg_sources),
+        Route("/api/settings/osubs", osubs_key, methods=["GET", "PUT"]),  # dev114 online subtitles key
         Route("/api/channels", channels),
         Route("/api/guide", guide),
         Route("/api/guide/desc", guide_desc),
@@ -2229,6 +2366,10 @@ app = Starlette(
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
         Route("/api/vod/movies/{mid:int}/marks", vod_marks),  # dev112 skip marks
+        Route("/api/vod/movies/{mid:int}/osubs/search", osubs_search),  # dev114 online subtitles
+        Route("/api/vod/movies/{mid:int}/osubs/get", osubs_get, methods=["POST"]),
+        Route("/api/vod/movies/{mid:int}/osubs/pick", osubs_pick, methods=["PUT"]),
+        Route("/api/vod/movies/{mid:int}/osubs/{sid:str}.vtt", osubs_file),
         Route("/api/vod/movies/{mid:int}/details", vod_details),
         Route("/api/vod/person/{tid:int}", vod_person),
         Route("/api/vod/trailer", vod_trailer),
@@ -2245,6 +2386,10 @@ app = Starlette(
         Route("/api/vod/still/{eid:int}", vod_still),
         Route("/api/vod/episodes/{eid:int}/info", vod_info),
         Route("/api/vod/episodes/{eid:int}/marks", vod_marks),  # dev112 skip marks
+        Route("/api/vod/episodes/{eid:int}/osubs/search", osubs_search),  # dev114 online subtitles
+        Route("/api/vod/episodes/{eid:int}/osubs/get", osubs_get, methods=["POST"]),
+        Route("/api/vod/episodes/{eid:int}/osubs/pick", osubs_pick, methods=["PUT"]),
+        Route("/api/vod/episodes/{eid:int}/osubs/{sid:str}.vtt", osubs_file),
         Route("/api/vod/episodes/{eid:int}/play", vod_play),
         Route("/api/vod/episodes/{eid:int}/hls/{mode}/{seq:int}.ts", vod_segment),
         Route("/api/vod/episodes/{eid:int}/subs/{n:int}", vod_subs),

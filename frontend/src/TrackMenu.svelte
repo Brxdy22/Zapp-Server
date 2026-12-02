@@ -143,8 +143,15 @@
           <button role="menuitemradio" aria-checked={s.id === data.subCur} onclick={() => pickS(s.id, s)}>
             <span class="dot" aria-hidden="true"></span><span class="nm">{name(s, s.id)}</span>
             {#if s.forced}<small>{t('tracks.forced')}</small>{/if}
+            {#if s.online}<small>{t('osubs.online')}</small>{/if}
           </button>
         {/each}
+        {#if data.search && ctl.openSearch}
+          <!-- dev114 (F6): online search (lazy dialog, VodPlayer); the 'osubs' strings came with this chunk's open -->
+          <button role="menuitem" onclick={() => (hide(), ctl.openSearch())}>
+            <span class="dot srch" aria-hidden="true"></span><span class="nm">{t('osubs.search')}</span>
+          </button>
+        {/if}
         {#if data.cc === 'offer'}
           <button role="menuitemradio" aria-checked="false" onclick={() => pickS('cc', null)}>
             <span class="dot" aria-hidden="true"></span><span class="nm">{t('tracks.cc')}</span>
@@ -152,7 +159,7 @@
           <p class="hint">{t('tracks.ccHint')}</p>
         {:else if data.cc === 'none'}
           <p class="hint">{t('tracks.noCc')}</p>
-        {:else if !ctl.live && !data.subs.length}
+        {:else if !ctl.live && !data.subs.length && !data.search}
           <p class="hint">{t('tracks.noSubs')}</p>
         {/if}
       </div>
@@ -274,6 +281,9 @@
     border-radius: 50%;
     border: 1.5px solid currentColor;
     opacity: 0.5;
+  }
+  .srch {
+    border-style: dashed;
   }
   [aria-checked='true'] .dot {
     background: var(--accent, #4c8dff);

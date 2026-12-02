@@ -122,3 +122,29 @@ export function subsOn(video, base, i, vid = '') {
     subsOff(video);
   };
 }
+
+/** dev114 (F6): one whole cached WebVTT file (online subtitle, .../osubs/<id>.vtt) into video: one fetch, all
+ *  cues at once (no polling; works in direct play too). Returns stop(). */
+export function subsFile(video, url) {
+  const tt = trackOf(video);
+  clear(tt);
+  tt.mode = 'showing';
+  let dead = false;
+  fetch(url)
+    .then((r) => (r.ok ? r.text() : ''))
+    .then((txt) => {
+      if (dead || !txt) return;
+      const Cue = globalThis.VTTCue;
+      const d = subDelay(video);
+      if (Cue)
+        for (const c of parseVtt(txt))
+          try {
+            tt.addCue(new Cue(Math.max(0, c.start + d), Math.max(0, c.end + d), c.text));
+          } catch {}
+    })
+    .catch(() => {});
+  return function stop() {
+    dead = true;
+    subsOff(video);
+  };
+}

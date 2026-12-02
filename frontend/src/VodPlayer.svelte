@@ -25,7 +25,7 @@
   import { castKind, CAST, castWatch, castPick, castAlt } from './cast.svelte.js'; // dev113 (F5) Cast / AirPlay
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
-  import { t as tt } from './i18n.svelte.js';
+  import { t as tt, lazy } from './i18n.svelte.js';
   import { VodTracks } from './vodtracks.svelte.js';
   import { applyAspect, aspectOf, cycleAspect, aspectOsd } from './aspect.js';
   import { nightStart } from './nightpref.js';
@@ -69,6 +69,13 @@
   // svelte-ignore state_referenced_locally
   const tr = new VodTracks(base, vid); // audio / subtitle choice (tracks menu)
   const tctl = tr.ctl(() => pickMode(mode), () => used); // track menu + toolbox subtitles
+  let osOpen = $state(false); // dev114 (F6): online subtitle search dialog (lazy SubSearch.svelte)
+  tctl.openSearch = () => (osOpen = true);
+  function osClose() {
+    osOpen = false;
+    // focus back on the tracks button (never <body>); TV with the controls gone: the stage
+    queueMicrotask(() => (root?.querySelector('.ctl .tbtn') || stageEl)?.focus({ preventScroll: true }));
+  }
   let t0 = 0;
   let token = 0;
   let ended = $state(false);
@@ -661,7 +668,7 @@
   function wake() {
     idle = false;
     clearTimeout(idleT);
-    idleT = setTimeout(() => (idle = !video?.paused && !(TV && root?.querySelector('[role="menu"], .tbox'))), TV ? 5000 : 2500);
+    idleT = setTimeout(() => (idle = !video?.paused && !root?.querySelector('.osdlg') && !(TV && root?.querySelector('[role="menu"], .tbox'))), TV ? 5000 : 2500);
   }
   // TV: controls stay while a track / source menu is open; focus coming back onto them (the menu closed) is a
   // fresh 5 s. One listener on the player box.
@@ -1143,7 +1150,7 @@
           <span class="grow"></span>
           <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
           {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
-          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => video} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && used !== 'direct', ctl: tctl }} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => video} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl }} />{/await}{/if}
           {#if !TV}
             <!-- web only: a TV shows and sets the volume itself -->
             <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>
@@ -1173,6 +1180,9 @@
         </div>
       {/if}
     </div>
+    {/if}
+    {#if osOpen}
+      {#await lazy(import('./SubSearch.svelte'), 'osubs') then M}<M.default {base} onclose={osClose} onpick={(s) => (tr.addOnline(s, () => pickMode(mode), () => used), osClose())} />{/await}
     {/if}
   </div>
   {#if !full && !TV}
