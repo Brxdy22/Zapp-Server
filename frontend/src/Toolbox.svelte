@@ -13,13 +13,14 @@
   import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy, openSeries } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
-  import { SPEEDS, SLEEPS, ahead, infoRows } from './toolbox.js';
+  import { SPEEDS, SLEEPS, ahead, infoRows, engText } from './toolbox.js';
   import { nightOk, nightOf, setNight, setAv, PRESETS } from './night.js';
   import { nightPref, saveNight, avPref, saveAv } from './nightpref.js';
   import { AV_MAX, stepAv, avKey } from './avoffset.js';
   import { AO, setAudioOnly } from './audioonly.svelte.js';
 
-  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl}
+  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl,
+  // np(): the native facade while the TV app plays (dev120), eng(): engine {n, why, arg, log}, web(why): to hls.js}
   let { live = false, video, hls = () => null, akey, vod = null, look = 'bar' } = $props();
 
   let open = $state(false);
@@ -39,10 +40,14 @@
   let srcName = '';
   let sub = $state.raw(null); // subfeed.js once loaded (VOD subtitles)
   let subs = $state.raw([]); // VOD subtitle choices (subChoices)
+  let nat = $state(false); // native player (dev120): no speed; night / A/V move the title to the web player
+  let elog = $state.raw([]); // engine choices (TV app with the native bridge)
+  const sv = () => vod?.np?.() || video(); // engine the subtitles (and their delay) are on
 
   async function show() {
     open = true;
     const v = video();
+    nat = !!vod?.np?.();
     aspect = aspectOf(akey());
     speed = v?.playbackRate || 1;
     night = nightOn0(v);
@@ -53,7 +58,7 @@
     }
     if (vod && vod.subs()) {
       sub = await import('./subfeed.js');
-      delay = sub.subDelay(v);
+      delay = sub.subDelay(sv());
     } else sub = null;
     if (!vod) srv = null;
     else srcVod();
@@ -105,17 +110,22 @@
   }
   // ask: also ask the server (live) - the local numbers are cheap, read on every tick
   function refresh(ask = true) {
-    const v = video();
+    const f = vod?.np?.();
+    const v = f || video();
     if (!v) return;
     const q = v.getVideoPlaybackQuality?.();
-    const h = hls();
+    const h = f ? null : hls();
     const lv = h?.levels?.[h.currentLevel] ?? h?.levels?.[0];
+    const e = vod?.eng?.();
+    elog = e?.log?.slice(-4) || [];
     rows = infoRows({
       el: { w: v.videoWidth, h: v.videoHeight, dropped: q?.droppedVideoFrames ?? 0, total: q?.totalVideoFrames ?? 0, buf: ahead(v.buffered, v.currentTime) },
       hls: lv ? { bitrate: lv.bitrate, vcodec: lv.videoCodec, acodec: lv.audioCodec } : null,
       live: live ? srv : null,
       vod: vod?.info ?? null,
       src: srcName,
+      eng: engText(e, t),
+      np: f?.mode,
     });
     recon = !!(live && srv?.reconnecting);
     dvr = !!(live && liveState()?.dvr);
@@ -173,16 +183,17 @@
     subs = subs.map((c) => ({ ...c, on: c.id === id }));
     if (id < 0) return (sub = null);
     sub ||= await import('./subfeed.js');
-    delay = sub.subDelay(video());
+    delay = sub.subDelay(sv());
   }
   const subName = (c) => (c.off ? t('tracks.off') : label(c.track, locale()) || t('tracks.track', { n: c.id + 1 }));
-  const moveDelay = (by) => sub && (delay = sub.setSubDelay(video(), delay + by));
+  const moveDelay = (by) => sub && (delay = sub.setSubDelay(sv(), delay + by));
   // the element's own preset when it has a graph, else the profile's (a start before the first tap runs untouched)
   const nightOn0 = (v) => (nightOf(v) !== 'off' ? nightOf(v) : nightPref());
-  const pickNight = (p) => setNight(video(), p) && ((night = p), saveNight(p));
+  // native player: saved, and on = the web player takes over (night / A/V are web only until S5)
+  const pickNight = (p) => (vod?.np?.() ? ((night = p), saveNight(p), p !== 'off' && vod.web('night')) : setNight(video(), p) && ((night = p), saveNight(p)));
   // dev110: A/V sync. The slider takes Left / Right (TV D-pad too: the key stops here, focus stays), -/+ buttons
   // for the mouse, Reset. A failed graph (no WebAudio) keeps the old value.
-  const pickAvMs = (ms) => setAv(video(), ms) && ((av = ms), saveAv(ms));
+  const pickAvMs = (ms) => (vod?.np?.() ? ((av = ms), saveAv(ms), ms > 0 && vod.web('av')) : setAv(video(), ms) && ((av = ms), saveAv(ms)));
   function avKeydown(e) {
     const n = avKey(e.key, av);
     if (n == null) return;
@@ -191,6 +202,7 @@
     if (n !== av) pickAvMs(n);
   }
   const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const clockS = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 </script>
 
 <button
@@ -229,6 +241,7 @@
       {:else}
         <p class="hint">{t('tools.noInfo')}</p>
       {/if}
+      {#if elog.length}<p class="hint">{#each elog as l, k (k)}{clockS(l.at)} {engText(l, t)}<br />{/each}</p>{/if}
       {#if recon}<p class="warn">{t('tools.reconnecting')}</p>{/if}
     </section>
 
@@ -278,14 +291,16 @@
     </section>
 
     {#if vod}
-      <section>
-        <b>{t('tools.speed')}</b>
-        <div class="row chips" style="--n:3">
-          {#each SPEEDS as x (x)}
-            <button aria-pressed={speed === x} onclick={() => pickSpeed(x)}>{x}×</button>
-          {/each}
-        </div>
-      </section>
+      {#if !nat}
+        <section>
+          <b>{t('tools.speed')}</b>
+          <div class="row chips" style="--n:3">
+            {#each SPEEDS as x (x)}
+              <button aria-pressed={speed === x} onclick={() => pickSpeed(x)}>{x}×</button>
+            {/each}
+          </div>
+        </section>
+      {/if}
       {#if vod.ctl}
         <section>
           <b>{t('tracks.subs')}</b>

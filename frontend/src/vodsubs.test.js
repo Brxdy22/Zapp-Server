@@ -24,7 +24,7 @@ test('VodPlayer: track button not gated on tracks, toolbox gets the track contro
   const s = src('./VodPlayer.svelte');
   assert.ok(!/tr\.has/.test(s), 'track menu must not hide when the source has no subtitles');
   assert.match(s, /\{#if info\}\{#await import\('\.\/TrackMenu\.svelte'\) then M\}<M\.default ctl=\{tctl\}/);
-  assert.match(s, /vod=\{\{[^}]*ctl: tctl \}\}/);
+  assert.match(s, /vod=\{\{[^}]*ctl: tctl[ ,]/); // dev120: + np / eng / web after it
 });
 
 test('Toolbox: VOD subtitles row with Off + tracks, pressed = current, delay while one is on', () => {

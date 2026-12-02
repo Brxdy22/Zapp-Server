@@ -74,7 +74,7 @@ test('facade: open sends a path only with fmt + id, page goes transparent, stop 
   assert.equal(v.open({ path: '/api/vod/movies/5/play?mode=auto&v=ab&cap=x', kind: 'movie', fmt: 'file', startMs: 61234.4, title: 'T' }), true);
   assert.deepEqual(app.sent[0], {
     cmd: 'open', path: '/api/vod/movies/5/play?mode=auto&v=ab&cap=x', kind: 'movie', fmt: 'file', startMs: 61234,
-    live: false, latency: null, audio: null, text: null, title: 'T', id: v.id,
+    live: false, latency: null, audio: null, text: null, title: 'T', id: v.id, rep: null, // dev120: rep (S3b)
   });
   assert.ok(v.id > 0);
   assert.ok(doc.cls.has('np'));
@@ -201,16 +201,18 @@ test('facade: events of an old (stopped) player are ignored', () => {
 test('VodPlayer: gate, cap on /info + /play, path only, fallback rules', () => {
   const s = src('./VodPlayer.svelte');
   // web: TV is false, nothing else runs, nativeplay.js never loads
-  assert.match(s, /const npGate = \(\) => TV && full && !rec && typeof window\.ZappApp\?\.np === 'function' && window\.ZappApp\.npEnabled\?\.\(\) === true;/);
-  assert.match(s, /!webOnly && m === 'auto' && npGate\(\) \? \(npm \?\?= await import\('\.\/nativeplay\.js'\)\)\.npCap\(\) : ''/);
+  // dev120: same gate, split so the toolbox can say why web was used
+  assert.match(s, /const npApp = \(\) => TV && !rec && typeof window\.ZappApp\?\.np === 'function';/);
+  assert.match(s, /if \(npApp\(\) && !webOnly\) \{\n\s*const why = !full \? 'full' : m !== 'auto' \? 'mode' : window\.ZappApp\.npEnabled\?\.\(\) !== true \? 'off' : '';/);
+  assert.match(s, /else if \(!\(cap = \(npm \?\?= await import\('\.\/nativeplay\.js'\)\)\.npCap\(\)\)\) engSet\(false, 'cap'\);/);
   assert.match(s, /fetch\(`\$\{base\}\/info\?v=\$\{vid\}\$\{cap \? `&cap=\$\{encodeURIComponent\(cap\)\}` : ''\}`\)/);
   assert.match(s, /const path = `\$\{base\}\/play\?mode=auto&v=\$\{vid\}\$\{tr\.q\(\)\}&cap=/);
   assert.match(s, /f\.open\(\{ path, kind, fmt: npm\.fmtOf\(use\), startMs:/);
   assert.doesNotMatch(s, /location\.origin|dt=|Bearer/); // no URL, no token to the app
   assert.match(s, /if \(h === 503\) return onBusy\(\);/);
-  assert.match(s, /e\.code === 'disabled' \|\| e\.code === 'origin' \|\| \(h !== 502 && \(e\.first \|\| !startMs\)\)\) return toWeb\(true\);/);
-  assert.match(s, /video === nv \? toWeb\(true\) : fail\('net'/); // start watchdog
-  assert.match(s, /if \(!full\) untrack\(\(\) => toWeb\(false\)\)/);
+  assert.match(s, /e\.code === 'disabled' \|\| e\.code === 'origin' \|\| \(h !== 502 && \(e\.first \|\| !startMs\)\)\) return toWeb\(true, /);
+  assert.match(s, /video === nv \? toWeb\(true, 'err', 'start'\) : fail\('net'/); // start watchdog
+  assert.match(s, /if \(!full\) untrack\(\(\) => toWeb\(false, 'full'\)\)/);
   assert.match(s, /if \(toast\) showNote\(tt\('vod\.npWeb'\)\)/);
   assert.match(src('./locales/en.json'), /"npWeb": "Web player used"/);
   // web path unchanged: same element handlers, now named

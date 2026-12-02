@@ -56,8 +56,18 @@
   let nv = null; // native facade while it plays
   let npm = null; // nativeplay.js once loaded (TV app with the np bridge + its Native (beta) switch only)
   let webOnly = false; // native failed before a first frame (or left full screen): this title stays on hls.js
-  // TV app with the np bridge and the per-device switch on; a web browser stops at TV (one const)
-  const npGate = () => TV && full && !rec && typeof window.ZappApp?.np === 'function' && window.ZappApp.npEnabled?.() === true;
+  // TV app with the np bridge (a web browser stops at TV: one const)
+  const npApp = () => TV && !rec && typeof window.ZappApp?.np === 'function';
+  // dev120 (F9 S3b): engine of this play + why web (toolbox "Player" row + its short log; TV app with the bridge only)
+  let eng = $state.raw(null); // {n: native, why, arg}
+  const engLog = []; // last 6 {at, n, why, arg}
+  function engSet(n, why = '', arg = '') {
+    if (eng && eng.n === n && eng.why === why && eng.arg === arg) return;
+    eng = { n, why, arg: String(arg || '') };
+    engLog.push({ at: Date.now(), ...eng });
+    if (engLog.length > 6) engLog.shift();
+    console.info('zapp engine', n ? 'native' : 'web', why, arg);
+  }
   let info = $state(null);
   let mode = $state('auto'); // requested
   let used = $state(''); // mode actually playing
@@ -237,7 +247,7 @@
     if (!video.paused && performance.now() - lastRep > REPORT) report();
   }
   // the same handlers on the native facade (its error goes to npErr)
-  const npEv = { play: onPlay, pause: onPause, playing: onPlaying, waiting: onWaiting, timeupdate: onTime, loadedmetadata: onMeta, durationchange: onDur, error: () => npErr(), ended: onEnded, seeked: onSeeked };
+  const npEv = { play: onPlay, pause: onPause, playing: onPlaying, waiting: onWaiting, timeupdate: onTime, loadedmetadata: onMeta, durationchange: onDur, error: () => npErr(), ended: onEnded, seeked: onSeeked, tracks: () => tr.nd && npm.syncTracks(tr, nv, info?.tracks, nv.tracks) };
   function onMeta() {
     if (!resumeAt) return;
     if (Math.abs(video.currentTime - resumeAt) > 5) video.currentTime = resumeAt; // direct play / native HLS
@@ -299,6 +309,7 @@
     clearTimeout(startT);
     steadyAt = 0;
     tr.detach();
+    tr.native(); // web lists again (native direct may have listed bitmap / Exo tracks)
     hls?.destroy();
     hls = null;
     if (nv) nv.stop(); // the app's player stops + releases, the page background comes back
@@ -319,11 +330,16 @@
     status = tt(retrying ? 'vod.retrying' : info ? 'vod.starting' : 'vod.probing');
     t0 = performance.now();
     startT = setTimeout(() => {
-      if (my === token && !startMs && video && !video.paused) video === nv ? toWeb(true) : fail('net', tt('vod.err.start'), 'no first frame');
+      if (my === token && !startMs && video && !video.paused) video === nv ? toWeb(true, 'err', 'start') : fail('net', tt('vod.err.start'), 'no first frame');
     }, START_MS);
     try {
       // dev119 (F9 S3a): native possible here: /info carries the device caps (the server's native plan comes back)
-      const cap = !webOnly && m === 'auto' && npGate() ? (npm ??= await import('./nativeplay.js')).npCap() : '';
+      let cap = '';
+      if (npApp() && !webOnly) {
+        const why = !full ? 'full' : m !== 'auto' ? 'mode' : window.ZappApp.npEnabled?.() !== true ? 'off' : '';
+        if (why) engSet(false, why, m);
+        else if (!(cap = (npm ??= await import('./nativeplay.js')).npCap())) engSet(false, 'cap');
+      }
       if (my !== token) return;
       if (!info) {
         const r = await fetch(`${base}/info?v=${vid}${cap ? `&cap=${encodeURIComponent(cap)}` : ''}`);
@@ -347,7 +363,11 @@
         }
       }
       tr.init(info);
-      if (cap && npm.useNative({ info, full, sub: tr.sub, night: nightPref(), av: avPref(), ao: AO.on })) return startNative(cap);
+      if (cap) {
+        const why = npm.engineWhy({ info, full, sub: tr.sub, night: nightPref(), av: avPref(), ao: AO.on, ver: npm.npVer() });
+        if (!why) return startNative(cap);
+        engSet(false, why, info.native?.reason);
+      }
       const use = tr.mode(m === 'auto' ? info.auto : m);
       used = use;
       if (!retrying) status = tt('vod.starting');
@@ -416,14 +436,24 @@
   // dev119 (F9 S3a): the TV app's Media3 player plays (full screen movie / episode), the page keeps every control.
   // The app gets a path only (never a URL or token: it adds its own device token for its own server). With cap the
   // server's auto = its native plan (direct / remux / transcode); used = that plan (audio pick: remux, as on the web).
+  // dev120 (S3b, npVer 2): direct = the app switches audio / embedded subtitles itself (no a=, no remux), remux /
+  // transcode = audio by server restart; sidecar / online subtitles drawn by the page over the picture (tr.attach).
   function startNative(cap) {
-    const use = tr.mode(info.native.mode);
+    const plan = info.native.mode;
+    const ver = npm.npVer();
+    const f = (nv = video = new npm.NativeVideo());
+    tr.native(f, ver, plan === 'direct');
+    const use = tr.mode(plan);
     used = use;
     if (!retrying) status = tt('vod.starting');
-    const f = (nv = video = new npm.NativeVideo());
     for (const t in npEv) f.addEventListener(t, npEv[t]);
+    engSet(true, '', `${use}${info.native.reason && info.native.reason !== 'ok' ? ` (${info.native.reason})` : ''}`);
     const path = `${base}/play?mode=auto&v=${vid}${tr.q()}&cap=${encodeURIComponent(cap)}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
-    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name })) f.play();
+    const rep = { kind: rkind, id: +id, sid: info.series ?? null };
+    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2 })) {
+      tr.attach(f, use);
+      f.play();
+    }
   }
   // Native error (the app has stopped its player): 503 / 429 / 502 as today (source busy, server load, provider
   // down: not engine errors); native off or refused here, or any other error before a first frame: the same title
@@ -435,14 +465,15 @@
     const h = e.http || 0;
     if (h === 503) return onBusy();
     if (h === 429) return fail('load');
-    if (e.code === 'disabled' || e.code === 'origin' || (h !== 502 && (e.first || !startMs))) return toWeb(true);
+    if (e.code === 'disabled' || e.code === 'origin' || (h !== 502 && (e.first || !startMs))) return toWeb(true, e.code === 'disabled' ? 'off' : 'err', e.code + (h ? ` ${h}` : ''));
     const net = e.code === 'network' || e.code === 'source';
     fail(kindOf({ status: h, net, started: startMs > 0 }), tt(h || net ? 'vod.err.network' : 'vod.err.generic'), `native ${e.code}${h ? ` (HTTP ${h})` : ''} ${e.name}`,
       h === 502 ? upOf(jsonOf({ responseText: e.body })) : {});
   }
   // Native off for this title: hls.js reopens at the same spot (toast: "Web player used")
-  function toWeb(toast) {
+  function toWeb(toast, why = 'err', arg = '') {
     if (!nv) return;
+    engSet(false, why, arg);
     const p = nv.currentTime;
     webOnly = true;
     if (p > 5 && Math.abs(p - resumeAt) > 1) (resumeAt = p), (quiet = true); // an unplayed saved spot stays as it was
@@ -453,7 +484,12 @@
   }
   // S3a is full screen only: leaving it (Back -> mini) moves the title to hls.js at the same spot
   $effect(() => {
-    if (!full) untrack(() => toWeb(false));
+    if (!full) untrack(() => toWeb(false, 'full'));
+  });
+  // dev120: audio only on native = the app's video track off (npVer 2); an older APK: the web engine (S3a rule)
+  $effect(() => {
+    const on = AO.on;
+    untrack(() => nv && (npm.npVer() >= 2 ? nv.videoOff(on) : on && toWeb(true, 'ao')));
   });
 
   function onError() {
@@ -1220,7 +1256,7 @@
           <span class="grow"></span>
           <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
           {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
-          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl }} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w) }} />{/await}{/if}
           {#if !TV}
             <!-- web only: a TV shows and sets the volume itself -->
             <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>

@@ -291,7 +291,26 @@
       "audio": "Audio",
       "bitrate": "Bitrate",
       "buffer": "Buffer",
-      "dropped": "Dropped frames"
+      "dropped": "Dropped frames",
+      "eng": "Player",
+      "npv": "TV video",
+      "npa": "TV audio"
+    },
+    "eng": {
+      "native": "Native player",
+      "web": "Web player",
+      "why": {
+        "sub": "subtitle (TV app too old)",
+        "ao": "audio only (TV app too old)",
+        "night": "night mode",
+        "av": "A/V delay",
+        "full": "not full screen",
+        "plan": "server plan not ok: {x}",
+        "err": "fallback after error {x}",
+        "off": "native off on this TV",
+        "mode": "mode {x} picked",
+        "cap": "no device caps"
+      }
     },
     "reconnecting": "Upstream reconnecting",
     "aspect": "Picture",

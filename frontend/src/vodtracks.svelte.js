@@ -7,8 +7,11 @@
 // dev114 (F6): online subtitles (info.osubs, server cache) follow the embedded ones as {online: id, lang, title,
 // hi}: one whole WebVTT file each (subfeed.subsFile), no job needed, so direct play keeps playing direct. The
 // server remembers this profile's online pick per title (info.osubs.pick; PUT .../osubs/pick on change).
+// dev120 (F9 S3b): native direct play (TV app npVer 2, native(f, 2, true)): no remux for audio / subtitles: the
+// app switches its own tracks (f.pick, Exo index = probe position, or Exo's list when they do not map:
+// nativeplay.syncTracks sets xa / xt), bitmap subtitles listed too; online ones stay page-drawn (subfeed.js).
 import { S, setSetting } from './settings.svelte.js';
-import { pickAudio, startSub, isForced, prefOf, norm } from './tracks.js';
+import { pickAudio, startSub, isForced, prefOf, norm, sameLang } from './tracks.js';
 import { locale, need } from './i18n.svelte.js';
 import { pid } from './profiles.svelte.js';
 
@@ -47,6 +50,14 @@ export class VodTracks {
   #video = null;
   search = false; // dev114: online search allowed (key set, not a kid profile)
   #opick = null; // server's remembered online pick (id) of this profile
+  #all = []; // every probe subtitle (native direct lists bitmap ones too)
+  #txt = []; // the text ones the server writes (web engine / remux)
+  #aud0 = [];
+  nd = false; // native direct with track switching (npVer 2)
+  np = null; // its facade (pick)
+  np1 = false; // native on an APK without track switching: a subtitle pick goes back to start() (web engine)
+  xa = false; // audio menu = Exo's list (did not map)
+  xt = false;
 
   constructor(base, vid = '') {
     this.base = base;
@@ -58,11 +69,9 @@ export class VodTracks {
   init(info) {
     if (this.#ready) return;
     this.#ready = true;
-    this.audio = info?.tracks?.audio || [];
-    const own = (info?.tracks?.subs || [])
-      .filter((s) => s.text)
-      .slice(0, 8) // server writes the first 8 text tracks
-      .map((s) => (!s.forced && isForced(s) ? { ...s, forced: true } : s)); // "English (Forced)" titles too
+    this.audio = this.#aud0 = info?.tracks?.audio || [];
+    this.#all = (info?.tracks?.subs || []).map((s) => (!s.forced && isForced(s) ? { ...s, forced: true } : s)); // "English (Forced)" titles too
+    const own = (this.#txt = this.#all.filter((s) => s.text).slice(0, 8)); // server writes the first 8 text tracks
     const os = info?.osubs;
     this.search = !!os?.search;
     this.#opick = os?.pick || null;
@@ -101,12 +110,36 @@ export class VodTracks {
     this.#ready = false;
   }
 
-  /** Mode to play: direct cannot pick audio or carry subtitles. */
+  /** dev120: engine of this play: f = native facade (null = web), ver = npVer, direct = native plan direct. */
+  native(f = null, ver = 0, direct = false) {
+    this.np = f && ver >= 2 && direct ? f : null;
+    this.np1 = !!f && ver < 2;
+    const nd = !!this.np;
+    if (nd === this.nd && !this.xa && !this.xt) return;
+    const a = this.audio[this.aud];
+    const s = this.subs[this.sub];
+    const on = this.subs.filter((x) => x.online);
+    this.nd = nd;
+    this.xa = this.xt = false;
+    this.audio = this.#aud0;
+    this.aud = Math.max(0, a?.x ? this.audio.findIndex((t) => sameLang(t.lang, a.lang)) : this.audio.indexOf(a));
+    this.subs = [...(nd ? this.#all : this.#txt), ...on];
+    this.sub = !s ? -1 : s.x ? this.subs.findIndex((t) => !t.online && sameLang(t.lang, s.lang)) : this.subs.indexOf(s);
+  }
+  /** open.audio / open.text (Exo index; null = default audio / text off): native direct only. */
+  npOpen() {
+    const s = this.subs[this.sub];
+    return this.nd ? { audio: this.audio[this.aud]?.i ?? null, text: s && !s.online ? s.i : null } : { audio: null, text: null };
+  }
+
+  /** Mode to play: direct cannot pick audio or carry subtitles (the web engine). */
   mode(use) {
+    if (this.nd) return use;
     return use === 'direct' && (this.aud > 0 || (this.sub >= 0 && !this.subs[this.sub]?.online)) ? 'remux' : use;
   }
   /** Extra /play query. */
   q() {
+    if (this.nd) return '';
     const a = this.audio[this.aud]?.i ?? 0;
     return a ? `&a=${a}` : '';
   }
@@ -142,6 +175,7 @@ export class VodTracks {
         this.aud = k;
         const l = norm(this.audio[k]?.lang);
         if (l) setSetting('audioLang', l);
+        if (this.nd) return this.np.pick('audio', this.audio[k]?.i ?? k); // local switch in the app
         restart();
       },
       pickSub: (k, saved = false) => {
@@ -161,7 +195,9 @@ export class VodTracks {
             body: JSON.stringify({ id: op }),
           }).catch(() => {});
         }
-        if (k >= 0 && !s.online && used() === 'direct') return restart(); // no job to read subtitles from: remux
+        if (this.np1 && k >= 0) return restart(); // APK without track switching: start() picks the web engine
+        if (this.nd) this.np.pick('text', s && !s.online ? s.i : null); // the app draws embedded ones
+        else if (k >= 0 && !s.online && used() === 'direct') return restart(); // no job to read subtitles from: remux
         if (was >= 0 || k >= 0) this.attach(this.#video, used());
       },
     };

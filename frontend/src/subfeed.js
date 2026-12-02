@@ -2,7 +2,8 @@
 // segments (no second upstream). While a track is on, this polls its new complete cue blocks
 // (`.../subs/<i>?o=<offset>&j=<job>`) and adds them as VTTCues to one TextTrack on the <video>
 // (native rendering, fullscreen too). Polls only while playing and the tab is visible; nothing runs
-// while subtitles are off.
+// while subtitles are off. dev120: on the TV app's native player `video` is the facade (nativeplay.js) whose
+// addTextTrack gives a page-drawn layer with the same cues API.
 import { parseVtt } from './tracks.js';
 
 const EVERY = 3000; // ms between polls while playing
@@ -19,7 +20,8 @@ export function setSubDelay(video, d) {
   d = clampDelay(d);
   const by = d - subDelay(video);
   delays.set(video, d);
-  const c = tracks.get(video)?.cues;
+  const tt = tracks.get(video);
+  const c = tt?.cues;
   if (!by || !c) return d;
   for (let k = 0; k < c.length; k++) {
     const q = c[k];
@@ -27,6 +29,7 @@ export function setSubDelay(video, d) {
     if (by > 0) (q.endTime += by), (q.startTime += by);
     else (q.startTime = Math.max(0, q.startTime + by)), (q.endTime = Math.max(q.startTime, q.endTime + by));
   }
+  tt.later?.(); // dev120: the native player's page-drawn layer (nativeplay.js SubLayer) re-times its next cue
   return d;
 }
 

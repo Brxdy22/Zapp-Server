@@ -23,9 +23,15 @@ const up = (s) => (s ? String(s).toUpperCase() : '');
  * acodec} or null, live = server stats (whitelisted Dispatcharr status) or null, vod = probe info or null,
  * src = source name.
  */
-export function infoRows({ el = {}, hls = null, live = null, vod = null, src = '' }) {
+export function infoRows({ el = {}, hls = null, live = null, vod = null, src = '', eng = '', np = null }) {
   const rows = [];
   const add = (k, v) => v && rows.push([k, String(v)]);
+  add('eng', eng);
+  if (np) {
+    // dev120: the TV app's mode event (native player): what the TV really decodes / outputs
+    add('npv', [np.fps > 0 && `${np.fps} fps`, np.hdr && up(np.hdr), np.vcodec, np.dec].filter(Boolean).join(' · '));
+    add('npa', [np.audio, np.acodec, np.adec].filter(Boolean).join(' · '));
+  }
   add('src', src || live?.m3u_profile_name || '');
   add('stream', live?.stream_name);
   const vc = up(live?.video_codec || vod?.video?.codec || hls?.vcodec);
@@ -40,4 +46,11 @@ export function infoRows({ el = {}, hls = null, live = null, vod = null, src = '
   add('buffer', el.buf != null && `${el.buf.toFixed(1)} s`);
   if (el.total > 0) add('dropped', `${el.dropped} / ${el.total}`);
   return rows;
+}
+
+/** dev120: engine line {n, why, arg} -> "Native player · direct" / "Web player · night mode" (t = i18n). */
+export function engText(e, t) {
+  if (!e) return '';
+  const w = e.why ? t(`tools.eng.why.${e.why}`, { x: e.arg || '?' }) : e.arg;
+  return t(e.n ? 'tools.eng.native' : 'tools.eng.web') + (w ? ` · ${w}` : '');
 }

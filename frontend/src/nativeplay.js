@@ -7,7 +7,12 @@
 //   web -> app: ZappApp.np(JSON {cmd, ...}) -> JSON {ok} | {ok:false, err}; app -> web: window.zappNP.ev(JSON {ev, id, ...}).
 // The app sends state changes at once and the position only every 500 ms while playing (at = its Date.now()); the
 // clock between two position messages is interpolated (pos + (now - at) * rate): no per-frame bridge call, no rAF.
+// dev120 (F9 S3b, APK 0.8.1 = ZappApp.npVer() 2, wiki "S3b bridge contract"): subtitles / audio switch / audio only
+// on native: embedded tracks by Exo index (open.audio/text, audio{i}, text{i}; probe order mapped by mapTracks, else
+// Exo's own list), sidecar / online WebVTT drawn here in a DOM overlay (SubLayer: one setTimeout to the next cue
+// boundary, re-armed by the app's events), buffer level from pos.buf, mode{dec,adec}, open.rep (app's final report).
 import { holdAwake } from './tvawake.js';
+import { norm, sameLang } from './tracks.js';
 
 // ---------- engine choice (pure, nativeplay119.test.js) ----------
 /** The cap string from ZappApp.caps() (only `cap` goes to the server), '' when missing / bad. */
@@ -25,11 +30,99 @@ export function npCap(app = globalThis.window?.ZappApp) {
   return app && typeof app.np === 'function' ? capOf(app) : '';
 }
 
-/** Native or web for this start. S3a: the server's plan says ok, full screen movie / episode, nothing the native
- * engine cannot do yet (subtitles, night preset, A/V delay, audio only = web engine until S3b-S5). */
-export function useNative({ info, full = true, sub = -1, night = 'off', av = 0, ao = false } = {}) {
-  return !!(info?.native?.ok === true && full && sub < 0 && (!night || night === 'off') && !(+av > 0) && !ao);
+/** Bridge version: ZappApp.npVer() (APK 0.8.1 = 2); missing / bad = 1 (APK 0.8.0: audio / text stubs). */
+export function npVer(app = globalThis.window?.ZappApp) {
+  try {
+    const v = app?.npVer?.();
+    return Number.isInteger(v) && v > 1 ? v : 1;
+  } catch {
+    return 1;
+  }
 }
+
+/** Why this start stays on the web engine ('' = native): full (not full screen), plan (server plan not ok), night,
+ * av (A/V delay; both web until S5), sub / ao (subtitle / audio only on an APK without npVer 2 = S3a rule). */
+export function engineWhy({ info, full = true, sub = -1, night = 'off', av = 0, ao = false, ver = 1 } = {}) {
+  if (!full) return 'full';
+  if (info?.native?.ok !== true) return 'plan';
+  if (night && night !== 'off') return 'night';
+  if (+av > 0) return 'av';
+  if (ver < 2 && sub >= 0) return 'sub';
+  if (ver < 2 && ao) return 'ao';
+  return '';
+}
+export const useNative = (o) => !engineWhy(o);
+
+// ---------- track mapping (pure) ----------
+const langOk = (a, b) => !norm(a) || !norm(b) || norm(a) === norm(b);
+const same = (p, x) => Array.isArray(p) && Array.isArray(x) && p.length === x.length && p.every((t, k) => langOk(t?.lang, x[k]?.lang));
+/** Server probe (tracks.audio / tracks.subs, ffmpeg order) vs the app's tracks event (Exo order) per type: true =
+ * same count and every pair's language compatible ('' / und = any), so probe position k = Exo index k. */
+export const mapTracks = (probe, exo) => ({ audio: same(probe?.audio || [], exo?.audio), text: same(probe?.subs || [], exo?.text) });
+
+const like = (list, t) => {
+  if (!t) return -1;
+  const k = list.findIndex((x) => sameLang(x.lang, t.lang) && !!x.forced === !!t.forced);
+  return k >= 0 ? k : list.findIndex((x) => sameLang(x.lang, t.lang));
+};
+const codecOf = (m) => String(m || '').split('/')[1]?.split(/[;.]/)[0] || '';
+
+/** Native direct (tr.nd): after the app's tracks event, keep the menus and the app's selection in line. A type that
+ * does not map switches its menu to Exo's own list for this play (entry i = Exo index, x = true); then the wanted
+ * index is sent when the app shows another one (f.pick sends each value once). */
+export function syncTracks(tr, f, probe, exo) {
+  if (!exo || !Array.isArray(exo.audio) || !Array.isArray(exo.text)) return;
+  const m = mapTracks(probe, exo);
+  if (!m.audio || tr.xa) {
+    const cur = tr.audio[tr.aud];
+    const list = [];
+    exo.audio.forEach((a, i) => a?.ok !== false && list.push({ i, lang: a.lang || '', title: a.label || '', codec: codecOf(a.mime), channels: a.ch > 0 ? a.ch : 0, x: true }));
+    let k = tr.xa ? list.findIndex((a) => a.i === cur?.i) : -1;
+    if (k < 0) k = like(list, cur);
+    if (k < 0) k = list.findIndex((a) => exo.audio[a.i].sel);
+    tr.xa = true;
+    tr.audio = list;
+    tr.aud = Math.max(0, k);
+  }
+  if (!m.text || tr.xt) {
+    const cur = tr.subs[tr.sub];
+    const list = [];
+    exo.text.forEach((t, i) => t?.ok !== false && list.push({ i, lang: t.lang || '', title: t.label || '', forced: !!t.forced, text: true, x: true }));
+    let k = -1;
+    if (cur && !cur.online) {
+      if (tr.xt) k = list.findIndex((t) => t.i === cur.i);
+      if (k < 0) k = like(list, cur);
+      if (k < 0 && !tr.xt) k = list.findIndex((t) => exo.text[t.i].sel);
+    }
+    tr.xt = true;
+    tr.subs = [...list, ...tr.subs.filter((s) => s.online)];
+    tr.sub = cur?.online ? tr.subs.indexOf(cur) : k;
+  }
+  const a = tr.audio[tr.aud];
+  if (a && exo.audio[a.i] && !exo.audio[a.i].sel) f.pick('audio', a.i);
+  const s = tr.subs[tr.sub];
+  const want = s && !s.online && exo.text[s.i] ? s.i : null;
+  const sel = exo.text.findIndex((t) => t?.sel);
+  if ((sel < 0 ? null : sel) !== want) f.pick('text', want);
+}
+
+// ---------- sidecar subtitles (pure part) ----------
+const ENT = { amp: '&', lt: '<', gt: '>', nbsp: '\u00a0' };
+const plain = (x) => String(x || '').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|nbsp);/g, (_, k) => ENT[k]);
+/** Cues ({startTime, endTime, text}, s) at time t: the text shown and the next boundary (s, Infinity = none). */
+export function cueAt(cues, t) {
+  let text = '';
+  let next = Infinity;
+  for (const c of cues) {
+    if (c.startTime <= t && t < c.endTime) {
+      text += (text ? '\n' : '') + plain(c.text);
+      if (c.endTime < next) next = c.endTime;
+    } else if (c.startTime > t && c.startTime < next) next = c.startTime;
+  }
+  return { text, next };
+}
+/** ms until the next boundary at clock rate (a little late so the boundary has passed), -1 = no timer. */
+export const cueWait = (next, t, rate = 1) => (next < Infinity ? Math.max(20, Math.ceil(((next - t) * 1000) / (rate || 1)) + 15) : -1);
 
 /** open.fmt from the played mode: direct = the Range file proxy, remux / transcode = an HLS playlist. */
 export const fmtOf = (mode) => (mode === 'direct' ? 'file' : 'hls');
@@ -47,13 +140,89 @@ export function clockAt(c, now) {
 // ---------- facade ----------
 const STYLE =
   'html.np,html.np body,html.np .vp.full,html.np .vp.full .stage{background:transparent!important}' +
-  'html.np .app,html.np .vp.full video{visibility:hidden}';
+  'html.np .app,html.np .vp.full video{visibility:hidden}' +
+  '.npsub{position:absolute;left:4%;right:4%;bottom:7%;text-align:center;pointer-events:none;white-space:pre-line;line-height:1.3;font-size:5vh}' +
+  '.npsub span{background:rgba(0,0,0,.6);color:#fff;padding:0 .3em;-webkit-box-decoration-break:clone;box-decoration-break:clone}';
 let styled = false;
 let live = null; // the facade the app's events go to (one native player at a time)
 let seq = 0; // play session id (open.id; every event echoes it, older ones are dropped)
 
 const range = (s, e) => ({ length: e > s ? 1 : 0, start: () => s, end: () => e });
 const num = (x) => (typeof x === 'number' && isFinite(x) ? x : null);
+
+/** TextTrack stand-in on the facade (subfeed.js adds its cues here): draws the cue text in one div over the
+ * transparent page at the facade's clock. One setTimeout to the next cue boundary while playing, re-armed by the
+ * app's events (pos / seeked / paused / playing ...) and cue changes (one microtask per batch); nothing else runs. */
+class SubLayer {
+  cues = [];
+  #m = 'disabled';
+  #f;
+  #doc;
+  #el = null;
+  #t = 0;
+  #q = false;
+  #txt = '';
+  constructor(f, doc) {
+    this.#f = f;
+    this.#doc = doc;
+  }
+  get mode() {
+    return this.#m;
+  }
+  set mode(m) {
+    this.#m = m;
+    this.redo();
+  }
+  addCue(c) {
+    this.cues.push(c);
+    this.later();
+  }
+  removeCue(c) {
+    const k = this.cues.lastIndexOf(c);
+    if (k >= 0) this.cues.splice(k, 1);
+    this.later();
+  }
+  later() {
+    if (this.#q) return;
+    this.#q = true;
+    queueMicrotask(() => ((this.#q = false), this.redo()));
+  }
+  redo() {
+    clearTimeout(this.#t);
+    this.#t = 0;
+    const f = this.#f;
+    if (this.#m !== 'showing' || !this.cues.length || f.gone) return this.#show('');
+    const t = f.currentTime;
+    const { text, next } = cueAt(this.cues, t);
+    this.#show(text);
+    const w = f.running ? cueWait(next, t, f.rate) : -1;
+    if (w >= 0) this.#t = setTimeout(() => this.redo(), w);
+  }
+  #show(txt) {
+    if (txt === this.#txt) return;
+    this.#txt = txt;
+    const d = this.#doc;
+    if (!this.#el && txt && d) {
+      const v = d.querySelector('.vp.full .stage video');
+      const e = (this.#el = d.createElement('div'));
+      e.className = 'npsub';
+      e.appendChild(d.createElement('span'));
+      if (v) v.after(e);
+      else d.body.appendChild(e);
+    }
+    if (!this.#el) return;
+    this.#el.firstChild.textContent = txt;
+    this.#el.style.display = txt ? '' : 'none';
+  }
+  kill() {
+    clearTimeout(this.#t);
+    this.#t = 0;
+    this.#m = 'disabled';
+    this.#el?.remove();
+    this.#el = null;
+    this.#txt = '';
+  }
+}
 
 export class NativeVideo extends EventTarget {
   #app;
@@ -64,6 +233,9 @@ export class NativeVideo extends EventTarget {
   #open = null; // last open command (a reopen after the app stopped on its own)
   #gone = false; // the app stopped native play by itself (Home, sleep): play() opens again at the spot
   #first = false;
+  #sub = null; // SubLayer (sidecar / online subtitles), made by subfeed.js through addTextTrack
+  #last = {}; // last audio / text index asked of the app (open or pick): each value sent once
+  #vo = false; // video off (audio only)
   id = 0;
   paused = true;
   ended = false;
@@ -75,7 +247,8 @@ export class NativeVideo extends EventTarget {
   readyState = 0;
   videoWidth = 0;
   videoHeight = 0;
-  mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec} (toolbox line: S3b)
+  mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec, dec, adec} (toolbox line)
+  tracks = null; // the app's tracks event {audio, text} (npVer 2)
   native = true;
 
   constructor(app = globalThis.window?.ZappApp, { now = () => performance.now(), wall = () => Date.now(), doc = globalThis.document, win = globalThis.window } = {}) {
@@ -120,10 +293,37 @@ export class NativeVideo extends EventTarget {
   #raw() {
     return clockAt(this.#c, this.#now()) * 1000;
   }
+  get running() {
+    return !!this.#c?.run;
+  }
+  get rate() {
+    return this.#c?.rate || 1;
+  }
+  get gone() {
+    return !this.#c || this.#gone;
+  }
+  /** subfeed.js: the facade's one subtitle layer (sidecar / online WebVTT drawn by the page). */
+  addTextTrack() {
+    return (this.#sub ??= new SubLayer(this, this.#doc));
+  }
+  /** npVer 2: Exo audio / text index (text null = off), sent only when it changes. */
+  pick(type, i) {
+    if (this.#last[type] === i) return;
+    this.#last[type] = i;
+    if (this.#open) this.#open[type] = i; // a reopen (after the app stopped) keeps it
+    if (this.#c && !this.#gone) this.#send(type, { i });
+  }
+  /** npVer 2: audio only (video track off) or back. */
+  videoOff(on) {
+    on = !!on;
+    if (on === this.#vo) return;
+    this.#vo = on;
+    if (this.#c && !this.#gone) this.#send('video', { off: on });
+  }
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '' }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
@@ -135,8 +335,15 @@ export class NativeVideo extends EventTarget {
     this.error = null;
     this.readyState = 0;
     const st = Math.max(0, Math.round(startMs));
-    this.#c = { pos: st, dur: 0, at: this.#now(), rate: 1, run: false, ss: 0, se: 0 };
-    this.#open = { path, kind, fmt, startMs: st, live: false, latency: null, audio: null, text: null, title: String(title || '').slice(0, 200), id: this.id };
+    this.#c = { pos: st, dur: 0, at: this.#now(), rate: 1, run: false, ss: 0, se: 0, buf: -1 };
+    const ix = (i) => (Number.isInteger(i) && i >= 0 ? i : null);
+    this.#last = { audio: ix(audio), text: ix(text) };
+    this.#vo = !!vOff;
+    this.tracks = null;
+    // open.rep: the app's own final resume report on onStop (movie / episode only)
+    const r = rep && (rep.kind === 'movie' || rep.kind === 'episode') && Number.isSafeInteger(rep.id) && rep.id > 0
+      ? { kind: rep.kind, id: rep.id, sid: Number.isSafeInteger(rep.sid) && rep.sid > 0 ? rep.sid : null } : null;
+    this.#open = { path, kind, fmt, startMs: st, live: false, latency: null, ...this.#last, title: String(title || '').slice(0, 200), id: this.id, rep: r };
     const d = this.#doc;
     if (d) {
       if (!styled && d.head) {
@@ -147,7 +354,12 @@ export class NativeVideo extends EventTarget {
       }
       d.documentElement.classList.add('np');
     }
-    return this.#send('open', this.#open);
+    return this.#reopen();
+  }
+  #reopen() {
+    const ok = this.#send('open', this.#open);
+    if (ok && this.#vo) this.#send('video', { off: true });
+    return ok;
   }
 
   /** The app's event (JSON string; an object is accepted too). */
@@ -163,6 +375,7 @@ export class NativeVideo extends EventTarget {
     if (!e || typeof e !== 'object' || live !== this || (e.id != null && e.id !== this.id)) return;
     const c = this.#c;
     if (!c) return;
+    if (this.#sub && e.ev !== 'mode' && e.ev !== 'size' && e.ev !== 'tracks') this.#sub.later(); // after this event
     const d0 = c.dur;
     const dur = num(e.dur);
     if (dur != null && dur > 0) c.dur = dur; // -1 = unknown
@@ -173,6 +386,7 @@ export class NativeVideo extends EventTarget {
         if (num(e.rate) > 0) c.rate = e.rate;
         if (num(e.seekStart) != null) c.ss = e.seekStart;
         if (num(e.seekEnd) != null) c.se = e.seekEnd;
+        if (num(e.buf) != null) c.buf = e.buf;
         // anchor: the app read pos at its Date.now() `at` (same clock as this page's); a skewed / missing at = now
         const age = num(e.at) ? this.#wall() - e.at : 0;
         c.at = this.#now() - (age > 0 && age < 2000 ? age : 0);
@@ -228,8 +442,11 @@ export class NativeVideo extends EventTarget {
         this.videoHeight = +e.h || 0;
         return;
       case 'mode':
-        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec };
+        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec };
         return;
+      case 'tracks':
+        this.tracks = { audio: Array.isArray(e.audio) ? e.audio : [], text: Array.isArray(e.text) ? e.text : [] };
+        return this.#fire('tracks');
       case 'stopped':
         // the app ended native play by itself: 'app' (Home, sleep) = paused here, play() opens again at the spot;
         // 'off' (setting switched to Web) = an error the player answers with the web engine
@@ -271,6 +488,7 @@ export class NativeVideo extends EventTarget {
     if (this.#gone) return; // applied by the reopen
     this.seeking = true;
     this.#send('seek', { ms: c.pos });
+    this.#sub?.later();
     this.#fire('seeking');
   }
   get duration() {
@@ -281,8 +499,8 @@ export class NativeVideo extends EventTarget {
     return c ? range(c.ss / 1000, (c.se > 0 ? c.se : c.dur) / 1000) : range(0, 0);
   }
   get buffered() {
-    const p = this.#raw() / 1000; // the app sends no buffer level (S3a): the toolbox shows 0 ahead
-    return range(p, p);
+    const p = this.#raw() / 1000; // pos.buf = the app's bufferedPosition (APK 0.8.1; -1 / older: 0 ahead)
+    return range(p, Math.max(p, (this.#c?.buf ?? -1) / 1000));
   }
   play() {
     const c = this.#c;
@@ -298,7 +516,7 @@ export class NativeVideo extends EventTarget {
       this.#open = { ...this.#open, startMs: Math.round(c.pos), id: (this.id = ++seq) };
       live = this;
       this.#doc?.documentElement.classList.add('np');
-      this.#send('open', this.#open);
+      this.#reopen();
     } else this.#send('play');
     return Promise.resolve();
   }
@@ -309,6 +527,7 @@ export class NativeVideo extends EventTarget {
     c.run = false;
     this.paused = true;
     if (!this.#gone) this.#send('pause');
+    this.#sub?.later();
     this.#awake(false);
     this.#fire('pause');
   }
@@ -321,6 +540,7 @@ export class NativeVideo extends EventTarget {
       } catch {}
     }
     this.#c = null;
+    this.#sub?.kill();
     this.paused = true;
     this.#awake(false);
     this.#doc?.documentElement.classList.remove('np');

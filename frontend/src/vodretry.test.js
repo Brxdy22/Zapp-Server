@@ -152,7 +152,7 @@ test('dev78 start watchdog: no endless Starting', () => {
   assert.ok(START_MS >= 60000 && START_MS <= 120000);
   const v = src('./VodPlayer.svelte');
   assert.match(v, /startT = setTimeout\(/);
-  assert.match(v, /!startMs && video && !video\.paused\) video === nv \? toWeb\(true\) : fail\('net', tt\('vod\.err\.start'\)/); // dev119: native -> web
+  assert.match(v, /!startMs && video && !video\.paused\) video === nv \? toWeb\(true, 'err', 'start'\) : fail\('net', tt\('vod\.err\.start'\)/); // dev119: native -> web (dev120: + reason)
   assert.match(v, /clearTimeout\(startT\);\n    steadyAt = 0;/); // teardown
   assert.match(v, /clearTimeout\(startT\);\n    steadyAt = performance\.now\(\);/); // onPlaying (dev119: named)
 });
