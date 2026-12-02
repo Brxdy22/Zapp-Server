@@ -74,6 +74,21 @@ class SubDL:
             p["languages"] = ",".join(self.lang_code(x) for x in langs)
         return p
 
+    def ref_of(self, url):
+        """Provider url -> bare path ref, or None. dev115: real SubDL urls are relative paths WITH a query string
+        ('/subtitle/1-2.zip?api_key=...'): query + fragment are cut here so the key never reaches a ref, the
+        cache, a log, an error or a client. An absolute url only counts on the provider's own hosts."""
+        if not isinstance(url, str) or len(url) > 2000:
+            return None
+        try:
+            u = urlsplit(url.strip())
+        except ValueError:
+            return None
+        if u.scheme or u.netloc:
+            if u.scheme != "https" or (u.hostname or "") not in self.HOSTS or u.username or u.port not in (None, 443):
+                return None
+        return u.path if self.REF.fullmatch(u.path) else None
+
     def items(self, d, q: dict) -> list:
         """Provider answer -> [{ref, name, lang, hi, dl}] (bad rows dropped; season packs out for episodes)."""
         if not isinstance(d, dict):
@@ -88,25 +103,29 @@ class SubDL:
         for s in d.get("subtitles") or []:
             if not isinstance(s, dict):
                 continue
-            ref = s.get("url")
-            if not isinstance(ref, str) or not self.REF.fullmatch(ref) or ref in seen:
+            ref = self.ref_of(s.get("url"))
+            if ref is None or ref in seen:
                 continue
-            if ep:
+            if ep:  # movies come with season 0 / episode None: no filter there
                 if s.get("full_season"):
                     continue
-                e = _int(s.get("episode"))
+                sn = _int(s.get("season"))
+                if sn and q.get("season") is not None and sn != q["season"]:
+                    continue
+                e = _int(s.get("episode"))  # None = pack: convert() picks the episode by SxxEyy
                 if e and q.get("episode") is not None and e != q["episode"]:
                     continue
             seen.add(ref)
             name = s.get("release_name") or s.get("name") or ""
             name = re.sub(r"[\x00-\x1f\x7f<>]", " ", str(name)).strip()[:120] or "?"
-            out.append({"ref": ref, "name": name, "lang": _iso(s.get("language")) or _iso(s.get("lang")),
-                        "hi": bool(s.get("hi")), "dl": _int(s.get("download_count") or s.get("downloads"))})
+            out.append({"ref": ref, "name": name, "lang": _iso(s.get("language")) or _iso(s.get("lang")),  # 'EN' (lang = 'English')
+                        "hi": s.get("hi") is True, "dl": _int(s.get("download_count") or s.get("downloads"))})  # no count in SubDL
             if len(out) >= 60:
                 break
         return out
 
     def dl_url(self, ref) -> str | None:
+        """Download url = DL + bare path only (no key: dl.subdl.com needs none)."""
         return self.DL + ref if isinstance(ref, str) and self.REF.fullmatch(ref) else None
 
     async def search(self, client: httpx.AsyncClient, key: str, q: dict, langs) -> list:
