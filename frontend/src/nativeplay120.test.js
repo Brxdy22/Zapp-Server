@@ -281,8 +281,9 @@ test('engine line strings (toolbox) + mode rows', () => {
   assert.equal(engText(null, t), '');
   assert.equal(engText({ n: true, why: '', arg: 'direct' }, t), 'Native player · direct');
   assert.equal(engText({ n: false, why: 'sub', arg: '' }, t), 'Web player · subtitle (TV app too old)');
-  assert.equal(engText({ n: false, why: 'night' }, t), 'Web player · night mode');
-  assert.equal(engText({ n: false, why: 'av' }, t), 'Web player · A/V delay');
+  // dev121: night / A/V reasons say the web player is used
+  assert.equal(engText({ n: false, why: 'night' }, t), 'Web player · night mode uses the web player for now');
+  assert.equal(engText({ n: false, why: 'av' }, t), 'Web player · A/V delay uses the web player for now');
   assert.equal(engText({ n: false, why: 'full' }, t), 'Web player · not full screen');
   assert.equal(engText({ n: false, why: 'plan', arg: 'video_av1' }, t), 'Web player · server plan not ok: video_av1');
   assert.equal(engText({ n: false, why: 'err', arg: 'decoder' }, t), 'Web player · fallback after error decoder');

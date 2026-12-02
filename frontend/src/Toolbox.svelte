@@ -6,14 +6,14 @@
   // VOD: subtitles (Off + the title's text tracks, vod.ctl = VodTracks.ctl, same as the track menu) so
   // the D-pad reaches them from here too; the delay row shows while one is on.
   import { tick } from 'svelte';
-  import { t, locale } from './i18n.svelte.js';
+  import { t, tp, locale } from './i18n.svelte.js';
   import { label, subChoices } from './tracks.js';
   import { zoom, unzoom } from './tv.js';
   import { P, T, liveState, goLive } from './player.svelte.js';
   import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy, openSeries } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
-  import { SPEEDS, SLEEPS, ahead, infoRows, engText } from './toolbox.js';
+  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText } from './toolbox.js';
   import { nightOk, nightOf, setNight, setAv, PRESETS } from './night.js';
   import { nightPref, saveNight, avPref, saveAv } from './nightpref.js';
   import { AV_MAX, stepAv, avKey } from './avoffset.js';
@@ -126,6 +126,7 @@
       src: srcName,
       eng: engText(e, t),
       np: f?.mode,
+      st: statText(f?.stats, t, tp),
     });
     recon = !!(live && srv?.reconnecting);
     dvr = !!(live && liveState()?.dvr);
@@ -359,6 +360,7 @@
           <button onclick={() => pickAvMs(0)} aria-disabled={!av}>{t('settings.reset')}</button>
         </div>
         <p class="hint">{t('tools.avHint')}</p>
+        {#if nat}<p class="hint">{t('tools.avWeb')}</p>{/if}
       </section>
       <section>
         <b>{t('tools.night')}</b>
@@ -368,6 +370,7 @@
           {/each}
         </div>
         <p class="hint">{t('tools.nightHint')}</p>
+        {#if nat}<p class="hint">{t('tools.nightWeb')}</p>{/if}
       </section>
     {/if}
   </div>

@@ -30,6 +30,13 @@ export function npCap(app = globalThis.window?.ZappApp) {
   return app && typeof app.np === 'function' ? capOf(app) : '';
 }
 
+/** dev121: the app's stats event -> {n, ms, ff, cls} (bad numbers -> 0 / -1), or null when nothing usable. */
+export function statsOf(e) {
+  const n = num(e?.n), ms = num(e?.ms), ff = num(e?.ff);
+  if (n == null && ms == null && ff == null) return null;
+  return { n: n > 0 ? Math.round(n) : 0, ms: ms > 0 ? Math.round(ms) : 0, ff: ff >= 0 ? Math.round(ff) : -1, cls: e.cls === 'hi' || e.cls === 'lo' ? e.cls : '' };
+}
+
 /** Bridge version: ZappApp.npVer() (APK 0.8.1 = 2); missing / bad = 1 (APK 0.8.0: audio / text stubs). */
 export function npVer(app = globalThis.window?.ZappApp) {
   try {
@@ -249,6 +256,7 @@ export class NativeVideo extends EventTarget {
   videoHeight = 0;
   mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec, dec, adec} (toolbox line)
   tracks = null; // the app's tracks event {audio, text} (npVer 2)
+  stats = null; // dev121: the app's stats event {n, ms, ff, cls} (APK 0.8.2 = npVer 3; toolbox only)
   native = true;
 
   constructor(app = globalThis.window?.ZappApp, { now = () => performance.now(), wall = () => Date.now(), doc = globalThis.document, win = globalThis.window } = {}) {
@@ -340,6 +348,7 @@ export class NativeVideo extends EventTarget {
     this.#last = { audio: ix(audio), text: ix(text) };
     this.#vo = !!vOff;
     this.tracks = null;
+    this.stats = null;
     // open.rep: the app's own final resume report on onStop (movie / episode only)
     const r = rep && (rep.kind === 'movie' || rep.kind === 'episode') && Number.isSafeInteger(rep.id) && rep.id > 0
       ? { kind: rep.kind, id: rep.id, sid: Number.isSafeInteger(rep.sid) && rep.sid > 0 ? rep.sid : null } : null;
@@ -375,7 +384,7 @@ export class NativeVideo extends EventTarget {
     if (!e || typeof e !== 'object' || live !== this || (e.id != null && e.id !== this.id)) return;
     const c = this.#c;
     if (!c) return;
-    if (this.#sub && e.ev !== 'mode' && e.ev !== 'size' && e.ev !== 'tracks') this.#sub.later(); // after this event
+    if (this.#sub && e.ev !== 'mode' && e.ev !== 'size' && e.ev !== 'tracks' && e.ev !== 'stats') this.#sub.later(); // after this event
     const d0 = c.dur;
     const dur = num(e.dur);
     if (dur != null && dur > 0) c.dur = dur; // -1 = unknown
@@ -443,6 +452,10 @@ export class NativeVideo extends EventTarget {
         return;
       case 'mode':
         this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec };
+        return;
+      case 'stats':
+        // dev121: per-play stall metrics (toolbox row); no event fired, the toolbox reads it on its 2 s tick
+        this.stats = statsOf(e);
         return;
       case 'tracks':
         this.tracks = { audio: Array.isArray(e.audio) ? e.audio : [], text: Array.isArray(e.text) ? e.text : [] };

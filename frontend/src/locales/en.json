@@ -294,7 +294,18 @@
       "dropped": "Dropped frames",
       "eng": "Player",
       "npv": "TV video",
-      "npa": "TV audio"
+      "npa": "TV audio",
+      "st": "Playback"
+    },
+    "st": {
+      "n": {
+        "one": "{count} stall",
+        "other": "{count} stalls"
+      },
+      "ms": "{s} s stalled",
+      "ff": "first frame {ms} ms",
+      "hi": "60 s buffer",
+      "lo": "30 s buffer"
     },
     "eng": {
       "native": "Native player",
@@ -302,8 +313,8 @@
       "why": {
         "sub": "subtitle (TV app too old)",
         "ao": "audio only (TV app too old)",
-        "night": "night mode",
-        "av": "A/V delay",
+        "night": "night mode uses the web player for now",
+        "av": "A/V delay uses the web player for now",
         "full": "not full screen",
         "plan": "server plan not ok: {x}",
         "err": "fallback after error {x}",
@@ -337,6 +348,8 @@
     "atLive": "At live",
     "night": "Night mode",
     "nightHint": "Evens out loud and quiet parts. Saved for this profile.",
+    "nightWeb": "Night mode uses the web player for now: picking a preset reopens this title there.",
+    "avWeb": "A/V delay uses the web player for now: a delay reopens this title there.",
     "avSync": "Audio delay (A/V sync)",
     "avLess": "Less audio delay",
     "avMore": "More audio delay",
