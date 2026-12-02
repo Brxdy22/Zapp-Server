@@ -13,7 +13,7 @@
   import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy, openSeries } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
-  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText } from './toolbox.js';
+  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText, afrText } from './toolbox.js';
   import { nightOk, nightOf, setNight, setAv, PRESETS } from './night.js';
   import { nightPref, saveNight, avPref, saveAv } from './nightpref.js';
   import { AV_MAX, stepAv, avKey } from './avoffset.js';
@@ -131,6 +131,7 @@
       eng: engText(e, t),
       np: f?.mode,
       st: statText(f?.stats, t, tp),
+      afr: afrText(f?.mode, t),
     });
     recon = !!(live && srv?.reconnecting);
     dvr = !!(live && liveState()?.dvr);

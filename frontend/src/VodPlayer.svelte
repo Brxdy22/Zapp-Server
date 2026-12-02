@@ -453,7 +453,9 @@
     const rep = { kind: rkind, id: +id, sid: info.series ?? null };
     // dev122 (npVer 4): night preset + A/V delay go along and run in the app (older apps never get here with them on)
     const fx = npm.fxNative(ver) ? { night: nightPref(), av: avPref() } : null;
-    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx })) {
+    // dev123 (npVer 5): probe fps for the app's frame-rate match (older apps: no field)
+    const fps = npm.afrNative(ver) ? (info.native.fps ?? null) : undefined;
+    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps })) {
       tr.attach(f, use);
       f.play();
     }

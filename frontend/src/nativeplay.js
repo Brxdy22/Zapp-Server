@@ -13,6 +13,8 @@
 // boundary, re-armed by the app's events), buffer level from pos.buf, mode{dec,adec}, open.rep (app's final report).
 // dev122 (F9 S5/S10b, APK 0.8.3 = npVer 4, wiki "S5/S10b bridge contract"): night mode + A/V delay run in the app
 // (Media3 AudioProcessor on PCM): open.night/avdelay + live night{preset}/avdelay{ms}; mode.fx '' | pcm | na.
+// dev123 (F9 S6, APK 0.8.4 = npVer 5, wiki "S6 bridge contract"): frame-rate match in the app: open.fps (server probe)
+// + mode.afr (off | sys | nofps | none | keep:<hz> | switched:<hz> | failed | '') for the toolbox.
 import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
 import { clampAv } from './avoffset.js';
@@ -66,6 +68,10 @@ export function engineWhy({ info, full = true, sub = -1, night = 'off', av = 0, 
 export const useNative = (o) => !engineWhy(o);
 /** npVer 4: night mode + A/V delay run in the app. */
 export const fxNative = (ver) => ver >= 4;
+/** npVer 5: the app matches the TV refresh rate to open.fps. */
+export const afrNative = (ver) => ver >= 5;
+/** open.fps: probe frame rate 1 < fps <= 200, 3 decimals; else null (the app then reads the stream). */
+export const fpsOf = (f) => (Number.isFinite(+f) && f !== null && +f > 1 && +f <= 200 ? Math.round(+f * 1000) / 1000 : null);
 
 // ---------- track mapping (pure) ----------
 const langOk = (a, b) => !norm(a) || !norm(b) || norm(a) === norm(b);
@@ -350,7 +356,7 @@ export class NativeVideo extends EventTarget {
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
@@ -374,6 +380,8 @@ export class NativeVideo extends EventTarget {
     this.#open = { path, kind, fmt, startMs: st, live: false, latency: null, ...this.#last, title: String(title || '').slice(0, 200), id: this.id, rep: r };
     // dev122: fx only for an app with npVer 4 (older apps: open unchanged, night / A/V never reach native there)
     if (fx) Object.assign(this.#open, { night: presetOf(fx.night), avdelay: clampAv(fx.av) });
+    // dev123: fps only for an app with npVer 5 (caller passes undefined to older apps: open unchanged)
+    if (fps !== undefined) this.#open.fps = fpsOf(fps);
     const d = this.#doc;
     if (d) {
       if (!styled && d.head) {
@@ -472,7 +480,7 @@ export class NativeVideo extends EventTarget {
         this.videoHeight = +e.h || 0;
         return;
       case 'mode':
-        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec, fx: e.fx || '' };
+        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec, fx: e.fx || '', afr: typeof e.afr === 'string' ? e.afr : '' };
         return;
       case 'stats':
         // dev121: per-play stall metrics (toolbox row); no event fired, the toolbox reads it on its 2 s tick

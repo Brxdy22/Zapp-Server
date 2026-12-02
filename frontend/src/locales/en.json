@@ -295,6 +295,7 @@
       "eng": "Player",
       "npv": "TV video",
       "npa": "TV audio",
+      "afr": "Frame rate",
       "st": "Playback"
     },
     "st": {
@@ -306,6 +307,15 @@
       "ff": "first frame {ms} ms",
       "hi": "60 s buffer",
       "lo": "30 s buffer"
+    },
+    "afr": {
+      "switched": "{f} → {hz} Hz",
+      "keep": "{f} · TV already at {hz} Hz",
+      "off": "match off (TV app setting)",
+      "sys": "match off (Android setting Never)",
+      "nofps": "frame rate unknown",
+      "none": "no matching TV mode",
+      "failed": "TV did not switch"
     },
     "eng": {
       "native": "Native player",

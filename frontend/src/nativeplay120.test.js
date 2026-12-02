@@ -254,7 +254,7 @@ test('facade S3b: open audio/text/rep/video off, pick + videoOff once per value,
   ev({ ev: 'pos', pos: 30000, dur: 60000, rate: 1, buf: -1 });
   assert.equal(v.buffered.end(0), v.currentTime);
   ev({ ev: 'mode', fps: 23.976, hdr: 'hdr10', audio: 'pass:eac3', vcodec: 'video/hevc', acodec: 'audio/eac3', dec: 'c2.x.hevc.decoder', adec: '' });
-  assert.deepEqual(v.mode, { fps: 23.976, hdr: 'hdr10', audio: 'pass:eac3', vcodec: 'video/hevc', acodec: 'audio/eac3', dec: 'c2.x.hevc.decoder', adec: '', fx: '' });
+  assert.deepEqual(v.mode, { fps: 23.976, hdr: 'hdr10', audio: 'pass:eac3', vcodec: 'video/hevc', acodec: 'audio/eac3', dec: 'c2.x.hevc.decoder', adec: '', fx: '', afr: '' });
   let n = 0;
   v.addEventListener('tracks', () => n++);
   ev({ ev: 'tracks', audio: [A('en', true)], text: [T('en')] });
