@@ -22,6 +22,7 @@
   import { S, UI, setSetting } from './settings.svelte.js';
   import { mediaAction, seekDir, holdTarget } from './vodkeys.js';
   import { fsAct } from './vodfs.js'; // dev102: full screen always on the stage (Zapp controls)
+  import { castKind, CAST, castWatch, castPick, castAlt } from './cast.svelte.js'; // dev113 (F5) Cast / AirPlay
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt } from './i18n.svelte.js';
@@ -352,6 +353,7 @@
               d.response?.code === 502 ? upOf(jsonOf(d.networkDetails)) : {});
           });
           h.on(Hls.Events.MANIFEST_PARSED, () => aoStart(h)); // dev110 audio only: lowest / audio level if any
+          if (castKind === 'air') h.on(Hls.Events.MEDIA_ATTACHING, () => castAlt(video, src)); // dev113: AirPlay source
           h.loadSource(src);
           h.attachMedia(video);
         } else video.src = src; // Safari native HLS
@@ -1009,6 +1011,7 @@
       bind:this={video}
       class:aohide={AO.on}
       use:vodMedia={name}
+      use:castWatch
       playsinline
       onclick={toggle}
       ondblclick={full ? fullscreen : expand}
@@ -1157,6 +1160,7 @@
               aria-label={tt('player.volume')}
             />
           {/if}
+          {#if CAST.ok}<button class:on={CAST.on} onclick={() => castPick(video)} aria-label={tt('pip.cast')} title={tt('pip.cast')}><svg viewBox="0 0 24 24" width="1em" height="1em"><path d="M2 8V5h20v14h-7M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4M2 20h.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg></button>{/if}
           {#if pipOk}<button onclick={() => togglePip(video)} aria-label={tt(PIP.on ? 'pip.exit' : 'pip.enter')} title={tt(PIP.on ? 'pip.exit' : 'pip.enter')}>⧉</button>{/if}
           <button onclick={fullscreen} aria-label={tt('vod.fullscreen')}>⛶</button>
         </div>
@@ -1577,5 +1581,9 @@
     .grip {
       display: none;
     }
+  }
+  /* dev113 (F5): the Cast / AirPlay button while playing on a remote device */
+  button.on {
+    color: var(--accent);
   }
 </style>

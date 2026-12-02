@@ -500,7 +500,8 @@
   "pip": {
     "enter": "Picture in picture (P)",
     "exit": "Leave picture in picture (P)",
-    "key": "Picture in picture on / off"
+    "key": "Picture in picture on / off",
+    "cast": "Cast / AirPlay to a TV"
   },
   "spotlight": {
     "on": "Spotlight tile {n} (S)",

@@ -14,6 +14,7 @@
   import { cycleAspect, aspectOsd } from './aspect.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
+  import { CAST, castWatch, castPick } from './cast.svelte.js'; // dev113 (F5) Cast / AirPlay (web only)
   import { AO } from './audioonly.svelte.js';
   import { lt } from './c3.svelte.js';
   import { t as tt, lazy } from './i18n.svelte.js';
@@ -470,6 +471,7 @@
         onpointerdown={(e) => e.stopPropagation()}
         aria-label={tt('player.volume')}
       />
+      {#if CAST.ok}<button class:on={CAST.on} onpointerdown={(e) => e.stopPropagation()} onclick={() => castPick(activeVideo())} aria-label={lt('pip.cast')} title={lt('pip.cast')}><svg viewBox="0 0 24 24"><path d="M2 8V5h20v14h-7M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4M2 20h.01" /></svg></button>{/if}
       {#if pipOk}<button onpointerdown={(e) => e.stopPropagation()} onclick={() => togglePip(activeVideo())} aria-label={lt(PIP.on ? 'pip.exit' : 'pip.enter')} title={lt(PIP.on ? 'pip.exit' : 'pip.enter')}><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM12 12h7v5h-7z" /></svg></button>{/if}
       <button onpointerdown={(e) => e.stopPropagation()} onclick={dock} aria-label={tt('guide.dock')}>
         <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16" /></svg>
@@ -518,7 +520,7 @@
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} class:aohide={act && AO.on && t.ch} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} controlslist="nodownload noplaybackrate noremoteplayback" autoplay playsinline></video>
+        <video bind:this={videos[i]} class:aohide={act && AO.on && t.ch} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} use:castWatch controlslist={TV ? 'nodownload noplaybackrate noremoteplayback' : 'nodownload noplaybackrate'} disableremoteplayback={TV || undefined} autoplay playsinline></video>
         {#if act && AO.on && t.ch}
           <!-- dev110 (F2): audio only (Toolbox): logo + channel + airing programme, the sound plays on -->
           {#await import('./AudioOnly.svelte') then M}<M.default img={t.ch.logo_id ? `/api/logo/${t.ch.logo_id}` : null} title={t.ch.name} info={() => aoLive(t.ch?.id)} onclick={(e) => vidClick(e, i)} />{/await}
@@ -561,6 +563,7 @@
           </div>
         {:else if docked && act && t.ch && !TV}
           <div class="grab" onpointerdown={popDrag} title={tt('player.popOut')}><span></span></div>
+          {#if CAST.ok}<button class="exit castb" class:on={CAST.on} onpointerdown={(e) => e.stopPropagation()} onclick={() => castPick(activeVideo())} aria-label={lt('pip.cast')} title={lt('pip.cast')}><svg viewBox="0 0 24 24"><path d="M2 8V5h20v14h-7M2 12a8 8 0 0 1 8 8M2 16a4 4 0 0 1 4 4M2 20h.01" /></svg></button>{/if}
           {#if pipOk}<button class="exit pipb" onpointerdown={(e) => e.stopPropagation()} onclick={() => togglePip(activeVideo())} aria-label={lt(PIP.on ? 'pip.exit' : 'pip.enter')} title={lt(PIP.on ? 'pip.exit' : 'pip.enter')}><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM12 12h7v5h-7z" /></svg></button>{/if}
           <button class="exit" onpointerdown={(e) => e.stopPropagation()} onclick={exit} aria-label={tt('player.exitAria')} title={tt('player.exitTitle')}>
             <svg viewBox="0 0 24 24"><path d="M12 3v8M7.5 6.2a7 7 0 1 0 9 0" /></svg>
@@ -872,6 +875,9 @@
   .exit.pipb {
     right: 36px;
   }
+  .exit.castb {
+    right: 68px;
+  }
   .exit:hover {
     background: rgba(255, 255, 255, 0.15);
   }
@@ -1071,5 +1077,9 @@
       grid-column: 1 / -1;
       grid-row: 1;
     }
+  }
+  /* dev113 (F5): the Cast / AirPlay button while playing on a remote device */
+  button.on {
+    color: var(--accent);
   }
 </style>

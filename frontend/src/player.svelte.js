@@ -20,6 +20,7 @@ import { nightStart } from './nightpref.js';
 import { aoStart, aoRegister } from './audioonly.svelte.js';
 import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
+import { castKind, castAlt } from './cast.svelte.js';
 
 let Hls = null;
 let hlsP = null;
@@ -534,6 +535,8 @@ export function playIn(i, ch, rebuild = false) {
       setTimeout(() => h === r.hls && T[i].ch === ch && playIn(i, ch, true), 1000 * r.tries);
     });
     h.on(Hls.Events.MANIFEST_PARSED, () => (i === P.active && aoStart(h), tryPlay(i, my))); // dev110 audio only: level
+    // dev113 (F5): Safari AirPlay source next to hls.js's MMS (runs after hls.js's own handler, also on recover)
+    if (castKind === 'air') h.on(Hls.Events.MEDIA_ATTACHING, () => castAlt(video, src));
     h.loadSource(src);
     h.attachMedia(video);
   } else {
