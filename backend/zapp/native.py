@@ -1,0 +1,237 @@
+"""F9 S2 (0.6-dev118): which play mode a native (Media3) TV player should use, from the device's `cap` string.
+
+Pure code, no I/O: the decision reads the probe info the player already has (vod.Vod.info, cached) and the
+`cap=` query param (contract: wiki zapp-f9-media3-plan 3.4 "S1/S2 cap contract (final)").
+
+cap grammar: `v:tok,..;a:..;p:..;h:..;c:..` (lowercase, chars [a-z0-9:;,], max 512). Unknown sections and
+tokens are ignored, a missing section is empty; malformed / too long / empty = no cap (old behaviour).
+  v hw video decoders   a audio decoders   p passthrough encodings   h display HDR types   c containers
+
+pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy"}:
+  mode   direct    the native player plays the source bytes (/play?mode=direct)
+         remux     existing HLS remux (video copied, audio AAC stereo): only the audio or the container is the problem
+         transcode existing HLS transcode (H.264 + AAC): the video cannot be decoded (or DV without fallback)
+  ok     the native player can play that mode (False = keep the web player)
+  reason first blocking cause ("ok" when direct): container, audio_<codec>, video_<codec>, dv5 / dv_nofallback,
+         dv_unknown, no_h264 / no_aac (ok False)
+  audio  pass (bitstream to the sink) | decode (device decoder) | aac (server AAC) | none
+  hdr    dv | dvbase (DV played as its HDR10 / HLG / SDR base layer) | hdr10 | hlg | sdr
+  fps    probe frame rate (frame-rate match later, S6) or None; heavy = 4K or >= 25 Mbit/s (low-RAM buffer hint)
+Rules (S0 facts): DV without a DV decoder + DV display plays its base layer only when the stream has a compatible
+one (profile 8 / 7 / compat id 1, 2, 4, 6); profile 5 (compat 0) never goes native without both -> transcode.
+AV1 only with the hw `av1` token. DTS / DTS-HD / TrueHD only as passthrough (no device decode), else server AAC.
+"""
+
+CAP_MAX = 512
+_CAP_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789:;,")
+KNOWN = {
+    "v": frozenset({"h264", "hevc", "hevc10", "av1", "av110", "vp9", "vp910", "mpeg2",
+                    "dv4", "dv5", "dv7", "dv8", "dv9", "dv10"}),
+    "a": frozenset({"aac", "ac3", "eac3", "eac3joc", "ac4", "dts", "dtshd", "truehd", "opus", "flac", "mp3"}),
+    "p": frozenset({"ac3", "eac3", "eac3joc", "ac4", "dts", "dtshd", "truehd"}),
+    "h": frozenset({"dv", "hdr10", "hlg", "hdr10p"}),
+    "c": frozenset({"mkv", "mp4", "ts", "webm"}),
+}
+PASS_ONLY = frozenset({"dts", "dtshd", "truehd"})  # no device decode: passthrough or server AAC
+HLS_VIDEO = frozenset({"h264", "hevc", "mpeg2video"})  # what the HLS remux (mpegts, -c:v copy) carries
+DV_COMPAT = frozenset({1, 2, 4, 6})  # base layer = HDR10 / SDR / HLG / HDR10 (profile 7 dual layer)
+HEAVY_BPS = 25_000_000
+
+
+def parse_cap(s) -> dict | None:
+    """`cap` query value -> {"v": set, "a": set, "p": set, "h": set, "c": set}; None = no / bad cap."""
+    if not isinstance(s, str) or not s or len(s) > CAP_MAX:
+        return None
+    s = s.lower()
+    if not set(s) <= _CAP_CHARS:
+        return None
+    out = {k: set() for k in KNOWN}
+    for sec in s.split(";"):
+        if not sec:
+            continue  # a stray trailing ';'
+        key, colon, toks = sec.partition(":")
+        if not colon or not key:
+            return None
+        known = KNOWN.get(key)
+        if known is None:
+            continue  # unknown section
+        out[key].update(t for t in toks.split(",") if t in known)
+    return out
+
+
+def _num(x):
+    try:
+        f = float(x)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f not in (float("inf"), float("-inf")) else None
+
+
+def fps_of(stream: dict):
+    """ffprobe avg_frame_rate (else r_frame_rate) '24000/1001' -> 23.976; None when unknown."""
+    for k in ("avg_frame_rate", "r_frame_rate"):
+        r = str((stream or {}).get(k) or "")
+        n, _, d = r.partition("/")
+        n, d = _num(n), _num(d or 1)
+        if n and d and 0 < n / d <= 1000:
+            return round(n / d, 3)
+    return None
+
+
+def probe_extra(stream: dict) -> dict:
+    """Extra video fields for the cached probe: fps, and the DV profile + base layer compat id (when DV)."""
+    s = stream or {}
+    out = {}
+    f = fps_of(s)
+    if f:
+        out["fps"] = f
+    for sd in s.get("side_data_list") or ():
+        if isinstance(sd, dict) and "dv_profile" in sd:
+            p, c = sd.get("dv_profile"), sd.get("dv_bl_signal_compatibility_id")
+            if type(p) is int:
+                out["dv_profile"] = p
+            if type(c) is int:
+                out["dv_compat"] = c
+            break
+    return out
+
+
+def container_of(fmt) -> str:
+    f = str(fmt or "").lower()
+    if "matroska" in f:
+        return "mkv"
+    if "mp4" in f or "mov" in f:
+        return "mp4"
+    if "mpegts" in f:
+        return "ts"
+    return ""
+
+
+def _ten(v: dict) -> bool:
+    pix = str(v.get("pix_fmt") or "").lower()
+    return "10" in pix or "12" in pix or "10" in str(v.get("profile") or "")
+
+
+def video_token(v: dict) -> str:
+    """Probe video -> the `v` cap token it needs ('' = no native decoder token exists)."""
+    c = str(v.get("codec") or "").lower()
+    ten = _ten(v)
+    if c == "h264":
+        return "" if ten else "h264"  # Hi10P: no hw decoder
+    if c == "hevc":
+        return "hevc10" if ten else "hevc"
+    if c == "av1":
+        return "av110" if ten else "av1"
+    if c == "vp9":
+        return "vp910" if ten else "vp9"
+    if c == "mpeg2video":
+        return "mpeg2"
+    return ""
+
+
+def audio_token(a: dict) -> str:
+    c = str(a.get("codec") or "").lower()
+    p = str(a.get("profile") or "").lower()
+    if c == "eac3":
+        return "eac3joc" if "atmos" in p else "eac3"
+    if c == "dts":
+        return "dtshd" if ("dts-hd" in p or "dts:x" in p or "express" in p) else "dts"
+    if c in ("aac", "ac3", "ac4", "truehd", "opus", "flac", "mp3"):
+        return c
+    return ""
+
+
+def _audio(a: dict, cap: dict) -> str:
+    """'pass' | 'decode' | '' (cannot play) for the probe audio."""
+    t = audio_token(a)
+    if not t:
+        return ""
+    p, d = cap["p"], cap["a"]
+    if t in p or (t == "eac3joc" and "eac3" in p):
+        return "pass"
+    if t in PASS_ONLY:
+        return ""  # DTS / TrueHD: passthrough only (S0: no DTS decoder on Fire, sink without DTS on onn)
+    if t in d or (t == "eac3joc" and "eac3" in d):
+        return "decode"
+    return ""
+
+
+def _hdr(v: dict) -> str:
+    tr = str(v.get("transfer") or "").lower()
+    if tr == "smpte2084":
+        return "hdr10"
+    if tr == "arib-std-b67":
+        return "hlg"
+    return "sdr"
+
+
+def _dv(v: dict, cap: dict):
+    """DV stream -> (kind 'dv' | 'dvbase' | None, reason, has a compatible base layer)."""
+    p, c = v.get("dv_profile"), v.get("dv_compat")
+    if c is None:
+        c = {5: 0, 7: 6, 8: 1}.get(p)
+    base = c in DV_COMPAT
+    if p is None:
+        return None, "dv_unknown", False  # an older cached probe: profile not known (refresh=1 probes again)
+    if f"dv{p}" in cap["v"] and "dv" in cap["h"]:
+        return "dv", "", base
+    if base:
+        return "dvbase", "", base
+    return None, ("dv5" if p == 5 else "dv_nofallback"), base
+
+
+def pick_native(info: dict, cap: dict) -> dict:
+    """Probe info + parsed cap -> native plan (see module doc). Pure."""
+    info = info if isinstance(info, dict) else {}
+    v = info.get("video") or {}
+    a = info.get("audio") or {}
+    h = _num(v.get("height")) or 0
+    w = _num(v.get("width")) or 0
+    br = _num(info.get("bitrate")) or 0
+    out = {"ok": True, "mode": "direct", "reason": "ok", "audio": "none", "hdr": _hdr(v),
+           "fps": _num(v.get("fps")), "heavy": h >= 1600 or w >= 3200 or br >= HEAVY_BPS}
+
+    def server(mode, reason):
+        out["mode"], out["reason"] = mode, reason
+        out["audio"] = "aac" if a else "none"
+        if mode == "transcode":
+            out["hdr"], out["heavy"] = "sdr", False  # H.264 8-bit, at most 1080p
+        miss = [x for x, need in (("no_h264", mode == "transcode" and "h264" not in cap["v"]),
+                                  ("no_aac", bool(a) and "aac" not in cap["a"])) if need]
+        if miss:
+            out["ok"], out["reason"] = False, ",".join([reason] + miss)
+        return out
+
+    vt = video_token(v)
+    if not vt or vt not in cap["v"]:
+        return server("transcode", "video_" + (vt or str(v.get("codec") or "none")))
+    base = True
+    if v.get("dovi"):
+        dv, why, base = _dv(v, cap)
+        if dv is None:
+            return server("transcode", why)
+        out["hdr"] = dv
+    aud = _audio(a, cap) if a else "none"
+    cont = container_of(info.get("format"))
+    if aud and cont in cap["c"]:
+        out["audio"] = aud
+        return out
+    # audio or container: HLS remux (video copied, audio AAC); mpegts carries neither every codec nor the DV
+    # config record (the player then sees the HEVC base layer only)
+    reason = "container" if aud else "audio_" + (audio_token(a) or str(a.get("codec") or "none"))
+    if v.get("codec") not in HLS_VIDEO or (out["hdr"] == "dv" and not base):
+        return server("transcode", reason)
+    if out["hdr"] == "dv":
+        out["hdr"] = "dvbase"
+    return server("remux", reason)
+
+
+def answer(info: dict, raw) -> dict | None:
+    """The `native` block for /info (None = no / bad cap: the answer stays as before)."""
+    cap = parse_cap(raw)
+    return None if cap is None else pick_native(info, cap)
+
+
+def header(n: dict) -> str:
+    """X-Zapp-Native value for /play: 'mode;reason;ok' (ASCII only)."""
+    return f"{n['mode']};{n['reason']};{int(bool(n['ok']))}"

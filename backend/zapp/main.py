@@ -37,6 +37,7 @@ from . import trailer as trailer_mod
 from .settings import Settings
 from . import osubs as zosubs
 from . import scrobble as zscrob
+from . import native as znative
 from .shelves import PAGES_MAX, Shelves
 from .shows import Shows
 from .quality import Quality
@@ -1414,6 +1415,9 @@ async def vod_info(request):
         o = os_.info_of(mid, _pid(request), k is not None and k.is_kid(_pid(request)))
         if o is not None:
             info = {**info, "osubs": o}
+    n = znative.answer(info, request.query_params.get("cap"))
+    if n is not None:  # dev118 (F9 S2): native player plan for a valid ?cap= (none / bad cap = no field)
+        info = {**info, "native": n}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
 
@@ -1888,8 +1892,12 @@ async def vod_play(request):
     if mode == "direct" and a:
         mode = "remux"  # direct play cannot pick an audio track
     request.app.state.stats.note(f"v:{mid}", _pid(request))  # play log row for this profile
+    n = znative.answer(info, request.query_params.get("cap"))  # dev118 (F9 S2): header only, mode unchanged
     if mode == "direct":
-        return await _byte_proxy(request, mid, True)
+        r = await _byte_proxy(request, mid, True)
+        if n is not None:
+            r.headers["X-Zapp-Native"] = znative.header(n)
+        return r
     v = _vid(request)
     vod.touch(mid, v)
     try:
@@ -1906,8 +1914,11 @@ async def vod_play(request):
         return JSONResponse({"error": "stream start failed"}, status_code=502)
     dt = devices.dt_of(request)
     pl = vod.playlist(info, mode, a, v)
+    h = {"Cache-Control": "no-cache", "X-Zapp-Mode": mode}
+    if n is not None:
+        h["X-Zapp-Native"] = znative.header(n)
     return Response(devices.tag_playlist(pl, dt) if dt else pl, media_type="application/vnd.apple.mpegurl",
-                    headers={"Cache-Control": "no-cache", "X-Zapp-Mode": mode})
+                    headers=h)
 
 
 def warm_seg(t) -> int:

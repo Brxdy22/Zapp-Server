@@ -42,6 +42,7 @@ import httpx
 from .dispatcharr import ajson
 from . import skipmarks
 from .quality import video_extra
+from .native import probe_extra
 
 log = logging.getLogger("zapp.vod")
 
@@ -940,7 +941,8 @@ class Vod:
         proc = await asyncio.create_subprocess_exec(
             "ffprobe", "-v", "error", "-show_entries",
             "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
-            ",color_transfer,color_primaries:stream_side_data=side_data_type"  # quality badges (quality.py)
+            ",color_transfer,color_primaries,avg_frame_rate,r_frame_rate"  # dev118 (F9 S2): fps (native.py)
+            ":stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id"  # badges + DV profile
             ":stream_tags=language,title:stream_disposition=default,forced"
             ":chapter=start_time,end_time:chapter_tags=title",  # dev112 skip marks (skipmarks.py), same run
             "-of", "json", url, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -972,7 +974,7 @@ class Vod:
             "ext": rel.get("ext"), "exts": rel.get("exts"), "format": fmt.get("format_name"),
             "bitrate": int(fmt.get("bit_rate") or 0) or None,
             "video": v and {"codec": v.get("codec_name"), "profile": v.get("profile"), "pix_fmt": v.get("pix_fmt"),
-                            "width": v.get("width"), "height": v.get("height"), **video_extra(v)},
+                            "width": v.get("width"), "height": v.get("height"), **video_extra(v), **probe_extra(v)},
             "audio": a and {"codec": a.get("codec_name"), "profile": a.get("profile"), "channels": a.get("channels")},
             "tracks": tracks_of(streams),
             "probe_ms": int((time.time() - t0) * 1000), "probed": int(time.time()),
