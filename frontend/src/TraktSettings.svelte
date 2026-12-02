@@ -2,7 +2,8 @@
   // dev116 (F7): Settings > Trakt (lazy chunk, strings 'trakt'). Shown when an app key is set (P.trakt >= 1: link
   // part, web + TV) and to admins on the web (app part). Link = device code: POST /api/trakt/link -> code + URL, the
   // server polls Trakt; this box asks GET /api/trakt every POLL ms while a code is up (visible page only). App id /
-  // secret are write-only (PUT /api/settings/trakt; the server never sends them back). Focus never falls to body:
+  // secret are write-only (PUT /api/settings/trakt; the server never sends them back). dev117: the secret is optional
+  // (public / PKCE Trakt app): Save needs the id only; an empty secret is sent as '' (= none). Focus never falls to body:
   // when a button goes away, the button that replaces it gets focus (link buttons are never disabled: a disabled
   // focused button drops focus to body on some engines; busy guards double presses instead).
   import { tick } from 'svelte';
@@ -83,7 +84,7 @@
   async function saveApp(clear) {
     if (busy) return;
     const body = clear ? { id: '', secret: '' } : { id: cid.trim(), secret: sec.trim() };
-    if (!clear && !(OK.test(body.id) && OK.test(body.secret))) {
+    if (!clear && !(OK.test(body.id) && (!body.secret || OK.test(body.secret)))) {
       abad = true;
       amsg = t('trakt.app.bad');
       return;
@@ -143,7 +144,7 @@
           placeholder={t('trakt.app.id')} aria-label={t('trakt.app.id')} oninput={() => (amsg = '')} />
         <input type="password" autocomplete="off" spellcheck="false" bind:value={sec} maxlength="128"
           placeholder={t('trakt.app.secret')} aria-label={t('trakt.app.secret')} oninput={() => (amsg = '')} />
-        <button class="btn" type="submit" disabled={busy || !cid.trim() || !sec.trim()}>{t('trakt.app.save')}</button>
+        <button class="btn" type="submit" disabled={busy || !cid.trim()}>{t('trakt.app.save')}</button>
         {#if P.trakt > 0}<button class="btn" type="button" disabled={busy} onclick={() => saveApp(true)}>{t('trakt.app.clear')}</button>{/if}
       </form>
       {#if P.trakt > 0}<small>{t('trakt.app.warn')}</small>{/if}

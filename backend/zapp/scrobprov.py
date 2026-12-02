@@ -5,7 +5,7 @@ user / scrobble / watchlist / watch_set) and an entry in PROVIDERS.
 
 SSRF safe: every call goes to the fixed https API host (no client URLs, no redirects followed). Secrets: the
 client id rides in the trakt-api-key header, the client secret and tokens only in JSON bodies / the Authorization
-header, never in a URL; errors carry only a code, never a URL, header or body."""
+header, never in a URL (no secret set = no client_secret field at all); errors carry only a code, never a URL, header or body."""
 import json
 import time
 
@@ -34,6 +34,15 @@ def _int(v):
     except (TypeError, ValueError):
         return None
     return n if n > 0 else None
+
+
+def _cred(app) -> dict:
+    """OAuth body credentials. dev117: the client secret is optional (public / PKCE app): with none, the field is
+    left out entirely (never sent empty)."""
+    d = {"client_id": app["id"]}
+    if app.get("secret"):
+        d["client_secret"] = app["secret"]
+    return d
 
 
 class Trakt:
@@ -104,7 +113,7 @@ class Trakt:
     async def device_token(self, client, app, dev):
         """('ok', tok) | ('wait', None) | ('slow', None) | ('denied', None) | ('expired', None)."""
         st, d = await self.call(client, "POST", "/oauth/device/token", app["id"],
-                                body={"code": dev, "client_id": app["id"], "client_secret": app["secret"]})
+                                body={"code": dev, **_cred(app)})
         if st == 200:
             return "ok", self._tok(d)
         if st == 400:
@@ -121,7 +130,7 @@ class Trakt:
 
     async def refresh(self, client, app, refresh) -> dict:
         st, d = await self.call(client, "POST", "/oauth/token", app["id"], body={
-            "refresh_token": refresh, "client_id": app["id"], "client_secret": app["secret"],
+            "refresh_token": refresh, **_cred(app),
             "redirect_uri": self.REDIRECT, "grant_type": "refresh_token"})
         if st == 200:
             return self._tok(d)
@@ -131,7 +140,7 @@ class Trakt:
 
     async def revoke(self, client, app, access):
         await self.call(client, "POST", "/oauth/revoke", app["id"],
-                        body={"token": access, "client_id": app["id"], "client_secret": app["secret"]})
+                        body={"token": access, **_cred(app)})
 
     async def user(self, client, app, token) -> str:
         st, d = await self.call(client, "GET", "/users/settings", app["id"], token)

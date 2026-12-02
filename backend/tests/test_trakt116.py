@@ -452,7 +452,8 @@ class AppKey(Base):
         for s in (CID, SEC):
             self.assertNotIn(s.encode(), r.body)
         self.assertEqual((await scrobble.app_route(self.req(method="PUT", body=b'{"id": "short", "secret": "x"}'))).status_code, 400)
-        self.assertEqual((await scrobble.app_route(self.req(method="PUT", body=json.dumps({"id": CID}).encode()))).status_code, 400)
+        # dev117: id alone is fine (secret optional, see test_trakt117.py); a bad secret still is not
+        self.assertEqual((await scrobble.app_route(self.req(method="PUT", body=json.dumps({"id": CID, "secret": "x"}).encode()))).status_code, 400)
         self.assertEqual((await scrobble.app_route(self.req(method="PUT", body=b'[1]'))).status_code, 400)
         r = await scrobble.app_route(self.req(method="PUT", body=b'{"id": "", "secret": ""}'))
         self.assertFalse(json.loads(r.body)["set"])

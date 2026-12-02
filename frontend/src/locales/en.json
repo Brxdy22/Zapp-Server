@@ -1853,15 +1853,15 @@
     "kid": "Not for kid profiles.",
     "app": {
       "title": "Trakt app (admin)",
-      "hint": "Create an API app at trakt.tv/oauth/applications (redirect uri urn:ietf:wg:oauth:2.0:oob) and paste its Client ID and Client Secret. Kept on the server only, never shown again.",
+      "hint": "Create an API app at trakt.tv/oauth/applications (redirect uri urn:ietf:wg:oauth:2.0:oob) and paste its Client ID, plus its Client Secret if the app has one (optional). Kept on the server only, never shown again.",
       "isSet": "An app is set.",
       "notSet": "No app set: Trakt is off.",
       "id": "Client ID",
-      "secret": "Client Secret",
+      "secret": "Client Secret (optional)",
       "save": "Save app",
       "clear": "Remove app",
       "saved": "Saved.",
-      "bad": "That does not look like a Trakt Client ID / Secret (16 to 128 letters, digits, - or _).",
+      "bad": "That does not look like a Trakt Client ID / Secret (16 to 128 letters, digits, - or _; the secret may be left empty).",
       "warn": "A new Client ID unlinks every profile."
     }
   }

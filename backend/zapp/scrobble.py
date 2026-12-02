@@ -1,6 +1,7 @@
 """dev116 (F7): Trakt scrobble + watchlist (provider code in scrobprov.py; Simkl can be one more provider there).
 
-App key: an admin sets the Trakt app's client id + secret (Settings > Trakt, web only). Stored in the settings
+App key: an admin sets the Trakt app's client id + optional secret (Settings > Trakt, web only; dev117: no
+secret = client_secret never sent). Stored in the settings
 table row "<prov>.app" (not a known settings key: never in GET /api/settings, never in a state export; a replace
 import keeps it). GET /api/settings/trakt answers only {"set": bool}. Never logged.
 
@@ -52,8 +53,10 @@ PAGE_N = 20
 _NS = {"Cache-Control": "no-store"}
 
 
-def ok_app(cid, secret) -> bool:
-    return all(isinstance(v, str) and bool(_APP_ID.fullmatch(v)) for v in (cid, secret))
+def ok_app(cid, secret="") -> bool:
+    """dev117: the secret is optional (a public / PKCE Trakt app has none): '' = no secret, else same shape as the id."""
+    ok = lambda v: isinstance(v, str) and bool(_APP_ID.fullmatch(v))  # noqa: E731
+    return ok(cid) and (secret == "" or ok(secret))
 
 
 class Scrobble:
@@ -95,16 +98,17 @@ class Scrobble:
             v = json.loads(row[0]) if row else None
         except ValueError:
             v = None
-        if isinstance(v, dict) and ok_app(v.get("id"), v.get("secret")):
-            return {"id": v["id"], "secret": v["secret"]}
+        sec = v.get("secret") or "" if isinstance(v, dict) else ""
+        if isinstance(v, dict) and ok_app(v.get("id"), sec):
+            return {"id": v["id"], "secret": sec}
         return None
 
     @property
     def on(self) -> bool:
         return self.app is not None
 
-    def set_app(self, cid, secret):
-        """Both set, or both '' (clears). A new client id drops every link (tokens belong to the old app)."""
+    def set_app(self, cid, secret=""):
+        """Id (+ optional secret), or both '' (clears). A new client id drops every link (tokens belong to the old app)."""
         old = self.app
         if cid:
             self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
@@ -464,8 +468,8 @@ async def _json(request, limit=2048):
 
 
 async def app_route(request):
-    """GET /api/settings/trakt -> {"set", "provider"} (never the id / secret). PUT {"id", "secret"} (admin; both
-    "" clears)."""
+    """GET /api/settings/trakt -> {"set", "provider"} (never the id / secret). PUT {"id", "secret"?} (admin; the
+    secret is optional (dev117: missing / null / "" = none, never sent to Trakt then); both "" clears)."""
     tr = _svc(request)
     if tr is None:
         return JSONResponse({"set": False, "provider": "trakt"}, headers=_NS)
@@ -473,6 +477,7 @@ async def app_route(request):
         v = await _json(request)
         cid = v.get("id") if isinstance(v, dict) else None
         sec = v.get("secret") if isinstance(v, dict) else None
+        sec = "" if sec is None and isinstance(v, dict) else sec
         cid = cid.strip() if isinstance(cid, str) else None
         sec = sec.strip() if isinstance(sec, str) else None
         if cid is None or sec is None or (cid or sec) and not ok_app(cid, sec):
