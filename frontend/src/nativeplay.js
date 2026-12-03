@@ -15,6 +15,8 @@
 // (Media3 AudioProcessor on PCM): open.night/avdelay + live night{preset}/avdelay{ms}; mode.fx '' | pcm | na.
 // dev123 (F9 S6, APK 0.8.4 = npVer 5, wiki "S6 bridge contract"): frame-rate match in the app: open.fps (server probe)
 // + mode.afr (off | sys | nofps | none | keep:<hz> | switched:<hz> | failed | '') for the toolbox.
+// dev124 (F9 S7, APK 0.8.5 = npVer 6, wiki "S7 bridge contract"): mode.hout = what the TV really shows
+// (dv | hdr10 | hlg | sdr | tonemap | '' unknown) for the toolbox HDR row; nothing sent to the app.
 import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
 import { clampAv } from './avoffset.js';
@@ -267,7 +269,7 @@ export class NativeVideo extends EventTarget {
   readyState = 0;
   videoWidth = 0;
   videoHeight = 0;
-  mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec, dec, adec, fx} (toolbox line)
+  mode = null; // the app's mode event {fps, hdr, audio, vcodec, acodec, dec, adec, fx, afr, hout} (toolbox line)
   tracks = null; // the app's tracks event {audio, text} (npVer 2)
   stats = null; // dev121: the app's stats event {n, ms, ff, cls} (APK 0.8.2 = npVer 3; toolbox only)
   native = true;
@@ -480,7 +482,7 @@ export class NativeVideo extends EventTarget {
         this.videoHeight = +e.h || 0;
         return;
       case 'mode':
-        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec, fx: e.fx || '', afr: typeof e.afr === 'string' ? e.afr : '' };
+        this.mode = { fps: e.fps, hdr: e.hdr, audio: e.audio, vcodec: e.vcodec, acodec: e.acodec, dec: e.dec, adec: e.adec, fx: e.fx || '', afr: typeof e.afr === 'string' ? e.afr : '', hout: typeof e.hout === 'string' ? e.hout : '' };
         return;
       case 'stats':
         // dev121: per-play stall metrics (toolbox row); no event fired, the toolbox reads it on its 2 s tick

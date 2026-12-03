@@ -296,6 +296,7 @@
       "npv": "TV video",
       "npa": "TV audio",
       "afr": "Frame rate",
+      "hdr": "HDR",
       "st": "Playback"
     },
     "st": {
@@ -307,6 +308,28 @@
       "ff": "first frame {ms} ms",
       "hi": "60 s buffer",
       "lo": "30 s buffer"
+    },
+    "hdr": {
+      "dvp": "Dolby Vision {p}",
+      "exp": "(expected)",
+      "src": {
+        "dv": "Dolby Vision",
+        "hdr10": "HDR10",
+        "hlg": "HLG",
+        "sdr": "SDR"
+      },
+      "out": {
+        "dv": "Dolby Vision on TV",
+        "hdr10": "HDR10 on TV",
+        "hlg": "HLG on TV",
+        "sdr": "SDR",
+        "tonemap": "tone-mapped (TV lacks this HDR)"
+      },
+      "warn": {
+        "washed": "Server converts this HDR video to SDR without tone mapping: colours look pale.",
+        "dvcolors": "This Dolby Vision video has no fallback layer: converted it shows wrong (green / purple) colours.",
+        "diff": "TV shows {a}, expected {e}."
+      }
     },
     "afr": {
       "switched": "{f} → {hz} Hz",

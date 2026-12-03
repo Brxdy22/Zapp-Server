@@ -13,7 +13,7 @@
   import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy, openSeries } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
-  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText, afrText } from './toolbox.js';
+  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText, afrText, hdrText } from './toolbox.js';
   import { nightOk, nightOf, setNight, setAv, PRESETS } from './night.js';
   import { nightPref, saveNight, avPref, saveAv } from './nightpref.js';
   import { AV_MAX, stepAv, avKey } from './avoffset.js';
@@ -42,6 +42,7 @@
   let subs = $state.raw([]); // VOD subtitle choices (subChoices)
   let nat = $state(false); // native player (dev120): no speed; night / A/V move the title to the web player
   let natFx = $state(false); // dev122: the app (npVer 4) runs night / A/V itself
+  let hdrWarn = $state(''); // dev124: HDR row warning (transcode loses HDR, TV shows other than expected)
   let fxNa = $state(false); // dev122: ...but not on this audio (bitstream the TV cannot decode: mode.fx 'na')
   let elog = $state.raw([]); // engine choices (TV app with the native bridge)
   const sv = () => vod?.np?.() || video(); // engine the subtitles (and their delay) are on
@@ -121,6 +122,8 @@
     const lv = h?.levels?.[h.currentLevel] ?? h?.levels?.[0];
     const e = vod?.eng?.();
     fxNa = f?.mode?.fx === 'na';
+    const hd = f ? hdrText(f.mode, vod?.info?.native, t) : null;
+    hdrWarn = hd?.warn || '';
     elog = e?.log?.slice(-4) || [];
     rows = infoRows({
       el: { w: v.videoWidth, h: v.videoHeight, dropped: q?.droppedVideoFrames ?? 0, total: q?.totalVideoFrames ?? 0, buf: ahead(v.buffered, v.currentTime) },
@@ -132,6 +135,7 @@
       np: f?.mode,
       st: statText(f?.stats, t, tp),
       afr: afrText(f?.mode, t),
+      hdr: hd?.text || '',
     });
     recon = !!(live && srv?.reconnecting);
     dvr = !!(live && liveState()?.dvr);
@@ -262,6 +266,7 @@
         <p class="hint">{t('tools.noInfo')}</p>
       {/if}
       {#if elog.length}<p class="hint">{#each elog as l, k (k)}{clockS(l.at)} {engText(l, t)}<br />{/each}</p>{/if}
+      {#if hdrWarn}<p class="warn">{hdrWarn}</p>{/if}
       {#if recon}<p class="warn">{t('tools.reconnecting')}</p>{/if}
     </section>
 

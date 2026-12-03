@@ -7,7 +7,7 @@ cap grammar: `v:tok,..;a:..;p:..;h:..;c:..` (lowercase, chars [a-z0-9:;,], max 5
 tokens are ignored, a missing section is empty; malformed / too long / empty = no cap (old behaviour).
   v hw video decoders   a audio decoders   p passthrough encodings   h display HDR types   c containers
 
-pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy"}:
+pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy", "hdr_src", "hdr_out", "hdr_warn"}:
   mode   direct    the native player plays the source bytes (/play?mode=direct)
          remux     existing HLS remux (video copied, audio AAC stereo): only the audio or the container is the problem
          transcode existing HLS transcode (H.264 + AAC): the video cannot be decoded (or DV without fallback)
@@ -17,8 +17,17 @@ pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy
   audio  pass (bitstream to the sink) | decode (device decoder) | aac (server AAC) | none
   hdr    dv | dvbase (DV played as its HDR10 / HLG / SDR base layer) | hdr10 | hlg | sdr
   fps    probe frame rate (frame-rate match later, S6) or None; heavy = 4K or >= 25 Mbit/s (low-RAM buffer hint)
-Rules (S0 facts): DV without a DV decoder + DV display plays its base layer only when the stream has a compatible
-one (profile 8 / 7 / compat id 1, 2, 4, 6); profile 5 (compat 0) never goes native without both -> transcode.
+  hdr_src  content format: dv<profile> (dv = profile unknown) | hdr10 | hlg | sdr                       (S7, dev124)
+  hdr_out  what the TV should show: dv | hdr10 | hlg | sdr | tonemap (the HDR type is not in `h`: the box / TV
+           maps it to what the display takes). Empty `h` = unknown display (Fire with the TV off): trust the decoder.
+  hdr_warn ''; washed (HDR10 / HLG / DV base transcoded: the server does NOT tone-map -> pale picture) | dvcolors
+           (DV without a usable base transcoded: green / purple). Only on transcode.
+Rules (S0 facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, S7):
+  DV decoder for the profile + `dv` in `h` -> DV. Else a compatible base layer (compat id 1, 2, 4, 6): profiles
+  4 / 8 / 9 / 10 play it in the player (Media3 falls back to the HEVC / AVC / AV1 decoder); profile 7 has no
+  Media3 fallback -> HLS remux (mpegts drops the DV config: the player sees plain HEVC = HDR10 base). No base
+  (profile 5, 10.0): direct only with the DV decoder for that profile (`dv` display -> DV; without -> the box's
+  DV engine maps it, hdr_out tonemap); no decoder -> transcode (wrong colours: the server cannot reshape DV).
 AV1 only with the hw `av1` token. DTS / DTS-HD / TrueHD only as passthrough (no device decode), else server AAC.
 """
 
@@ -35,6 +44,8 @@ KNOWN = {
 PASS_ONLY = frozenset({"dts", "dtshd", "truehd"})  # no device decode: passthrough or server AAC
 HLS_VIDEO = frozenset({"h264", "hevc", "mpeg2video"})  # what the HLS remux (mpegts, -c:v copy) carries
 DV_COMPAT = frozenset({1, 2, 4, 6})  # base layer = HDR10 / SDR / HLG / HDR10 (profile 7 dual layer)
+DV_BASE_HDR = {1: "hdr10", 2: "sdr", 4: "hlg", 6: "hdr10"}
+DV_PLAYER_FALLBACK = frozenset({4, 8, 9, 10})  # Media3 alt decoder: HEVC (DvheDtr 4, DvheSt 8), AVC (9), AV1 (10)
 HEAVY_BPS = 25_000_000
 
 
@@ -166,18 +177,37 @@ def _hdr(v: dict) -> str:
 
 
 def _dv(v: dict, cap: dict):
-    """DV stream -> (kind 'dv' | 'dvbase' | None, reason, has a compatible base layer)."""
+    """DV stream -> (kind, reason, base hdr). kind: dv (DV decoder + DV display) | dvbase (base layer in the
+    player) | dvremux (base layer only via the HLS remux: profile 7) | dvdec (DV decoder, no DV display, no base:
+    the box maps it) | None (transcode). base hdr = the base layer's format ('' = none)."""
     p, c = v.get("dv_profile"), v.get("dv_compat")
     if c is None:
         c = {5: 0, 7: 6, 8: 1}.get(p)
-    base = c in DV_COMPAT
+    base = DV_BASE_HDR.get(c, "") if c in DV_COMPAT else ""
+    if base and base != "sdr" and _hdr(v) != "sdr":
+        base = _hdr(v)  # the probe's own transfer wins (8.1 = smpte2084, 8.4 = arib-std-b67)
     if p is None:
-        return None, "dv_unknown", False  # an older cached probe: profile not known (refresh=1 probes again)
-    if f"dv{p}" in cap["v"] and "dv" in cap["h"]:
+        return None, "dv_unknown", base  # an older cached probe: profile not known (refresh=1 probes again)
+    dec = f"dv{p}" in cap["v"]
+    if dec and "dv" in cap["h"]:
         return "dv", "", base
     if base:
-        return "dvbase", "", base
+        return ("dvbase" if p in DV_PLAYER_FALLBACK else "dvremux"), f"dv{p}", base
+    if dec:
+        return "dvdec", "", base
     return None, ("dv5" if p == 5 else "dv_nofallback"), base
+
+
+def _out(kind: str, h: set) -> str:
+    """Content format the player renders (dv | hdr10 | hlg | sdr) + display `h` -> expected TV output."""
+    if kind == "sdr":
+        return "sdr"
+    if kind == "dv":
+        return "dv" if "dv" in h or not h else "tonemap"
+    if not h:
+        return kind  # unknown display (empty `h`, e.g. Fire with the TV off): trust the decoder
+    ok = {"hdr10": ("hdr10", "hdr10p"), "hlg": ("hlg",)}.get(kind, ())
+    return kind if any(x in h for x in ok) else "tonemap"
 
 
 def pick_native(info: dict, cap: dict) -> dict:
@@ -188,41 +218,60 @@ def pick_native(info: dict, cap: dict) -> dict:
     h = _num(v.get("height")) or 0
     w = _num(v.get("width")) or 0
     br = _num(info.get("bitrate")) or 0
+    dovi = bool(v.get("dovi"))
+    src = (f"dv{v['dv_profile']}" if type(v.get("dv_profile")) is int else "dv") if dovi else _hdr(v)
     out = {"ok": True, "mode": "direct", "reason": "ok", "audio": "none", "hdr": _hdr(v),
-           "fps": _num(v.get("fps")), "heavy": h >= 1600 or w >= 3200 or br >= HEAVY_BPS}
+           "fps": _num(v.get("fps")), "heavy": h >= 1600 or w >= 3200 or br >= HEAVY_BPS,
+           "hdr_src": src, "hdr_out": "", "hdr_warn": ""}
+    render = out["hdr"]  # what the player decodes: dv | hdr10 | hlg | sdr (dvbase -> its base format)
+
+    def done():
+        out["hdr_out"] = _out(render, cap["h"])
+        return out
 
     def server(mode, reason):
+        nonlocal render
         out["mode"], out["reason"] = mode, reason
         out["audio"] = "aac" if a else "none"
         if mode == "transcode":
             out["hdr"], out["heavy"] = "sdr", False  # H.264 8-bit, at most 1080p
+            render = "sdr"
+            if src != "sdr":  # vod.py transcode = scale + format=yuv420p: no tone-map, no DV reshaping
+                out["hdr_warn"] = "dvcolors" if dovi and not dvb and src != "dv" else "washed"
         miss = [x for x, need in (("no_h264", mode == "transcode" and "h264" not in cap["v"]),
                                   ("no_aac", bool(a) and "aac" not in cap["a"])) if need]
         if miss:
             out["ok"], out["reason"] = False, ",".join([reason] + miss)
-        return out
+        return done()
 
+    dvb = ""
     vt = video_token(v)
     if not vt or vt not in cap["v"]:
         return server("transcode", "video_" + (vt or str(v.get("codec") or "none")))
-    base = True
-    if v.get("dovi"):
-        dv, why, base = _dv(v, cap)
-        if dv is None:
+    kind = ""
+    if dovi:
+        kind, why, dvb = _dv(v, cap)
+        if kind is None:
             return server("transcode", why)
-        out["hdr"] = dv
+        if kind == "dvremux":  # profile 7: no Media3 fallback; the remux hands the player plain HEVC
+            out["hdr"], render = "dvbase", dvb
+            if v.get("codec") not in HLS_VIDEO:
+                return server("transcode", why)
+            return server("remux", why)
+        out["hdr"] = "dv" if kind in ("dv", "dvdec") else kind
+        render = dvb if kind == "dvbase" else "dv"
     aud = _audio(a, cap) if a else "none"
     cont = container_of(info.get("format"))
     if aud and cont in cap["c"]:
         out["audio"] = aud
-        return out
+        return done()
     # audio or container: HLS remux (video copied, audio AAC); mpegts carries neither every codec nor the DV
     # config record (the player then sees the HEVC base layer only)
     reason = "container" if aud else "audio_" + (audio_token(a) or str(a.get("codec") or "none"))
-    if v.get("codec") not in HLS_VIDEO or (out["hdr"] == "dv" and not base):
+    if v.get("codec") not in HLS_VIDEO or (out["hdr"] == "dv" and not dvb):
         return server("transcode", reason)
     if out["hdr"] == "dv":
-        out["hdr"] = "dvbase"
+        out["hdr"], render = "dvbase", dvb
     return server("remux", reason)
 
 

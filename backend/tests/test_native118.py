@@ -53,10 +53,14 @@ class Matrix(unittest.TestCase):
 
     def test_dv5(self):
         i = info(dv=5, compat=0, tr=None)
-        self.check(i, ONN, "transcode", "dv5", hdr="sdr", heavy=False)  # onn decodes DV, its sink has none
-        self.check(i, SONY, "direct", "ok", hdr="dv", audio="pass")
-        self.check(i, FIRE, "transcode", "dv5")  # DVHE.STN decoder, no DV display reported
-        self.check(info(dv=5, tr=None), ONN, "transcode", "dv5")  # no compat id: profile 5 = none
+        # S7 (dev124): the server transcode cannot reshape DV (green / purple) -> a DV5 decoder plays it direct;
+        # without a DV display the box's DV engine maps it (hdr_out tonemap)
+        self.check(i, ONN, "direct", "ok", hdr="dv", hdr_out="tonemap", hdr_src="dv5")
+        self.check(i, SONY, "direct", "ok", hdr="dv", audio="pass", hdr_out="dv")
+        self.check(i, FIRE, "direct", "ok", hdr="dv", hdr_out="tonemap")  # fixture h:hdr10 (no dv)
+        self.check(info(dv=5, tr=None), ONN, "direct", "ok", hdr="dv")  # no compat id: profile 5 = none
+        self.check(info(dv=5, tr=None), "v:h264,hevc10;a:aac;h:hdr10;c:mkv", "transcode", "dv5",
+                   hdr_warn="dvcolors", hdr_out="sdr")
         self.check(info(dv=5, tr=None, acodec="truehd"), SONY, "transcode", "audio_truehd")  # remux would drop DV
 
     def test_dv8(self):
@@ -66,8 +70,9 @@ class Matrix(unittest.TestCase):
         self.check(i, FIRE, "direct", "ok", hdr="dvbase", audio="decode")
         self.check(info(dv=8, compat=1, acodec="truehd"), SONY, "remux", "audio_truehd", hdr="dvbase", audio="aac")
         self.check(info(dv=8, compat=4, tr="arib-std-b67"), ONN, "direct", "ok", hdr="dvbase")
-        self.check(info(dv=7), ONN, "direct", "ok", hdr="dvbase")  # dual layer: HDR10 base
-        self.check(info(dv=10, compat=0, codec="av1"), ONN, "transcode", "dv_nofallback")
+        self.check(info(dv=7), ONN, "remux", "dv7", hdr="dvbase", hdr_out="hdr10", audio="aac")  # S7: no Media3 p7 fallback
+        self.check(info(dv=10, compat=0, codec="av1"), ONN, "direct", "ok", hdr="dv", hdr_out="tonemap")  # S7: dv10 decoder
+        self.check(info(dv=10, compat=0, codec="av1"), "v:h264,av110;a:aac;h:hdr10;c:mkv", "transcode", "dv_nofallback")
         self.check(info(dv=10, compat=1, codec="av1"), ONN, "direct", "ok", hdr="dvbase")
 
     def test_dv_unknown_profile(self):
@@ -75,7 +80,7 @@ class Matrix(unittest.TestCase):
 
     def test_hdr10_4k_fire(self):
         n = self.check(info(), FIRE, "direct", "ok", hdr="hdr10", audio="decode", heavy=True, fps=23.976)
-        self.assertEqual(set(n), {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy"})
+        self.assertEqual(set(n), {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy", "hdr_src", "hdr_out", "hdr_warn"})
         self.check(info(h=1080, w=1920, br=8_000_000, tr="bt709", pix="yuv420p"), FIRE, "direct", "ok",
                    hdr="sdr", heavy=False)
         self.check(info(h=1080, w=1920, br=30_000_000), FIRE, "direct", "ok", heavy=True)  # high bitrate
@@ -234,7 +239,7 @@ class Probe(unittest.TestCase):
         self.assertIn("dv_profile", ent)
         self.assertEqual((i["video"]["fps"], i["video"]["dv_profile"], i["video"]["dv_compat"]), (23.976, 5, 0))
         self.assertEqual(i["auto"], "transcode")  # browser pick unchanged by the new fields
-        self.assertEqual(pick(i, ONN)["reason"], "dv5")
+        self.assertEqual(pick(i, "v:h264,hevc10;a:aac;h:hdr10;c:mkv")["reason"], "dv5")  # S7: no dv5 decoder
 
 
 INFO = {"id": 5, "auto": "remux", "format": MKV, "tracks": {"audio": [], "subs": []}, **info()}
@@ -279,7 +284,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         r = await main.vod_info(self.req(b"cap=" + ONN.encode()))
         d = json.loads(r.body)
         self.assertEqual(d["native"], {"ok": True, "mode": "direct", "reason": "ok", "audio": "pass", "hdr": "hdr10",
-                                       "fps": 23.976, "heavy": True})
+                                       "fps": 23.976, "heavy": True, "hdr_src": "hdr10", "hdr_out": "hdr10", "hdr_warn": ""})
         self.assertEqual({k: v for k, v in d.items() if k != "native"}, INFO)  # rest of the answer unchanged
 
     async def test_play_no_cap_parity_and_header(self):
