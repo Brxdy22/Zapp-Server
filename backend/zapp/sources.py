@@ -159,6 +159,12 @@ class Sources:
         self.series[sid] = (time.time(), out)
         return out
 
+    def seed(self, sid, acct, eps):
+        """shows.py hands over an account's episode list it just read ({episode id: ext}): no second fetch."""
+        if len(self.eplists) > 500:
+            self.eplists.clear()
+        self.eplists[(sid, acct)] = (time.time(), eps)
+
     async def _episode_ext(self, sid, acct, rel_id, eid):
         """Extension of episode eid at that account ('' if unknown), or None when that account lacks it."""
         k = (sid, acct)

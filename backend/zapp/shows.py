@@ -6,8 +6,9 @@ episodes grouped by season for the best M3U relation (priority order),
 container extension per episode, and the relation's category. It is DB-only
 when the episodes were fetched before (refresh_interval keeps it that way for
 refresh_hours(): 6 h for a series airing now, 168 h otherwise); a series never opened in Dispatcharr is fetched from the
-provider once (Dispatcharr's own UI does the same). Episodes play through
-/proxy/vod/episode/<uuid>?m3u_account_id=<that relation's account>.
+provider once (Dispatcharr's own UI does the same). When the index counts more episodes than that list,
+the other relations (?relation_id=) fill the gaps (dev128). Episodes play through
+/proxy/vod/episode/<uuid>?m3u_account_id=<the first account that lists the episode>.
 
 TMDB: /tv/<id> (aggregate cast, content rating) and /tv/<id>/season/<n>
 (episode names, stills, plots, runtimes), cached 7 days.
@@ -34,6 +35,7 @@ REFRESH_H = 168  # Dispatcharr refreshes a series' episodes from the provider af
 ACTIVE_H = 6  # ...or this many for a series airing now (weekly shows: new episodes within hours, not a week)
 ACTIVE_DAYS = 30  # "airing now": an episode aired (or airs) within this many days
 FORCE_GAP = 60  # s between two forced refreshes of one series ("Refresh episodes")
+REL_MAX = 4  # other relations read when the best one lists fewer episodes than the index (dev128)
 AUTO_GAP = 6 * 3600  # s between two automatic completeness refreshes of one series
 FORCE_ANY = 5  # s between two forced refreshes of any series (provider + Dispatcharr rate limits)
 EP_NAME = re.compile(r"\bS\d{1,3}\s*E\d{1,4}\b\s*[-:.]?\s*(.*)$", re.I)
@@ -95,6 +97,8 @@ class Shows:
         self.auto: dict[int, float] = {}  # sid -> last automatic refresh of an incomplete list
         self.keyed: set = set()  # episode ids written to ep_keys this run
         self.on_relink = None  # main.py: drop Continue watching / History copies after episode marks moved
+        self.rels = None  # main.py: Sources._series_rels (sid -> [{account, name, rel}], Dispatcharr order)
+        self.on_eplist = None  # main.py: Sources.seed (sid, account, {episode id: ext}) -> no second list fetch
 
     # ---------- Dispatcharr ----------
     async def _info(self, sid: int):
@@ -130,15 +134,9 @@ class Shows:
         t = t if isinstance(t, dict) else {}
         return refresh_hours(airs, t.get("last") or "", t.get("status") or "")
 
-    async def _fetch(self, sid, force=False):
-        params = {"force_refresh": "true"} if force else {"refresh_interval": self._hours(sid)}
-        r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params=params, timeout=120 if force else 90)
-        if r.status_code in (400, 404):
-            return None
-        r.raise_for_status()
-        d = r.json()
-        cp = d.get("custom_properties") or {}
-        acct = (d.get("m3u_account") or {}).get("id")
+    @staticmethod
+    def _eps(d, acct):
+        """Episodes of one provider-info answer, each tagged with the account that has it."""
         eps = []
         for k, lst in (d.get("episodes") or {}).items():
             for e in lst or []:
@@ -150,7 +148,78 @@ class Shows:
                 eps.append({"id": e["id"], "uuid": e["uuid"], "s": s, "n": n, "name": _ep_name(e.get("name"), n),
                             "plot": e.get("plot") or e.get("description") or "", "air": e.get("air_date") or "",
                             "dur": e.get("duration_secs") or None, "ext": (e.get("container_extension") or "").lower(),
-                            "img": bool(e.get("movie_image"))})
+                            "img": bool(e.get("movie_image")), "account": acct, "accts": [acct] if acct else []})
+        return eps
+
+    def _want(self, sid):
+        """Episode count of the series in the local index (0 = unknown)."""
+        try:
+            row = self.db.execute("SELECT eps FROM series WHERE id=?", (sid,)).fetchone()
+        except sqlite3.Error:
+            return 0
+        return row[0] if row and row[0] else 0
+
+    async def _rel_eps(self, sid, r, params):
+        """(account, episodes) of one other relation (relation_id), or None when it fails."""
+        try:
+            x = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params={**params, "relation_id": r["rel"]},
+                                  timeout=90)
+            if x.status_code != 200:
+                return None
+            return r["account"], self._eps(x.json(), r["account"])
+        except Exception as e:
+            log.info("series %s: episodes of relation %s failed: %s", sid, r.get("rel"), e)
+            return None
+
+    async def _merge(self, sid, acct, eps, params):
+        """dev128: Dispatcharr's provider-info lists only the best relation's episodes. When the index counts
+        more episodes than that, the other relations (up to REL_MAX, in parallel) add the ones it lacks: same
+        episode id first, else same season + episode number; the best relation stays the base. Each episode
+        keeps the accounts that list it (play from the first)."""
+        try:
+            rels = await self.rels(sid)
+        except Exception as e:
+            log.info("series %s: relation list failed: %s", sid, e)
+            return eps
+        others = [r for r in rels or [] if r.get("account") != acct][:REL_MAX]
+        if not others:
+            return eps
+        got = await asyncio.gather(*(self._rel_eps(sid, r, params) for r in others))
+        byid = {e["id"]: e for e in eps}
+        byse = {}
+        for e in eps:
+            byse.setdefault((e["s"], e["n"]), e)
+        for g in got:
+            if not g:
+                continue
+            a, lst = g
+            if self.on_eplist:
+                self.on_eplist(sid, a, {e["id"]: e["ext"] for e in lst})
+            for e in lst:
+                have = byid.get(e["id"]) or (byse.get((e["s"], e["n"])) if e["n"] else None)
+                if have is not None:
+                    if have["id"] == e["id"] and a not in have["accts"]:
+                        have["accts"].append(a)
+                    continue
+                eps.append(e)
+                byid[e["id"]] = e
+                byse.setdefault((e["s"], e["n"]), e)
+        return eps
+
+    async def _fetch(self, sid, force=False):
+        params = {"force_refresh": "true"} if force else {"refresh_interval": self._hours(sid)}
+        r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params=params, timeout=120 if force else 90)
+        if r.status_code in (400, 404):
+            return None
+        r.raise_for_status()
+        d = r.json()
+        cp = d.get("custom_properties") or {}
+        acct = (d.get("m3u_account") or {}).get("id")
+        eps = self._eps(d, acct)
+        if acct and self.on_eplist:
+            self.on_eplist(sid, acct, {e["id"]: e["ext"] for e in eps})
+        if self.rels and len(eps) < self._want(sid):
+            eps = await self._merge(sid, acct, eps, params)
         eps.sort(key=lambda e: (e["s"] == 0, e["s"], e["n"], e["id"]))  # specials last
         bd = cp.get("backdrop_path") or []
         out = {
@@ -161,8 +230,8 @@ class Shows:
             "release": cp.get("releaseDate") or "", "eps": eps, "trailer": of_props(cp),
         }
         for i, e in enumerate(eps):
-            self.eps[e["id"]] = {**e, "sid": sid, "sname": out["name"], "year": out["year"], "account": acct,
-                                 "i": i}
+            self.eps[e["id"]] = {**e, "sid": sid, "sname": out["name"], "year": out["year"],
+                                 "account": e.get("account") or acct, "i": i}
         if len(self.eps) > 50000:
             self.eps.clear()
         if len(self.infos) > 500:

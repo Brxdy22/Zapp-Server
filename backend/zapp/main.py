@@ -2162,6 +2162,8 @@ async def lifespan(app):
     app.state.dvr.settings = app.state.settings  # dev104 disk guard thresholds
     app.state.sources = Sources(app.state.dc, app.state.settings, app.state.shows, app.state.vod)
     app.state.sources.limit(None)  # account connection limits: first read in the background
+    app.state.shows.rels = app.state.sources._series_rels  # dev128: episodes of the other relations
+    app.state.shows.on_eplist = app.state.sources.seed
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
