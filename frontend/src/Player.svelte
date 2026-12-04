@@ -10,6 +10,7 @@
   } from './player.svelte.js';
   import { mediaAction } from './vodkeys.js';
   import { okAct } from './chanlist.js';
+  import { holdFocus } from './backfocus.js';
   import { trailerKey, TRK } from './trgate.js';
   import { shownSpot } from './spotlight.js';
   import { cycleAspect, aspectOsd } from './aspect.js';
@@ -111,7 +112,15 @@
     if (a && a !== document.body && !mine(a)) ret = a;
     else if (!P.full) ret = null;
   };
-  const backTo = () => focus(ret?.isConnected && !mine(ret) ? ret : stage());
+  const backSpot = () => (ret?.isConnected && !mine(ret) ? ret : stage());
+  // dev127 (TV): after native full screen the WebView can drop the focus to <body> a frame later (backfocus.js)
+  let unhold = null;
+  const backTo = () => {
+    if (!TV) return focus(backSpot());
+    unhold?.();
+    const lost = (a) => !a || a === document.body || a === document.documentElement;
+    unhold = holdFocus({ spot: backSpot, alt: stage, full: () => P.full, active: () => document.activeElement, focus, raf: requestAnimationFrame, lost });
+  };
   function barFor(ms = BAR_MS) {
     bar = true;
     clearTimeout(barT);
