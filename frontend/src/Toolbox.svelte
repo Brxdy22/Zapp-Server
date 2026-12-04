@@ -21,7 +21,8 @@
 
   // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl,
   // np(): the native facade while the TV app plays (dev120), eng(): engine {n, why, arg, log}, web(why): to hls.js}
-  let { live = false, video, hls = () => null, akey, vod = null, look = 'bar' } = $props();
+  // np(): live only (dev125, F9 S9): the TV app's native player facade while the sound tile plays on it (livenative.js)
+  let { live = false, video, hls = () => null, np = () => null, akey, vod = null, look = 'bar' } = $props();
 
   let open = $state(false);
   let rows = $state.raw([]);
@@ -46,12 +47,15 @@
   let fxNa = $state(false); // dev122: ...but not on this audio (bitstream the TV cannot decode: mode.fx 'na')
   let elog = $state.raw([]); // engine choices (TV app with the native bridge)
   const sv = () => vod?.np?.() || video(); // engine the subtitles (and their delay) are on
+  const fac = () => (vod ? vod.np?.() : live ? np() : null); // native facade (VOD or live) or null
+  const fxOn = () => !vod || !!vod.npFx?.(); // native live = npVer 7: night / A/V in the app
+  const toWeb = (w) => (vod ? vod.web(w) : fac()?.web?.(w));
 
   async function show() {
     open = true;
     const v = video();
-    nat = !!vod?.np?.();
-    natFx = nat && !!vod?.npFx?.();
+    nat = !!fac();
+    natFx = nat && fxOn();
     aspect = aspectOf(akey());
     speed = v?.playbackRate || 1;
     night = nightOn0(v);
@@ -114,13 +118,13 @@
   }
   // ask: also ask the server (live) - the local numbers are cheap, read on every tick
   function refresh(ask = true) {
-    const f = vod?.np?.();
+    const f = fac();
     const v = f || video();
     if (!v) return;
     const q = v.getVideoPlaybackQuality?.();
     const h = f ? null : hls();
     const lv = h?.levels?.[h.currentLevel] ?? h?.levels?.[0];
-    const e = vod?.eng?.();
+    const e = vod ? vod.eng?.() : f?.eng;
     fxNa = f?.mode?.fx === 'na';
     const hd = f ? hdrText(f.mode, vod?.info?.native, t) : null;
     hdrWarn = hd?.warn || '';
@@ -201,22 +205,22 @@
   const nightOn0 = (v) => (nightOf(v) !== 'off' ? nightOf(v) : nightPref());
   // native player: saved, and the app applies it (npVer 4, dev122); an older app: on = the web player takes over
   const pickNight = (p) => {
-    const f = vod?.np?.();
+    const f = fac();
     if (!f) return setNight(video(), p) && ((night = p), saveNight(p));
     night = p;
     saveNight(p);
-    if (vod.npFx?.()) f.night(p);
-    else if (p !== 'off') vod.web('night');
+    if (fxOn()) f.night(p);
+    else if (p !== 'off') toWeb('night');
   };
   // dev110: A/V sync. The slider takes Left / Right (TV D-pad too: the key stops here, focus stays), -/+ buttons
   // for the mouse, Reset. A failed graph (no WebAudio) keeps the old value.
   const pickAvMs = (ms) => {
-    const f = vod?.np?.();
+    const f = fac();
     if (!f) return setAv(video(), ms) && ((av = ms), saveAv(ms));
     av = ms;
     saveAv(ms);
-    if (vod.npFx?.()) f.avDelay(ms);
-    else if (ms > 0) vod.web('av');
+    if (fxOn()) f.avDelay(ms);
+    else if (ms > 0) toWeb('av');
   };
   function avKeydown(e) {
     const n = avKey(e.key, av);
@@ -385,7 +389,7 @@
         </div>
         <p class="hint">{t('tools.avHint')}</p>
         {#if nat && !natFx}<p class="hint">{t('tools.avWeb')}</p>{/if}
-        {#if natFx && fxNa && av > 0}<p class="hint">{t('tools.fxNa')}</p><button class="wide" onclick={() => vod.web('fx')}>{t('tools.fxWeb')}</button>{/if}
+        {#if natFx && fxNa && av > 0}<p class="hint">{t('tools.fxNa')}</p><button class="wide" onclick={() => toWeb('fx')}>{t('tools.fxWeb')}</button>{/if}
       </section>
       <section>
         <b>{t('tools.night')}</b>
@@ -396,7 +400,7 @@
         </div>
         <p class="hint">{t('tools.nightHint')}</p>
         {#if nat && !natFx}<p class="hint">{t('tools.nightWeb')}</p>{/if}
-        {#if natFx && fxNa && night !== 'off'}<p class="hint">{t('tools.fxNa')}</p><button class="wide" onclick={() => vod.web('fx')}>{t('tools.fxWeb')}</button>{/if}
+        {#if natFx && fxNa && night !== 'off'}<p class="hint">{t('tools.fxNa')}</p><button class="wide" onclick={() => toWeb('fx')}>{t('tools.fxWeb')}</button>{/if}
       </section>
     {/if}
   </div>

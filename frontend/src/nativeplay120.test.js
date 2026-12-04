@@ -315,8 +315,9 @@ test('VodPlayer / VodTracks / Toolbox wiring (S3b)', () => {
   const b = src('./Toolbox.svelte');
   assert.match(b, /const sv = \(\) => vod\?\.np\?\.\(\) \|\| video\(\);/);
   assert.match(b, /eng: engText\(e, t\),\n\s*np: f\?\.mode,/);
-  assert.match(b, /vod\.web\('night'\)/);
-  assert.match(b, /vod\.web\('av'\)/);
+  assert.match(b, /toWeb\('night'\)/); // dev125: toWeb = vod.web (VOD) or the live facade's web
+  assert.match(b, /toWeb\('av'\)/);
+  assert.match(b, /const toWeb = \(w\) => \(vod \? vod\.web\(w\)/);
   // web bundle: nativeplay.js still only a dynamic import
   for (const f of ['./main.js', './App.svelte', './VodPlayer.svelte', './Toolbox.svelte', './vodtracks.svelte.js', './subfeed.js'])
     assert.doesNotMatch(src(f), /import [^(]*from '\.\/nativeplay\.js'/, f);

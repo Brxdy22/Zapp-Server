@@ -6,6 +6,7 @@
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
+    natSync, activeNp,
   } from './player.svelte.js';
   import { mediaAction } from './vodkeys.js';
   import { okAct } from './chanlist.js';
@@ -168,6 +169,10 @@
       else hideBar();
       queueMicrotask(() => (on ? focus(stage()) : backTo()));
     });
+  });
+  // dev125 (F9 S9): full screen in / out, a 2nd tile: the sound tile's engine follows (native live, livegate.js)
+  $effect(() => {
+    if (TV) void (P.full, mvOn), untrack(natSync);
   });
   // Full screen ends with the player (exited, nothing playing)
   $effect(() => {
@@ -571,7 +576,7 @@
         {/if}
         {#if act && t.ch && !t.error && !TV}
           <!-- audio/subtitle menu (lazy chunk) -->
-          <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}{#await import('./Toolbox.svelte') then M}<M.default live look="overlay" video={activeVideo} hls={activeHls} akey={() => `ch:${T[P.active].ch?.id}`} />{/await}</span>
+          <span class="trk" class:fl={!docked}>{#await import('./LiveTracks.svelte') then M}<M.default />{/await}{#await import('./Toolbox.svelte') then M}<M.default live look="overlay" video={activeVideo} hls={activeHls} np={activeNp} akey={() => `ch:${T[P.active].ch?.id}`} />{/await}</span>
         {/if}
         {#if act && t.ch && !t.error && !TV}
           <!-- bottom edge, auto-hides; docked: the tile's control bar (no native controls outside native full

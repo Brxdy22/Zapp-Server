@@ -87,10 +87,11 @@ test('reasons: honest strings (too old, not available, recording)', () => {
 
 test('wiring: Toolbox sends live to the app on npVer 4, VodPlayer passes fx + npFx + rec reason', () => {
   const s = src('./Toolbox.svelte');
-  assert.match(s, /if \(vod\.npFx\?\.\(\)\) f\.night\(p\);\s*else if \(p !== 'off'\) vod\.web\('night'\);/);
-  assert.match(s, /if \(vod\.npFx\?\.\(\)\) f\.avDelay\(ms\);\s*else if \(ms > 0\) vod\.web\('av'\);/);
+  assert.match(s, /const fxOn = \(\) => !vod \|\| !!vod\.npFx\?\.\(\)/); // dev125: VOD still asks npFx
+  assert.match(s, /if \(fxOn\(\)\) f\.night\(p\);\s*else if \(p !== 'off'\) toWeb\('night'\);/);
+  assert.match(s, /if \(fxOn\(\)\) f\.avDelay\(ms\);\s*else if \(ms > 0\) toWeb\('av'\);/);
   assert.match(s, /fxNa = f\?\.mode\?\.fx === 'na';/);
-  assert.match(s, /onclick=\{\(\) => vod\.web\('fx'\)\}>\{t\('tools\.fxWeb'\)\}/);
+  assert.match(s, /onclick=\{\(\) => toWeb\('fx'\)\}>\{t\('tools\.fxWeb'\)\}/);
   const p = src('./VodPlayer.svelte');
   assert.match(p, /const fx = npm\.fxNative\(ver\) \? \{ night: nightPref\(\), av: avPref\(\) \} : null;/);
   assert.match(p, /npFx: \(\) => !!nv && npm\.fxNative\(npm\.npVer\(\)\)/);

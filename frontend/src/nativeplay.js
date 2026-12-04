@@ -17,6 +17,8 @@
 // + mode.afr (off | sys | nofps | none | keep:<hz> | switched:<hz> | failed | '') for the toolbox.
 // dev124 (F9 S7, APK 0.8.5 = npVer 6, wiki "S7 bridge contract"): mode.hout = what the TV really shows
 // (dv | hdr10 | hlg | sdr | tonemap | '' unknown) for the toolbox HDR row; nothing sent to the app.
+// dev125 (F9 S9, APK 0.9.0 = npVer 7, wiki "S9 bridge contract"): live too (livenative.js): open.live / latency /
+// latencyMax, pos.edge (the live point in the window, -1 on VOD) and goLive() = {cmd:'live'}.
 import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
 import { clampAv } from './avoffset.js';
@@ -251,7 +253,7 @@ export class NativeVideo extends EventTarget {
   #now;
   #wall;
   #doc;
-  #c = null; // last clock {pos, dur, at, rate, run, ss, se} (ms)
+  #c = null; // last clock {pos, dur, at, rate, run, ss, se, buf, edge} (ms)
   #open = null; // last open command (a reopen after the app stopped on its own)
   #gone = false; // the app stopped native play by itself (Home, sleep): play() opens again at the spot
   #first = false;
@@ -358,7 +360,7 @@ export class NativeVideo extends EventTarget {
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, live: lv = false, latency = null, latencyMax }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
@@ -370,7 +372,7 @@ export class NativeVideo extends EventTarget {
     this.error = null;
     this.readyState = 0;
     const st = Math.max(0, Math.round(startMs));
-    this.#c = { pos: st, dur: 0, at: this.#now(), rate: 1, run: false, ss: 0, se: 0, buf: -1 };
+    this.#c = { pos: st, dur: 0, at: this.#now(), rate: 1, run: false, ss: 0, se: 0, buf: -1, edge: -1 };
     const ix = (i) => (Number.isInteger(i) && i >= 0 ? i : null);
     this.#last = { audio: ix(audio), text: ix(text) };
     this.#vo = !!vOff;
@@ -379,7 +381,9 @@ export class NativeVideo extends EventTarget {
     // open.rep: the app's own final resume report on onStop (movie / episode only)
     const r = rep && (rep.kind === 'movie' || rep.kind === 'episode') && Number.isSafeInteger(rep.id) && rep.id > 0
       ? { kind: rep.kind, id: rep.id, sid: Number.isSafeInteger(rep.sid) && rep.sid > 0 ? rep.sid : null } : null;
-    this.#open = { path, kind, fmt, startMs: st, live: false, latency: null, ...this.#last, title: String(title || '').slice(0, 200), id: this.id, rep: r };
+    this.#open = { path, kind, fmt, startMs: st, live: !!lv, latency: num(latency), ...this.#last, title: String(title || '').slice(0, 200), id: this.id, rep: r };
+    // dev125: live only (npVer 7): Media3 maxOffsetMs (VOD open unchanged)
+    if (latencyMax !== undefined) this.#open.latencyMax = num(latencyMax);
     // dev122: fx only for an app with npVer 4 (older apps: open unchanged, night / A/V never reach native there)
     if (fx) Object.assign(this.#open, { night: presetOf(fx.night), avdelay: clampAv(fx.av) });
     // dev123: fps only for an app with npVer 5 (caller passes undefined to older apps: open unchanged)
@@ -427,6 +431,7 @@ export class NativeVideo extends EventTarget {
         if (num(e.seekStart) != null) c.ss = e.seekStart;
         if (num(e.seekEnd) != null) c.se = e.seekEnd;
         if (num(e.buf) != null) c.buf = e.buf;
+        if (num(e.edge) != null) c.edge = e.edge; // dev125: live point (window ms), -1 on VOD
         // anchor: the app read pos at its Date.now() `at` (same clock as this page's); a skewed / missing at = now
         const age = num(e.at) ? this.#wall() - e.at : 0;
         c.at = this.#now() - (age > 0 && age < 2000 ? age : 0);
@@ -533,6 +538,20 @@ export class NativeVideo extends EventTarget {
     this.seeking = true;
     this.#send('seek', { ms: c.pos });
     this.#sub?.later();
+    this.#fire('seeking');
+  }
+  /** dev125 (npVer 7): the live point in the window (s), -1 = unknown / VOD. */
+  get edge() {
+    const e = this.#c?.edge;
+    return e >= 0 ? e / 1000 : -1;
+  }
+  /** dev125 (npVer 7): back to the live point (the app's seekToDefaultPosition); seeked + pos follow like a seek. */
+  goLive() {
+    const c = this.#c;
+    if (!c || this.#gone) return;
+    if (c.edge >= 0) (c.pos = c.edge), (c.at = this.#now());
+    this.seeking = true;
+    this.#send('live');
     this.#fire('seeking');
   }
   get duration() {

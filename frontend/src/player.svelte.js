@@ -21,6 +21,7 @@ import { aoStart, aoRegister } from './audioonly.svelte.js';
 import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
 import { castKind, castAlt } from './cast.svelte.js';
+import { natOk } from './livegate.js';
 
 let Hls = null;
 let hlsP = null;
@@ -134,6 +135,7 @@ const R = Array.from({ length: N }, () => ({
   sid: '', // start id: new per user start, kept by rebuilds/retries (server cool-down key)
   cool: false, // stopped by the server cool-down: started again when the page is visible
   bg: {}, // background audio watch state (wake.js bgAct)
+  nv: null, // dev125: the TV app's native player facade while this tile plays on it (livenative.js), else null
 }));
 let SID = 0;
 
@@ -196,7 +198,7 @@ export const saveTiles = () => persistTiles();
 
 function sync() {
   P.ch = T[P.active].ch;
-  const v = R[P.active].video;
+  const v = R[P.active].nv || R[P.active].video;
   P.paused = v ? v.paused : true;
 }
 
@@ -285,12 +287,14 @@ export function attach(i, el) {
     unslow(i);
   });
   el.addEventListener('emptied', () => {
+    if (r.nv) return; // dev125: emptied for the native player (livenative.js)
     unstall();
     // dev89: a stop / fatal error empties the element (load(): paused turns true with no 'pause' event), so
     // P.paused would stay false and the page would think live still plays (title page trailers never started)
     if (i === P.active) P.paused = el.paused;
   });
   el.addEventListener('pause', () => {
+    if (r.nv) return;
     unstall();
     r.wasPaused = true;
     r.pausedAt = Date.now();
@@ -385,6 +389,7 @@ export function tryPlay(i = P.active, my = R[i].token) {
 
 function stopHls(i) {
   const r = R[i];
+  if (r.nv) NL.off(i);
   unslow(i);
   r.token++;
   r.ac?.abort();
@@ -434,6 +439,9 @@ export function playIn(i, ch, rebuild = false) {
   if (!video) return;
   P.off = false;
   const cc = liveCc(ch.id); // captions turned on for this channel (session): the full build reads them
+  // dev125 (F9 S9): TV full screen, one tile, TV app with native live (npVer 7): the app's Media3 player (livenative.js)
+  if (TV && natOk({ tv: TV, full: P.full, i, active: P.active, tiles: T, cc, web: NWEB.has(ch.id), app: window.ZappApp })) return natIn(i, ch, rebuild);
+  if (r.nv) NL.off(i); // native left (Back to dock, multiview, captions): the app stops, the channel stays registered
   if (!Hls || (cc && !full)) {
     // Very first start before the player chunk arrived (usually a few ms)
     r.pend = ch;
@@ -451,37 +459,10 @@ export function playIn(i, ch, rebuild = false) {
     );
     return;
   }
-  r.pend = null;
-  r.dvr = false;
-  if (r.cur != null && r.cur !== ch.id) {
-    release(i); // zap: free the old channel now
-    // the <video> is kept: a captions track the old channel showed must not show on this one
-    for (const t of video.textTracks || []) if (t.mode === 'showing') t.mode = 'disabled';
-  }
-  r.cur = ch.id;
-  T[i].ch = ch;
+  const my = prep(i, ch, rebuild);
   applyAspect(video, aspectOf(`ch:${ch.id}`)); // picture shape kept per channel (toolbox)
   nightStart(video); // dev93: the profile's night preset (Off: one compare, nothing loaded)
-  T[i].blocked = false;
-  T[i].error = '';
-  T[i].rec = null;
-  if (!rebuild || !r.sid) {
-    r.sid = `${PAGE}${i}${(++SID).toString(36)}`;
-    r.cool = false;
-  }
-  if (!rebuild) {
-    r.tries = 0;
-    r.played = false;
-    T[i].wait = false;
-    watchSlow(i, ch);
-  }
-  if (r.hls) r.hls.destroy();
-  r.hls = null;
-  r.ac?.abort();
   const ac = (r.ac = new AbortController());
-  r.wasPaused = false;
-  const my = ++r.token;
-  r.attempts = 0;
   const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}&s=${r.sid}${liveQuery(ch.id)}`;
   applyAudio(i);
   if (Hls.isSupported()) {
@@ -560,6 +541,73 @@ export function playIn(i, ch, rebuild = false) {
   if (i === P.active) sync();
   persistTiles();
 }
+
+// Tile i takes ch (both engines): zap release, server ids, state reset, old hls.js gone. -> the new start token
+function prep(i, ch, rebuild) {
+  const r = R[i];
+  r.pend = null;
+  r.dvr = false;
+  if (r.cur != null && r.cur !== ch.id) {
+    release(i); // zap: free the old channel now
+    // the <video> is kept: a captions track the old channel showed must not show on this one
+    for (const t of r.video.textTracks || []) if (t.mode === 'showing') t.mode = 'disabled';
+  }
+  r.cur = ch.id;
+  T[i].ch = ch;
+  T[i].blocked = false;
+  T[i].error = '';
+  T[i].rec = null;
+  if (!rebuild || !r.sid) {
+    r.sid = `${PAGE}${i}${(++SID).toString(36)}`;
+    r.cool = false;
+  }
+  if (!rebuild) {
+    r.tries = 0;
+    r.played = false;
+    T[i].wait = false;
+    watchSlow(i, ch);
+  }
+  if (r.hls) r.hls.destroy();
+  r.hls = null;
+  r.ac?.abort();
+  r.ac = null;
+  r.wasPaused = false;
+  r.attempts = 0;
+  return ++r.token;
+}
+
+// dev125 (F9 S9): native live (TV only). NL = livenative.js once loaded; NWEB = channels moved to hls.js this session
+// (native failed on them). An engine switch keeps the registration (same channel, same v= + s=: no release).
+let NL = null;
+const NWEB = new Set();
+function natIn(i, ch, rebuild) {
+  const r = R[i];
+  if (!NL) {
+    r.pend = ch;
+    T[i].ch = ch;
+    if (i === P.active) sync();
+    import('./livenative.js')
+      .then(
+        (m) => (m.init({ R, T, P, NWEB, vid, playIn, unslow, reasonText, STALL_MS }), (NL = m)),
+        () => NWEB.add(ch.id) // chunk failed: this channel plays on hls.js
+      )
+      .then(() => r.pend === ch && T[i].ch === ch && playIn(i, ch, rebuild));
+    return;
+  }
+  prep(i, ch, rebuild);
+  NL.start(i, ch, rebuild);
+  if (i === P.active) sync();
+  persistTiles();
+}
+/** Full screen entered / left, a 2nd tile came or went (Player.svelte): the sound tile changes engine if the gate says so. */
+export function natSync() {
+  const i = P.active;
+  const ch = T[i].ch;
+  const r = R[i];
+  if (!TV || !ch || P.off || T[i].error || r.pend) return;
+  if (natOk({ tv: TV, full: P.full, i, active: i, tiles: T, cc: liveCc(ch.id), web: NWEB.has(ch.id), app: window.ZappApp }) !== !!r.nv) playIn(i, ch, true);
+}
+export const activeNp = () => R[P.active].nv; // Toolbox native rows (live)
 
 // Load a channel into the active tile
 export function play(ch) {
@@ -731,6 +779,7 @@ export function zapTile(i, ch) {
 }
 
 export function togglePlay() {
+  if (R[P.active].nv) return NL.toggle(P.active);
   const v = R[P.active].video;
   if (!v) return;
   if (v.paused) tryPlay(P.active);
@@ -775,6 +824,7 @@ function liveWin(r) {
 }
 export function liveState() {
   const r = R[P.active];
+  if (r.nv) return NL.state(r.nv);
   const w = liveWin(r);
   if (!w) return null;
   const v = r.video;
@@ -796,6 +846,7 @@ function onSeek(i) {
 }
 export function goLive() {
   const r = R[P.active];
+  if (r.nv) return NL.live(r.nv);
   const v = r.video;
   setDvr(r, false);
   const st = liveState();
@@ -803,6 +854,7 @@ export function goLive() {
 }
 export function seekLive(t) {
   const r = R[P.active];
+  if (r.nv) return NL.seek(r.nv, t);
   const st = liveState();
   if (!st) return;
   const to = liveTarget(t, st.start, st.live);
@@ -847,7 +899,7 @@ function wake(at) {
   if (away >= WAKE_MS) woke = Date.now();
   T.forEach((tile, i) => {
     const r = R[i],
-      v = r.video,
+      v = r.nv || r.video,
       ch = tile.ch;
     if (!ch || !v) return;
     if (r.cool && tile.error) return void playIn(i, ch); // held by the server while hidden: fresh start now

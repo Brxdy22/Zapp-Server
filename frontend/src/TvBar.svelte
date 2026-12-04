@@ -3,7 +3,7 @@
   // OK on the playing tile (docked, side spot or full screen) brings it up. Rows: channel info (full screen),
   // live rewind (jump back / forward by the skip step, LIVE; SeekBar.svelte), then play/pause, channel
   // down/up (Live page), audio/subtitles, toolbox, multiview, stop, full screen on/off (no mute: the TV's volume). data-nav-trap while up: the D-pad stays in.
-  import { P, T, togglePlay, exit, activeVideo, activeHls } from './player.svelte.js';
+  import { P, T, togglePlay, exit, activeVideo, activeHls, activeNp } from './player.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import SeekBar from './SeekBar.svelte';
   import { startPick } from './mvtv.js';
@@ -42,7 +42,7 @@
     {#if !err}
       <span class="tvtrk">{#await import('./LiveTracks.svelte') then M}<M.default look="bar" />{/await}</span>
       <!-- player toolbox: stream info, picture, sleep, Go live (lazy) -->
-      <span class="tvtrk">{#await import('./Toolbox.svelte') then M}<M.default live look="bar" video={activeVideo} hls={activeHls} akey={akey} />{/await}</span>
+      <span class="tvtrk">{#await import('./Toolbox.svelte') then M}<M.default live look="bar" video={activeVideo} hls={activeHls} np={activeNp} akey={akey} />{/await}</span>
     {/if}
     <!-- multiview: the guide picks channels (mvtv.js) -->
     <button onclick={() => startPick()} aria-label={tt('mv.addBtn')}>

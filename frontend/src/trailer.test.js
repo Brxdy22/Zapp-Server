@@ -206,5 +206,5 @@ test('Title.svelte (dev89): movies and series share one trailer path', () => {
 
 test('player (dev89): an emptied live element updates P.paused (load() fires no pause event)', () => {
   const s = src('./player.svelte.js');
-  assert.match(s, /addEventListener\('emptied', \(\) => \{\s*unstall\(\);[^}]*if \(i === P\.active\) P\.paused = el\.paused;/);
+  assert.match(s, /addEventListener\('emptied', \(\) => \{\s*if \(r\.nv\) return;[^\n]*\s*unstall\(\);[^}]*if \(i === P\.active\) P\.paused = el\.paused;/);
 });
