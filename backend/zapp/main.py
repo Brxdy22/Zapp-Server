@@ -1894,6 +1894,10 @@ async def vod_play(request):
         a = 0
     if mode == "direct" and a:
         mode = "remux"  # direct play cannot pick an audio track
+    ac = "aac"  # dev126 (F9 S5): a native player's HLS audio: copy / E-AC-3 when its device takes it (web: AAC)
+    if n is not None and n.get("ok") and mode != "direct":
+        ac = n["ac"] if not a else znative.hls_audio(info["tracks"]["audio"][a],
+                                                     znative.parse_cap(request.query_params.get("cap")))
     request.app.state.stats.note(f"v:{mid}", _pid(request))  # play log row for this profile
     if mode == "direct":
         r = await _byte_proxy(request, mid, True)
@@ -1903,7 +1907,7 @@ async def vod_play(request):
     v = _vid(request)
     vod.touch(mid, v)
     try:
-        await vod.hls_start(mid, mode, info, warm_seg(request.query_params.get("t")), a, v)
+        await vod.hls_start(mid, mode, info, warm_seg(request.query_params.get("t")), a, v, ac)
     except Overloaded as e:
         return _overloaded(e)
     except UpstreamDown as e:
@@ -1915,7 +1919,7 @@ async def vod_play(request):
         _log.warning("vod hls start %s %s failed", mid, mode, exc_info=True)
         return JSONResponse({"error": "stream start failed"}, status_code=502)
     dt = devices.dt_of(request)
-    pl = vod.playlist(info, mode, a, v)
+    pl = vod.playlist(info, mode, a, v, ac)
     h = {"Cache-Control": "no-cache", "X-Zapp-Mode": mode}
     if n is not None:
         h["X-Zapp-Native"] = znative.header(n)
@@ -1941,9 +1945,12 @@ async def vod_segment(request):
         a = _aidx(request, MAX_AUDIO) or 0
     except ValueError:
         raise HTTPException(400)
+    ac = request.query_params.get("ac", "aac")
+    if ac not in znative.HLS_AC:
+        raise HTTPException(400)
     v = _vid(request)
     try:
-        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a, v)
+        f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a, v, ac)
     except Overloaded as e:
         return _overloaded(e)
     except UpstreamDown as e:

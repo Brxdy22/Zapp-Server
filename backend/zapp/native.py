@@ -20,6 +20,10 @@ pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy
   hdr_src  content format: dv<profile> (dv = profile unknown) | hdr10 | hlg | sdr                       (S7, dev124)
   hdr_out  what the TV should show: dv | hdr10 | hlg | sdr | tonemap (the HDR type is not in `h`: the box / TV
            maps it to what the display takes). Empty `h` = unknown display (Fire with the TV off): trust the decoder.
+  ac     audio of the native player's HLS job (remux / transcode; dev126, F9 S5): copy (the device passes or
+         decodes the source AAC / AC-3 / E-AC-3: kept as is, surround + passthrough survive) | eac3 (DTS / TrueHD /
+         other multichannel -> E-AC-3 5.1 when the device passes or decodes E-AC-3) | aac (stereo AAC, as before).
+         VOD_NATIVE_AUDIO=aac turns copy / eac3 off (old behaviour). Web players never send cap: always aac.
   hdr_warn ''; washed (HDR10 / HLG / DV base transcoded: the server does NOT tone-map -> pale picture) | dvcolors
            (DV without a usable base transcoded: green / purple). Only on transcode.
 Rules (S0 facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, S7):
@@ -30,6 +34,8 @@ Rules (S0 facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, S7):
   DV engine maps it, hdr_out tonemap); no decoder -> transcode (wrong colours: the server cannot reshape DV).
 AV1 only with the hw `av1` token. DTS / DTS-HD / TrueHD only as passthrough (no device decode), else server AAC.
 """
+
+import os
 
 CAP_MAX = 512
 _CAP_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789:;,")
@@ -47,6 +53,9 @@ DV_COMPAT = frozenset({1, 2, 4, 6})  # base layer = HDR10 / SDR / HLG / HDR10 (p
 DV_BASE_HDR = {1: "hdr10", 2: "sdr", 4: "hlg", 6: "hdr10"}
 DV_PLAYER_FALLBACK = frozenset({4, 8, 9, 10})  # Media3 alt decoder: HEVC (DvheDtr 4, DvheSt 8), AVC (9), AV1 (10)
 HEAVY_BPS = 25_000_000
+TS_COPY = frozenset({"aac", "ac3", "eac3", "eac3joc"})  # audio the HLS remux (mpegts) carries as is to Media3
+HLS_AC = ("aac", "copy", "eac3")  # HLS job audio: server AAC stereo | source copied | server E-AC-3 5.1
+NATIVE_AUDIO = os.environ.get("VOD_NATIVE_AUDIO", "auto")  # auto | aac (dev126 kill switch: AAC stereo only)
 
 
 def parse_cap(s) -> dict | None:
@@ -167,6 +176,19 @@ def _audio(a: dict, cap: dict) -> str:
     return ""
 
 
+def hls_audio(a, cap: dict, opt: str | None = None) -> str:
+    """Audio of a native player's HLS job for audio stream a (probe audio or a tracks.audio entry): copy | eac3 |
+    aac (see module doc). Pure."""
+    if not isinstance(a, dict) or not a or (opt or NATIVE_AUDIO) != "auto":
+        return "aac"
+    t = audio_token(a)
+    if t in TS_COPY and _audio(a, cap):
+        return "copy"
+    if ("eac3" in cap["p"] or "eac3" in cap["a"]) and (_num(a.get("channels")) or 0) > 2:
+        return "eac3"
+    return "aac"
+
+
 def _hdr(v: dict) -> str:
     tr = str(v.get("transfer") or "").lower()
     if tr == "smpte2084":
@@ -222,7 +244,7 @@ def pick_native(info: dict, cap: dict) -> dict:
     src = (f"dv{v['dv_profile']}" if type(v.get("dv_profile")) is int else "dv") if dovi else _hdr(v)
     out = {"ok": True, "mode": "direct", "reason": "ok", "audio": "none", "hdr": _hdr(v),
            "fps": _num(v.get("fps")), "heavy": h >= 1600 or w >= 3200 or br >= HEAVY_BPS,
-           "hdr_src": src, "hdr_out": "", "hdr_warn": ""}
+           "hdr_src": src, "hdr_out": "", "hdr_warn": "", "ac": hls_audio(a, cap)}
     render = out["hdr"]  # what the player decodes: dv | hdr10 | hlg | sdr (dvbase -> its base format)
 
     def done():
@@ -232,14 +254,16 @@ def pick_native(info: dict, cap: dict) -> dict:
     def server(mode, reason):
         nonlocal render
         out["mode"], out["reason"] = mode, reason
-        out["audio"] = "aac" if a else "none"
+        ac = out["ac"]
+        out["audio"] = ("none" if not a else "aac" if ac == "aac" else _audio(a, cap) if ac == "copy"
+                        else "pass" if "eac3" in cap["p"] else "decode")
         if mode == "transcode":
             out["hdr"], out["heavy"] = "sdr", False  # H.264 8-bit, at most 1080p
             render = "sdr"
             if src != "sdr":  # vod.py transcode = scale + format=yuv420p: no tone-map, no DV reshaping
                 out["hdr_warn"] = "dvcolors" if dovi and not dvb and src != "dv" else "washed"
         miss = [x for x, need in (("no_h264", mode == "transcode" and "h264" not in cap["v"]),
-                                  ("no_aac", bool(a) and "aac" not in cap["a"])) if need]
+                                  ("no_aac", bool(a) and ac == "aac" and "aac" not in cap["a"])) if need]
         if miss:
             out["ok"], out["reason"] = False, ",".join([reason] + miss)
         return done()

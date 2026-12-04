@@ -15,6 +15,7 @@
   import { O, recheck } from './outage.svelte.js';
   import { collRoute } from './coll.js';
   import { P as PR, kidOf } from './profiles.svelte.js';
+  import { S } from './settings.svelte.js';
 
   const NAV = [
     { id: 'dashboard', key: 'dashboard', d: 'M4 18a8 8 0 1 1 16 0M12 18l4-5M3 18h18' },
@@ -113,6 +114,13 @@
     };
     addEventListener('keydown', on);
     return () => removeEventListener('keydown', on);
+  });
+
+  // dev126 (F9 S4): subtitle size / background (Settings > Player); defaults: nothing loaded, no style added
+  $effect(() => {
+    const z = S.subSize;
+    const b = S.subBg;
+    if (z !== 'm' || !b || document.getElementById('zsub')) import('./substyle.js').then((m) => m.applySub(z, b));
   });
 
   let mainEl;

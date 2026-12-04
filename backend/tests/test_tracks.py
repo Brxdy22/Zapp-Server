@@ -237,8 +237,9 @@ class Routes(unittest.TestCase):
             def _sk(self, mid, v=""):
                 return mid
 
-            async def hls_start(self, mid, mode, info, k, audio=0, v=""):
+            async def hls_start(self, mid, mode, info, k, audio=0, v="", ac="aac"):
                 calls.append((mode, audio))
+                assert ac == "aac"  # dev126: web players (no cap) keep AAC
 
             playlist = staticmethod(Vod.playlist)
             subs = Vod.subs

@@ -69,8 +69,23 @@ the public name.
 Send `X-Zapp-App: ZappTV/<versionName>` (e.g. `ZappTV/0.6.0`) on native requests; a WebView app may also end
 its user agent with `ZappTV/<versionName>` (the header wins). The server stores the last version per device
 (`devices.app`) and shows it in Settings > Devices and on the Server tab, with a "TV app older than server" hint
-when it is below the app version built with that server (`zapp.TV_APP`). `GET /api/devices` gives
-`{"devices": [{..., "app": "0.6.0" | null, "old": bool}], "tv_app": "0.6.0"}`.
+when it is below the app version built with that server (`zapp.TV_APP`, 0.9.3 since 0.6-dev126). `GET /api/devices`
+gives `{"devices": [{..., "app": "0.9.3" | null, "old": bool}], "tv_app": "0.9.3"}`.
+
+## Native player plan (0.6-dev118 .. dev126)
+
+A TV app with its own player (Media3) sends its decoder caps as `cap=` on `/api/vod/<movies|episodes>/<id>/info` and
+`/play`. Grammar: `v:<video>,..;a:<audio decoders>;p:<passthrough>;h:<display HDR>;c:<containers>` (lowercase,
+`[a-z0-9:;,]`, max 512 chars). A missing or bad `cap` gives exactly the browser answer.
+
+- `/info?cap=` adds `native`: `{ok, mode (direct|remux|transcode), reason, audio (pass|decode|aac|none), hdr, fps,
+  heavy, hdr_src, hdr_out, hdr_warn, ac}`. `ok` false = keep the web player.
+- `/play?mode=auto&cap=` plays that plan (`X-Zapp-Native: mode;reason;ok`). An explicit `mode=` wins (e.g.
+  `mode=remux` for server subtitles: text tracks as WebVTT next to the HLS segments).
+- `ac` (dev126) = audio of the HLS job (remux / transcode) for this device: `copy` (the device passes or decodes the
+  source AAC / AC-3 / E-AC-3: kept as is), `eac3` (DTS / TrueHD / other multichannel -> E-AC-3 5.1, 640 kbit/s,
+  when the device passes or decodes E-AC-3), `aac` (stereo AAC, as for browsers). Segment URLs in the playlist
+  carry `&ac=` when it is not `aac`; any other value is 400. `VOD_NATIVE_AUDIO=aac` turns copy / E-AC-3 off.
 
 ## Profile claim
 

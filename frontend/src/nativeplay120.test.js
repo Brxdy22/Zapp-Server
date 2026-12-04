@@ -299,7 +299,7 @@ test('engine line strings (toolbox) + mode rows', () => {
 test('VodPlayer / VodTracks / Toolbox wiring (S3b)', () => {
   const s = src('./VodPlayer.svelte');
   assert.match(s, /npm\.engineWhy\(\{ info, full, sub: tr\.sub, night: nightPref\(\), av: avPref\(\), ao: AO\.on, ver: npm\.npVer\(\) \}\)/);
-  assert.match(s, /tr\.native\(f, ver, plan === 'direct'\);\n\s*const use = tr\.mode\(plan\);/);
+  assert.match(s, /tr\.native\(f, ver, plan === 'direct' && !ss\);\n\s*const use = ss \? 'remux' : tr\.mode\(plan\);/);
   assert.match(s, /\.\.\.tr\.npOpen\(\), rep, vOff: AO\.on && ver >= 2/);
   assert.match(s, /const rep = \{ kind: rkind, id: \+id, sid: info\.series \?\? null \};/);
   assert.match(s, /tracks: \(\) => tr\.nd && npm\.syncTracks\(tr, nv, info\?\.tracks, nv\.tracks\)/);

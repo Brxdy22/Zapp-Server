@@ -26,6 +26,8 @@ DEFAULTS = {
     "theme": "dark",  # UI theme: "dark" (default) or "light"
     "audioLang": "",  # preferred audio language (ISO 639 code), "" = source default
     "subLang": "",  # subtitles: "" off, "on" any track, or an ISO 639 code
+    "subSize": "m",  # dev126 (F9 S4): subtitle size s | m | l | xl (web cues, TV page-drawn + native subtitles)
+    "subBg": True,  # dev126: dark box behind subtitles (False = outlined text)
     "trailers": True,  # dev81: title page trailer autoplay (web); kid profiles never
     "trailersTv": False,  # dev81: same on TV (html.tv), opt-in (second decoder + YouTube page on small devices)
     "epgOffsets": {},  # dev91: {EPG source id (str): minutes -720..720}, guide times shifted per source (guide.py)
@@ -108,6 +110,8 @@ _OK = {
     "theme": lambda v: v in ("dark", "light"),
     "audioLang": lambda v: v == "" or (type(v) is str and bool(_LANG.fullmatch(v))),
     "subLang": lambda v: v in ("", "on") or (type(v) is str and bool(_LANG.fullmatch(v))),
+    "subSize": lambda v: v in ("s", "m", "l", "xl"),
+    "subBg": lambda v: type(v) is bool,
     "trailers": lambda v: type(v) is bool,
     "trailersTv": lambda v: type(v) is bool,
     "epgOffsets": ok_offsets,

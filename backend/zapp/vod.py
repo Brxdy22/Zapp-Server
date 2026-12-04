@@ -300,8 +300,9 @@ def gap_wait(closed: dict, account, now: float, same=None, gap: float = GAP) -> 
 
 
 class HlsJob:
-    def __init__(self, vod, src: Source, mode: str, info: dict, start: int, audio: int = 0, sk=None):
+    def __init__(self, vod, src: Source, mode: str, info: dict, start: int, audio: int = 0, sk=None, ac: str = "aac"):
         self.vod = vod
+        self.ac = ac  # dev126 (F9 S5): audio out: aac (stereo, every web player) | copy | eac3 (native players only)
         self.sk = src.mid if sk is None else sk  # session key in Vod.jobs
         self.audio = audio
         self.src = src
@@ -346,7 +347,7 @@ class HlsJob:
             else:
                 cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
                         "-maxrate", TRANSCODE_MAXRATE, "-bufsize", "16M", "-profile:v", "high"]
-        cmd += ["-c:a", "aac", "-b:a", "192k", "-ac", "2",
+        cmd += self._audio_args() + [
                 # keep source timestamps so restarted segments line up with the playlist
                 "-copyts", "-start_at_zero", "-avoid_negative_ts", "disabled",
                 "-muxdelay", "0", "-muxpreload", "0",
@@ -360,6 +361,15 @@ class HlsJob:
             cmd += ["-map", f"0:s:{t['i']}", "-c:s", "webvtt", "-flush_packets", "1",
                     "-f", "webvtt", str(self.dir / f"s{t['i']}.vtt")]
         return cmd
+
+    def _audio_args(self) -> list[str]:
+        if self.ac == "copy":
+            return ["-c:a", "copy"]
+        if self.ac == "eac3":  # E-AC-3 takes at most 5.1: 7.1 (TrueHD / DTS-HD MA) folds down, 5.1 and less as is
+            aud = (self.info.get("tracks") or {}).get("audio") or []
+            ch = (aud[self.audio] if self.audio < len(aud) else self.info.get("audio") or {}).get("channels")
+            return ["-c:a", "eac3", "-b:a", "640k"] + (["-ac", "6"] if not isinstance(ch, int) or ch > 6 else [])
+        return ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
 
     async def run(self):
         self.dir.mkdir(parents=True)
@@ -1014,10 +1024,11 @@ class Vod:
 
     # ---------- HLS ----------
     @staticmethod
-    def playlist(info: dict, mode: str, audio: int = 0, v: str = "") -> bytes:
+    def playlist(info: dict, mode: str, audio: int = 0, v: str = "", ac: str = "aac") -> bytes:
         dur = float(info.get("duration") or 0)
         n = max(1, math.ceil(dur / SEG))
-        q = "&".join(x for x in (f"a={audio}" if audio > 0 else "", f"v={v}" if v else "") if x)
+        q = "&".join(x for x in (f"a={audio}" if audio > 0 else "", f"v={v}" if v else "",
+                                 f"ac={ac}" if ac != "aac" else "") if x)
         q = f"?{q}" if q else ""
         out = ["#EXTM3U", "#EXT-X-VERSION:3", f"#EXT-X-TARGETDURATION:{SEG + 4}",
                "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-MEDIA-SEQUENCE:0"]
@@ -1040,7 +1051,8 @@ class Vod:
             if n >= cap:
                 raise Overloaded(f"{n} transcodes running (max {cap})")
 
-    async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0, v: str = "") -> HlsJob:
+    async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0, v: str = "",
+                        ac: str = "aac") -> HlsJob:
         """Job for mode at segment k: reuse the running one when k is close."""
         sk = self._sk(mid, v)
         if self.down:
@@ -1056,7 +1068,7 @@ class Vod:
         sk = self._sk(mid, v)
         async with self.lock:
             job = self.jobs.get(sk)
-            if job and job.mode == mode and job.audio == audio and (job.running or job.finished):
+            if job and job.mode == mode and job.audio == audio and job.ac == ac and (job.running or job.finished):
                 p = job.produced()
                 if job.start <= k <= p + NEAR or (job.finished and job.start <= k <= p):
                     job.wanted(k)
@@ -1069,15 +1081,15 @@ class Vod:
                 self._room_for_job(sk, mode)  # again under the lock (two new plays at once)
             if src.closed:
                 raise RuntimeError("stopped")
-            job = HlsJob(self, src, mode, info, k, audio, sk)
+            job = HlsJob(self, src, mode, info, k, audio, sk, ac)
             self.jobs[sk] = job
             await job.run()
             return job
 
-    async def segment(self, mid, mode: str, k: int, audio: int = 0, v: str = "") -> Path | None:
+    async def segment(self, mid, mode: str, k: int, audio: int = 0, v: str = "", ac: str = "aac") -> Path | None:
         self.touch(mid, v)
         info = await self.info(mid, v=v)
-        job = await self.hls_start(mid, mode, info, k, audio, v)
+        job = await self.hls_start(mid, mode, info, k, audio, v, ac)
         f = job.dir / f"{k}.ts"
         t0 = time.time()
         while time.time() - t0 < SEG_WAIT:
@@ -1128,7 +1140,7 @@ class Vod:
                 return None
             log.warning("%s: no first segment %d in %.0f s, restarting ffmpeg", job.src.name, job.start,
                         time.time() - job.started)
-            new = HlsJob(self, job.src, job.mode, job.info, job.start, job.audio, job.sk)
+            new = HlsJob(self, job.src, job.mode, job.info, job.start, job.audio, job.sk, job.ac)
             new.retried = True
             new.req = job.req
             job.next = new  # other waiters follow it (they wait while the old one stops)

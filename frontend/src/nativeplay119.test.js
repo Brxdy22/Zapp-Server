@@ -206,7 +206,7 @@ test('VodPlayer: gate, cap on /info + /play, path only, fallback rules', () => {
   assert.match(s, /if \(npApp\(\) && !webOnly\) \{\n\s*const why = !full \? 'full' : m !== 'auto' \? 'mode' : window\.ZappApp\.npEnabled\?\.\(\) !== true \? 'off' : '';/);
   assert.match(s, /else if \(!\(cap = \(npm \?\?= await import\('\.\/nativeplay\.js'\)\)\.npCap\(\)\)\) engSet\(false, 'cap'\);/);
   assert.match(s, /fetch\(`\$\{base\}\/info\?v=\$\{vid\}\$\{cap \? `&cap=\$\{encodeURIComponent\(cap\)\}` : ''\}`\)/);
-  assert.match(s, /const path = `\$\{base\}\/play\?mode=auto&v=\$\{vid\}\$\{tr\.q\(\)\}&cap=/);
+  assert.match(s, /const path = `\$\{base\}\/play\?mode=\$\{ss \? 'remux' : 'auto'\}&v=\$\{vid\}\$\{tr\.q\(\)\}&cap=/);
   assert.match(s, /f\.open\(\{ path, kind, fmt: npm\.fmtOf\(use\), startMs:/);
   assert.doesNotMatch(s, /location\.origin|dt=|Bearer/); // no URL, no token to the app
   assert.match(s, /if \(h === 503\) return onBusy\(\);/);

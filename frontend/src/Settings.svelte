@@ -307,6 +307,17 @@
             </select>
           </div>
         {/each}
+        <!-- dev126 (F9 S4): subtitle look (substyle.js; TV app native subtitles from APK npVer 8) -->
+        <div class="row">
+          <div class="lbl"><b>{t('tracks.settings.subSize')}</b><small>{t('tracks.settings.subSizeHint')}</small></div>
+          <select aria-label={t('tracks.settings.subSize')} value={S.subSize} onchange={(e) => setSetting('subSize', e.currentTarget.value)}>
+            {#each ['s', 'm', 'l', 'xl'] as v (v)}<option value={v}>{t(`tracks.settings.size_${v}`)}</option>{/each}
+          </select>
+        </div>
+        <div class="row">
+          <div class="lbl"><b>{t('tracks.settings.subBg')}</b><small>{t('tracks.settings.subBgHint')}</small></div>
+          {@render toggle(S.subBg, () => setSetting('subBg', !S.subBg), t('tracks.settings.subBg'))}
+        </div>
       </section>
       {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
       <!-- dev91: EPG time offset per source (web only: TVs may not change settings) -->

@@ -41,6 +41,9 @@
   let srcName = '';
   let sub = $state.raw(null); // subfeed.js once loaded (VOD subtitles)
   let subs = $state.raw([]); // VOD subtitle choices (subChoices)
+  // dev126 (F9 S4): TV app native player drawing an embedded subtitle itself: 'text' = can move to server subtitles
+  // (delay), 'pic' = picture subtitle (no delay), '' = n/a
+  let srvSub = $state('');
   let nat = $state(false); // native player (dev120): no speed; night / A/V move the title to the web player
   let natFx = $state(false); // dev122: the app (npVer 4) runs night / A/V itself
   let hdrWarn = $state(''); // dev124: HDR row warning (transcode loses HDR, TV shows other than expected)
@@ -68,6 +71,7 @@
       sub = await import('./subfeed.js');
       delay = sub.subDelay(sv());
     } else sub = null;
+    srvSub = vod?.srvSub?.() || '';
     if (!vod) srv = null;
     else srcVod();
     place();
@@ -195,6 +199,7 @@
   async function pickSub(id) {
     vod.ctl.pickSub(id);
     subs = subs.map((c) => ({ ...c, on: c.id === id }));
+    srvSub = vod?.srvSub?.() || '';
     if (id < 0) return (sub = null);
     sub ||= await import('./subfeed.js');
     delay = sub.subDelay(sv());
@@ -349,6 +354,15 @@
             <span class="val">{delay > 0 ? '+' : ''}{delay.toFixed(2)} s</span>
             <button onclick={() => moveDelay(0.25)} aria-label={t('tools.later')}>+0.25</button>
           </div>
+        </section>
+      {:else if srvSub}
+        <!-- dev126 (F9 S4): Media3 has no subtitle offset: shifting an embedded one = server subtitles (remux) -->
+        <section>
+          <b>{t('tools.subDelay')}</b>
+          {#if srvSub === 'text'}
+            <button class="wide" onclick={() => (hide(), vod.srvSubUse())}>{t('tools.srvSubs')}</button>
+            <p class="hint">{t('tools.srvSubsHint')}</p>
+          {:else}<p class="hint">{t('tools.srvSubsPic')}</p>{/if}
         </section>
       {/if}
     {/if}

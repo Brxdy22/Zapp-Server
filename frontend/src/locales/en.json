@@ -373,6 +373,9 @@
     "aspectNext": "Next shape: {mode}",
     "speed": "Speed",
     "subDelay": "Subtitle delay",
+    "srvSubs": "Use server subtitles",
+    "srvSubsHint": "The TV player cannot shift subtitles inside the file. Server subtitles can; playback restarts at the same spot.",
+    "srvSubsPic": "Picture subtitles cannot be shifted.",
     "later": "Later",
     "earlier": "Earlier",
     "sleep": "Sleep timer",
@@ -436,7 +439,15 @@
       "subs": "Subtitles",
       "subsHint": "Movies and series: shown at the start when the title has them; forced subtitles (foreign parts only) show on their own. Live TV always starts with subtitles off: turn them on in the player.",
       "subsOff": "Off",
-      "subsAny": "On (any language)"
+      "subsAny": "On (any language)",
+      "subSize": "Subtitle size",
+      "subSizeHint": "Movies, series and live captions.",
+      "size_s": "Small",
+      "size_m": "Medium",
+      "size_l": "Large",
+      "size_xl": "Extra large",
+      "subBg": "Subtitle background",
+      "subBgHint": "Dark box behind the text. Off: outlined text only."
     }
   },
   "keys": {

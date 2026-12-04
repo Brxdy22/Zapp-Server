@@ -54,10 +54,12 @@ class Real(unittest.TestCase):
         i = info(dv=7, compat=6)
         for cap in (ONN, SONY, FIRE):
             n = self.check(i, cap, "remux", "dv7", "dvbase", "hdr10")
-            self.assertEqual(n["audio"], "aac")
+            self.assertEqual((n["audio"], n["ac"]), ("decode" if cap == FIRE else "pass", "copy"))  # dev126: E-AC-3 kept
         self.check(i, SONY.replace("dv9;", "dv9,dv7;"), "direct", "ok", "dv", "dv")  # a TV with a p7 decoder
         self.check(info(dv=7, compat=6, fmt="avi"), ONN, "remux", "dv7", "dvbase", "hdr10")
-        self.check(i, ONN.replace("aac,", ""), "remux", "dv7,no_aac", "dvbase", "hdr10", ok=False)
+        self.check(i, ONN.replace("aac,", ""), "remux", "dv7", "dvbase", "hdr10")  # dev126: E-AC-3 copied, no AAC needed
+        self.check(info(dv=7, compat=6, acodec="opus"), "v:hevc,hevc10;a:ac3;h:hdr10;c:mkv", "remux", "dv7,no_aac",
+                   "dvbase", "hdr10", ok=False)
 
     def test_dv_other(self):
         self.check(info(dv=10, compat=1, codec="av1"), ONN, "direct", "ok", "dvbase", "hdr10")

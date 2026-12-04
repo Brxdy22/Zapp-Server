@@ -56,6 +56,9 @@
   let nv = null; // native facade while it plays
   let npm = null; // nativeplay.js once loaded (TV app with the np bridge + its Native (beta) switch only)
   let webOnly = false; // native failed before a first frame (or left full screen): this title stays on hls.js
+  // dev126 (F9 S4): user asked for server subtitles (to shift an embedded one): native plays the HLS remux (the
+  // server writes the text track as WebVTT, audio copied when the TV takes it) instead of direct, for this title
+  let srvSub = false;
   // TV app with the np bridge (a web browser stops at TV: one const)
   const npApp = () => TV && !rec && typeof window.ZappApp?.np === 'function';
   // dev120 (F9 S3b): engine of this play + why web (toolbox "Player" row + its short log; TV app with the bridge only)
@@ -443,19 +446,22 @@
     const plan = info.native.mode;
     const ver = npm.npVer();
     const f = (nv = video = new npm.NativeVideo());
-    tr.native(f, ver, plan === 'direct');
-    const use = tr.mode(plan);
+    const ss = srvSub && plan === 'direct'; // dev126: direct plan, server subtitles asked: remux
+    tr.native(f, ver, plan === 'direct' && !ss);
+    const use = ss ? 'remux' : tr.mode(plan);
     used = use;
     if (!retrying) status = tt('vod.starting');
     for (const t in npEv) f.addEventListener(t, npEv[t]);
     engSet(true, '', `${use}${info.native.reason && info.native.reason !== 'ok' ? ` (${info.native.reason})` : ''}`);
-    const path = `${base}/play?mode=auto&v=${vid}${tr.q()}&cap=${encodeURIComponent(cap)}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
+    const path = `${base}/play?mode=${ss ? 'remux' : 'auto'}&v=${vid}${tr.q()}&cap=${encodeURIComponent(cap)}${use !== 'direct' && resumeAt > 0 ? `&t=${Math.floor(resumeAt)}` : ''}`;
     const rep = { kind: rkind, id: +id, sid: info.series ?? null };
     // dev122 (npVer 4): night preset + A/V delay go along and run in the app (older apps never get here with them on)
     const fx = npm.fxNative(ver) ? { night: nightPref(), av: avPref() } : null;
     // dev123 (npVer 5): probe fps for the app's frame-rate match (older apps: no field)
     const fps = npm.afrNative(ver) ? (info.native.fps ?? null) : undefined;
-    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps })) {
+    // dev126 (npVer 8, APK not built yet): caption style for the app's SubtitleView (older apps: no field)
+    const sub = npm.subNative(ver) ? { size: S.subSize, bg: S.subBg } : undefined;
+    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps, sub })) {
       tr.attach(f, use);
       f.play();
     }
@@ -474,6 +480,16 @@
     const net = e.code === 'network' || e.code === 'source';
     fail(kindOf({ status: h, net, started: startMs > 0 }), tt(h || net ? 'vod.err.network' : 'vod.err.generic'), `native ${e.code}${h ? ` (HTTP ${h})` : ''} ${e.name}`,
       h === 502 ? upOf(jsonOf({ responseText: e.body })) : {});
+  }
+  // dev126 (F9 S4): native direct drawing an embedded subtitle: 'text' (server subtitles can shift it) | 'pic' | ''
+  function srvSubOf() {
+    const s = nv && video === nv && tr.nd && tr.sub >= 0 ? tr.subs[tr.sub] : null;
+    return !s || s.online ? '' : s.text ? 'text' : 'pic';
+  }
+  function srvSubUse() {
+    if (srvSubOf() !== 'text') return;
+    srvSub = true; // engine log then shows "remux" for this start
+    pickMode(mode);
   }
   // Native off for this title: hls.js reopens at the same spot (toast: "Web player used")
   function toWeb(toast, why = 'err', arg = '') {
@@ -1261,7 +1277,7 @@
           <span class="grow"></span>
           <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
           {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
-          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, npFx: () => !!nv && npm.fxNative(npm.npVer()), eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w) }} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, npFx: () => !!nv && npm.fxNative(npm.npVer()), eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w), srvSub: srvSubOf, srvSubUse }} />{/await}{/if}
           {#if !TV}
             <!-- web only: a TV shows and sets the volume itself -->
             <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>

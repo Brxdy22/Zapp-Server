@@ -68,9 +68,10 @@ class Matrix(unittest.TestCase):
         self.check(i, ONN, "direct", "ok", hdr="dvbase", audio="pass")
         self.check(i, SONY, "direct", "ok", hdr="dv")
         self.check(i, FIRE, "direct", "ok", hdr="dvbase", audio="decode")
-        self.check(info(dv=8, compat=1, acodec="truehd"), SONY, "remux", "audio_truehd", hdr="dvbase", audio="aac")
+        self.check(info(dv=8, compat=1, acodec="truehd"), SONY, "remux", "audio_truehd", hdr="dvbase", audio="pass",
+                   ac="eac3")  # dev126 (S5): TrueHD -> server E-AC-3 5.1, passed through
         self.check(info(dv=8, compat=4, tr="arib-std-b67"), ONN, "direct", "ok", hdr="dvbase")
-        self.check(info(dv=7), ONN, "remux", "dv7", hdr="dvbase", hdr_out="hdr10", audio="aac")  # S7: no Media3 p7 fallback
+        self.check(info(dv=7), ONN, "remux", "dv7", hdr="dvbase", hdr_out="hdr10", audio="pass", ac="copy")  # S7: no Media3 p7 fallback
         self.check(info(dv=10, compat=0, codec="av1"), ONN, "direct", "ok", hdr="dv", hdr_out="tonemap")  # S7: dv10 decoder
         self.check(info(dv=10, compat=0, codec="av1"), "v:h264,av110;a:aac;h:hdr10;c:mkv", "transcode", "dv_nofallback")
         self.check(info(dv=10, compat=1, codec="av1"), ONN, "direct", "ok", hdr="dvbase")
@@ -80,7 +81,7 @@ class Matrix(unittest.TestCase):
 
     def test_hdr10_4k_fire(self):
         n = self.check(info(), FIRE, "direct", "ok", hdr="hdr10", audio="decode", heavy=True, fps=23.976)
-        self.assertEqual(set(n), {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy", "hdr_src", "hdr_out", "hdr_warn"})
+        self.assertEqual(set(n), {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy", "hdr_src", "hdr_out", "hdr_warn", "ac"})
         self.check(info(h=1080, w=1920, br=8_000_000, tr="bt709", pix="yuv420p"), FIRE, "direct", "ok",
                    hdr="sdr", heavy=False)
         self.check(info(h=1080, w=1920, br=30_000_000), FIRE, "direct", "ok", heavy=True)  # high bitrate
@@ -94,9 +95,9 @@ class Matrix(unittest.TestCase):
 
     def test_dts(self):
         i = info(acodec="dts", aprof="DTS")
-        self.check(i, ONN, "remux", "audio_dts", audio="aac", hdr="hdr10", heavy=True)  # decoder alone: not used
+        self.check(i, ONN, "remux", "audio_dts", audio="pass", ac="eac3", hdr="hdr10", heavy=True)  # decoder alone: not used
         self.check(i, SONY, "direct", "ok", audio="pass")
-        self.check(i, FIRE, "remux", "audio_dts", audio="aac")
+        self.check(i, FIRE, "remux", "audio_dts", audio="decode", ac="eac3")  # Fire: E-AC-3 decoder, no passthrough
         ma = info(acodec="dts", aprof="DTS-HD MA")
         self.check(ma, SONY, "direct", "ok", audio="pass")
         self.check(ma, ONN, "remux", "audio_dtshd")
@@ -260,7 +261,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
 
         self.started = []
         vod = SimpleNamespace(info=vinfo, proxy=proxy, hls_start=hls_start, touch=lambda *a: None,
-                              playlist=lambda info, mode, a, v: b"#EXTM3U\n")
+                              playlist=lambda info, mode, a, v, ac="aac": b"#EXTM3U\n")
         self.st = SimpleNamespace(vod=vod, playback=SimpleNamespace(resume_of=lambda *a: None),
                                   stats=SimpleNamespace(note=lambda *a: None))
 
@@ -284,7 +285,8 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         r = await main.vod_info(self.req(b"cap=" + ONN.encode()))
         d = json.loads(r.body)
         self.assertEqual(d["native"], {"ok": True, "mode": "direct", "reason": "ok", "audio": "pass", "hdr": "hdr10",
-                                       "fps": 23.976, "heavy": True, "hdr_src": "hdr10", "hdr_out": "hdr10", "hdr_warn": ""})
+                                       "fps": 23.976, "heavy": True, "hdr_src": "hdr10", "hdr_out": "hdr10", "hdr_warn": "",
+                                       "ac": "copy"})
         self.assertEqual({k: v for k, v in d.items() if k != "native"}, INFO)  # rest of the answer unchanged
 
     async def test_play_no_cap_parity_and_header(self):

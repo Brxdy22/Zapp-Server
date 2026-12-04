@@ -74,6 +74,10 @@ export const useNative = (o) => !engineWhy(o);
 export const fxNative = (ver) => ver >= 4;
 /** npVer 5: the app matches the TV refresh rate to open.fps. */
 export const afrNative = (ver) => ver >= 5;
+/** npVer 8 (APK not built yet, wiki "S4 caption style contract"): the app styles its SubtitleView from open.sub. */
+export const subNative = (ver) => ver >= 8;
+/** open.sub: {size: s|m|l|xl, bg: bool} from Settings > Player (bad values: m / true). */
+export const subOf = (o) => ({ size: ['s', 'm', 'l', 'xl'].includes(o?.size) ? o.size : 'm', bg: o?.bg !== false });
 /** open.fps: probe frame rate 1 < fps <= 200, 3 decimals; else null (the app then reads the stream). */
 export const fpsOf = (f) => (Number.isFinite(+f) && f !== null && +f > 1 && +f <= 200 ? Math.round(+f * 1000) / 1000 : null);
 
@@ -360,7 +364,7 @@ export class NativeVideo extends EventTarget {
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, live: lv = false, latency = null, latencyMax }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, sub, live: lv = false, latency = null, latencyMax }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
@@ -388,6 +392,8 @@ export class NativeVideo extends EventTarget {
     if (fx) Object.assign(this.#open, { night: presetOf(fx.night), avdelay: clampAv(fx.av) });
     // dev123: fps only for an app with npVer 5 (caller passes undefined to older apps: open unchanged)
     if (fps !== undefined) this.#open.fps = fpsOf(fps);
+    // dev126: caption style only for an app with npVer 8 (caller passes undefined to older apps: open unchanged)
+    if (sub !== undefined) this.#open.sub = subOf(sub);
     const d = this.#doc;
     if (d) {
       if (!styled && d.head) {

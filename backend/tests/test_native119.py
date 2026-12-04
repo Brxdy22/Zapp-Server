@@ -27,7 +27,7 @@ class Play(unittest.IsolatedAsyncioTestCase):
 
         self.started = []
         vod = SimpleNamespace(info=vinfo, proxy=proxy, hls_start=hls_start, touch=lambda *a: None,
-                              playlist=lambda info, mode, a, v: f"#EXTM3U\n#{mode} a={a}\n".encode())
+                              playlist=lambda info, mode, a, v, ac="aac": f"#EXTM3U\n#{mode} a={a}\n".encode())
         self.st = SimpleNamespace(vod=vod, playback=SimpleNamespace(resume_of=lambda *a: None),
                                   stats=SimpleNamespace(note=lambda *a: None))
 

@@ -86,6 +86,7 @@ All config comes from environment variables.
 | `VOD_GPU` | `off` = never try NVENC for transcodes; `auto` uses it when the GPU works | `auto` |
 | `VOD_MAXRATE` | Max video bitrate of transcodes | `8M` |
 | `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
+| `VOD_NATIVE_AUDIO` | TV app native player, movies that need a remux: `auto` keeps AC-3 / E-AC-3 / AAC as is and turns DTS / TrueHD into E-AC-3 5.1 when the TV takes it; `aac` = stereo AAC like browsers | `auto` |
 | `DISPATCHARR_SYNC` | Dispatcharr favourites sync (shared with AerioTV): `on` (two-way), `read` (pull only) or `off`. The old name `AERIO_SYNC` still works as a deprecated fallback; `DISPATCHARR_SYNC` wins when both are set | `on` |
 | `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read token) for title pages, genres, popularity and theme search | none |
 | `ZAPP_PUBLIC_URL` | Public base URL used in pairing links and QR codes, e.g. `https://zapp.example.com` | from the request |
@@ -185,7 +186,7 @@ Architecture and performance rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): architecture, modules, performance rules
 - [docs/I18N.md](docs/I18N.md): translations
 - [docs/MIGRATIONS.md](docs/MIGRATIONS.md): database schema versions
-- [docs/DEVICE_API.md](docs/DEVICE_API.md): TV pairing and device API
+- [docs/DEVICE_API.md](docs/DEVICE_API.md): TV pairing, device API, native player plan (`cap=`)
 
 ## License
 
