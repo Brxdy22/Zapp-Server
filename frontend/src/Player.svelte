@@ -2,7 +2,7 @@
   import { UI } from './settings.svelte.js';
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
-  import { TV, zoom, dpadZaps } from './tv.js';
+  import { TV, zoom, dpadZaps, NOPOSTER } from './tv.js';
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
@@ -20,6 +20,7 @@
   import { AO } from './audioonly.svelte.js';
   import { lt } from './c3.svelte.js';
   import { t as tt, lazy } from './i18n.svelte.js';
+  import Loader from './Loader.svelte';
   import { openActs } from './watch.svelte.js';
   import { isFav, toggleFav } from './data.svelte.js';
   import { DV, recNow, askWatch, record, extendRec, stopRec, cancelRec } from './dvr.svelte.js';
@@ -534,7 +535,7 @@
         aria-label={tt(act ? 'player.tileActive' : 'player.tileSelect', { n: i + 1, name: t.ch?.name ?? tt('player.empty') })}
       >
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video bind:this={videos[i]} class:aohide={act && AO.on && t.ch} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} use:castWatch controlslist={TV ? 'nodownload noplaybackrate noremoteplayback' : 'nodownload noplaybackrate'} disableremoteplayback={TV || undefined} autoplay playsinline></video>
+        <video bind:this={videos[i]} poster={NOPOSTER} class:aohide={act && AO.on && t.ch} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} use:castWatch controlslist={TV ? 'nodownload noplaybackrate noremoteplayback' : 'nodownload noplaybackrate'} disableremoteplayback={TV || undefined} autoplay playsinline></video>
         {#if act && AO.on && t.ch}
           <!-- dev110 (F2): audio only (Toolbox): logo + channel + airing programme, the sound plays on -->
           {#await import('./AudioOnly.svelte') then M}<M.default img={t.ch.logo_id ? `/api/logo/${t.ch.logo_id}` : null} title={t.ch.name} info={() => aoLive(t.ch?.id)} onclick={(e) => vidClick(e, i)} />{/await}
@@ -624,6 +625,9 @@
           <button class="overlay" onclick={() => tryPlay(i)} aria-label={tt('player.play')}>
             <svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" /></svg>
           </button>
+        {:else if t.load && t.ch && !(act && AO.on)}
+          <!-- dev129: start screen until the first frame (both engines) -->
+          <Loader img={t.ch.logo_id ? `/api/logo/${t.ch.logo_id}` : null} title={t.ch.name} />
         {/if}
       </div>
     {/each}

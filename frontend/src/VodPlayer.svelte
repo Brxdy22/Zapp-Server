@@ -13,7 +13,7 @@
   // title page asked "Play from start" (FS); a mode switch keeps the current spot.
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
-  import { TV, zoom } from './tv.js';
+  import { TV, zoom, NOPOSTER } from './tv.js';
   import { vodBuf } from './tvbuf.js';
   import { keepsLevel } from './tvvol.js';
   import { openActs } from './watch.svelte.js';
@@ -31,6 +31,7 @@
   import { nightStart, nightPref, avPref } from './nightpref.js';
   import { AO, aoRegister, aoStart } from './audioonly.svelte.js';
   import { aoImg } from './audioonly.js';
+  import Loader from './Loader.svelte';
   import { createRetry, kindOf, upOf, STALL_MS, STEADY_MS, START_MS } from './vodretry.js';
   import { followPlay } from './moved.js';
   import { P as PR } from './profiles.svelte.js';
@@ -1152,6 +1153,7 @@
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
       bind:this={vel}
+      poster={NOPOSTER}
       class:aohide={AO.on}
       use:vodMedia={name}
       use:castWatch
@@ -1180,7 +1182,10 @@
           onclick={toggle}
         />{/await}
     {/if}
-    {#if status || buffering}
+    {#if status && !startMs && !error && !AO.on}
+      <!-- dev129: start screen until the first frame (both engines) -->
+      <Loader img={aoImg(info?.poster ?? seed.get(rec ? `rec:${id}` : `movie:${id}`)?.poster)} title={name} text={status} />
+    {:else if status || buffering}
       <div class="center">{status || tt('vod.buffering')}</div>
     {/if}
     {#if note}<div class="note" role="status">{note}</div>{/if}

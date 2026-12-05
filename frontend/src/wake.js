@@ -6,9 +6,12 @@ export const WAKE_MS = 30000; // shorter spells: nothing to check
  * away: ms hidden; paused: the video is paused now; pausedAt: when it paused (0 = never); hiddenAt: when the page hid.
  * 'none': short spell, or a pause the user made before leaving (kept). 'restart': paused while away (the system did
  * it, the server dropped the idle channel since): fresh start. 'check': it says it plays: restart if it does not
- * move within a few seconds (stale decoder / dead connection after sleep).
+ * move within a few seconds (stale decoder / dead connection after sleep). gone: a native tile the app stopped.
  */
-export function wakeAct(away, paused, pausedAt, hiddenAt, min = WAKE_MS) {
+export function wakeAct(away, paused, pausedAt, hiddenAt, min = WAKE_MS, gone = false) {
+  // dev129: the TV app stopped native play while hidden (sleep / Home: onStop releases the player): restart at any
+  // spell length (a 20 s sleep left live paused). A pause made before leaving (pausedAt < hiddenAt) stays.
+  if (gone && paused && hiddenAt > 0) return pausedAt >= hiddenAt ? 'restart' : 'none';
   if (!(away >= min)) return 'none';
   if (paused) return pausedAt >= hiddenAt ? 'restart' : 'none';
   return 'check';

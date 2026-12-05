@@ -108,6 +108,7 @@ class Tile {
   blocked = $state(false);
   autoMuted = $state(false);
   wait = $state(false); // live stalled > STALL_MS while meant to play: "Reconnecting..." chip
+  load = $state(false); // dev129: start screen (Loader.svelte) until the first frame; cleared with the slow watch
   slow = $state(false); // cold start with no picture after SLOW_MS: "Still trying" note + Retry (no endless spinner)
   rec = $state.raw(null); // dev97: start refused because a recording holds the slot: { id, title } (Stop recording)
   src = $state.raw(null); // while slow: { n, m } = Dispatcharr source n of m (GET /api/live/<id>/source), else null
@@ -316,6 +317,7 @@ function unslow(i) {
   R[i].slow = R[i].sp = 0;
   if (T[i].slow) T[i].slow = false;
   if (T[i].src) T[i].src = null;
+  if (T[i].load) T[i].load = false;
 }
 function watchSlow(i, ch) {
   unslow(i);
@@ -566,6 +568,7 @@ function prep(i, ch, rebuild) {
     r.played = false;
     T[i].wait = false;
     watchSlow(i, ch);
+    T[i].load = true;
   }
   if (r.hls) r.hls.destroy();
   r.hls = null;
@@ -903,7 +906,7 @@ function wake(at) {
       ch = tile.ch;
     if (!ch || !v) return;
     if (r.cool && tile.error) return void playIn(i, ch); // held by the server while hidden: fresh start now
-    const act = wakeAct(away, v.paused, r.wasPaused ? r.pausedAt : 0, at);
+    const act = wakeAct(away, v.paused, r.wasPaused ? r.pausedAt : 0, at, WAKE_MS, !!r.nv?.gone);
     if (act === 'restart') return playIn(i, ch, true);
     if (act !== 'check') return;
     const t0 = v.currentTime,

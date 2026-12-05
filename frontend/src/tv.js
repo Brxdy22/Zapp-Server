@@ -40,3 +40,7 @@ export function dpadZaps() {
   } catch {}
   return chMode(v, typeof navigator === 'undefined' ? '' : navigator.userAgent) === 'dpad';
 }
+// dev129: poster of the player <video> elements: a 1x1 transparent GIF. Android WebView draws its default poster (a
+// big grey play glyph, stretched to the element) on an empty <video> with none: after the TV app stopped native play
+// (sleep / Home) the page turned opaque and that glyph filled the screen. Black stage instead.
+export const NOPOSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
