@@ -49,6 +49,8 @@ GRACE = 1.5  # after the last viewer released (quick zap back / reload reuses th
 VIEWER_TTL = 30  # viewer with no playlist request this long is dropped
 WAIT = 15  # max playlist wait on cold start (under hls.js 20 s manifest timeout)
 GIVE_UP = 12  # stop waiting for real-time pace after this long
+BURST_IDLE = 0.4  # newest segment idle this long = backlog burst over (real-time pace)
+START_POLL = 0.1  # cold-start playlist poll (stat/listdir only)
 BUSY_HOLD = 5  # repeat a "busy" answer this long without asking upstream again
 # Upstream failover. Stall = silence (no bytes), never elapsed time. A dead read is closed and reopened on the
 # same URL (Dispatcharr shares one provider connection per channel: never an extra provider slot); a 503 "channel
@@ -842,14 +844,14 @@ class Live:
     def _caught_up(self, job, text: str) -> bool:
         """A fresh start first gets the upstream backlog in a burst. Serve the
         playlist only once segments arrive at real-time pace (newest segment
-        file idle > 0.8 s, or a > 1 s gap between the last two), else players
+        file idle > BURST_IDLE s, or a > 1 s gap between the last two), else players
         would start on old backlog segments and stay far behind live."""
         if job.caught_up:
             return True
         if _nsegs(text) >= 1:
             mt = sorted((p.stat().st_mtime for p in job.dir.glob("*.ts")), reverse=True)
             now = time.time()
-            if mt and (now - mt[0] > 0.8 or (len(mt) >= 2 and mt[0] - mt[1] > 1.0)):
+            if mt and (now - mt[0] > BURST_IDLE or (len(mt) >= 2 and mt[0] - mt[1] > 1.0)):
                 job.caught_up = True
         if time.time() - job.started > GIVE_UP:
             job.caught_up = True
@@ -892,7 +894,7 @@ class Live:
                 return composed(job, text), None
             if not job.alive:
                 return None, job.fail or {"reason": "no data"}
-            await asyncio.sleep(0.2)
+            await asyncio.sleep(START_POLL)
         return None, {"reason": "no data"}
 
     def tracks(self, uuid: str) -> dict:
