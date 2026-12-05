@@ -51,7 +51,7 @@ from .sync import FavSync
 from .dwatch import DWatch
 from .backstop import Backstop, is404
 from .tmdb import IMG_CC, Tmdb
-from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, UpstreamDown, Vod, ok_viewer
+from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, SourceMoved, UpstreamDown, Vod, ok_viewer
 
 _log = logging.getLogger("zapp")
 
@@ -1387,6 +1387,8 @@ async def _gone(request, mid):
 
 async def vod_info(request):
     mid = _key(request)
+    if getattr(request.app.state.vod, "moved", None):
+        request.app.state.vod.was_moved(mid, _vid(request))  # dev131: a fresh start: the moved mark is done
     try:
         info = await request.app.state.vod.info(mid, refresh=request.query_params.get("refresh") == "1",
                                                 v=_vid(request))
@@ -1594,6 +1596,12 @@ def _held(e):
     return JSONResponse({"error": "provider error", "reason": "upstream", "status": e.status, "retry": w,
                          "tries": e.fails}, status_code=502,
                         headers={"Cache-Control": "no-store", "Retry-After": str(w)})
+
+
+def _src_moved():
+    """dev131: 409 = this title moved to a faster source under the player: it re-sources at the same spot."""
+    return JSONResponse({"error": "source moved", "reason": "moved"}, status_code=409,
+                        headers={"Cache-Control": "no-store"})
 
 
 def _overloaded(e):
@@ -1871,6 +1879,8 @@ async def vod_play(request):
         a = _aidx(request, MAX_AUDIO) or 0
     except ValueError:
         raise HTTPException(400)
+    if getattr(vod, "moved", None) and vod.was_moved(mid, _vid(request)):
+        return _src_moved()
     try:
         info = await vod.info(mid, v=_vid(request))
     except SourceBusy as e:
@@ -1951,6 +1961,8 @@ async def vod_segment(request):
     v = _vid(request)
     try:
         f = await request.app.state.vod.segment(_key(request), mode, request.path_params["seq"], a, v, ac)
+    except SourceMoved:
+        return _src_moved()
     except Overloaded as e:
         return _overloaded(e)
     except UpstreamDown as e:

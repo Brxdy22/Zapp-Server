@@ -540,6 +540,7 @@
     "switching": "Switching source…",
     "notUsed": "{name} could not play this title: another source plays instead.",
     "failedNext": "{name} would not play: trying the next source.",
+    "faster": "Switched to a faster source",
     "busy": "Source busy: {name} has no free connection right now.",
     "busyHint": "Retry in a moment, or pick another source.",
     "actual": "Source busy, playing {name}",

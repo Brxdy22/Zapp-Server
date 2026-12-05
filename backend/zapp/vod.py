@@ -61,9 +61,16 @@ MAX_JOBS = max(1, int(os.environ.get("VOD_MAX_JOBS", "6") or 6))
 MAX_TRANSCODE = int(os.environ.get("VOD_MAX_TRANSCODE", "0") or 0)  # 0 = auto: 4 with NVENC, 2 with libx264
 
 
+_TASKS: set = set()  # dev131: running slow-switch tasks (kept referenced)
+
+
 def ok_viewer(v) -> str:
     """?v= viewer id of a player (short [a-z0-9]), else "" (old clients: shared per-title session)."""
     return v if isinstance(v, str) and 0 < len(v) <= 24 and v.isalnum() and v.isascii() else ""
+
+
+class SourceMoved(Exception):
+    """dev131: the title moved to a faster source under this viewer: the player re-sources at the same spot."""
 
 
 class Overloaded(Exception):
@@ -103,6 +110,15 @@ FIRST_SILENT = 15  # for this long (wedged, not just slow: a slow one keeps its 
 STALL = 8  # dev78: an open upstream response silent this long is reopened at the byte it stopped on
 STALL_REOPENS = 3  # ... this many times in a row, then the response ends (ffmpeg reconnects or the job fails)
 STALL_OK = 1 << 20  # bytes after a reopen that count as flowing again (the reopen count starts over)
+# dev131 slow-source failover (Auto only, another source with a free slot): SLOW_STALLS stalls within SLOW_STALL_WIN s,
+# or upstream throughput under SLOW_FRAC of the file's average bitrate over SLOW_WIN s of time spent waiting on
+# upstream (our own reader pausing never counts), or a BUSY answer mid-play -> the title moves to the next source
+# at the same spot (sources.py slow(): the slow one is skipped for that title SLOW_TTL). Counters only.
+SLOW_STALLS = 2
+SLOW_STALL_WIN = 120
+SLOW_WIN = 30
+SLOW_FRAC = 0.6
+MOVED_KEEP = 120  # s a "your source moved" mark waits for that viewer's next request (409 -> player re-sources)
 PROBE_TIMEOUT = 45
 PAGE_SIZE = 60
 LIST_TTL = 900
@@ -184,6 +200,10 @@ class Source:
         self.opens = 0
         self.rx = 0  # dev78: bytes in from upstream (all responses), and when the last ones came
         self.rx_at = 0.0
+        self.stalls: list = []  # dev131: recent stall times (slow-source failover)
+        self.up_t = 0.0  # dev131: s spent waiting on upstream / bytes in, this measuring window
+        self.up_b = 0
+        self.slow = False  # dev131: a slow-source switch was asked for (once per session)
 
     async def _drop_cur(self):
         r, self.cur = self.cur, None
@@ -498,6 +518,9 @@ class Vod:
         self.quality = None  # set by main: quality.Quality (badges from the probes played titles get anyway)
         self.picked = None  # set by sources.py: async key -> the account picked by hand (None: auto / order)
         self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
+        self.slowed = None  # dev131: set by sources.py: async (key, account, why) -> True when it moved the title
+        self.rates: dict = {}  # dev131: key -> average bytes/s of the file that plays (from its probe)
+        self.moved: dict = {}  # dev131: (key, viewer id) -> when its session moved to a faster source
         self.guard = None  # dev106: set by main: dvrslots.Guard (vod_blocker: a slot held for a starting recording)
         self.closed_at: dict = {}  # account -> last session close (GAP)
         self.down: dict = {}  # (title, account) -> [5xx in a row, held until, last status]
@@ -764,10 +787,55 @@ class Vod:
         if self.down:
             self.down.pop((src.mid, src.account), None)
 
+    # ---------- dev131 slow-source failover ----------
+    def _slow_hit(self, mid, src, why: str):
+        """The session's source is too slow (or refused mid-play): ask sources.py to move the title, once per
+        session, off the byte path (a task). Hand-picked / no other source with a free slot: nothing changes."""
+        if src.slow or src.closed or self.slowed is None or src.account is None:
+            return
+        src.slow = True
+        t = asyncio.get_running_loop().create_task(self._slow_go(mid, src.account, why))
+        _TASKS.add(t)
+        t.add_done_callback(_TASKS.discard)
+
+    async def _slow_go(self, mid, account, why):
+        try:
+            await self.slowed(mid, account, why)
+        except Exception as e:
+            log.debug("%s: slow switch skipped: %r", mid, e)
+
+    def mark_moved(self, mid, account):
+        """Before a slow-source switch stops the title's sessions on `account`: each of their viewers gets one
+        409 (moved) on its next play / segment request, so its player re-sources at the same spot."""
+        now = time.time()
+        for k in self._keys(mid):
+            s = self.sources.get(k)
+            if s is None or s.account == account:
+                self.moved[(mid, k[1] if isinstance(k, tuple) else self.owner.get(mid, ""))] = now
+        if len(self.moved) > 200:
+            self.moved = {a: t for a, t in self.moved.items() if now - t < MOVED_KEEP}
+
+    def was_moved(self, mid, v: str = "") -> bool:
+        """True once after mark_moved for this viewer (a dict lookup; empty: nothing)."""
+        if not self.moved:
+            return False
+        t = self.moved.pop((mid, v), None)
+        return t is not None and time.time() - t < MOVED_KEEP
+
+    def _stall_slow(self, src, now: float) -> bool:
+        """One more stall of the session: SLOW_STALLS within SLOW_STALL_WIN s = slow."""
+        st = src.stalls
+        st.append(now)
+        while st and now - st[0] > SLOW_STALL_WIN:
+            st.pop(0)
+        return len(st) >= SLOW_STALLS
+
     # ---------- byte proxy (direct play + the local ffmpeg/ffprobe link) ----------
     async def proxy(self, mid, rng: str | None, viewer: bool, v: str = ""):
         """(status, headers, body iterator) through the session's one upstream.
         viewer=True (browser direct play) counts as client activity."""
+        if viewer and self.moved and self.was_moved(mid, v):
+            return 409, {}, None  # dev131: moved to a faster source: the player re-sources at the same spot
         if self.down and self.held(mid) is not None:
             if viewer:
                 self.touch(mid, v)
@@ -789,6 +857,8 @@ class Vod:
             log.info("%s: upstream %s", src.name, st)
             if 500 <= st < 600 and st not in BUSY:
                 self.note_down(mid, src.account, st)
+            elif st in BUSY and src.rx:  # dev131: no free slot mid-play (not the first probe): the next source
+                self._slow_hit(mid, src, f"upstream {st}")
             return (st if st in (404, 416) else 502), {}, None
         self._up_ok(src)
         h = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
@@ -804,17 +874,25 @@ class Vod:
             # newest response of a quick range hop, e.g. ffmpeg's mkv header -> seek point) is reopened at the
             # byte it stopped on, up to STALL_REOPENS times in a row. Waiting on our own reader (ffmpeg paused,
             # browser not pulling) never counts: the timer only runs while we wait for upstream.
+            # dev131: stalls and the time spent waiting on upstream feed the slow-source check (_slow_hit).
             cur, sent, n, again, mark = r, 0, 0, 0, 0
             wait = STALL if first is not None else None  # a suffix / odd range: no byte offset to reopen at
             it = cur.aiter_raw(CHUNK)
+            bps = self.rates.get(mid, 0) if self.slowed is not None else 0
+            clock = time.monotonic
             try:
                 while True:
+                    t0 = clock()
                     try:
                         async with asyncio.timeout(wait):
                             chunk = await anext(it)
                     except StopAsyncIteration:
                         break
                     except TimeoutError:
+                        if bps and sent > STALL_OK:
+                            src.up_t += clock() - t0
+                        if self.slowed is not None and not src.slow and self._stall_slow(src, time.time()):
+                            self._slow_hit(mid, src, f"{len(src.stalls)} stalls in {SLOW_STALL_WIN} s")
                         if again >= STALL_REOPENS or src.closed or src.cur is not cur:
                             log.warning("%s: upstream stalled %d s at byte %d, giving up", src.name, STALL, first + sent)
                             break
@@ -828,6 +906,9 @@ class Vod:
                             await src.done(nr)
                             if 500 <= nr.status_code < 600 and nr.status_code not in BUSY:
                                 self.note_down(mid, src.account, nr.status_code)
+                            elif nr.status_code in BUSY:  # dev131: the reopen hit the connection limit
+                                log.info("%s: reopen got upstream %s", src.name, nr.status_code)
+                                self._slow_hit(mid, src, f"upstream {nr.status_code}")
                             break
                         cur, mark = nr, sent
                         it = cur.aiter_raw(CHUNK)
@@ -836,6 +917,14 @@ class Vod:
                     src.rx += len(chunk)
                     src.rx_at = time.time()
                     n += 1
+                    if bps and sent > STALL_OK and not src.slow:  # past the first buffer: upstream rate vs bitrate
+                        src.up_t += clock() - t0
+                        src.up_b += len(chunk)
+                        if src.up_t >= SLOW_WIN:
+                            if src.up_b < SLOW_FRAC * bps * src.up_t:
+                                self._slow_hit(mid, src, "%.0f%% of the bitrate for %d s" % (
+                                    100 * src.up_b / (bps * src.up_t), SLOW_WIN))
+                            src.up_t, src.up_b = 0.0, 0
                     if again and sent - mark > STALL_OK:
                         again = 0  # flowing again: a later stall gets fresh reopens
                     if viewer and not n & 15:
@@ -932,6 +1021,14 @@ class Vod:
 
     def _note(self, info):
         """Badge flags of the source that plays now (no probe of its own; a dict compare when unchanged)."""
+        try:  # dev131: average bitrate of the file that plays (slow-source check)
+            bps = int(info.get("bitrate") or 0) // 8
+            if bps > 0 and self.rates.get(info.get("id")) != bps:
+                if len(self.rates) > 2000:
+                    self.rates.clear()
+                self.rates[info["id"]] = bps
+        except (TypeError, ValueError, AttributeError):
+            pass
         if self.quality is not None:
             try:
                 self.quality.note(info)
@@ -1088,6 +1185,8 @@ class Vod:
 
     async def segment(self, mid, mode: str, k: int, audio: int = 0, v: str = "", ac: str = "aac") -> Path | None:
         self.touch(mid, v)
+        if self.moved and self.was_moved(mid, v):
+            raise SourceMoved()  # dev131: moved to a faster source: the player re-sources at the same spot
         info = await self.info(mid, v=v)
         job = await self.hls_start(mid, mode, info, k, audio, v, ac)
         f = job.dir / f"{k}.ts"

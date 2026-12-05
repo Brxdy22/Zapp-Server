@@ -414,6 +414,7 @@
             if (!d.fatal || h !== hls) return;
             if (d.type === Hls.ErrorTypes.MEDIA_ERROR) return h.recoverMediaError();
             if (d.response?.code === 503) return onBusy(); // no free slot at the source
+            if (d.response?.code === 409) return srcMoved(); // dev131: the server moved it to a faster source
             if (d.response?.code === 429) return fail('load'); // too many movies converting on the server
             const net = d.type === Hls.ErrorTypes.NETWORK_ERROR;
             fail(kindOf({ status: d.response?.code, net, started: startMs > 0 }), tt(net ? 'vod.err.network' : 'vod.err.generic'),
@@ -476,6 +477,7 @@
     if (!e || video !== nv) return;
     const h = e.http || 0;
     if (h === 503) return onBusy();
+    if (h === 409) return srcMoved();
     if (h === 429) return fail('load');
     if (e.code === 'disabled' || e.code === 'origin' || (h !== 502 && (e.first || !startMs))) return toWeb(true, e.code === 'disabled' ? 'off' : 'err', e.code + (h ? ` ${h}` : ''));
     const net = e.code === 'network' || e.code === 'source';
@@ -525,6 +527,13 @@
   async function fail(kind, msg = '', detail = '', opt = {}) {
     if (switching || failTok === token) return;
     const my = (failTok = token);
+    // dev131: direct play cannot read the server's 409 (moved): a network failure asks which source plays now
+    if (kind === 'net' && used === 'direct' && !rec && info?.acct != null) {
+      const sm = (sm0 ??= await import('./sources.js'));
+      const st = await sm.cached(base, true).catch(() => null);
+      if (my !== token) return;
+      if (st && st.pick == null && st.current != null && st.current !== info.acct) return srcMoved();
+    }
     let d = rt.next(kind, opt);
     if (d.act === 'source') {
       status = tt('vod.retrying');
@@ -771,6 +780,14 @@
     want = null;
     reSource();
     return true;
+  }
+  // dev131: the server moved this title (Auto) off a slow source: fresh probe of the new one, same spot, a note
+  function srcMoved() {
+    if (switching || rec) return;
+    showNote(tt('providers.faster'));
+    rt.moved();
+    want = null;
+    reSource();
   }
   // A pick on the title page while this title plays
   $effect(() => {

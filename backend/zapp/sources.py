@@ -28,6 +28,7 @@ log = logging.getLogger("zapp.sources")
 EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
 ORDER_MAX = 50  # account ids kept in providerOrder
 FAIL_TTL = 900  # a failed source is skipped this long for that title
+SLOW_TTL = 1800  # dev131: a source that was too slow for a title is played last for that title this long
 LIST_TTL = 900
 ACCT_TTL = 600  # account limits (max_streams) re-read in the background this often (dwatch off / idle)
 FED_FRESH = 150  # s a change-watch account read answers the providers list
@@ -90,6 +91,7 @@ class Sources:
         self.pick: dict = {}  # movie key / "s<series id>" -> account id (picked on the title page or in the player)
         self.epsid: dict = {}  # episode key -> series id (pick lookups)
         self.failed: dict = {}  # player key -> {account: failed at}
+        self.slowed: dict = {}  # dev131: player key -> {account: too slow at} (memory only, SLOW_TTL)
         self.lists: dict = {}  # player key -> (fetched, [sources])
         self.series: dict = {}  # series id -> (fetched, [{account, name, rel}])
         self.eplists: dict = {}  # (series id, account) -> (fetched, {episode id: ext} or None)
@@ -99,6 +101,7 @@ class Sources:
         vod.same = self.same_provider
         vod.limit = self.limit
         vod.reroute = self.reroute
+        vod.slowed = self.slow
         self.hosts: dict = {}  # account id -> provider server host (from accounts())
         self.limits: dict = {}  # account id -> max streams (0 / missing: no limit known)
         self.p2a: dict = {}  # M3U profile id -> account id (dev96 DVR guard: /proxy/ts/status names profiles)
@@ -136,6 +139,15 @@ class Sources:
             return set()
         now = time.time()
         for a in [a for a, t in f.items() if now - t > FAIL_TTL]:
+            del f[a]
+        return set(f)
+
+    def _slow(self, key) -> set:
+        f = self.slowed.get(key)
+        if not f:
+            return set()
+        now = time.time()
+        for a in [a for a, t in f.items() if now - t > SLOW_TTL]:
             del f[a]
         return set(f)
 
@@ -225,7 +237,8 @@ class Sources:
         if rels is not None:
             self._keep(key, distinct([x for x in map(norm, rels) if x]))
         order, pick, failed = self.order(), await self._pick(key), self._failed(key) | set(avoid)
-        if pick is None and not failed:
+        slow = self._slow(key) if self.slowed else set()
+        if pick is None and not failed and not slow:
             if not order or order[0] == auto.get("account"):
                 return auto  # the default path: nothing to look up
         lst = await self.list(key)
@@ -234,7 +247,8 @@ class Sources:
         ranked = rank(lst, order)
         if pick is not None:  # picked first, then the usual order
             ranked = [s for s in ranked if s["account"] == pick] + [s for s in ranked if s["account"] != pick]
-        cands = [s for s in ranked if s["account"] not in failed] or ranked
+        cands = [s for s in ranked if s["account"] not in failed]
+        cands = [s for s in cands if s["account"] not in slow] + [s for s in cands if s["account"] in slow] or ranked
         for s in cands:
             if s["account"] == auto.get("account"):
                 return auto
@@ -289,6 +303,45 @@ class Sources:
             await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
 
+    async def slow(self, key, account, why="") -> bool:
+        """dev131 (Vod._slow_hit): the source that plays key is too slow, or refused mid-play. Auto only (a
+        hand-picked source is never overridden): mark it slow for this title (SLOW_TTL), move the title to the next
+        source in the usual order that has a free slot (connection limit + recording hold), and stop the sessions
+        on the slow one; their players re-source at the same spot (Vod.mark_moved -> 409). False: nothing moved."""
+        m = self.vod.meta.get(key)
+        if account is None or m is None or m[1].get("account") != account:
+            return False  # not what plays now (moved meanwhile)
+        if await self._pick(key) is not None:
+            return False
+        lst = await self.list(key)
+        if len(lst) < 2:
+            return False
+        now = time.time()
+        if len(self.slowed) > 2000:
+            self.slowed = {k: f for k, f in self.slowed.items() if any(now - t <= SLOW_TTL for t in f.values())}
+        mark = self.slowed.setdefault(key, {})
+        had = mark.get(account)
+        mark[account] = now
+        full = getattr(self.vod, "full", None)
+        avoid = {account} | {s["account"] for s in lst if full is not None and full(s["account"])}
+        new = await self.reroute(key, avoid)
+        b = new.get("account") if new else None
+        hold = getattr(self.vod, "_rec_hold", None)
+        if b is None or b in avoid or (hold is not None and await hold(b) is not None):
+            if had is None:
+                mark.pop(account, None)  # no faster source to go to: not a penalty
+            else:
+                mark[account] = had
+            log.info("%s: source %s slow (%s), no other source free", key, account, why)
+            return False
+        if self.vod.meta.get(key) is not m:
+            return False  # moved meanwhile (a pick, a fallback)
+        log.info("%s: source %s slow (%s), switching to %s", key, account, why, b)
+        self.vod.mark_moved(key, account)
+        await self.vod.forget(key, account)
+        self.vod.meta[key] = (m[0], new)  # the one checked for a free slot just now
+        return True
+
     async def again(self, key):
         """Player retry loop (vodretry.js, past its quick tries): a new round over every source, so the title's
         failed marks go. With no open session of the title its chosen relation is dropped too (the round starts
@@ -309,6 +362,7 @@ class Sources:
         else:
             self.pick[pk] = account
         self.failed.pop(key, None)  # a manual choice retries everything
+        self.slowed.pop(key, None)
         if not self.hosts:  # same-provider slot hold (Vod GAP): one accounts read, never in the way
             try:
                 await asyncio.wait_for(self.accounts(), 3)

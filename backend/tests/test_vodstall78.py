@@ -101,6 +101,7 @@ class Stall(unittest.TestCase):
 
     def test_gives_up_after_reopens(self):
         async def f(v, opens):
+            v.slowed = None  # dev131: no slow-source switch here (the old give-up path)
             st, h, body = await v.proxy(5, "bytes=0-", True, "web")
             self.assertEqual(await drain(body), b"")
             self.assertEqual(len(opens), 1 + zvod.STALL_REOPENS)
