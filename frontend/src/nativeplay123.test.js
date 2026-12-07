@@ -83,6 +83,6 @@ test('toolbox Frame rate line', () => {
 test('wiring: VodPlayer sends probe fps on npVer 5 only, Toolbox passes afrText', () => {
   const p = src('./VodPlayer.svelte');
   assert.match(p, /const fps = npm\.afrNative\(ver\) \? \(info\.native\.fps \?\? null\) : undefined;/);
-  assert.match(p, /vOff: AO\.on && ver >= 2, fx, fps, sub \}\)/);
+  assert.match(p, /vOff: AO\.on && ver >= 2, fx, fps, sub(, aspect)? \}\)/);
   assert.match(src('./Toolbox.svelte'), /afr: afrText\(f\?\.mode, t\),/);
 });

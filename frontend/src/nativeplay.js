@@ -23,6 +23,7 @@ import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
 import { clampAv } from './avoffset.js';
 import { norm, sameLang } from './tracks.js';
+import { MODES as SHAPES } from './aspect.js';
 
 // ---------- engine choice (pure, nativeplay119.test.js) ----------
 /** The cap string from ZappApp.caps() (only `cap` goes to the server), '' when missing / bad. */
@@ -76,6 +77,11 @@ export const fxNative = (ver) => ver >= 4;
 export const afrNative = (ver) => ver >= 5;
 /** npVer 8 (APK not built yet, wiki "S4 caption style contract"): the app styles its SubtitleView from open.sub. */
 export const subNative = (ver) => ver >= 8;
+/** dev132: npVer 8 (APK 0.9.4): the app draws the picture shape itself (open.aspect + cmd aspect {m}, VOD + live).
+ * Older apps answer an unknown command with an error: they never get either. */
+export const aspNative = (ver) => ver >= 8;
+/** Picture shape id for the app: aspect.js MODES, anything else fit. */
+export const aspOf = (m) => (SHAPES.includes(m) ? m : 'fit');
 /** open.sub: {size: s|m|l|xl, bg: bool} from Settings > Player (bad values: m / true). */
 export const subOf = (o) => ({ size: ['s', 'm', 'l', 'xl'].includes(o?.size) ? o.size : 'm', bg: o?.bg !== false });
 /** open.fps: probe frame rate 1 < fps <= 200, 3 decimals; else null (the app then reads the stream). */
@@ -349,6 +355,14 @@ export class NativeVideo extends EventTarget {
   avDelay(ms) {
     this.#fx('avdelay', 'ms', clampAv(ms));
   }
+  /** dev132 (npVer 8): picture shape (aspect.js mode id); only when the open carried one, sent only when it changes. */
+  aspect(m) {
+    if (!this.#open || this.#open.aspect === undefined) return;
+    m = aspOf(m);
+    if (this.#open.aspect === m) return;
+    this.#open.aspect = m; // a reopen (after the app stopped) keeps it
+    if (this.#c && !this.#gone) this.#send('aspect', { m });
+  }
   #fx(cmd, k, v) {
     if (!this.#open || this.#open[cmd] === undefined || this.#open[cmd] === v) return;
     this.#open[cmd] = v; // a reopen (after the app stopped) keeps it
@@ -364,7 +378,7 @@ export class NativeVideo extends EventTarget {
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, sub, live: lv = false, latency = null, latencyMax }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, sub, aspect, live: lv = false, latency = null, latencyMax }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
@@ -394,6 +408,8 @@ export class NativeVideo extends EventTarget {
     if (fps !== undefined) this.#open.fps = fpsOf(fps);
     // dev126: caption style only for an app with npVer 8 (caller passes undefined to older apps: open unchanged)
     if (sub !== undefined) this.#open.sub = subOf(sub);
+    // dev132: picture shape only for an app with npVer 8 (caller passes undefined to older apps: open unchanged)
+    if (aspect !== undefined) this.#open.aspect = aspOf(aspect);
     const d = this.#doc;
     if (d) {
       if (!styled && d.head) {

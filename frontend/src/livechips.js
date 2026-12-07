@@ -16,7 +16,7 @@ const shouty = (s) => !/\p{Ll}/u.test(s); // no lowercase letter at all ("NETFLI
 // Kept upper case in a title-cased chip: 1-2 letter words (US, UK, HD), words with a digit (4K, FHD1) and
 // known channel / league initials.
 const KEEP = new Set(
-  'ABC AMC BBC BET CBC CBS CNN CW DAZN ESPN FHD FX HBO HGTV HLN IFC MLB MSNBC MTV NBA NBC NFL NHL NHK PBS PPV RAI SEC SD SHO TBS TLC TNT TSN TV TVE UFC UHD USA VH1 VIP WWE XL'.split(' '),
+  'ABC AMC BBC BET CBC CBS CNN CW DAZN ESPN FHD FX HBO HGTV HLN IFC MLB MLS MSNBC MTV NBA NBC NCAA NCAAB NCAAF NCAAM NCAAW NFL NHL NHK PBS PPV RAI SEC SD SHO TBS TLC TNT TSN TV TVE UFC UHD USA VH1 VIP WNBA WWE XL'.split(' '),
 );
 /** "NETFLIX KIDS" -> "Netflix Kids", "US | SPORTS HD" -> "US | Sports HD"; names with a lowercase letter as they are. */
 export function titleCase(s) {

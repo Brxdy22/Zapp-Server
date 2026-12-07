@@ -128,13 +128,18 @@ test('provider 5xx on every source: a few rounds, then a clear error (no endless
   }
   assert.deepEqual(d, { act: 'fail', up: 500 });
   assert.ok(rounds >= 1 && rounds <= UP_ROUNDS + 1, String(rounds));
-  // a non-provider failure in between keeps the endless loop
+  // dev132: non-provider failures on every source end too, with "no source plays" (never a silent endless loop)
   const q = createRetry();
-  for (let i = 0; i < 40; i++) {
-    let e = q.next('net', i % 2 ? up : {});
+  let e,
+    qr = 0;
+  for (let i = 0; i < 100; i++) {
+    e = q.next('net', i % 2 ? up : {});
     if (e.act === 'source') e = q.next('nosrc', i % 2 ? up : {});
-    assert.notEqual(e.act, 'fail');
+    if (e.act === 'round') qr++;
+    if (e.act === 'fail') break;
   }
+  assert.deepEqual(e, { act: 'fail', nosrc: true });
+  assert.equal(qr, UP_ROUNDS);
   r.reset();
   assert.equal(r.next('net', up).act, 'retry');
 });
@@ -155,4 +160,38 @@ test('dev78 start watchdog: no endless Starting', () => {
   assert.match(v, /!startMs && video && !video\.paused\) video === nv \? toWeb\(true, 'err', 'start'\) : fail\('net', tt\('vod\.err\.start'\)/); // dev119: native -> web (dev120: + reason)
   assert.match(v, /clearTimeout\(startT\);\n    steadyAt = 0;/); // teardown
   assert.match(v, /clearTimeout\(startT\);\n    steadyAt = performance\.now\(\);/); // onPlaying (dev119: named)
+});
+
+test('dev132: every source failing, round after round: the error after UP_ROUNDS rounds; busy in between resets', () => {
+  const r = createRetry();
+  for (let i = 0; i < MAX; i++) r.next('busy'); // into the loop
+  let rounds = 0,
+    d;
+  for (let i = 0; i < 20; i++) {
+    d = r.next('net');
+    if (d.act === 'source') d = r.next('nosrc');
+    if (d.act === 'fail') break;
+    rounds++;
+  }
+  assert.deepEqual(d, { act: 'fail', nosrc: true });
+  assert.equal(rounds, UP_ROUNDS);
+  const q = createRetry();
+  for (let i = 0; i < 30; i++) {
+    let e = q.next('net');
+    if (e.act === 'source') e = q.next('nosrc');
+    if (i % 3 === 0) e = q.next('busy'); // a busy round (passing): the count starts over
+    assert.notEqual(e.act, 'fail');
+  }
+  r.reset();
+  assert.equal(r.next('net').act, 'retry');
+});
+
+test('dev132 VodPlayer: a failed hand pick shows its own error (no srcFail, no loop); nosrc error text', () => {
+  const v = src('./VodPlayer.svelte');
+  assert.match(v, /pk = await pickedFail\(\);/);
+  assert.match(v, /if \(!pk && \(await srcFail\(\)\)\) return rt\.moved\(\);/);
+  assert.match(v, /error = pk \? tt\('vod\.err\.pick', \{ name: pk \}\)/);
+  assert.match(v, /d\.nosrc \? tt\('vod\.err\.nosrc'\)/);
+  const en = JSON.parse(src('./locales/en.json'));
+  assert.ok(en.vod.err.nosrc && en.vod.err.pick.includes('{name}'));
 });

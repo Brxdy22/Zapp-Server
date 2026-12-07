@@ -451,9 +451,13 @@ class Switching(unittest.TestCase):
                 self.assertEqual(v.meta[5][1]["account"], 2)
                 self.assertEqual(v.gen.get(5, 0), g)  # nothing forgotten
                 self.assertEqual(s.pick.get(5), 2)
-                self.assertTrue(await s.fallback(5, 2))  # the one playing now: forgotten, next plays
+                # dev132: the hand-picked one playing now failed: no silent switch (the player shows an error)
+                self.assertFalse(await s.fallback(5, 2))
+                self.assertEqual(v.meta[5][1]["account"], 2)
+                self.assertEqual(s.pick.get(5), 2)
+                self.assertNotIn(2, s._failed(5))
+                await s.set_pick(5, None)  # back to Auto: the user's own move, the source is chosen again
                 self.assertNotIn(5, v.meta)
-                self.assertEqual((await v._meta(5))[1]["account"], 3)
             finally:
                 await v.close()
                 conn.close()

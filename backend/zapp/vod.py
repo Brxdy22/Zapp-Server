@@ -391,6 +391,12 @@ class HlsJob:
             return ["-c:a", "eac3", "-b:a", "640k"] + (["-ac", "6"] if not isinstance(ch, int) or ch > 6 else [])
         return ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
 
+    def _audio_desc(self) -> str:
+        """dev132 (audio check): which audio track goes out how, for the job start log line."""
+        aud = (self.info.get("tracks") or {}).get("audio") or []
+        a = (aud[self.audio] if self.audio < len(aud) else self.info.get("audio")) or {}
+        return f"#{self.audio} {a.get('codec') or '?'} {a.get('channels') or '?'}ch -> {self.ac}"
+
     async def run(self):
         self.dir.mkdir(parents=True)
         enc = await self.vod.encoder() if self.mode == "transcode" else "copy"
@@ -398,7 +404,7 @@ class HlsJob:
         self.proc = await asyncio.create_subprocess_exec(
             *self._cmd(enc), stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        log.info("%s: %s from seg %d (%s)", self.src.name, self.mode, self.start, enc)
+        log.info("%s: %s from seg %d (%s), audio %s", self.src.name, self.mode, self.start, enc, self._audio_desc())
         self.task = asyncio.create_task(self._watch())
 
     async def _watch(self):
@@ -1002,8 +1008,11 @@ class Vod:
                     if self.gen.get(mid, 0) != run[0]:
                         raise  # stopped by a source change: not this source's fault, nothing to mark
                     src = self.sources.get(self._sk(mid, v))
-                    if src and src.status in BUSY and acct is not None and self.picked and await self.picked(mid) == acct:
-                        raise SourceBusy(acct)  # picked by hand: say so, never move on silently
+                    if acct is not None and self.picked and await self.picked(mid) == acct:
+                        if src and src.status in BUSY:
+                            raise SourceBusy(acct)  # picked by hand: say so, never move on silently
+                        log.info("%s: picked source %s failed to probe, no fallback", mid, acct)
+                        raise  # dev132: the player shows the error (never a silent switch away from a pick)
                     if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
                         raise
                     run[0] = self.gen.get(mid, 0)  # our own fallback moved the generation
@@ -1171,6 +1180,10 @@ class Vod:
                     job.wanted(k)
                     return job
             if job:
+                log.info("%s: restarting ffmpeg at seg %d (was %s %s audio #%d %s from seg %d, at %d, %s)",
+                         src.name, k, job.mode, "running" if job.running else "ended", job.audio, job.ac,
+                         job.start, job.produced(), "same mode" if (job.mode, job.audio, job.ac) == (mode, audio, ac)
+                         else f"now {mode} audio #{audio} {ac}")  # dev132 (audio check): every job restart
                 self.jobs.pop(sk, None)
                 await src._drop_cur()  # upstream first
                 await job.stop()

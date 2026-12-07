@@ -5,7 +5,8 @@
 // a NativeVideo facade (nativeplay.js) per tile drives the app: open per channel (zap = a new open on the warm
 // player), the same v= viewer + s= start id as hls.js (the server's channel job is shared: no new upstream). Release
 // stays web side (player.svelte.js release()). Rules (pure) in livenp.js.
-import { NativeVideo } from './nativeplay.js';
+import { NativeVideo, npVer, aspNative } from './nativeplay.js';
+import { aspectOf } from './aspect.js';
 import { S, LATENCY } from './settings.svelte.js';
 import { liveQuery } from './livetracks.js';
 import { nightPref, avPref } from './nightpref.js';
@@ -94,7 +95,7 @@ export function start(i, ch, rebuild) {
     d.head.appendChild(s);
     styled = true;
   }
-  const o = liveOpen({ cid: ch.id, v: X.vid(i), s: r.sid, q: liveQuery(ch.id), lat: LATENCY[S.liveLatency] ?? LATENCY.normal, night: nightPref(), av: avPref(), ao: AO.on, title: ch.name || '' });
+  const o = liveOpen({ cid: ch.id, v: X.vid(i), s: r.sid, q: liveQuery(ch.id), lat: LATENCY[S.liveLatency] ?? LATENCY.normal, night: nightPref(), av: avPref(), ao: AO.on, title: ch.name || '', aspect: aspNative(npVer()) ? aspectOf(`ch:${ch.id}`) : undefined });
   if (f.open(o)) f.play();
   T[i].blocked = false;
 }

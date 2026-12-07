@@ -189,7 +189,7 @@
     }
   }
 
-  const pickAspect = (m) => ((aspect = m), setAspect(akey(), m, video()));
+  const pickAspect = (m) => ((aspect = m), setAspect(akey(), m, video()), fac()?.aspect?.(m)); // dev132: native too (npVer 8)
   function pickSpeed(x) {
     const v = video();
     if (!v) return;

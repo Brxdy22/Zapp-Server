@@ -1496,7 +1496,9 @@
       "direct": "Direct play failed. Try remux.",
       "load": "Too many movies are converting on the server right now. Retry when one ends.",
       "code": "Media error {code}",
-      "provider": "The provider keeps failing for this title (HTTP {status}). Try again later or pick another source."
+      "provider": "The provider keeps failing for this title (HTTP {status}). Try again later or pick another source.",
+      "nosrc": "No source of this title plays right now. Try again later or pick another source.",
+      "pick": "The source you picked ({name}) does not play right now. Pick another source or Auto."
     },
     "expand": "Expand",
     "exitAria": "Exit: stop playback",

@@ -463,7 +463,9 @@
     const fps = npm.afrNative(ver) ? (info.native.fps ?? null) : undefined;
     // dev126 (npVer 8, APK not built yet): caption style for the app's SubtitleView (older apps: no field)
     const sub = npm.subNative(ver) ? { size: S.subSize, bg: S.subBg } : undefined;
-    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps, sub })) {
+    // dev132 (npVer 8, APK 0.9.4): the VOD picture shape, drawn by the app (older apps: no field)
+    const aspect = npm.aspNative(ver) ? aspectOf('vod') : undefined;
+    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps, sub, aspect })) {
       tr.attach(f, use);
       f.play();
     }
@@ -535,19 +537,22 @@
       if (st && st.pick == null && st.current != null && st.current !== info.acct) return srcMoved();
     }
     let d = rt.next(kind, opt);
+    let pk = '';
     if (d.act === 'source') {
       status = tt('vod.retrying');
       buffering = false;
-      if (await srcFail()) return rt.moved(); // the server marked it, the next source plays (reSource)
+      pk = await pickedFail(); // dev132: a hand pick is never left silently: its own error
       if (my !== token) return;
-      d = rt.next('nosrc', opt);
+      if (!pk && (await srcFail())) return rt.moved(); // the server marked it, the next source plays (reSource)
+      if (my !== token) return;
+      if (!pk) d = rt.next('nosrc', opt);
     }
-    if (d.act === 'retry') return later(d.delay);
-    if (d.act === 'round') return round(d.delay, d.n);
+    if (!pk && d.act === 'retry') return later(d.delay);
+    if (!pk && d.act === 'round') return round(d.delay, d.n);
     retrying = false; // hard error: say it at once, no loop
     status = '';
     buffering = false;
-    error = d.up ? tt('vod.err.provider', { status: d.up }) : msg || tt('vod.err.generic');
+    error = pk ? tt('vod.err.pick', { name: pk }) : d.up ? tt('vod.err.provider', { status: d.up }) : d.nosrc ? tt('vod.err.nosrc') : msg || tt('vod.err.generic');
     errDetail = detail;
   }
   // JSON body of a failed hls.js load (its XHR; segments load as arraybuffer, where responseText throws)
@@ -763,6 +768,14 @@
     showNote(tt('providers.actual', { name: sm.nameOf(base, st.actual) || `#${st.actual}` }));
   }
 
+  // dev132: the source that failed is the hand-picked one: its name (the error says so, no move); '' otherwise
+  async function pickedFail() {
+    if (rec || switching) return '';
+    const sm = (sm0 ??= await import('./sources.js'));
+    const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
+    if (st?.pick == null || (info?.acct != null && info.acct !== st.pick)) return '';
+    return sm.nameOf(base, st.pick) || `#${st.pick}`;
+  }
   // true: handled (switching, or a stale report); false: no other source to try
   async function srcFail() {
     if (switching) return true;
@@ -953,7 +966,11 @@
     else if (k === 'ArrowRight' || k === 'l') skip(step);
     else if (k === 'f') fullscreen();
     else if (k === 'm') video.muted = !video.muted;
-    else if (k === 'a') aspectOsd(video, `${tt('tools.aspect')}: ${tt(`tools.mode.${cycleAspect('vod', video)}`)}`); // dev93
+    else if (k === 'a') {
+      const m = cycleAspect('vod', vel); // dev93; dev132: the native player too (npVer 8)
+      nv?.aspect(m);
+      aspectOsd(vel, `${tt('tools.aspect')}: ${tt(`tools.mode.${m}`)}`);
+    }
     else if (k === 'Escape' && !document.fullscreenElement) collapse();
     else if (k === 'N' && info?.next) goNext();
     else if (k === 'P' && srcOn) srcOpen = !srcOpen;

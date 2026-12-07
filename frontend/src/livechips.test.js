@@ -62,3 +62,11 @@ test('titleCase: all-caps names only; initials, short words and numbers kept', (
   assert.equal(titleCase(''), '');
   assert.equal(titleCase('---'), '---');
 });
+
+test('titleCase: league initials stay upper case (dev132)', () => {
+  assert.equal(titleCase('NCAAM BASKETBALL'), 'NCAAM Basketball');
+  assert.equal(titleCase('NCAAW | NCAAF | NCAAB'), 'NCAAW | NCAAF | NCAAB');
+  assert.equal(titleCase('NCAA SPORTS'), 'NCAA Sports');
+  assert.equal(titleCase('WNBA LEAGUE PASS'), 'WNBA League Pass');
+  assert.equal(titleCase('MLS SEASON PASS'), 'MLS Season Pass');
+});

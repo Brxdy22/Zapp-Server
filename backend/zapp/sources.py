@@ -248,7 +248,9 @@ class Sources:
         if pick is not None:  # picked first, then the usual order
             ranked = [s for s in ranked if s["account"] == pick] + [s for s in ranked if s["account"] != pick]
         cands = [s for s in ranked if s["account"] not in failed]
-        cands = [s for s in cands if s["account"] not in slow] + [s for s in cands if s["account"] in slow] or ranked
+        cands = [s for s in cands if s["account"] not in slow] + [s for s in cands if s["account"] in slow]
+        if not cands:  # dev132: every source failed before: a fresh start at the top of the order (never a full
+            cands = [s for s in ranked if s["account"] not in avoid]  # one); reroute() never moves to these
         for s in cands:
             if s["account"] == auto.get("account"):
                 return auto
@@ -283,7 +285,8 @@ class Sources:
         if m is None:
             return None
         new = await self.choose(key, None, m[1], avoid)
-        return None if new.get("account") in avoid else new
+        a = new.get("account")  # dev132: never back to a source that failed for this title (no silent loop)
+        return None if a in avoid or a in self._failed(key) else new
 
     async def fallback(self, key, account=None) -> bool:
         """Mark the source that plays key (or `account`) failed and forget the title's stream + choice.
@@ -294,9 +297,10 @@ class Sources:
         lst = await self.list(key)
         if acct is None or len(lst) < 2:
             return False
+        if await self._pick(key) == acct:  # dev132: a hand pick is never left silently: the player says it failed
+            log.info("%s: picked source %s failed, staying on it (no fallback)", key, acct)
+            return False
         self.failed.setdefault(key, {})[acct] = time.time()
-        if not isinstance(key, str) and self.pick.get(key) == acct:
-            self.pick.pop(key, None)  # (a series pick stays: other episodes may play fine there)
         left = [s for s in lst if s["account"] not in self._failed(key)]
         log.info("%s: source %s failed, %d left", key, acct, len(left))
         if m is None or m[1].get("account") == acct:
@@ -323,7 +327,7 @@ class Sources:
         had = mark.get(account)
         mark[account] = now
         full = getattr(self.vod, "full", None)
-        avoid = {account} | {s["account"] for s in lst if full is not None and full(s["account"])}
+        avoid = {account} | self._failed(key) | {s["account"] for s in lst if full is not None and full(s["account"])}
         new = await self.reroute(key, avoid)
         b = new.get("account") if new else None
         hold = getattr(self.vod, "_rec_hold", None)

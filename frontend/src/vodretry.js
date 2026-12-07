@@ -14,6 +14,8 @@
 // Provider 5xx (server 502 reason "upstream", upOf): the server holds that source 2, 5, 15, 30 s (Retry-After);
 // every wait here is at least that long. UP_ROUNDS loop rounds in a row that all end on it: the error (the
 // provider keeps failing), never an endless loop against a broken title.
+// dev132: the same for UP_ROUNDS loop rounds in a row that start with every source failed ('nosrc'): the error
+// "no source plays" (Retry starts over). A hand-picked source that fails is the player's own error (no move).
 
 export const NET = [1000, 3000];
 export const LAST = 6000;
@@ -54,12 +56,15 @@ export function createRetry() {
     total = 0,
     loop = false,
     rounds = 0,
-    ups = 0; // loop rounds in a row that started on a provider 5xx
+    ups = 0, // loop rounds in a row that started on a provider 5xx
+    dead = 0; // dev132: loop rounds in a row that started with no source left
   let wait = 0, // ms the server holds the source (Retry-After)
     up = 0; // HTTP status of this failure when it was a provider 5xx
   const go = (delay) => (total++, { act: 'retry', delay: Math.max(delay, wait) });
-  const round = () => {
+  const round = (kind) => {
     if (up && ++ups > UP_ROUNDS) return { act: 'fail', up }; // the provider keeps failing: say so, stop
+    if (kind !== 'nosrc') dead = 0;
+    else if (++dead > UP_ROUNDS) return { act: 'fail', nosrc: true }; // every source keeps failing: say so, stop
     loop = true;
     rounds++;
     return { act: 'round', delay: Math.max(ROUND_MS, wait), n: rounds };
@@ -74,11 +79,11 @@ export function createRetry() {
       up = opt.up || 0;
       if (!up) ups = 0;
       if (!loop && total >= MAX) loop = true;
-      if (loop) return kind === 'net' ? { act: 'source' } : round();
+      if (loop) return kind === 'net' ? { act: 'source' } : round(kind);
       if (kind === 'net') return same < NET.length ? go(NET[same++]) : { act: 'source' };
-      if (kind === 'nosrc') return last ? round() : ((last = true), go(LAST));
-      if (kind === 'busy') return busy < BUSY.length ? go(BUSY[busy++]) : round();
-      return load < LOAD.length ? go(LOAD[load++]) : round();
+      if (kind === 'nosrc') return last ? round(kind) : ((last = true), go(LAST));
+      if (kind === 'busy') return busy < BUSY.length ? go(BUSY[busy++]) : round(kind);
+      return load < LOAD.length ? go(LOAD[load++]) : round(kind);
     },
     // moved to another source: its own same-source tries
     moved() {
@@ -87,7 +92,7 @@ export function createRetry() {
     },
     // played smoothly for a while (or the user pressed Retry / picked something): fresh counts, loop off
     reset() {
-      same = busy = load = total = rounds = ups = 0;
+      same = busy = load = total = rounds = ups = dead = 0;
       last = loop = false;
     },
     get tries() {
