@@ -113,6 +113,7 @@ class Channels:
         self.task = None
         self.catchup = None  # {"channels": N, "days": max}, counted once per refresh (Server tab)
         self.on_remap = None  # main: hidden marks / collections / kid groups read again after an id moved
+        self.on_logos = None  # main (dev134): Logos.warm(logo ids) after each load / refresh
         self.kids = None  # kids.Kids (main): kid profiles' live group ids follow a group made again (dev77)
         self.gkeys = None  # {group id: name} (meta GKEYS), loaded on the first refresh
         self.moved = {"groups": 0, "uuids": 0, "channels": 0}  # ids moved since start (Settings sync panel)
@@ -253,6 +254,11 @@ class Channels:
         self.data, self.fetched = data, fetched
         self.by_id = {c["id"]: c for c in data["channels"]}
         self.catchup = catchup_count(data["channels"])
+        if self.on_logos is not None:
+            try:
+                self.on_logos(c.get("logo_id") for c in data["channels"])
+            except Exception as e:  # warming is a bonus, never breaks the channel list
+                log.debug("logo warm hook: %s", type(e).__name__)
 
     async def _refresh(self):
         try:

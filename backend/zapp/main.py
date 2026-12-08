@@ -2143,6 +2143,17 @@ def _remap_setup(st):
 
 
 @contextlib.asynccontextmanager
+async def _logo_boot(channels):
+    """dev134: load the channel list once after startup (cached copy, no wait for a client) so its logos warm."""
+    try:
+        await asyncio.sleep(5)
+        await channels.get()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logging.getLogger("zapp").debug("logo boot: %s", type(e).__name__)
+
+
 async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
     app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
@@ -2155,6 +2166,7 @@ async def lifespan(app):
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
     app.state.dvr = dvr.Dvr(app.state.dc, cfg.data_dir)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
+    app.state.channels.on_logos = app.state.logos.warm  # dev134: channel logos fetched before anyone asks
     app.state.posters = Logos(app.state.dc, cfg.data_dir, "posters", "/api/vod/vodlogos/{}/cache/", (240, 360), 80,
                              upstream=12)
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
@@ -2218,11 +2230,14 @@ async def lifespan(app):
     app.state.vod.guard = app.state.dvrguard  # dev106: new VOD plays respect a slot held for a starting recording
     app.state.dvrguard.start()  # T-90 s watchdog (dev97: asks / defers; dvrGuard off = dry run log)
     st = app.state.stats
+    logo_boot = asyncio.create_task(_logo_boot(app.state.channels))
     dbkeep = asyncio.create_task(db.upkeep([(app.state.db, None), (st.conn, st.dblock)], cfg.data_dir / "zapp.db"))
     try:
         yield
     finally:
         dbkeep.cancel()
+        logo_boot.cancel()
+        await app.state.logos.close()
         await app.state.dvrguard.close()
         await app.state.dwatch.close()
         await app.state.certs.close()
