@@ -11,6 +11,9 @@ and offsets version (cached), so every /api/guide body (grid, now/next, TV) and 
 the same times. No offsets set: view() is the data itself, no extra work or request. With offsets set the fetch
 range grows by the largest offset (the shifted window stays covered) and one /api/epg/epgdata/ map
 (EPG data id -> source) is read, cached SRC_TTL.
+dev133: grid programmes are filed under the linked EPG entry's tvg_id (Dispatcharr's own link), not the channel's
+tvg_id (blank on most channels). The same /api/epg/epgdata/ read gives {EPG data id: tvg_id}; it is read on the fetch
+path only (in parallel with the grid request, cached SRC_TTL, read again after refresh()), never on guide open.
 """
 import asyncio
 import datetime as dt
@@ -65,7 +68,10 @@ def retry_in(fails: int) -> float:
     return min(60.0 * 2 ** max(0, fails - 1), 900.0)
 
 
-def _parse(d, chans):
+def _parse(d, chans, tvg_of=None):
+    """{channel id str: programmes}. Grid programmes carry the tvg_id of their EPG entry (dummy / custom ones the
+    channel uuid). dev133: a channel matches by its linked EPG entry's tvg_id first (tvg_of: {EPG data id: tvg_id}),
+    then its own tvg_id, uuid, id. Empty keys never match (a null-keyed programme is nobody's)."""
     by_tvg = {}
     for p in d.get("data", []):
         st, en = utc(p.get("start_time")), utc(p.get("end_time"))
@@ -79,7 +85,10 @@ def _parse(d, chans):
         )
     out = {}
     for c in chans:
-        progs = by_tvg.get(c.get("tvg_id")) or by_tvg.get(c["uuid"]) or by_tvg.get(str(c["id"]))
+        progs = None
+        for k in ((tvg_of.get(c.get("epg")) if tvg_of else None), c.get("tvg_id"), c.get("uuid"), str(c["id"])):
+            if k and (progs := by_tvg.get(k)):
+                break
         if progs:
             out[str(c["id"])] = sorted(progs, key=lambda p: p["start"])
     return out
@@ -194,6 +203,7 @@ class Guide:
         self.offsets = {}  # dev91: {EPG source id str: minutes}, non-zero only (settings epgOffsets)
         self.over = 0  # offsets version: bumps on every change (view / chan_off caches)
         self.src_of = None  # {EPG data id: source id}, read only while an offset is set
+        self.tvg_of = None  # dev133: {EPG data id: tvg_id} (same read; the grid's programme key), None = not read yet
         self.src_at = 0.0
         self.slock = asyncio.Lock()
         self.stask = None  # background source map read
@@ -228,7 +238,9 @@ class Guide:
                 return  # read while we waited
             try:
                 rows = await self.dc.get_json("/api/epg/epgdata/")
-                self.src_of = {r["id"]: r.get("epg_source") for r in rows if isinstance(r, dict) and "id" in r}
+                rows = [r for r in rows if isinstance(r, dict) and "id" in r] if isinstance(rows, list) else []
+                self.src_of = {r["id"]: r.get("epg_source") for r in rows}
+                self.tvg_of = {r["id"]: r["tvg_id"] for r in rows if isinstance(r.get("tvg_id"), str) and r["tvg_id"]}
                 self.src_at = time.time()
             except Exception as e:
                 log.warning("EPG source map read failed: %s", e)
@@ -244,6 +256,26 @@ class Guide:
         elif time.time() - self.src_at > SRC_TTL and (self.stask is None or self.stask.done()):
             self.stask = asyncio.create_task(self._read_src())
         return self.src_of
+
+    async def _tvgmap(self):
+        """dev133: {EPG data id: tvg_id} for _parse, or None (read failed: channel tvg_id / uuid / id only). Fetch path
+        only; a fresh map costs nothing, a stale one is one read (in parallel with the grid request)."""
+        if self.tvg_of is None or time.time() - self.src_at > SRC_TTL:
+            await self._read_src()
+        return self.tvg_of
+
+    def gid(self, c) -> str:
+        """dev133: a channel's guide id: its linked EPG entry's tvg_id (what Dispatcharr matches programmes, series
+        rules and recordings by), else its own tvg_id, else "". Map in memory only (no request)."""
+        t = self.tvg_of.get(c.get("epg")) if self.tvg_of and c.get("epg") is not None else None
+        t = t or c.get("tvg_id")
+        return t.strip() if isinstance(t, str) else ""
+
+    async def agid(self, c) -> str:
+        """gid(), reading the map first when it was never read (a series rule / record right after start)."""
+        if self.tvg_of is None and c.get("epg") is not None:
+            await self._tvgmap()
+        return self.gid(c)
 
     async def chan_off(self):
         """{channel id str: minutes} of channels with a non-zero offset ({} when none: no work). The same dict
@@ -279,11 +311,13 @@ class Guide:
         pad = pad_of(self.offsets)  # shifted programmes must still cover lo..hi
         if pad:
             lo, hi = _plus(lo, -pad * 60), _plus(hi, pad * 60)
+        tm = asyncio.ensure_future(self._tvgmap())  # dev133: in parallel with the grid request (never raises)
         r = await self.dc.get("/api/epg/grid/", params={"start": lo, "end": hi}, timeout=120)
         r.raise_for_status()
         chans = (await self.channels.get())["channels"]
+        tvg_of = await tm
         # Big JSON: parse and map off the event loop (segments keep flowing)
-        return await asyncio.to_thread(lambda: _parse(r.json(), chans))
+        return await asyncio.to_thread(lambda: _parse(r.json(), chans, tvg_of))
 
     async def _fetch(self):
         now = dt.datetime.now(dt.timezone.utc)
@@ -318,12 +352,12 @@ class Guide:
 
     async def refresh(self):
         """Fetch now (channels or EPG changed on Dispatcharr, dwatch.py); errors raise to the caller."""
+        self.src_at = 0.0  # EPG links / sources may have changed: map read again with this fetch (dev133: first)
         async with self.lock:
             await self._refresh()
         self.chunks.clear()  # Dispatcharr EPG changed: later days fetched again on ask
         self.cbodies.clear()
         self.cfail = {}
-        self.src_at = 0.0  # EPG sources may have changed: map read again (when an offset is set)
 
     async def _background(self):
         try:

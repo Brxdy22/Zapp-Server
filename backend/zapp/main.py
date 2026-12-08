@@ -228,8 +228,10 @@ async def dvr_record(request):
         return JSONResponse({"error": "programme already ended"}, status_code=400)
     if not start < end <= start + 86400:
         return JSONResponse({"error": "bad body"}, status_code=400)
-    if prog and "tvg_id" not in prog and isinstance(c.get("tvg_id"), str) and c["tvg_id"]:
-        prog["tvg_id"] = c["tvg_id"][:200]
+    if prog and "tvg_id" not in prog:
+        t = await _gid(st, c)  # dev133: the linked EPG entry's tvg_id (Dispatcharr's dedupe key), else the channel's
+        if t:
+            prog["tvg_id"] = t[:200]
     async with d.clock:  # dev98: creates in a row (two clicks in flight = one recording)
         return await _dvr_create(st, d, g, b, ch, start, end, prog, kid)
 
@@ -364,10 +366,10 @@ async def _rule_scope(st, b):
         c = await st.channels.find(ch)
         if not c:
             return JSONResponse({"error": "channel not found"}, status_code=404)
-        t = c.get("tvg_id")
-        if not (isinstance(t, str) and t.strip()):
+        t = await _gid(st, c)  # dev133: linked EPG entry's tvg_id first (most channels have a blank own tvg_id)
+        if not t:
             return JSONResponse({"error": "channel has no guide id"}, status_code=400)
-        return ch, t.strip()[:200], c
+        return ch, t[:200], c
     if tvg is not None and not (isinstance(tvg, str) and len(tvg) <= 200):
         return JSONResponse({"error": "bad body"}, status_code=400)
     return None, (tvg or "").strip(), None
@@ -380,8 +382,19 @@ def _rule_modes(b):
     return tm, mode
 
 
+async def _gid(st, c) -> str:
+    """dev133: a channel's guide id (Guide.agid: linked EPG entry's tvg_id, else its own); own tvg_id without a guide."""
+    g = getattr(st, "guide", None)
+    if g is not None and hasattr(g, "agid"):
+        return await g.agid(c)
+    t = c.get("tvg_id")
+    return t.strip() if isinstance(t, str) else ""
+
+
 def _chan_rows(st):
-    return {cid: {"name": c.get("name"), "tvg_id": c.get("tvg_id")}
+    g = getattr(st, "guide", None)
+    gid = g.gid if g is not None and hasattr(g, "gid") else (lambda c: c.get("tvg_id"))
+    return {cid: {"name": c.get("name"), "tvg_id": gid(c)}
             for cid, c in (getattr(getattr(st, "channels", None), "by_id", None) or {}).items()}
 
 

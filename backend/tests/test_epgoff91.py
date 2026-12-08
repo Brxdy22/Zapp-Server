@@ -143,7 +143,9 @@ class GuideView(unittest.TestCase):
     def test_default_no_shift_no_extra_request(self):
         async def go():
             await self.g.body(12)
-            self.assertEqual(self.dc.json_calls, 0)
+            self.assertEqual(self.dc.json_calls, 1)  # dev133: one EPG data read (tvg_id map) with the fetch
+            await self.g.body(12)
+            self.assertEqual(self.dc.json_calls, 1)  # cached: guide open adds no request
             self.assertIs(await self.g.view(self.g.data), self.g.data)
             lo, hi = self.dc.calls[0]["start"], self.dc.calls[0]["end"]
             self.assertEqual((lo, hi), self.g.span)  # not padded
