@@ -131,6 +131,13 @@ class Warm(unittest.IsolatedAsyncioTestCase):
 
 
 class Hook(unittest.IsolatedAsyncioTestCase):
+    def test_boot_task_is_plain_coroutine(self):
+        """dev134 deploy slip: the lifespan decorator landed on _logo_boot (startup failed). Keep them apart."""
+        import inspect
+        from zapp import main
+        self.assertTrue(inspect.iscoroutinefunction(main._logo_boot))
+        self.assertFalse(inspect.iscoroutinefunction(main.lifespan))  # asynccontextmanager wrapper
+
     async def test_channels_set_calls_warm(self):
         ch = Channels(None, None)
         got = []

@@ -2142,7 +2142,6 @@ def _remap_setup(st):
         cat.on_built.append(st.dwatch.vod_built)
 
 
-@contextlib.asynccontextmanager
 async def _logo_boot(channels):
     """dev134: load the channel list once after startup (cached copy, no wait for a client) so its logos warm."""
     try:
@@ -2154,6 +2153,7 @@ async def _logo_boot(channels):
         logging.getLogger("zapp").debug("logo boot: %s", type(e).__name__)
 
 
+@contextlib.asynccontextmanager
 async def lifespan(app):
     app.state.db = db.connect(cfg.data_dir)
     app.state.dc = Dispatcharr(cfg.dispatcharr_url, cfg.dispatcharr_user, cfg.dispatcharr_pass)
