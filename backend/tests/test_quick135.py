@@ -144,6 +144,7 @@ class FakeDc:
         self.calls = []
         self.last = last
         self.delay = delay
+        self.air = "2020-01-08"
 
     async def get(self, path, params=None, **kw):
         self.calls.append((path, dict(params or {})))
@@ -154,7 +155,7 @@ class FakeDc:
         return httpx.Response(200, request=req, json={
             "name": "Show", "last_refreshed": self.last, "episodes": {"1": [
                 {"id": 11, "uuid": "u11", "season_number": 1, "episode_number": 1, "air_date": "2020-01-01"},
-                {"id": 12, "uuid": "u12", "season_number": 1, "episode_number": 2, "air_date": "2020-01-08",
+                {"id": 12, "uuid": "u12", "season_number": 1, "episode_number": 2, "air_date": self.air,
                  "name": f"S01E02 - v{n}"}]}})
 
 
@@ -184,8 +185,20 @@ class SeriesSwr(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(b.pending)
         self.assertNotIn(b'"pending"', b.raw)
 
+    async def test_cold_due_ended_series_quiet(self):
+        dc = FakeDc(last=iso(REFRESH_H + 5))  # episodes aired 2020: not airing now
+        s = mk(dc)
+        b = await s.details(5)
+        self.assertFalse(b.pending)
+        self.assertIn(5, s.bg)  # refreshed in the background all the same
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self.assertEqual(dc.calls[1][1], {"refresh_interval": REFRESH_H})
+        self.assertNotIn("s5", s.bodies)  # list changed (v2): the body went, the next open shows it
+
     async def test_cold_due_background_then_pending_clears(self):
         dc = FakeDc(last=iso(REFRESH_H + 5))
+        dc.air = datetime.date.today().isoformat()  # airing now
         s = mk(dc)
         b = await s.details(5)
         self.assertTrue(b.pending)
@@ -193,7 +206,7 @@ class SeriesSwr(unittest.IsolatedAsyncioTestCase):
         for _ in range(5):
             await asyncio.sleep(0)
         self.assertEqual(len(dc.calls), 2)
-        self.assertEqual(dc.calls[1][1], {"refresh_interval": REFRESH_H})
+        self.assertEqual(dc.calls[1][1], {"refresh_interval": zshows.ACTIVE_H})
         self.assertNotIn(5, s.bg)
         b2 = await s.details(5)
         self.assertFalse(b2.pending)

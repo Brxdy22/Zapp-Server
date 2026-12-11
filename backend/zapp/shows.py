@@ -41,7 +41,8 @@ FORCE_ANY = 5  # s between two forced refreshes of any series (provider + Dispat
 # dev135 quick series pages: an expired episode list answers at once while a new one loads in the background
 # (stale-while-revalidate). A first fetch (nothing in memory) takes Dispatcharr's stored list (refresh_interval
 # BLOCK_H: a provider fetch only for a series Dispatcharr never fetched); when its last refresh is older than
-# refresh_hours(), the real refresh follows in the background and the page asks once more ("pending").
+# refresh_hours(), the real refresh follows in the background (the page asks once more, "pending", for a series
+# airing now; Dispatcharr's last_refreshed is the series row's updated_at, often older than its episode refresh).
 BLOCK_H = 87600
 BG_GAP = 60  # s between two background refreshes of one series (a failing Dispatcharr is not hammered)
 EP_NAME = re.compile(r"\bS\d{1,3}\s*E\d{1,4}\b\s*[-:.]?\s*(.*)$", re.I)
@@ -284,7 +285,8 @@ class Shows:
         self.infos[sid] = (time.time(), out)
         self._relink(sid, eps)
         if cold and self._due(sid, d.get("last_refreshed")):
-            self._bg(sid, lambda: self._fetch(sid), True)
+            # the page re-asks only for a series airing now (new episodes likely); others just refresh quietly
+            self._bg(sid, lambda: self._fetch(sid), self._hours(sid) == ACTIVE_H)
         return out
 
     def _due(self, sid, last) -> bool:
