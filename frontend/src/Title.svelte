@@ -232,8 +232,8 @@
   const trEnv = $derived({
     kid: !!kidOf(),
     vod: V.id != null,
-    // dev137: and only while it is heard (a muted / autoplay-muted tile no longer holds the autoplay off)
-    live: liveOn && !LP.muted && !LT_[LP.active]?.autoMuted,
+    // dev138 (user rule): any playing live tile, muted or not, holds the trailer autoplay off (dev137 "heard" reverted)
+    live: liveOn,
     hidden: false,
     on: TV ? ST.trailersTv : ST.trailers, // dev84: TV opt-in (Settings > Trailers on TV)
     saveData: !!navigator.connection?.saveData,
@@ -299,7 +299,7 @@
     trMan = true;
   }
   // dev137: the Trailer button is there while a live tile plays (a background music channel hid every trailer);
-  // pressing it pauses that tile first (one sound), the hero trailer then owns the play / pause keys (trgate TRK)
+  // pressing it pauses that tile first (muted or not: one sound), the hero trailer then owns the play / pause keys (trgate TRK)
   function trLiveOff() {
     if (trEnv.live && !LP.paused) liveToggle();
   }
