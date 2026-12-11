@@ -27,7 +27,7 @@
   import { TV } from './tv.js';
   import { pageChips, chipTitle } from './qbadge.js';
   import { S as ST } from './settings.svelte.js';
-  import { P as LP, T as LT_ } from './player.svelte.js';
+  import { P as LP, T as LT_, togglePlay as liveToggle } from './player.svelte.js';
   import { kidOf, P as PF } from './profiles.svelte.js';
   import { TK, loadTrakt, toggleTrakt } from './trakt.svelte.js'; // dev116 (F7) Trakt watchlist toggle
   import { gate, lookOk, manualOk } from './trgate.js';
@@ -227,11 +227,13 @@
   let trBad = $state(false); // YouTube refused it (embed off / gone): button hidden
   let trReady = $state(false); // autoplay wait done
   let trHush = $state(false); // dev87: trailer playing + idle -> details faded (Trailer.svelte decides)
+  // dev89: live counts only while a tile really plays (a stopped / failed tile no longer holds trailers off)
+  const liveOn = $derived(!LP.off && !LP.paused && !!LP.ch && !LT_[LP.active]?.error);
   const trEnv = $derived({
     kid: !!kidOf(),
     vod: V.id != null,
-    // dev89: live counts only while a tile really plays (a stopped / failed tile no longer holds trailers off)
-    live: !LP.off && !LP.paused && !!LP.ch && !LT_[LP.active]?.error,
+    // dev137: and only while it is heard (a muted / autoplay-muted tile no longer holds the autoplay off)
+    live: liveOn && !LP.muted && !LT_[LP.active]?.autoMuted,
     hidden: false,
     on: TV ? ST.trailersTv : ST.trailers, // dev84: TV opt-in (Settings > Trailers on TV)
     saveData: !!navigator.connection?.saveData,
@@ -262,7 +264,7 @@
   const trCan = $derived(!trBad && (!TV || ST.trailersTv) && manualOk(trBase)); // Trailer button shown (TV: opted in)
   // dev135: lazy mode, no id yet: the button is there and looks the trailer up on press (none: button goes)
   const trAsk = $derived(
-    trLazy && !trId && !trBad && !!d?.tmdb && !!d.tmdb_id && (!TV || ST.trailersTv) && !trEnv.kid && !trEnv.vod && !trEnv.live,
+    trLazy && !trId && !trBad && !!d?.tmdb && !!d.tmdb_id && (!TV || ST.trailersTv) && !trEnv.kid && !trEnv.vod,
   );
   let trAsking = false;
   $effect(() => {
@@ -287,13 +289,19 @@
       trAsking = true;
       const known = trFound.get(ck);
       (known !== undefined ? Promise.resolve(known) : trLook())
-        .then((x) => (x ? ((trStop = false), (trMan = true)) : (trBad = true)))
+        .then((x) => (x ? ((trStop = false), trLiveOff(), (trMan = true)) : (trBad = true)))
         .catch(() => (trBad = true))
         .finally(() => (trAsking = false));
       return;
     }
     trStop = false;
+    trLiveOff();
     trMan = true;
+  }
+  // dev137: the Trailer button is there while a live tile plays (a background music channel hid every trailer);
+  // pressing it pauses that tile first (one sound), the hero trailer then owns the play / pause keys (trgate TRK)
+  function trLiveOff() {
+    if (trEnv.live && !LP.paused) liveToggle();
   }
 
   const img = (kind, p) => `/api/vod/image/${kind}/${p.replace(/^\//, '')}`;
@@ -317,7 +325,7 @@
   // page settles, while nothing plays here (the server re-checks everything and skips a cached probe). Web only:
   // never TV or data saver. Leaving cancels it; Play keeps it (warm.js). One string key: re-renders cost nothing.
   const warmKey = $derived(
-    !TV && !trEnv.saveData && d && target && !playing && !trEnv.vod && !trEnv.live ? `${target.kind}:${target.id}` : '',
+    !TV && !trEnv.saveData && d && target && !playing && !trEnv.vod && !liveOn ? `${target.kind}:${target.id}` : '',
   );
   $effect(() => {
     if (!warmKey) return;

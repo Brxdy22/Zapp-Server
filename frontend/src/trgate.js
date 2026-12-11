@@ -19,8 +19,10 @@ export function ready(o) {
 export function lookOk(o) {
   return !!(o && o.on && !o.kid && !o.saveData && !o.hidden);
 }
-/** Trailer button (with sound, user asked) allowed now: kid profiles never, never over a playing title */
-export const manualOk = (o) => !!(o && okId(o.id) && !o.kid && !o.vod && !o.live && !o.hidden);
+/** Trailer button (with sound, user asked) allowed now: kid profiles never, never over a playing title. dev137: a
+ *  playing live tile no longer hides it (a background music channel left no trailer at all): the press pauses
+ *  the tile first (Title.svelte trLiveOff). Autoplay still waits while live is heard (ready()). */
+export const manualOk = (o) => !!(o && okId(o.id) && !o.kid && !o.vod && !o.hidden);
 
 // dev92: a trailer in the hero owns the play / pause keys (Space / k, TV remote Play / Pause) while it is on the
 // page: the global player keys (Player.svelte) ask here first, so a paused live tile stays paused and the trailer

@@ -123,7 +123,7 @@ test('a new warm replaces the one in flight (one at a time)', async () => {
 test('Title.svelte: web only, nothing playing, one key, idle helper; play() keeps the warm', () => {
   const s = src('./Title.svelte');
   assert.match(s, /import \{ warmTitle \} from '\.\/warm\.js';/);
-  assert.match(s, /!TV && !trEnv\.saveData && d && target && !playing && !trEnv\.vod && !trEnv\.live \? `\$\{target\.kind\}:\$\{target\.id\}` : ''/);
+  assert.match(s, /!TV && !trEnv\.saveData && d && target && !playing && !trEnv\.vod && !liveOn \? `\$\{target\.kind\}:\$\{target\.id\}` : ''/);
   assert.match(s, /if \(!warmKey\) return;/);
   assert.match(s, /return warmTitle\(k, \+i, \{ idle: whenIdle \}\);/);
   const v = src('./vod.svelte.js');

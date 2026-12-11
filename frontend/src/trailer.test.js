@@ -23,7 +23,8 @@ test('gate: every condition blocks autoplay', () => {
 
 test('manualOk: Trailer button ignores the setting and reduced motion, never kids or over a playing title', () => {
   assert.equal(manualOk({ ...base, on: false, reduced: true, stopped: true }), true);
-  for (const k of ['kid', 'vod', 'live', 'hidden']) assert.equal(manualOk({ ...base, [k]: true }), false, k);
+  for (const k of ['kid', 'vod', 'hidden']) assert.equal(manualOk({ ...base, [k]: true }), false, k);
+  assert.equal(manualOk({ ...base, live: true }), true, 'dev137: live playing keeps the button (press pauses live)');
   assert.equal(manualOk({ ...base, id: 'x' }), false);
 });
 
@@ -199,7 +200,7 @@ test('Title.svelte (dev89): movies and series share one trailer path', () => {
   assert.doesNotMatch(s, /trAuto = \$derived\([^)]*series/); // autoplay gate has no kind condition
   assert.doesNotMatch(s, /trCan = \$derived\([^)]*series/);
   // a live tile counts only while it really plays; a failed backdrop does not hold the trailer back
-  assert.match(s, /live: !LP\.off && !LP\.paused && !!LP\.ch && !LT_\[LP\.active\]\?\.error/);
+  assert.match(s, /const liveOn = \$derived\(!LP\.off && !LP\.paused && !!LP\.ch && !LT_\[LP\.active\]\?\.error\);/);
   assert.match(s, /onerror=\{\(\) => \(bgBad = true\)\}/);
   assert.match(s, /!\(bgOn \|\| bgBad \|\| !d\?\.backdrop\)/);
 });
