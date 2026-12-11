@@ -22,6 +22,7 @@
   import { markWatched, hideCont, openActs, isWatched } from './watch.svelte.js';
   import { t, tp } from './i18n.svelte.js';
   import { simId, seedOf, whenIdle } from './similar.js';
+  import { warmTitle } from './warm.js';
   import { collHref, collUrl, collTiles, getColl } from './coll.js';
   import { TV } from './tv.js';
   import { pageChips, chipTitle } from './qbadge.js';
@@ -312,6 +313,17 @@
       : [year, runtime(d?.runtime), d?.cert].filter(Boolean),
   );
   const playing = $derived(series ? epPlaying : V.kind === 'movie' && V.id === id);
+  // dev136 pre-warm: the title Play starts (movie / next or resume episode) gets its quick probe ~0.7 s after the
+  // page settles, while nothing plays here (the server re-checks everything and skips a cached probe). Web only:
+  // never TV or data saver. Leaving cancels it; Play keeps it (warm.js). One string key: re-renders cost nothing.
+  const warmKey = $derived(
+    !TV && !trEnv.saveData && d && target && !playing && !trEnv.vod && !trEnv.live ? `${target.kind}:${target.id}` : '',
+  );
+  $effect(() => {
+    if (!warmKey) return;
+    const [k, i] = warmKey.split(':');
+    return warmTitle(k, +i, { idle: whenIdle });
+  });
   const playText = $derived(
     playing
       ? t('title.resume')

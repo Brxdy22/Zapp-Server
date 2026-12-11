@@ -1,4 +1,5 @@
 import { sfx } from './profiles.svelte.js';
+import { warmKeep } from './warm.js';
 export { refetchPages, mergePages } from './pages.js'; // main bundle: Movies + Shelf share it (dev77)
 // VOD player state shared by App, the title pages and the (lazy) player.
 // id + kind ('movie' | 'episode'): title playing (full page on its
@@ -33,6 +34,7 @@ export const SRC = $state({ key: '', acct: null, n: 0, done: null });
 export const playHash = (kind, id) => `#/vod/${kind}/${id}/play`;
 // Plain play resumes an in-progress title (the player reads /info resume); fromStart starts at 0
 export function play(kind, id, fromStart = false) {
+  warmKeep(kind, id); // dev136: a title page pre-warm of this title runs on (the player's /info joins it)
   if (fromStart) {
     FS.key = `${kind}:${id}`;
     FS.n++;

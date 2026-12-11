@@ -634,6 +634,17 @@ class Guard:
             return None
         return {"rec": hs[0][0], "title": hs[0][1][2]}
 
+    async def vod_room(self, account, now: float | None = None) -> bool:
+        """dev136 (VOD pre-warm): one more stream on `account` fits, counting other clients' live channels and VOD
+        connections (Dispatcharr status, 3 s memo) and overlapping recordings. Guard off or no limit known for
+        the account: True with no call."""
+        if not self.on() or limit_of(account, self.real(), self.dlimits()) is None:
+            return True
+        now = self.clock() if now is None else now
+        rows = list(getattr(self.dvr, "rows", None) or ())
+        v = await self.check(None, int(now), int(now) + 120, rows=rows, use=await self.usage(), accts=[account])
+        return bool(v["ok"])
+
     def forget(self, rid: int):
         """A recording stopped / deleted through Zapp: its ask and held slot go."""
         self.asks.pop(rid, None)

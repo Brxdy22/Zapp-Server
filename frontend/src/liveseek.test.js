@@ -46,7 +46,7 @@ test('player: every seek goes through onSeek, the bar uses the same rules', () =
   assert.match(p, /function onSeek\(i\)[\s\S]*seekAct\(r\.video\.currentTime, w\.start, w\.live\)[\s\S]*setDvr\(r, a\.dvr\)/);
   assert.match(p, /liveTarget\(t, st\.start, st\.live\)/);
   // rewound = no snap back to live; back at live = normal max latency
-  assert.match(p, /liveMaxLatencyDuration = on \? 1e6 : LIVE_MAX\(\)/);
+  assert.match(p, /liveMaxLatencyDuration = on \? 1e6 : LIVE_MAX\(r\)/);
 });
 
 test('dev86: Live dock tile seek bar at the bottom edge is its control bar (no native controls outside full screen)', () => {

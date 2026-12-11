@@ -564,6 +564,10 @@ class Vod:
         self.procs: dict = {}  # key -> running ffprobe (killed on a source change)
         self._enc = None
         self.peers: list = []  # dev99: other Vod pipelines (recordings): their ffmpeg jobs count toward MAX_JOBS too
+        # dev136 pre-warm: {mid, task, claimed} of the one title page probe running now (None: none). claimed = a
+        # play of that title joined it (the play owns the session from then on: never cancelled, never dropped).
+        self.warming = None
+        self.idle = None  # dev136: set by main: () -> True when no live job / recording runs (pre-warm gate)
         self.reaper = asyncio.create_task(self._reap())
 
     # ---------- catalogue ----------
@@ -792,6 +796,108 @@ class Vod:
     def busy(self) -> bool:
         return bool(self.sources or self.jobs)
 
+    # ---------- dev136 pre-warm (title page) ----------
+    def quiet(self) -> bool:
+        """Nothing plays: no VOD / recording session, job or setup here or in a peer, no live job, no recording
+        (main's idle hook). Memory only."""
+        for p in (self, *self.peers):
+            if p.jobs or p.opening or any(not s.closed for s in p.sources.values()):
+                return False
+        return self.idle is None or bool(self.idle())
+
+    def _adopt(self, w):
+        """The play that joined a pre-warm owns its session (key = title): its requests find it, no second one."""
+        mid, v = w["mid"], w.get("v")
+        if v and self.owner.get(mid) == "" and (mid in self.sources or mid in self.opening):
+            self.owner[mid] = v
+
+    def unwarm(self, why: str, mid=None) -> bool:
+        """Cancel the running pre-warm (of `mid` only, when given) unless a play joined it. Sync, no await: the
+        task's own cleanup kills ffprobe and drops the session (upstream) at once."""
+        w = self.warming
+        if w is None or w["claimed"] or (mid is not None and w["mid"] != mid):
+            return False
+        self.warming = None
+        w["task"].cancel()
+        log.info("%s: pre-warm cancelled (%s)", mid if mid is not None else w["mid"], why)
+        return True
+
+    async def warm(self, mid):
+        """Title page pre-warm: the quick probe (info) of a title with no cached probe, so Play starts fast.
+        A skip reason (str) or the task running it (its result: "ok" / "failed"). One at a time; a new title
+        replaces the old one. Skips: cached, something plays, 5xx hold, account full (Zapp, a recording hold or
+        other clients). Inside the provider GAP the probe's source() waits it out (cancellable) first. The probe drops its upstream at once and the session goes, unless a play
+        of the title joined it meanwhile (info: claimed)."""
+        w = self.warming
+        if w is not None and w["mid"] == mid:
+            return w["task"]  # the same title again (a second tab / a quick revisit): the running one
+        if not self.persist:
+            return "off"
+        if self._probed_ok(mid):
+            return "cached"  # one indexed read, nothing else
+        if w is not None and self.unwarm("replaced", w["mid"]):
+            await asyncio.wait({w["task"]})  # its session is gone before the quiet check
+        if not self.quiet():
+            return "busy"
+        if self.held(mid) is not None:
+            return "held"
+        try:
+            _, rel = await self._meta(mid)
+        except Exception as e:
+            log.debug("%s: pre-warm lookup failed (%s)", mid, type(e).__name__)
+            return "failed"
+        a = rel.get("account")
+        if a is not None:
+            if self.limit is not None and self.full(a):
+                return "full"
+            if await self._rec_hold(a) is not None:
+                return "full"  # a slot held for a recording about to start
+            room = getattr(self.guard, "vod_room", None)
+            if room is not None:
+                try:
+                    if not await asyncio.wait_for(room(a), 3):
+                        return "full"  # other clients fill the account (Dispatcharr's view)
+                except Exception as e:
+                    log.debug("%s: pre-warm room check failed (%s)", mid, type(e).__name__)
+                    return "full"  # unknown: never open a connection on a maybe-full account
+        if self.warming is not None or not self.quiet() or self._probed_ok(mid):
+            return "busy"  # something started while we looked
+        task = asyncio.get_running_loop().create_task(self._warm_run(mid))
+        self.warming = {"mid": mid, "task": task, "claimed": False, "v": ""}
+        return task
+
+    def _probed_ok(self, mid) -> bool:
+        row = self._cached_info(mid)
+        return bool(row) and "tracks" in row
+
+    async def _warm_run(self, mid) -> str:
+        st = "failed"
+        try:
+            await self.info(mid, warm=True)
+            st = "ok"
+        except asyncio.CancelledError:
+            st = "cancelled"
+            raise
+        except Exception as e:
+            log.info("%s: pre-warm probe failed (%s)", mid, type(e).__name__)
+        finally:
+            w = self.warming
+            mine = w is not None and w["task"] is asyncio.current_task()
+            if mine:
+                self.warming = None
+                if w["claimed"]:
+                    self._adopt(w)
+            if not (mine and w["claimed"]):  # nothing stays open: the session (and any upstream) goes now
+                await asyncio.shield(self._warm_drop(mid))
+            if st != "cancelled":
+                log.info("%s: pre-warm %s%s", mid, st, " (play joined)" if mine and w["claimed"] else "")
+        return st
+
+    async def _warm_drop(self, mid):
+        async with self.lock:
+            if self.owner.get(mid, "") == "" and mid not in self.jobs:  # only the warm's own (viewer-less) session
+                await self._stop(mid, "pre-warm done", mark=True)  # mark: the next open waits GAP
+
     # ---------- upstream 5xx hold ----------
     def note_down(self, mid, account, status: int, now: float | None = None):
         """One more 5xx in a row from the title's source: hold it DOWN_STEPS (2, 5, 15, 30 s)."""
@@ -1007,7 +1113,15 @@ class Vod:
         alt = self._cached_info(f"{mid}@{a}")
         return alt if alt and "tracks" in alt and alt.get("acct") == a else None
 
-    async def info(self, mid, refresh: bool = False, v: str = "") -> dict:
+    async def info(self, mid, refresh: bool = False, v: str = "", warm: bool = False) -> dict:
+        w = self.warming
+        if w is not None and not warm:  # dev136: a play while a title page pre-warm runs (sync: before any await)
+            if w["mid"] == mid:
+                if not w["claimed"]:
+                    w["claimed"], w["v"] = True, v  # the play reuses the running probe + session (one upstream)
+                    self._adopt(w)
+            else:
+                self.unwarm("another title plays")
         self.touch(mid, v)
         await self.room(mid, v)  # a full account: another source for this new play (or SourceBusy)
         if not refresh:
@@ -1040,6 +1154,9 @@ class Vod:
                             raise SourceBusy(acct)  # picked by hand: say so, never move on silently
                         log.info("%s: picked source %s failed to probe, no fallback", mid, acct)
                         raise  # dev132: the player shows the error (never a silent switch away from a pick)
+                    wk = self.warming
+                    if warm and (wk is None or wk["mid"] != mid or not wk["claimed"]):
+                        raise  # dev136: a pre-warm alone never moves the title to another source (the play decides)
                     if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
                         raise
                     run[0] = self.gen.get(mid, 0)  # our own fallback moved the generation
@@ -1047,6 +1164,9 @@ class Vod:
             self._note(res)
             fut.set_result(res)
             return res
+        except asyncio.CancelledError:  # dev136: a cancelled pre-warm (never once a play joined it)
+            fut.cancel()
+            raise
         except Exception as e:
             fut.set_exception(e)
             fut.exception()  # mark retrieved
@@ -1125,6 +1245,13 @@ class Vod:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
+            raise
+        except asyncio.CancelledError:  # dev136: a cancelled pre-warm never leaves ffprobe (and its upstream) running
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
             raise
         finally:
             if self.procs.get(mid) is proc:

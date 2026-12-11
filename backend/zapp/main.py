@@ -1436,6 +1436,52 @@ async def vod_info(request):
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
 
+def _quiet_rest(state) -> bool:
+    """dev136 pre-warm gate (beside the VOD sessions Vod.quiet checks): no live job, no recording running.
+    Memory only (the DVR list is the cached one)."""
+    if getattr(getattr(state, "live", None), "jobs", None):
+        return False
+    rows = getattr(getattr(state, "dvr", None), "rows", None) or ()
+    return not any(r.get("status") == "recording" for r in rows if isinstance(r, dict))
+
+
+async def _left(request):
+    """Returns once the client closed the request (an aborted fetch)."""
+    while True:
+        m = await request.receive()
+        if m.get("type") == "http.disconnect":
+            return
+
+
+async def vod_warm(request):
+    """dev136 title page pre-warm: GET runs the quick probe of a title with no cached probe while nothing else
+    plays (Vod.warm: one at a time, skips silently), so Play starts fast; the answer waits for it. An aborted
+    request (the page left) or DELETE cancels it (ffprobe killed, upstream dropped), unless Play joined it.
+    Same kid / permission rules as /info (same path prefix)."""
+    vod = request.app.state.vod
+    mid = _key(request)
+    if request.method == "DELETE":
+        vod.unwarm("page left", mid)
+        return Response(status_code=204)
+    try:
+        res = await vod.warm(mid)
+    except Exception as e:
+        _log.debug("vod warm %s: %s", mid, type(e).__name__)
+        res = "failed"
+    if isinstance(res, str):
+        return JSONResponse({"warm": res}, headers={"Cache-Control": "no-store"})
+    gone = asyncio.create_task(_left(request))
+    try:
+        await asyncio.wait({res, gone}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        gone.cancel()
+    if not res.done():
+        vod.unwarm("page left", mid)  # no-op once a play joined it
+        return Response(status_code=204)
+    st = "cancelled" if res.cancelled() else (res.result() if res.exception() is None else "failed")
+    return JSONResponse({"warm": st}, headers={"Cache-Control": "no-store"})
+
+
 # ---------- dev114 (F6): online subtitles ----------
 _OS_ERR = {"off": 404, "kid": 403, "bad": 400, "big": 422, "pack": 422, "empty": 422, "key": 502, "down": 502}
 
@@ -2228,6 +2274,7 @@ async def lifespan(app):
     app.state.dvrguard = dvrslots.Guard(app.state.dc, app.state.dvr, app.state.live, app.state.sources,
                                         app.state.settings, app.state.channels, app.state.srcinfo)
     app.state.vod.guard = app.state.dvrguard  # dev106: new VOD plays respect a slot held for a starting recording
+    app.state.vod.idle = lambda: _quiet_rest(app.state)  # dev136: pre-warm only while nothing else plays
     app.state.dvrguard.start()  # T-90 s watchdog (dev97: asks / defers; dvrGuard off = dry run log)
     st = app.state.stats
     logo_boot = asyncio.create_task(_logo_boot(app.state.channels))
@@ -2437,6 +2484,7 @@ app = Starlette(
         Route("/api/vod/liked/{kind}/{id:int}", vod_liked_one, methods=["PUT", "DELETE"]),
         Route("/api/vod/poster/{lid:int}", vod_poster),
         Route("/api/vod/movies/{mid:int}/info", vod_info),
+        Route("/api/vod/movies/{mid:int}/warm", vod_warm, methods=["GET", "DELETE"]),  # dev136 pre-warm
         Route("/api/vod/movies/{mid:int}/marks", vod_marks),  # dev112 skip marks
         Route("/api/vod/movies/{mid:int}/osubs/search", osubs_search),  # dev114 online subtitles
         Route("/api/vod/movies/{mid:int}/osubs/get", osubs_get, methods=["POST"]),
@@ -2457,6 +2505,7 @@ app = Starlette(
         Route("/api/vod/series/{sid:int}/refresh", series_refresh, methods=["POST"]),
         Route("/api/vod/still/{eid:int}", vod_still),
         Route("/api/vod/episodes/{eid:int}/info", vod_info),
+        Route("/api/vod/episodes/{eid:int}/warm", vod_warm, methods=["GET", "DELETE"]),  # dev136 pre-warm
         Route("/api/vod/episodes/{eid:int}/marks", vod_marks),  # dev112 skip marks
         Route("/api/vod/episodes/{eid:int}/osubs/search", osubs_search),  # dev114 online subtitles
         Route("/api/vod/episodes/{eid:int}/osubs/get", osubs_get, methods=["POST"]),

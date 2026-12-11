@@ -6,7 +6,8 @@
 // kept off page load: fetched on first play, or prefetched once the page is
 // idle (after load) so the first play is still instant. The full build (its CEA-608/708 captions) loads
 // only when the viewer turns captions on for a channel (live subtitles start off: livesubs.js).
-import { S, LATENCY } from './settings.svelte.js';
+import { S, LATENCY, isPicked } from './settings.svelte.js';
+import { latFor, codecsAudioOnly, levelsAudioOnly } from './livelat.js';
 import { liveQuery } from './livetracks.js';
 import { liveCc, liveSubOf, endLiveSub } from './livesubs.js';
 import { TV, zoom } from './tv.js';
@@ -136,6 +137,7 @@ const R = Array.from({ length: N }, () => ({
   sid: '', // start id: new per user start, kept by rebuilds/retries (server cool-down key)
   cool: false, // stopped by the server cool-down: started again when the page is visible
   bg: {}, // background audio watch state (wake.js bgAct)
+  lat: null, // dev136: live delay { sync, max } of this start (livelat.js)
   nv: null, // dev125: the TV app's native player facade while this tile plays on it (livenative.js), else null
 }));
 let SID = 0;
@@ -423,9 +425,13 @@ function serverReason(d) {
   }
 }
 
-// Live delay preset (Settings tab), read at each channel start
-const LIVE_SYNC = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).sync;
-const LIVE_MAX = () => (LATENCY[S.liveLatency] ?? LATENCY.normal).max;
+// Live delay preset (Settings tab), read at each channel start. dev136: a music / audio-only channel (seen by
+// hls.js: no video track) uses 'safe' unless the viewer picked a delay (livelat.js); remembered per channel for
+// this page load, so the next start of that channel sits there from the start.
+const AUD = new Set(); // channel ids found audio-only
+const latOf = (id) => latFor(LATENCY, S.liveLatency, isPicked('liveLatency'), AUD.has(id));
+const LIVE_SYNC = (r) => (r?.lat ?? latOf(r?.cur)).sync;
+const LIVE_MAX = (r) => (r?.lat ?? latOf(r?.cur)).max;
 // s of played video kept for instant rewind. Older parts of the server window (LIVE_DVR_SECONDS, 10 min) reload
 // from Zapp's tmpfs on a seek (no upstream cost): a window-sized back buffer would hold ~400-700 MB of media in
 // the browser (over Chrome's source buffer quota, too much for a 1 GB TV stick). The seek bar range follows the
@@ -467,14 +473,15 @@ export function playIn(i, ch, rebuild = false) {
   const ac = (r.ac = new AbortController());
   const src = `/api/live/${ch.id}/index.m3u8?v=${vid(i)}&s=${r.sid}${liveQuery(ch.id)}`;
   applyAudio(i);
+  r.lat = latOf(ch.id);
   if (Hls.isSupported()) {
     const small = i !== P.active;
-    const sync = LIVE_SYNC();
+    const sync = r.lat.sync;
     const h = (r.hls = new Hls({
       // Upstream TS arrives in bursts with gaps up to ~8 s, so sit ~12 s
       // behind the newest segment to ride them out; past 20 s jump back.
       liveSyncDuration: sync,
-      liveMaxLatencyDuration: LIVE_MAX(),
+      liveMaxLatencyDuration: r.lat.max,
       maxLiveSyncPlaybackRate: 1, // no speed-up catch-up (it drained the buffer)
       lowLatencyMode: false,
       maxBufferLength: small ? MUTED.ahead : 30,
@@ -492,7 +499,21 @@ export function playIn(i, ch, rebuild = false) {
       const t = d.details.totalduration - 2;
       if (t < sync) h.targetLatency = Math.max(2, t);
     });
-    h.once(Hls.Events.FRAG_BUFFERED, () => (h.targetLatency = sync));
+    let run = false; // first fragment in: the cold start target is over
+    h.once(Hls.Events.FRAG_BUFFERED, () => ((run = true), (h.targetLatency = r.lat.sync)));
+    // dev136: audio-only found after the start (first fragment's tracks, or CODECS in the playlist): move only the
+    // live targets, no restart. A bigger target never seeks back (no speed-up either): the start is not held,
+    // silences just stop snapping to live at 20 s. Once per start (not per fragment).
+    const audioOnly = () => {
+      if (h !== r.hls || AUD.has(ch.id)) return;
+      AUD.add(ch.id);
+      const l = latOf(ch.id);
+      if (l === r.lat) return; // picked delay: as is
+      r.lat = l;
+      if (!r.dvr) h.config.liveMaxLatencyDuration = l.max;
+      if (run) h.targetLatency = l.sync;
+    };
+    h.once(Hls.Events.BUFFER_CODECS, (_, d) => codecsAudioOnly(d) && audioOnly());
     h.on(Hls.Events.FRAG_BUFFERED, () => (r.tries = 0));
     h.on(Hls.Events.ERROR, (_, d) => {
       console.warn('hls', `tile ${i + 1}`, d.type, d.details, d.response?.code ?? '', d.fatal ? 'fatal' : '');
@@ -517,7 +538,7 @@ export function playIn(i, ch, rebuild = false) {
       // restart): rebuild from scratch with a growing delay.
       setTimeout(() => h === r.hls && T[i].ch === ch && playIn(i, ch, true), 1000 * r.tries);
     });
-    h.on(Hls.Events.MANIFEST_PARSED, () => (i === P.active && aoStart(h), tryPlay(i, my))); // dev110 audio only: level
+    h.on(Hls.Events.MANIFEST_PARSED, (_, d) => (levelsAudioOnly(d?.levels) && audioOnly(), i === P.active && aoStart(h), tryPlay(i, my))); // dev110 audio only: level
     // dev113 (F5): Safari AirPlay source next to hls.js's MMS (runs after hls.js's own handler, also on recover)
     if (castKind === 'air') h.on(Hls.Events.MEDIA_ATTACHING, () => castAlt(video, src));
     h.loadSource(src);
@@ -810,7 +831,7 @@ aoRegister(activeHls); // dev110: the audio-only toggle reaches the sound tile's
 // playlist, "live" = where hls.js normally sits (edge - 12 s).
 function setDvr(r, on) {
   r.dvr = on;
-  if (r.hls) r.hls.config.liveMaxLatencyDuration = on ? 1e6 : LIVE_MAX(); // no snap back to live while rewound
+  if (r.hls) r.hls.config.liveMaxLatencyDuration = on ? 1e6 : LIVE_MAX(r); // no snap back to live while rewound
 }
 function liveWin(r) {
   const v = r.video;
@@ -823,7 +844,7 @@ function liveWin(r) {
   const f = d?.fragments;
   const start = f?.length ? f[0].start : s.start(0);
   const end = f?.length ? d.edge : s.end(s.length - 1);
-  return { start, live: Math.max(start, Math.min(end, h?.liveSyncPosition ?? end - LIVE_SYNC())) };
+  return { start, live: Math.max(start, Math.min(end, h?.liveSyncPosition ?? end - LIVE_SYNC(r))) };
 }
 export function liveState() {
   const r = R[P.active];

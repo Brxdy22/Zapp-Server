@@ -66,6 +66,25 @@ export const S = $state({ ...DEFAULTS, ...local });
 // UI signals (not stored): bumped by the Settings tab, watched by the players
 export const UI = $state({ floatReset: 0 });
 
+// dev136: keys the viewer picked (Settings tab here, or saved on the server), so a pick equal to the default still
+// counts as a pick (the settings cache always holds every key, so it cannot tell). Read by the live player
+// (livelat.js: music channels default to the 'safe' delay only when liveLatency was never picked).
+const PICKED = 'zapp.picked';
+const picked = new Set();
+try {
+  const a = JSON.parse(readLS(PICKED) || '[]');
+  if (Array.isArray(a)) for (const k of a) if (k in OK) picked.add(k);
+} catch {}
+function markPicked(k) {
+  if (picked.has(k)) return;
+  picked.add(k);
+  try {
+    localStorage.setItem(PICKED, JSON.stringify([...picked]));
+  } catch {}
+}
+/** The viewer chose this setting (a value other than the default, or the default picked on purpose). */
+export const isPicked = (k) => picked.has(k) || S[k] !== DEFAULTS[k];
+
 function cache() {
   try {
     localStorage.setItem(KEY, JSON.stringify(pick(S)));
@@ -90,7 +109,9 @@ function flush() {
 addEventListener('pagehide', () => timer && (clearTimeout(timer), flush()));
 
 export function setSetting(k, v) {
-  if (!OK[k]?.(v) || S[k] === v) return;
+  if (!OK[k]?.(v)) return;
+  markPicked(k);
+  if (S[k] === v) return;
   S[k] = v;
   cache();
   touched.add(k);
@@ -121,6 +142,7 @@ idle(
             if (touched.has(k)) continue; // a change made meanwhile is newer
             if (S[k] !== srv[k]) S[k] = srv[k];
           } else if (k in local && S[k] !== DEFAULTS[k]) up[k] = S[k];
+          if (saved.has(k) && S[k] === srv[k]) markPicked(k); // a saved choice in use counts as picked
         }
         cache();
         if (Object.keys(up).length) {
