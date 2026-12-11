@@ -26,7 +26,7 @@ from .body import Body
 from .titles import disp
 from .quality import page as qpage
 from .trailer import of_props
-from .tmdb import CAST_MAX, TV_TTL, _num, _tid, _year
+from .tmdb import CAST_MAX, TMDB_WAIT, TV_TTL, _num, _tid, _year
 
 log = logging.getLogger("zapp.shows")
 
@@ -38,6 +38,12 @@ FORCE_GAP = 60  # s between two forced refreshes of one series ("Refresh episode
 REL_MAX = 4  # other relations read when the best one lists fewer episodes than the index (dev128)
 AUTO_GAP = 6 * 3600  # s between two automatic completeness refreshes of one series
 FORCE_ANY = 5  # s between two forced refreshes of any series (provider + Dispatcharr rate limits)
+# dev135 quick series pages: an expired episode list answers at once while a new one loads in the background
+# (stale-while-revalidate). A first fetch (nothing in memory) takes Dispatcharr's stored list (refresh_interval
+# BLOCK_H: a provider fetch only for a series Dispatcharr never fetched); when its last refresh is older than
+# refresh_hours(), the real refresh follows in the background and the page asks once more ("pending").
+BLOCK_H = 87600
+BG_GAP = 60  # s between two background refreshes of one series (a failing Dispatcharr is not hammered)
 EP_NAME = re.compile(r"\bS\d{1,3}\s*E\d{1,4}\b\s*[-:.]?\s*(.*)$", re.I)
 TMDB_IMG = re.compile(r"image\.tmdb\.org/t/p/[^/]+/([A-Za-z0-9_-]{4,64}\.(?:jpg|jpeg|png))")
 
@@ -99,19 +105,25 @@ class Shows:
         self.on_relink = None  # main.py: drop Continue watching / History copies after episode marks moved
         self.rels = None  # main.py: Sources._series_rels (sid -> [{account, name, rel}], Dispatcharr order)
         self.on_eplist = None  # main.py: Sources.seed (sid, account, {episode id: ext}) -> no second list fetch
+        self.bg: dict[int, bool] = {}  # dev135: sid -> background list refresh running (True: page says pending)
+        self.bg_at: dict[int, float] = {}  # sid -> last background refresh start
 
     # ---------- Dispatcharr ----------
-    async def _info(self, sid: int):
-        """Trimmed series info with episodes in play order, or None (unknown series)."""
+    async def _info(self, sid: int, stale: bool = True):
+        """Trimmed series info with episodes in play order, or None (unknown series). dev135: an expired list
+        answers now (stale=True) and is refreshed in the background."""
         hit = self.infos.get(sid)
         if hit and time.time() - hit[0] < INFO_TTL:
+            return hit[1]
+        if hit and stale:
+            self._bg(sid, lambda: self._fetch(sid), False)
             return hit[1]
         fut = self.inflight.get(sid)
         if fut:
             return await asyncio.shield(fut)
         fut = self.inflight[sid] = asyncio.get_running_loop().create_future()
         try:
-            out = await self._fetch(sid)
+            out = await self._fetch(sid, cold=True)
             fut.set_result(out)
             return out
         except Exception as e:
@@ -120,6 +132,36 @@ class Shows:
             raise
         finally:
             self.inflight.pop(sid, None)
+
+    def _bg(self, sid, fetch, pending: bool) -> bool:
+        """dev135: run fetch() (a list refresh) in the background, one per series at a time and BG_GAP s apart.
+        When the list it brings differs, the page body goes (next ask builds it new). False: not started."""
+        now = time.time()
+        if sid in self.bg or now - self.bg_at.get(sid, 0) < BG_GAP:
+            return False
+        self.bg[sid] = pending
+        self.bg_at[sid] = now
+        if len(self.bg_at) > 500:
+            self.bg_at = {k: v for k, v in self.bg_at.items() if now - v < BG_GAP}
+        old = self.infos.get(sid)
+        old = old and [(e["id"], e["name"], e["air"]) for e in old[1]["eps"]]
+
+        async def run():
+            try:
+                new = await fetch()
+                if new is None or [(e["id"], e["name"], e["air"]) for e in new["eps"]] != old:
+                    self._drop_body(sid)
+            except Exception as e:
+                log.info("series %s: background episode refresh failed: %s", sid, type(e).__name__)
+            finally:
+                if self.bg.pop(sid, None):
+                    self._drop_body(sid)  # the page asked to come back: never a pending body left behind
+
+        asyncio.ensure_future(run())
+        return True
+
+    def _drop_body(self, sid):
+        self.bodies.pop(f"s{sid}", None)
 
     def _hours(self, sid):
         """refresh_hours() from what is known without a request: the last episode list (even an expired
@@ -206,8 +248,11 @@ class Shows:
                 byse.setdefault((e["s"], e["n"]), e)
         return eps
 
-    async def _fetch(self, sid, force=False):
-        params = {"force_refresh": "true"} if force else {"refresh_interval": self._hours(sid)}
+    async def _fetch(self, sid, force=False, cold=False):
+        """cold (dev135): Dispatcharr's stored list now; when its last refresh is due, the real one follows in
+        the background (_bg, page pending)."""
+        params = ({"force_refresh": "true"} if force else {"refresh_interval": BLOCK_H} if cold
+                  else {"refresh_interval": self._hours(sid)})
         r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params=params, timeout=120 if force else 90)
         if r.status_code in (400, 404):
             return None
@@ -238,7 +283,21 @@ class Shows:
             self.infos.clear()
         self.infos[sid] = (time.time(), out)
         self._relink(sid, eps)
+        if cold and self._due(sid, d.get("last_refreshed")):
+            self._bg(sid, lambda: self._fetch(sid), True)
         return out
+
+    def _due(self, sid, last) -> bool:
+        """dev135: after a cold fetch: is Dispatcharr's last refresh of the series (its updated_at) older than
+        refresh_hours()? Unknown: yes."""
+        try:
+            at = datetime.datetime.fromisoformat(str(last).replace("Z", "+00:00"))
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=datetime.timezone.utc)
+        except (TypeError, ValueError):
+            return True
+        age = (datetime.datetime.now(datetime.timezone.utc) - at).total_seconds()
+        return age > self._hours(sid) * 3600
 
     def _relink(self, sid, eps):
         """Episode marks of this series under episode ids it no longer lists (made again under new ids) follow
@@ -428,15 +487,13 @@ class Shows:
         self.auto[sid] = now
         if len(self.auto) > 500:
             self.auto = {k: v for k, v in self.auto.items() if now - v < AUTO_GAP}
-        if FORCE_ANY - (now - self.forced_any) > 0:
+        if FORCE_ANY - (now - self.forced_any) > 0 or sid in self.bg:
+            self.auto.pop(sid, None)  # not now: the next page open tries again
             return info
-        self.forced_any = now
-        try:
-            new = await self._fetch(sid, force=True)
-        except Exception as e:
-            log.warning("auto refresh of series %s failed: %s", sid, e)
-            return info
-        return new or info
+        self.bg_at.pop(sid, None)  # dev135: in the background (the page shows the partial list, then asks again)
+        if self._bg(sid, lambda: self._fetch(sid, force=True), True):
+            self.forced_any = now
+        return info
 
     async def refresh(self, sid: int):
         """"Refresh episodes": Dispatcharr fetches the series from the provider now, the caches drop it.
@@ -497,6 +554,30 @@ class Shows:
             "runtime": e.get("runtime") or None, "air": e.get("air_date") or "", "vote": _num(e.get("vote_average"))}
             for e in d.get("episodes") or [] if e.get("episode_number") is not None}}
 
+    def _tv_begin(self, tid):
+        """dev135: TMDB tv data from the cache now, else its request started (tmdb.begin); (None, None) without."""
+        if not tid or not self.tmdb.on or not hasattr(self.tmdb, "begin"):
+            return None, (asyncio.ensure_future(self._tv(tid)) if tid and self.tmdb.on else None)
+        key = f"tmdb:tv:{tid}"
+        return self.tmdb.begin(key, TV_TTL, lambda: self.tmdb._tmdb(
+            key, f"/tv/{tid}", {"append_to_response": "aggregate_credits,content_ratings", "language": "en-US"},
+            self._trim_tv, TV_TTL), lambda v: self._tv_note(tid, v))
+
+    async def _tv_settle(self, tid, started, budget):
+        """(tv data, late task | None): waits at most `budget` s (tmdb.settle)."""
+        if started[1] is None:
+            return started[0], None
+        if hasattr(self.tmdb, "settle"):
+            return await self.tmdb.settle(f"tmdb:tv:{tid}", started, budget)
+        return await started[1], None
+
+    def _tv_note(self, tid, t):
+        if t and self.catalog:
+            self.catalog.note(tid, t)  # genres/popularity for the grid: no second fetch
+        ce = getattr(self, "certs", None)
+        if t and ce is not None and "cert" in t:
+            ce.note("series", tid, t.get("cert"))  # US age rating (kid VOD cap)
+
     async def _tv(self, tid):
         if not tid:
             return None
@@ -528,18 +609,19 @@ class Shows:
         hit = self._hit(key)
         if hit:
             return hit
+        t0 = time.monotonic()
         row = self.db.execute("SELECT poster, tmdb_id FROM series WHERE id=?", (sid,)).fetchone()
-        if row and row[1]:  # tmdb id known from the index: Dispatcharr and TMDB at the same time
-            info, t = await asyncio.gather(self._info(sid), self._tv(row[1]))
-        else:
-            info, t = await self._info(sid), None
+        tid0 = row[1] if row and row[1] else None
+        tv = self._tv_begin(tid0)  # tmdb id known from the index: Dispatcharr and TMDB at the same time
+        info = await self._info(sid)
         if info is None:
             nid = await self.heal(sid)
             return await self.details(nid) if nid else None
         info = await self._complete(sid, info)
-        tid = info["tmdb_id"] or (row[1] if row else None)
-        if tid and t is None:
-            t = await self._tv(tid)
+        tid = info["tmdb_id"] or tid0
+        if tid and not tid0:
+            tv = self._tv_begin(tid)
+        t, late = await self._tv_settle(tid0 or tid, tv, TMDB_WAIT - (time.monotonic() - t0))
         t = t or {}
         names = t.get("seasons") or {}
         seasons = []
@@ -571,7 +653,21 @@ class Shows:
             qa = qpage(qual.get("series", sid), out.get("q"))
             if qa and qa != [out.get("q")]:
                 out["qa"] = qa
-        return self._body(key, out, 900 if t or not self.tmdb.on else 60)
+        # dev135: TMDB still loading (nothing cached) or a due episode refresh running: the page asks once more
+        pending = (late is not None and not late.done() and not t) or bool(self.bg.get(sid))
+        if pending:
+            out["pending"] = True
+        if late is not None and late.done():
+            ttl = 0  # TMDB landed meanwhile: not kept (the next ask builds it with TMDB)
+        elif pending or late is not None:
+            ttl = 60
+        else:
+            ttl = 900 if t or not self.tmdb.on else 60
+        b = self._body(key, out, ttl)
+        b.pending = pending
+        if late is not None and not late.done():
+            late.add_done_callback(lambda _f: self._drop_body(sid))
+        return b
 
     async def season(self, sid: int, n: int):
         """TMDB episode data of one season keyed by episode number ({} without TMDB)."""

@@ -120,6 +120,13 @@ SLOW_WIN = 30
 SLOW_FRAC = 0.6
 MOVED_KEEP = 120  # s a "your source moved" mark waits for that viewer's next request (409 -> player re-sources)
 PROBE_TIMEOUT = 45
+# dev135 quick start: a Matroska source is probed and remuxed / transcoded from the start as a plain stream
+# (-seekable 0): the demuxer reads Info / Tracks / Chapters in order and never seeks to the SeekHead entries
+# at the file end (Tags), each seek being a new upstream open (seconds on a slow provider; 20.8 -> 7.3 s
+# measured). Short probe window too. A quick probe that misses anything needed (video, duration, audio
+# channels) or fails is redone the full (old) way at once.
+QUICK_EXTS = {"mkv", "webm"}
+QUICK_PROBE = ["-probesize", "2000000", "-analyzeduration", "2000000"]
 PAGE_SIZE = 60
 LIST_TTL = 900
 CHUNK = 1 << 16
@@ -141,6 +148,22 @@ def _lang(s: dict) -> str:
     t = {k.lower(): v for k, v in (s.get("tags") or {}).items()}
     lang = str(t.get("language") or "").strip().lower()
     return "" if lang == "und" else lang
+
+
+def _probe_ok(d: dict) -> bool:
+    """dev135: a quick probe answer holds all the play decision needs: a duration, a sized video stream, and a
+    codec + channel count for every audio stream (else the full probe runs)."""
+    try:
+        if not float((d.get("format") or {}).get("duration") or 0) > 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    streams = d.get("streams") or []
+    v = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if not v or not v.get("codec_name") or not v.get("width") or not v.get("pix_fmt"):
+        return False
+    return all(s.get("codec_name") and isinstance(s.get("channels"), int) and s["channels"] > 0
+               for s in streams if s.get("codec_type") == "audio")
 
 
 def tracks_of(streams: list) -> dict:
@@ -354,6 +377,10 @@ class HlsJob:
             # remux: snap to the keyframe before (copy cannot cut elsewhere);
             # transcode: exact start, so keyframes land on segment edges
             cmd += ["-ss", str(self.start * SEG)] + (["-noaccurate_seek"] if self.mode == "remux" else [])
+        elif getattr(self.vod, "persist", False) and "matroska" in (self.info.get("format") or ""):
+            cmd += ["-seekable", "0"]  # dev135: from the start, read in order (no header seeks = no extra upstream opens)
+        if self.mode == "remux" and getattr(self.vod, "persist", False):
+            cmd += QUICK_PROBE  # dev135: copy needs no long stream analysis (the probe already has every track)
         cmd += ["-i", url, "-map", "0:v:0", "-map", f"0:a:{self.audio}?", "-sn", "-dn"]
         if self.mode == "remux":
             cmd += ["-c:v", "copy"]
@@ -1049,13 +1076,43 @@ class Vod:
         _, rel = await self._meta(mid)
         return hit.get("acct", rel.get("auto", rel.get("account"))) == rel.get("account")
 
+    def _quick(self, rel) -> bool:
+        """dev135: probe this source the quick way (Matroska by its extension; DB-cached VOD only, not recordings)."""
+        return self.persist and (rel.get("ext") or "") in QUICK_EXTS
+
     async def _probe(self, mid, v: str = "") -> dict:
         src = await self.source(mid, v)
         m, rel = await self._meta(mid)
         url = f"http://127.0.0.1:{self.port}/api/vod/src/{mid}?k={self.key}"
         t0 = time.time()
+        quick = self._quick(rel)
+        if quick:
+            g = self.gen.get(mid, 0)
+            try:
+                d = await self._ffprobe(mid, src, url, ["-seekable", "0", *QUICK_PROBE])
+                if not _probe_ok(d):
+                    log.info("%s: quick probe incomplete, full probe", m.get("name"))
+                    d = None
+            except asyncio.TimeoutError:
+                raise RuntimeError("probe timeout")
+            except RuntimeError as e:
+                if self.gen.get(mid, 0) != g or src.closed or src.status not in (None, 200, 206):
+                    raise  # stopped (source change / stop) or the upstream refused: not a quick-probe matter
+                log.info("%s: quick probe failed (%s), full probe", m.get("name"), str(e)[:80])
+                d = None
+            if d is None:
+                quick = False
+                src = await self.source(mid, v)
+        if not quick:
+            try:
+                d = await self._ffprobe(mid, src, url, [])
+            except asyncio.TimeoutError:
+                raise RuntimeError("probe timeout")
+        return self._probed(mid, m, rel, d, t0, quick)
+
+    async def _ffprobe(self, mid, src, url, extra) -> dict:
         proc = await asyncio.create_subprocess_exec(
-            "ffprobe", "-v", "error", "-show_entries",
+            "ffprobe", "-v", "error", *extra, "-show_entries",
             "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
             ",color_transfer,color_primaries,avg_frame_rate,r_frame_rate"  # dev118 (F9 S2): fps (native.py)
             ":stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id"  # badges + DV profile
@@ -1068,7 +1125,7 @@ class Vod:
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            raise RuntimeError("probe timeout")
+            raise
         finally:
             if self.procs.get(mid) is proc:
                 self.procs.pop(mid, None)
@@ -1076,7 +1133,9 @@ class Vod:
         if proc.returncode:
             msg = err.decode(errors="replace").replace(url, "source").strip()[-200:]
             raise RuntimeError("probe failed: " + msg)
-        d = json.loads(out or b"{}")
+        return json.loads(out or b"{}")
+
+    def _probed(self, mid, m, rel, d, t0, quick=False) -> dict:
         streams = d.get("streams") or []
         v = next((s for s in streams if s.get("codec_type") == "video"), None)
         a = next((s for s in streams if s.get("codec_type") == "audio"), None)
@@ -1110,9 +1169,9 @@ class Vod:
             self.db.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
                             (f"vodinfo:{mid}@{rel['account']}", row, now))
         self.db.commit()
-        log.info("%s: probed %s %s/%s -> %s (%d ms, chapters %d, marks %s)", m.get("name"), info["format"],
-                 v and v.get("codec_name"), a and a.get("codec_name"), info["auto"], info["probe_ms"], len(chs),
-                 ",".join(x["type"] for x in info["marks"]) or "-")
+        log.info("%s: probed %s %s/%s -> %s (%d ms%s, chapters %d, marks %s)", m.get("name"), info["format"],
+                 v and v.get("codec_name"), a and a.get("codec_name"), info["auto"], info["probe_ms"],
+                 " quick" if quick else "", len(chs), ",".join(x["type"] for x in info["marks"]) or "-")
         return info
 
     async def encoder(self) -> str:

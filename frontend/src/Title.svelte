@@ -3,6 +3,9 @@
   // (VG.n, dev76), so a title Dispatcharr dropped or replaced is asked again.
   const cache = new Map();
   let cacheGen = 0;
+  // dev135: a pending details body (TMDB or a due episode refresh still loading server side) is asked again after
+  // these waits (ms), at most this often per page visit; the server never browser-caches a pending body
+  const PEND = [1500, 4000, 10000];
   // Trailer ids TMDB gave titles without a stored one ('<kind>:<id>' -> id, '' = none), this session (dev83)
   const trFound = new Map();
 </script>
@@ -52,10 +55,12 @@
     if (cache.has(ck)) {
       const c = cache.get(ck); // an old id visited again this session: straight on to its new id
       if (c.id !== id && Number.isInteger(c.id)) untrack(() => follow(kind, id, c.id));
-      return;
+      if (!c.pending) return; // dev135: a body still filling (TMDB / episode refresh) is asked again
     }
     let alive = true;
-    fetch(`/api/vod/${series ? 'series' : 'movies'}/${id}/details`)
+    let again = 0; // dev135: re-asks of a pending body (server: TMDB slower than 1 s or a due episode refresh)
+    let tm = 0;
+    const get = () => fetch(`/api/vod/${series ? 'series' : 'movies'}/${id}/details`)
       .then(async (r) => {
         if (r.ok) return r.json();
         const j = r.status === 502 ? await r.json().catch(() => null) : null;
@@ -75,9 +80,11 @@
         if (nk && !seed.has(nk)) seed.set(nk, sd);
         d = x;
         if (nk) follow(kind, id, x.id);
+        if (x.pending && again < PEND.length) tm = setTimeout(get, PEND[again++]);
       })
-      .catch((e) => alive && (err = e === 404 ? 404 : 1));
-    return () => (alive = false);
+      .catch((e) => alive && !(again && d) && (err = e === 404 ? 404 : 1));
+    get();
+    return () => ((alive = false), clearTimeout(tm));
   });
 
   // More like this: rendered once details are in (no shift above it), its first page prefetched when the
@@ -233,22 +240,30 @@
   const trAuto = $derived(!trBad && gate(trBase));
   // No stored id: TMDB /videos once the page settled (TMDB data on the page). dev89: whenever trailers are on for
   // this device (lookOk), not only when it would autoplay now: movies (few stored ids) lost the trailer otherwise
+  // dev135: TV WebView, data saver or a slow link: no lookup until the Trailer button asks (trAsk); web as before
+  const trLazy = TV || !!navigator.connection?.saveData || /(^|-)[23]g$/.test(navigator.connection?.effectiveType || '');
+  const trQ = () => `/api/vod/trailer?kind=${series ? 'series' : 'movie'}&tmdb=${d.tmdb_id}`;
+  const trLook = () =>
+    fetch(trQ())
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!j) return '';
+        trFound.set(ck, j.trailer || '');
+        if (j.trailer) trFb = j.trailer;
+        return j.trailer || '';
+      });
   $effect(() => {
+    if (trLazy) return;
     if (trId || !d?.tmdb || !d.tmdb_id || trFound.has(ck) || !lookOk(trEnv)) return;
-    const q = `/api/vod/trailer?kind=${series ? 'series' : 'movie'}&tmdb=${d.tmdb_id}`;
-    const stop = whenIdle(() =>
-      fetch(q)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((j) => {
-          if (!j) return;
-          trFound.set(ck, j.trailer || '');
-          if (j.trailer) trFb = j.trailer;
-        })
-        .catch(() => {}),
-    );
+    const stop = whenIdle(() => trLook().catch(() => {}));
     return stop;
   });
   const trCan = $derived(!trBad && (!TV || ST.trailersTv) && manualOk(trBase)); // Trailer button shown (TV: opted in)
+  // dev135: lazy mode, no id yet: the button is there and looks the trailer up on press (none: button goes)
+  const trAsk = $derived(
+    trLazy && !trId && !trBad && !!d?.tmdb && !!d.tmdb_id && (!TV || ST.trailersTv) && !trEnv.kid && !trEnv.vod && !trEnv.live,
+  );
+  let trAsking = false;
   $effect(() => {
     if (!trAuto || trReady || !(bgOn || bgBad || !d?.backdrop)) return;
     let stop = () => {};
@@ -266,6 +281,16 @@
   }
   function trToggle() {
     if (trShow) return trEnd('user');
+    if (!trId && trAsk) {
+      if (trAsking) return;
+      trAsking = true;
+      const known = trFound.get(ck);
+      (known !== undefined ? Promise.resolve(known) : trLook())
+        .then((x) => (x ? ((trStop = false), (trMan = true)) : (trBad = true)))
+        .catch(() => (trBad = true))
+        .finally(() => (trAsking = false));
+      return;
+    }
     trStop = false;
     trMan = true;
   }
@@ -388,7 +413,7 @@
             {t('title.trakt')}
           </button>
         {/if}
-        {#if trCan}
+        {#if trCan || trAsk}
           <button class="play ghost trailer" onclick={trToggle}
             title={trShow ? t('title.trailerStop') : t('title.trailerTip')}>
             {#if trShow}

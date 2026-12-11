@@ -90,7 +90,7 @@ class Backstop:
         if k and self.shows is not None:
             sid = self.lookup("series", k[0]) or k[0]
             try:
-                info = await self.shows._info(sid)
+                info = await self.shows._info(sid, stale=False)  # dev135: a fresh list (moved episode ids)
             except Exception as e:
                 log.info("episode %s: no episode list of series %s: %s", eid, sid, type(e).__name__)
                 info = None

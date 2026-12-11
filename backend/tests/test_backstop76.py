@@ -133,7 +133,7 @@ class FakeShows:
         self.eps = eps
         self.asked = []
 
-    async def _info(self, sid):
+    async def _info(self, sid, stale=True):
         self.asked.append(sid)
         return {"eps": self.eps.get(sid, [])}
 

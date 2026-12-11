@@ -115,7 +115,7 @@ test('Title.svelte (dev83): fallback asks once per title, only with TMDB data an
   const s = src('./Title.svelte');
   assert.match(s, /if \(trId \|\| !d\?\.tmdb \|\| !d\.tmdb_id \|\| trFound\.has\(ck\) \|\| !lookOk\(trEnv\)\) return;/);
   assert.match(s, /\/api\/vod\/trailer\?kind=/);
-  assert.match(s, /whenIdle\(\(\) =>\s*fetch\(q\)/);
+  assert.match(s, /whenIdle\(\(\) => trLook\(\)/); // dev135: one lookup helper (auto + button)
 });
 
 test('TV (dev84): opt-in button, inert iframe skipped by the D-pad, visible ring on the Unmute button', () => {

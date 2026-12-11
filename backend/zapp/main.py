@@ -1802,7 +1802,7 @@ async def _details(request, kind, i, get, cat):
         return _down(cat, i)
     if b is None:
         return JSONResponse({"error": "not found"}, status_code=404, headers={"Cache-Control": "no-store"})
-    return b.response(request, PAGE_CC)
+    return b.response(request, "no-store" if b.pending else PAGE_CC)  # dev135: a filling body is asked again
 
 
 async def vod_details(request):
