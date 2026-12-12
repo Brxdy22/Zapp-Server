@@ -140,6 +140,13 @@ device: TVs on the same profile get the same answer; a kid profile gets only kid
   activity, unix s), img? (`/api/vod/...` path, fetch with the token), ar (0 = 16:9 card, 1 = 2:3 poster)}`.
   `fav` (max 30): `{id (channel), n (name), num?, img? (`/api/logo/<id>`)}`; hidden channels / groups left out.
   When `p` changes, drop every launcher row of the old profile first.
+  0.6-dev141 (rows v2): also `full: 1` (the web app opens `#/live/<id>/full` straight in the full-screen player),
+  `rows: [{k, name, items}]` and `wake?`. Channel items (fav and rows) gain `now? {t (title), s, e (unix s)}` and
+  `nx? {t, s}` from the guide data in memory (missing = omitted). `rows` follow the profile pref `tvRows`
+  (`[{k: "g:<group id>" | "c:<collection id>" | "live"}]`, <= 3 + live; never set = `[{k: "live"}]`): group /
+  collection rows (max 30 channels, missing or empty = no row), `live` = "Live now" games in progress then starting
+  soon (`n` "AWY @ HOM 21-17 Q3 4:12", `d` channel · league; always sent, `items: []` = drop the row). `wake` =
+  earliest future programme end / game start (unix s): refresh then.
 - `POST /api/tv/handoff {"kind": "movie"|"episode", "id": <id>}` -> `{"path", "title", "pos" (resume s), "ttl"}`.
   `path` = `/api/vod/<movies|episodes>/<id>/play?mode=direct&st=<signed>`: a direct byte stream (Range works) an
   external player may open without any header. The link is signed for this title and device only, starts within

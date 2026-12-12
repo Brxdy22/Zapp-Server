@@ -2045,5 +2045,26 @@
     "empty": "No games on right now.",
     "noScores": "Scores are not available right now.",
     "closeView": "Close"
+  },
+  "tvrows": {
+    "title": "TV home rows",
+    "rows": "Android TV launcher rows",
+    "count": {
+      "one": "{count} row",
+      "other": "{count} rows"
+    },
+    "none": "Off",
+    "hint": "Google TV shows extra rows after you accept the prompt once (or Customize channels). Fire TV has no app rows.",
+    "liveToggle": "Live now row (games on now)",
+    "live": "Live now",
+    "gone": "Group not available",
+    "up": "Move {name} up",
+    "down": "Move {name} down",
+    "remove": "Remove {name}",
+    "add": "Add a row",
+    "pick": "Pick a group or collection",
+    "full": "Up to {n} group or collection rows.",
+    "noGroups": "No channel groups for this profile.",
+    "err": "Could not save. Try again."
   }
 }

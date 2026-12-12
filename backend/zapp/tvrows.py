@@ -4,6 +4,12 @@ GET /api/tv/rows: the device profile's Watch Next items (Continue watching: in-p
 favourite live channels, small and flat, ETag / 304. Rows belong to the PROFILE (household: one main, one kid
 profile shared by all TVs), never to a device. A kid profile gets only kid-allowed titles (rating caps, kidvod)
 and channels (allowed groups, hidden.view); no VOD cap = no Watch Next items. Built from memoised pieces only.
+dev141 (rows v2): {p, kid, full: 1, watch, fav, rows: [{k, name, items}], wake?}. Channel items {id, n, num?, img?,
+now?: {t, s, e}, nx?: {t, s}} (guide data in memory, never fetched); rows from the profile pref tvRows (profiles.py,
+default [{"k": "live"}]): "g:<group id>" / "c:<collection id>" (<= ROW_MAX channels of the view, missing / empty =
+no row) and "live" (sports.py cached listing: in progress then starting soon, d = channel + league; always sent,
+[] = the APK drops it). wake = the earliest future programme end / game start (epoch s). full: 1 = the web app
+opens #/live/<cid>/full straight in the full-screen player.
 
 POST /api/tv/handoff {kind, id}: a short-lived signed play link for an external player (VLC, MX, mpv):
   /api/vod/<movies|episodes>/<id>/play?mode=direct&st=<did>.<m|e><id>.<exp>.<sig>
@@ -14,6 +20,7 @@ No long-lived token ever goes into the intent.
 """
 import asyncio
 import base64
+import calendar
 import hashlib
 import hmac
 import json
@@ -32,6 +39,8 @@ log = logging.getLogger("zapp.tvrows")
 
 WATCH_MAX = 20
 FAV_MAX = 30
+ROW_MAX = 30  # dev141: items per group / collection / Live now row
+DEF_ROWS = ({"k": "live"},)  # dev141: profile never set tvRows: Live now on, group rows opt-in
 TTL = 300  # s to start playing a minted link
 IDLE = 3600  # s a started link may sit idle (player paused) and still work
 MAX_LIFE = 8 * 3600  # s after mint: hard end
@@ -42,6 +51,7 @@ _PLAY = re.compile(r"^/api/vod/(movies|episodes)/(\d+)/play$")
 _ST = re.compile(r"^(\d{1,9})\.([me])(\d{1,15})\.(\d{1,12})\.([A-Za-z0-9_-]{24})$")
 
 _key = secrets.token_bytes(32)
+_now = time.time  # dev141: rows clock (tests set it)
 _active: dict = {}  # sig -> last use (s)
 
 
@@ -161,8 +171,154 @@ def _fav_ids(state, pid):
         "SELECT channel_id FROM favourites WHERE profile_id = ? ORDER BY pos, channel_id", (pid,))]
 
 
-async def build(state, pid):
-    """The rows answer (dict) for profile pid."""
+def _ep(s: str) -> int:
+    """Guide time "YYYY-MM-DDTHH:MM:SSZ" (UTC) -> epoch s (memoised: programme times repeat a lot)."""
+    v = _EPS.get(s)
+    if v is None:
+        if len(_EPS) > 4096:
+            _EPS.clear()
+        v = _EPS[s] = calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S"))
+    return v
+
+
+_EPS: dict = {}
+
+
+def _idx(vis):
+    """(by id, by uuid, {group id: [channels]}) of a view, memoised per view object (hidden.view keeps one per
+    channel refresh and marks change)."""
+    global _vmemo
+    if _vmemo[0] is not vis:
+        by, bu, bg = {}, {}, {}
+        for c in vis.get("channels") or ():
+            by[c["id"]] = c
+            if c.get("uuid"):
+                bu[c["uuid"]] = c
+            bg.setdefault(c.get("group_id"), []).append(c)
+        _vmemo = (vis, (by, bu, bg, {g["id"]: g.get("name") or "" for g in vis.get("groups") or ()}))
+    return _vmemo[1]
+
+
+_vmemo: tuple = (None, None)
+
+
+class _Ctx:
+    """One build: guide data in memory, the time, the earliest boundary (wake)."""
+    __slots__ = ("progs", "at", "now", "wake")
+
+    def __init__(self, progs, now):
+        self.progs, self.now, self.wake = progs, int(now), None
+        self.at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+
+    def woke(self, t):
+        if t > self.now and (self.wake is None or t < self.wake):
+            self.wake = t
+
+    def item(self, c):
+        f = {"id": c["id"], "n": c.get("name") or ""}
+        if c.get("number") is not None:
+            f["num"] = c["number"]
+        if c.get("logo_id"):
+            f["img"] = f"/api/logo/{c['logo_id']}"
+        ps = self.progs.get(str(c["id"])) if self.progs else None
+        if ps:
+            at, cur, nxt = self.at, None, None
+            for p in ps:  # sorted by start
+                if p["end"] <= at:
+                    continue
+                if p["start"] <= at and cur is None:
+                    cur = p
+                elif p["start"] > at:
+                    nxt = p
+                    break
+            if cur is not None:
+                e = _ep(cur["end"])
+                f["now"] = {"t": cur["title"], "s": _ep(cur["start"]), "e": e}
+                self.woke(e)
+            if nxt is not None:
+                f["nx"] = {"t": nxt["title"], "s": _ep(nxt["start"])}
+        return f
+
+
+def _live_item(ctx, e, c):
+    a, h = e.get("aa") or e.get("a") or "", e.get("ha") or e.get("h") or ""
+    f = ctx.item(c)
+    f.pop("now", None)
+    f.pop("nx", None)
+    if a and h:
+        n = f"{a} @ {h}"
+        if e["st"] == "in":
+            if e.get("as") is not None and e.get("hs") is not None:
+                n += f" {e['as']}-{e['hs']}"
+            if e.get("clk"):
+                n += f" {e['clk']}"
+        f["n"] = n
+    f["d"] = " · ".join(x for x in (c.get("name") or "", e.get("lg") or "") if x)
+    if e["st"] == "pre" and e.get("t"):
+        ctx.woke(int(e["t"]))
+    return f
+
+
+def _live(state, vis, by, ctx):
+    """Live now: games in progress, then ones starting soon (sports.py cached listing: never a lease, a loop or a
+    map read from here; Live now / chips keep those going while someone looks)."""
+    sp = getattr(state, "sports", None)
+    if sp is None:
+        return []
+    try:
+        ev, _ = sp.listing(vis)
+    except Exception as e:
+        log.debug("live row: %r", e)
+        return []
+    out = []
+    for st in ("in", "pre"):
+        for e in ev:
+            if e.get("st") != st:
+                continue
+            c = by.get(e.get("cid"))
+            if c is not None:
+                out.append(_live_item(ctx, e, c))
+                if len(out) >= ROW_MAX:
+                    return out
+    return out
+
+
+def tv_rows_pref(state, pid):
+    pr = getattr(state, "profiles", None)
+    v = pr.prefs_of(pid).get("tvRows") if pr is not None else None
+    return DEF_ROWS if v is None else v
+
+
+def _rows(state, pid, vis, idx, ctx):
+    by, bu, bg, gname = idx
+    out = []
+    for r in tv_rows_pref(state, pid):
+        k = r["k"]
+        if k == "live":
+            out.append({"k": k, "name": "Live now", "items": _live(state, vis, by, ctx)})
+            continue
+        kind, _, x = k.partition(":")
+        if kind == "g":
+            g = int(x)
+            chans, name = bg.get(g), gname.get(g)
+        else:
+            cc = getattr(state, "chancolls", None)
+            hit = next((t for t in cc.rows(pid) if t[0] == int(x)), None) if cc is not None else None
+            if hit is None:
+                continue
+            name = hit[1]
+            chans = [bu[u] for u in hit[2] if u in bu]
+            if chans:
+                rank = cc._order(vis)
+                chans.sort(key=lambda c: rank.get(c.get("uuid"), 1e9))
+        if not chans or not name:
+            continue  # unknown, hidden or empty: no row
+        out.append({"k": k, "name": name, "items": [ctx.item(c) for c in chans[:ROW_MAX]]})
+    return out
+
+
+async def build(state, pid, now=None):
+    """The rows answer (dict) for profile pid. Memo / memory only: no Dispatcharr call, no guide fetch."""
     kid = await _kid_sets(state, pid)
     ok = None
     if kid is not None:
@@ -171,7 +327,14 @@ async def build(state, pid):
     pb = getattr(state, "playback", None)
     if pb is not None and not (kid is not None and not (kid[0] or kid[1])):
         watch = _watch(await pb.resume_list(pid), ok)
-    fav = []
+    fav, rows = [], []
+    gd = getattr(state, "guide", None)
+    try:
+        progs = await gd.mem() if gd is not None else None
+    except Exception as e:
+        log.debug("rows guide: %r", e)
+        progs = None
+    ctx = _Ctx(progs, _now() if now is None else now)
     ch = getattr(state, "channels", None)
     if ch is not None:
         try:
@@ -181,20 +344,20 @@ async def build(state, pid):
         if data:
             hd = getattr(state, "hidden", None)
             vis = hd.view(data, pid) if hd is not None else data
-            by = {c["id"]: c for c in vis.get("channels") or ()}
+            idx = _idx(vis)
+            by = idx[0]
             for cid in _fav_ids(state, pid):
                 c = by.get(cid)
                 if c is None:
                     continue
-                f = {"id": cid, "n": c.get("name") or ""}
-                if c.get("number") is not None:
-                    f["num"] = c["number"]
-                if c.get("logo_id"):
-                    f["img"] = f"/api/logo/{c['logo_id']}"
-                fav.append(f)
+                fav.append(ctx.item(c))
                 if len(fav) >= FAV_MAX:
                     break
-    return {"p": pid, "kid": kid is not None, "watch": watch, "fav": fav}
+            rows = _rows(state, pid, vis, idx, ctx)
+    out = {"p": pid, "kid": kid is not None, "full": 1, "watch": watch, "fav": fav, "rows": rows}
+    if ctx.wake is not None:
+        out["wake"] = ctx.wake
+    return out
 
 
 async def rows_route(request):

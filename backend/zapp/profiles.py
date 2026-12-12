@@ -23,6 +23,7 @@ GET    /api/profiles/prefs        -> {"prefs": {...}} of the active profile (dev
        dev111: smartRows ([{id, name, kind: movie|series, on, f: {sort, minr, ws, q, c, yf, yt, g, gm, coll}}], <= 12).
        dev112: skipBtn / skipAuto (bool), skipLearn ({"<sid>:<season>": [start, end]} s, <= 200, skipmarks.py).
        dev140: sportsFollow (["<provider>:<league>:<ABBR>"], <= 50, sports.py; empty = no game alerts).
+       dev141: tvRows ([{"k": "g:<group id>" | "c:<collection id>" | "live"}], <= 3 + live, tvrows.py launcher rows).
 Device tokens: GET lists every profile (0.6-dev50: the TV switches with POST /api/profiles/switch, kids.py);
 create / edit / delete are 403. Kid profiles, PIN, Settings lock: kids.py.
 """
@@ -166,6 +167,28 @@ def _smart(v):
     return out
 
 
+TVROW = re.compile(r"^(g:\d{1,9}|c:\d{1,9}|live)$")
+TVROWS_MAX = 3  # group / collection rows (+ the optional Live now row)
+
+
+def _tvrows(v):
+    """dev141 prefs tvRows: [{"k": "g:<group id>" | "c:<collection id>" | "live"}] in launcher order, <= 3 group /
+    collection rows plus an optional live row (dupes dropped), or None. Missing pref = [{"k": "live"}] (tvrows.py)."""
+    if not isinstance(v, list) or len(v) > TVROWS_MAX + 1:
+        return None
+    out, seen = [], set()
+    for r in v:
+        k = r.get("k") if isinstance(r, dict) and len(r) == 1 else None
+        if not isinstance(k, str) or not TVROW.match(k):
+            return None
+        if k not in seen:
+            seen.add(k)
+            out.append({"k": k})
+    if sum(1 for r in out if r["k"] != "live") > TVROWS_MAX:
+        return None
+    return out
+
+
 PREFS = {
     "night": ("off", "subtle", "balanced", "night"),
     "avOffsetMs": _av,  # dev110
@@ -176,6 +199,7 @@ PREFS = {
     "skipAuto": skipmarks.flag,  # dev112: auto-skip chapter-marked intros (missing = off)
     "skipLearn": skipmarks.clean_learn,  # dev112: learned intro per series + season
     "sportsFollow": sports.clean_follow,  # dev140: followed teams ("<provider>:<league>:<ABBR>", <= 50) = alerts
+    "tvRows": _tvrows,  # dev141: TV launcher rows (tvrows.py)
 }
 
 

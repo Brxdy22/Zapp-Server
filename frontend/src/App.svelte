@@ -16,6 +16,7 @@
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
   import { collRoute } from './coll.js';
+  import { liveFull } from './livefull.js';
   import { P as PR, kidOf } from './profiles.svelte.js';
   import { S } from './settings.svelte.js';
 
@@ -29,7 +30,7 @@
     { id: 'settings', key: 'settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
-  // Routes: #/live[/<ch>], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
+  // Routes: #/live[/<ch>[/full]], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
   // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/rec/<id>/play, #/recordings, #/vod/person/<tmdb id>, #/collection/<key>[?n=<name>], #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
   // Kid profile (kids.py; the server refuses the rest too): Live only, plus Movies / Series / My Zapp when its
   // VOD is on. No Dashboard, no Settings. Read once: a profile switch reloads the page.
@@ -99,6 +100,13 @@
     if (page === 'pair') return { page, arg: null, code: new URLSearchParams(location.hash.split('?')[1] || '').get('code') || '' };
     // #/myzapp/<row>: View all page of one My Zapp row
     if (page === 'myzapp') return { page, arg: null, row: arg || '' };
+    // dev141: #/live/<ch>/full (TV launcher card, zapp://live/<ch>/full): that channel straight in the full-screen
+    // player; the entry becomes #/live/<ch> so Back lands on the guide at that channel
+    const lf = liveFull(location.hash);
+    if (lf != null) {
+      history.replaceState(null, '', `#/live/${lf}`);
+      return { page: 'live', arg: lf, full: true };
+    }
     return { page: NAV.some((n) => n.id === page) ? page : 'dashboard', arg: arg ? Number(arg) : null };
   };
   let route = $state(parse());
@@ -210,7 +218,7 @@
       <h1 class="sr-only">{t(HIDDEN_H1[route.page] || (route.kind === 'rec' ? 'app.h1.recording' : 'app.h1.episode'))}</h1>
     {/if}
     {#if route.page === 'live'}
-      <Guide channelId={route.arg} />
+      <Guide channelId={route.arg} full={route.full ? route : null} />
     {:else if route.page === 'movies' || route.page === 'series'}
       <!-- lazy chunks: the Live tab never loads VOD code -->
       {#key route.page}

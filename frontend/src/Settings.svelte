@@ -330,6 +330,8 @@
       {/if}
       <!-- dev140: follow teams for game alerts (lazy; never kids: no Follow UI, no alerts) -->
       {#if !PR.k.kids[PR.active]}{#await lazy(import('./SportsSettings.svelte'), 'sports') then M}<M.default />{/await}{/if}
+      <!-- dev141: Android TV launcher rows of this profile (lazy chunk; groups / collections of the profile's own list) -->
+      {#await lazy(import('./TvRowsSettings.svelte'), 'tvrows') then M}<M.default />{/await}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
       <!-- dev111 (F3): saved smart home rows of this profile -->

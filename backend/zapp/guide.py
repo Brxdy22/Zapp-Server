@@ -460,6 +460,19 @@ class Guide:
         self.cbodies.put(k, (data, b))
         return b
 
+    async def mem(self):
+        """dev141: the base data in memory as the guide shows it (offsets applied), or None. Never fetches and never
+        reads the source map: with an offset set but the map not read yet, only an already shifted copy serves."""
+        data = self.data
+        if not data:
+            return None
+        if not self.offsets:
+            return data
+        if self.src_of is None:
+            hit = self.views.get(id(data))
+            return hit[2] if hit and hit[0] is data else None
+        return await self.view(data)
+
     async def now_prog(self, cid: int, t: float):
         """dev97: the programme on air at t on channel cid (guide times, offsets applied) from the data in memory, or
         None (no fetch: the live Record falls back to one hour)."""

@@ -48,7 +48,7 @@
   const dockH = $derived(TV ? guideDef() : (P.dockH ?? guideDef()));
   const mem = TV && keep.on ? { ...keep } : null; // TV: restore this mount from the last visit
 
-  let { channelId = null } = $props();
+  let { channelId = null, full = null } = $props(); // dev141: full = a #/live/<ch>/full route object (App.svelte)
 
   const PX = 4; // px per minute; 30 min = 120 px
   const MIN = 60000;
@@ -832,9 +832,23 @@
   const dockW = $derived(((P.layout === 2 && !TV ? 2 : 1) * dockH * 16) / 9); // TV: multiview grid inside one 16:9 box
 
   // Route -> playback in the preview dock
+  let fullSeen = null;
   $effect(() => {
     const id = channelId;
     const ch = D.channels.find((c) => c.id === id);
+    // dev141: launcher card (#/live/<ch>/full): straight to the full-screen player (TV: native), once per route;
+    // the same channel already on = full screen only (never a second start)
+    if (ch && TV && full && full !== fullSeen) {
+      fullSeen = full;
+      untrack(() => {
+        P.handled = id;
+        if (!P.off && P.ch?.id === id) return void (P.full = true);
+        asked = id;
+        play(ch);
+        fullFor = id;
+      });
+      return;
+    }
     if (ch && id !== P.handled) {
       P.handled = id;
       if (P.ch?.id !== id) play(ch);
