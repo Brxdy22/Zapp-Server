@@ -298,14 +298,21 @@ class Channels:
                 data, fetched = self._load()
                 if data is not None:
                     self._set(data, fetched)
-            if self.data is None or time.time() - self.fetched > TTL:
+            if self.data is None:
                 await self._refresh()
+            elif time.time() - self.fetched > TTL and (self.task is None or self.task.done()):
+                # dev143: a stale cached copy after a restart is served at once too (a TV that reconnects right
+                # after a deploy waited ~1.5 s for the fetch before its live start)
+                self.task = asyncio.create_task(self._background())
             return self.data
 
     async def find(self, cid: int):
         if cid not in self.by_id:  # hot path (every segment) stays a dict lookup
             try:
                 await self.get()
+                t = self.task
+                if cid not in self.by_id and t is not None and not t.done():
+                    await asyncio.shield(t)  # dev143: a new channel may be in the list being fetched
             except Exception as e:
                 log.debug("channel refresh on miss %s: %s", cid, type(e).__name__)
         return self.by_id.get(cid)

@@ -32,7 +32,7 @@ class GiveUpEnv(unittest.TestCase):
         self.assertIn('GIVE_UP = _env_int("LIVE_GIVE_UP", 4, 2, 30)', src)
 
     def test_other_start_constants_untouched(self):
-        self.assertEqual(live.BURST_IDLE, 0.4)
+        self.assertEqual(live.BURST_IDLE, 0.25)  # dev143: 0.4 -> 0.25
         self.assertEqual(live.START_POLL, 0.1)
         self.assertEqual(live.POLL, 1)
         self.assertEqual(live.WAIT, 15)

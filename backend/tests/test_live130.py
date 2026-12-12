@@ -29,7 +29,7 @@ class CaughtUp(unittest.TestCase):
         os.utime(p, (t, t))
 
     def test_constants(self):
-        self.assertEqual(live.BURST_IDLE, 0.4)
+        self.assertEqual(live.BURST_IDLE, 0.25)  # dev143: 0.4 -> 0.25
         self.assertEqual(live.START_POLL, 0.1)
         self.assertEqual(live.GIVE_UP, 4)  # dev142: 12 -> 4 (LIVE_GIVE_UP)
         self.assertEqual(live.POLL, 1)  # upstream silence poll untouched

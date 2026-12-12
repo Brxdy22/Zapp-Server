@@ -51,7 +51,9 @@ WAIT = 15  # max playlist wait on cold start (under hls.js 20 s manifest timeout
 # stop waiting for real-time pace after this long (s since the job started). dev142: 12 -> 4 (LIVE_GIVE_UP, 2..30):
 # a long upstream backlog burst no longer holds the first playlist; hls.js starts near the end of what is there
 GIVE_UP = _env_int("LIVE_GIVE_UP", 4, 2, 30)
-BURST_IDLE = 0.4  # newest segment idle this long = backlog burst over (real-time pace)
+# newest segment idle this long = backlog burst over (real-time pace). dev143: 0.4 -> 0.25 s (measured burst
+# gaps <= 0.1 s, paced gaps >= 0.5 s); LIVE_BURST_IDLE_MS (100..2000) sets it
+BURST_IDLE = _env_int("LIVE_BURST_IDLE_MS", 250, 100, 2000) / 1000
 START_POLL = 0.1  # cold-start playlist poll (stat/listdir only)
 BUSY_HOLD = 5  # repeat a "busy" answer this long without asking upstream again
 FAILS_KEEP = 5  # dev139 reports: last failures kept per channel (memory only)
@@ -876,7 +878,7 @@ class Live:
     def _caught_up(self, job, text: str) -> bool:
         """A fresh start first gets the upstream backlog in a burst. Serve the
         playlist only once segments arrive at real-time pace (newest segment
-        file idle > BURST_IDLE s, or a > 1 s gap between the last two), else players
+        file idle > BURST_IDLE s (0.25 s), or a > 1 s gap between the last two), else players
         would start on old backlog segments and stay far behind live. Past GIVE_UP s
         the first segment is served at once (dev142: hls.js starts 2 s into the short
         first playlist; a remaining burst leaves it ~10-15 s behind, under the 20 s jump)."""
