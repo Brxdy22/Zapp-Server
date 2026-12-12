@@ -229,6 +229,13 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(s.build(view(1), T0 + sports.KEEP + 1), [])
         self.assertFalse(s.window(s.rows[0], T0 + sports.KEEP + 1))  # no more polling either
 
+    def test_old_final_not_fresh(self):
+        s = self.mk([row(1, "e1", t=T0 - 8 * 3600)])  # still in window (AFTER), long over
+        s.merge("nba", sports.parse_scoreboard({"events": [board("e1", "post", "STATUS_FINAL", short="Final")]},
+                                               "nba", "basketball"), T0)
+        self.assertEqual(s.build(view(1), T0), [])
+        self.assertFalse(s.window(s.rows[0], T0))
+
     def test_sort_close_first(self):
         s = self.mk([row(1, "a", t=T0 - 600), row(2, "b", t=T0 - 900), row(3, "c", t=T0 + 600)])
         s.merge("nba", sports.parse_scoreboard({"events": [board("a", a=50, h=70), board("b", a=60, h=61)]},

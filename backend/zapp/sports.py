@@ -479,13 +479,19 @@ class Sports:
 
     def merge(self, league, got: dict, now) -> bool:
         """Store the events of the map from one league answer; True when anything shown changed."""
-        ids = {r["eid"] for r in self.rows or () if r["league"] == league}
+        rows = {r["eid"]: r for r in self.rows or () if r["league"] == league}
         changed = False
-        for eid in ids & set(got):
+        for eid in rows.keys() & set(got):
             k = (league, eid)
             new = dict(got[eid])
             old = self.sc.get(k)
-            new["fin"] = (old or {}).get("fin") or (int(now) if new["st"] == "post" else 0)
+            fin = (old or {}).get("fin") or 0
+            if not fin and new["st"] == "post":
+                # first seen final: now, but a game that should be long over ended about its typical end (+30 min),
+                # so finals from hours ago do not come back as fresh chips when the loop starts late
+                r = rows[eid]
+                fin = int(now) if not r["t"] else int(min(now, r["t"] + dur(r) + 1800))
+            new["fin"] = fin
             if new != old:
                 self.sc[k] = new
                 changed = True
