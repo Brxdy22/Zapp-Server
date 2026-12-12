@@ -69,6 +69,10 @@ file has not had yet, in order.
   hide marks, Continue watching hide marks, probe badges) from old Dispatcharr VOD ids to new ones (`remap.py`).
   Rollback to dev74: the tables are ignored and the rewritten rows stay valid (new ids), but the rewrite is one
   way; to get the exact old rows back, restore the DB backup taken before the first dev75 start.
+- **Version 11 (`_m11_reports`, 0.6-dev139 Report a problem)** adds table `reports` (id, pid, src, cid, ch_uuid, kind,
+  note, facts JSON, n, kid, status, action, undo JSON, created, updated, by) and indexes `reports_key (cid, kind,
+  status, updated)` (merge lookup) and `reports_updated (updated)` (list order, 90-day prune on start). Shape frozen
+  in `db.py` (`V11_TABLES`). Additive: dev138 (v10 code) on a v11 DB logs "newer than this Zapp" and ignores it.
 
 ## Add a migration
 

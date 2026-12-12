@@ -52,6 +52,8 @@ GIVE_UP = 12  # stop waiting for real-time pace after this long
 BURST_IDLE = 0.4  # newest segment idle this long = backlog burst over (real-time pace)
 START_POLL = 0.1  # cold-start playlist poll (stat/listdir only)
 BUSY_HOLD = 5  # repeat a "busy" answer this long without asking upstream again
+FAILS_KEEP = 5  # dev139 reports: last failures kept per channel (memory only)
+FAILS_CHANS = 300  # channels with failures kept (oldest dropped past this)
 # Upstream failover. Stall = silence (no bytes), never elapsed time. A dead read is closed and reopened on the
 # same URL (Dispatcharr shares one provider connection per channel: never an extra provider slot); a 503 "channel
 # is stopping" answer is retried too. Waits LADDER (s), floored by the answer's Retry-After (1-3 s).
@@ -714,6 +716,10 @@ class Live:
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink(missing_ok=True)
         self.jobs: dict[str, Remux] = {}
         self.busy: dict[str, tuple[float, dict]] = {}
+        # dev139 reports (facts at report time, memory only): channel uuid -> last FAILS_KEEP job failures
+        # [{"at", "reason", "status", "detail", "sid", "name"}], newest last. Written when a failed job is dropped.
+        self.fails: dict[str, list] = {}
+        self.src_of = None  # main: uuid -> (stream id, stream name) Dispatcharr plays, from memory, or None
         self.cold: dict[tuple[str, str], tuple[int, float, float]] = {}  # (uuid, start key) -> (misses, held until, at)
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
@@ -741,11 +747,29 @@ class Live:
             del self.jobs[job.uuid]
         if job.fail and job.fail["reason"] == "busy":
             self.busy[job.uuid] = (time.time(), job.fail)
+        if job.fail and not getattr(job, "noted", False):
+            job.noted = True
+            self.note_fail(job.uuid, job.fail)
         self._note_cold(job, idle)
         t = asyncio.create_task(job.stop())
         self.tasks.add(t)
         t.add_done_callback(self.tasks.discard)
         return t
+
+    def note_fail(self, uuid: str, fail: dict):
+        """dev139: remember a channel's job failure for problem reports (no I/O; once per failed job)."""
+        sid = name = None
+        if self.src_of is not None:
+            try:
+                sid, name = self.src_of(uuid) or (None, None)
+            except Exception:
+                sid = name = None
+        lst = self.fails.pop(uuid, None) or []  # re-insert: dict order = oldest channel first
+        lst.append({"at": int(time.time()), "reason": fail.get("reason"), "status": fail.get("status"),
+                    "detail": str(fail.get("detail") or "")[:200], "sid": sid, "name": name})
+        self.fails[uuid] = lst[-FAILS_KEEP:]
+        while len(self.fails) > FAILS_CHANS:
+            self.fails.pop(next(iter(self.fails)))
 
     def _note_cold(self, job: Remux, idle: bool):
         """A job that served segments clears its starts' miss count; one that went idle with none served counts a

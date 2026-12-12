@@ -470,6 +470,27 @@ def _m10_remap(conn):
                          "CAST(strftime('%s', 'now') AS REAL))", rows)
 
 
+# v11 table, frozen here (reports.py reads / writes it; a shipped migration must not change).
+# reports: one row per channel + kind problem report (merged within an hour). pid / src (s:<session id> or d:<device
+# id>) / by: who reported last; facts: JSON captured from memory at report time; undo: JSON snapshot of the channel
+# fields an apply changed (before / after). status open | applied | dismissed | undone. Pruned 90 days after updated.
+V11_TABLES = (
+    "CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY AUTOINCREMENT, pid INTEGER, src TEXT, "
+    "cid INTEGER NOT NULL, ch_uuid TEXT, kind TEXT NOT NULL, note TEXT, facts TEXT, n INTEGER NOT NULL DEFAULT 1, "
+    "kid INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open', action TEXT, undo TEXT, created REAL, "
+    "updated REAL, by TEXT)",
+    "CREATE INDEX IF NOT EXISTS reports_key ON reports (cid, kind, status, updated)",
+    "CREATE INDEX IF NOT EXISTS reports_updated ON reports (updated)",
+)
+
+
+def _m11_reports(conn):
+    """0.6-dev139 Report a problem (reports.py), additive only: table reports + indexes (merge lookup, prune / list
+    order). An older Zapp (dev138: v10) logs "newer than this Zapp" and ignores the table."""
+    for st in V11_TABLES:
+        conn.execute(st)
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -483,6 +504,7 @@ MIGRATIONS = [
     _m8_chancolls,
     _m9_device_app,
     _m10_remap,
+    _m11_reports,
 ]
 VERSION = len(MIGRATIONS)
 

@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, srcinfo, state, tvrows
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -934,7 +934,11 @@ async def sync_status(request):
         st, _ = await asyncio.gather(s.pull(), w.run_once())
     else:
         st = s.status()
-    return JSONResponse({**st, "dw": w.status()}, headers={"Cache-Control": "no-store"})
+    out = {**st, "dw": w.status()}
+    n = reports.rep_of(request)  # dev139: open problem reports, admin web sessions only (an int in memory)
+    if n is not None:
+        out["rep"] = n
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
 async def reminders(request):
@@ -2210,6 +2214,8 @@ async def lifespan(app):
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
+    app.state.reports = reports.Reports(app.state.db)  # dev139 problem reports (prunes > 90 days)
+    app.state.live.src_of = lambda u: reports.src_of(app.state, u)  # failed job: which stream (memory only)
     app.state.dvr = dvr.Dvr(app.state.dc, cfg.data_dir)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
     app.state.channels.on_logos = app.state.logos.warm  # dev134: channel logos fetched before anyone asks
@@ -2418,6 +2424,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in zscrob.ROUTES),  # dev116 Trakt
         *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in reports.ROUTES),  # dev139 Report a problem
         *(Route(p, f, methods=m) for p, f, m in CHANCOLL_ROUTES),
         Route("/api/stats", stats),
         Route("/api/dvr/recordings", dvr_recordings),

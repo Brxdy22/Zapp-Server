@@ -362,7 +362,7 @@ class Migration(unittest.TestCase):
             c.execute("INSERT INTO plays (kind, item, name, sid) VALUES ('episode', '901', 'Show · S1 E1 · y', 5)")
             c.execute("INSERT INTO aerio_progress (kind, item, sid, season, ep) VALUES ('episode', 902, 5, 3, 4)")
             c.commit()
-            self.assertEqual(db.migrate(c), 10)
+            self.assertEqual(db.migrate(c, db.MIGRATIONS[:10]), 10)
             self.assertEqual(rows(c, "SELECT id, sid, season, ep FROM ep_keys ORDER BY 1"),
                              [(900, 5, 2, 7), (901, 5, 1, 1), (902, 5, 3, 4)])
             self.assertEqual(rows(c, "SELECT count(*) FROM vod_remap"), [(0,)])
