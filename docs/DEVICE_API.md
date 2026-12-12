@@ -167,9 +167,9 @@ device: TVs on the same profile get the same answer; a kid profile gets only kid
 ## Example (curl)
 
 ```sh
-Z=http://zapp.lan:8080
+Z=https://zapp.example.com
 curl -s -X POST $Z/api/device/pair/start
-# {"code":"K7QX2M","poll_id":"...","approve_url":"http://zapp.lan:8080/#/pair?code=K7QX2M","expires_in":600,"interval":3}
+# {"code":"K7QX2M","poll_id":"...","approve_url":"https://zapp.example.com/#/pair?code=K7QX2M","expires_in":600,"interval":3}
 curl -s "$Z/api/device/pair/poll?poll_id=<poll_id>"     # {"status":"pending"}
 # ...approve in the web app...
 curl -s "$Z/api/device/pair/poll?poll_id=<poll_id>"     # {"status":"approved","token":"<token>"}

@@ -1,126 +1,217 @@
 # Zapp
 
-Browser IPTV player for a self-hosted [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr) server. One small container: Python backend (Starlette), Svelte 5 frontend, SQLite, ffmpeg on demand.
+Zapp is a self-hosted web player for [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr). It plays live TV, movies, series and recordings in the browser, and an Android TV app (Zapp TV) uses the same server.
 
-Version 0.5. Author: Brxdy22. MIT licence.
+It runs as one small container. The backend is Python (Starlette) with SQLite and starts ffmpeg when it needs it. The frontend is Svelte 5 with hls.js. Zapp only talks to your Dispatcharr server and, if you turn them on, a few metadata services (see [Network](#network)).
+
+Author: Brxdy22. Licence: MIT.
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Reverse proxy and HTTPS](#reverse-proxy-and-https)
+- [Android TV app](#android-tv-app)
+- [Security](#security)
+- [Troubleshooting](#troubleshooting)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Development](#development)
+- [Licence](#licence)
 
 ## Features
 
-**Live TV**
-- TV guide grid (12 h window, now line), channel groups, search, details panel.
-- Player that keeps playing across tabs, with a draggable, resizable mini player and about 2 minutes of rewind.
-- Multi view: 1, 2 or 4 tiles at once. One tile has sound.
-- Spotlight: in multi view, make one tile larger (tile button or `S`, again to clear). Sound stays on the active tile.
-- Favourite channels (two-way Dispatcharr sync through Dispatcharr App Data, shared with AerioTV).
+**Live TV and guide**
+- TV guide grid with day pills (today plus 6 days, each day loads when you open it), a now line, groups, channel search, an info strip and a details panel.
+- A player that keeps playing when you switch tabs, with a mini player you can drag and resize.
+- Live rewind: up to 10 minutes back on a playing channel (`LIVE_DVR_SECONDS`). The segments stay in RAM, so rewinding never asks the provider again.
+- Channel number entry, recent channels (`Backspace` jumps to the last one), and favourites.
+- Named channel collections per profile. Hide channels or whole groups per profile.
+- EPG time offset per source, applied once on the server to the guide, now/next and reminders.
+- Reminders: you get a notification when a programme starts.
+- Live failover. When a stream goes silent, Zapp reconnects first. If it is still silent, it asks Dispatcharr for the channel's next stream (this step needs an admin account). A "Reconnecting" chip shows meanwhile.
+- Live now view with score chips and alerts for teams you follow. Needs Teamarr event channels (see `TEAMARR_URL`).
+- Report a problem on a channel. Reports go into a queue, and an admin can apply or undo the fix in Dispatcharr.
 
-**Movies and Series**
-- Poster grids built on a local SQLite index, fast with tens of thousands of titles.
-- Sort pill plus a **Refine** menu: sort, minimum rating, watch status (unwatched, in progress, watched), year, genres, categories. Kept in the address, so Back and reload keep them.
-- Title pages with backdrop, plot, cast and person pages (TMDB data when a key is set).
-- "More like this" row on every movie and series page: similar titles ranked on the server from TMDB keywords, collection, cast, plot words, genres, year and rating (theme search index), one row per film across providers, loaded in the background so the page opens at once.
-- Direct play, remux or transcode, picked per file. Resume, Next episode, auto next.
+**Multiview**
+- 1, 2 or 4 tiles on the web, and 2 to 4 tiles on TV. One tile plays sound.
+- Spotlight makes one tile larger (`S`).
 
-**Dashboard**
-- **Catalog** tab, like a streaming home: hero billboard, Continue watching, Top 10 movies and series, genre tiles, poster rows, per-service tabs.
-- **Server** tab: live status, provider connections, CPU, RAM, GPU, disk, index fill, usage charts.
-- Both tabs are boxes you can drag, resize, add, remove and save.
+**Movies and series**
+- Poster grids built on a local SQLite index. They stay fast with tens of thousands of titles.
+- Sort, plus a Refine menu: rating, watch status, year, genres, categories, collections. You can save a filter as a home row.
+- Title pages with backdrop, plot, cast, person pages, franchise collections, "More like this" and trailers (optional). TMDB data needs a key.
+- Theme search finds titles by what they are about (keywords, cast, plot), not only by name. It has synonyms, a typo pass and a "why" chip that says why a title matched.
+- Quality badges: 4K, HDR10, HLG, Dolby Vision, 5.1, 7.1.
+- Zapp picks direct play, remux or transcode per file. NVENC is used when an NVIDIA GPU is present.
+- Resume points, Continue watching, next-episode autoplay, mark watched, and skip intro or credits when the file has chapters.
+- Source picker for titles that several providers carry. When a source fails, Zapp moves to the next one.
 
-**Search**
-- One box for channels, movies, series and people.
-- Theme search: matches what a title is about, not only its name. SQLite FTS5 index over keywords, cast, directors, collections and plot, with a synonym map (for example "christmas" also finds "xmas" and "holiday"), a typo pass, and a "why" chip that says why a title matched.
+**DVR and recordings** (uses Dispatcharr's recordings)
+- Record from the guide or the player. Series rules record every episode. Programmes set to record are marked in the guide.
+- A slot guard warns you before a recording would take a stream you are using, and asks first.
+- Recordings page. Recordings play in the Zapp player.
+- Disk guard: new recordings are refused below a free-space minimum unless you confirm. Zapp never deletes recordings on its own.
 
-**My Zapp**
-- Continue watching, Watch later, Liked titles and Favourite channels, each with a View all page.
-- Continue watching on the Movies and Series pages too (one large card, a few at most). Remove a title from Continue watching (its resume spot stays), mark movies, episodes, a season or a whole series watched or unwatched: the "more" button on the cards and title pages, the check button per episode.
+**Profiles and kids**
+- "Who's watching?" profiles. Each profile has its own favourites, watch later, liked titles, history, resume points and layouts.
+- Kid profiles: movie and TV age caps, and channels Dispatcharr flags as adult are hidden. The server enforces these limits.
+- An optional household PIN (entered with the D-pad on TV) to leave a kid profile, and an optional Settings lock.
 
-### New in 0.5
+**Player**
+- Subtitles and audio tracks, for live and VOD. Online subtitle search for movies and episodes through SubDL, if an admin adds a key.
+- Toolbox: stream info, picture shape per channel (fit, fill, stretch, zoom, 16:9, 4:3), playback speed, subtitle delay, A/V delay, night mode presets and a sleep timer.
+- Picture in picture, Cast / AirPlay on the web, media keys and lock-screen controls.
 
-- **Sign in with your Dispatcharr account:** Zapp asks for the username and password you use in Dispatcharr, and Dispatcharr checks them. No separate accounts, and Zapp never stores the password. "Remember me" keeps a device signed in for 90 days.
-- **Subtitles:** VOD text tracks as WebVTT, live captions the stream carries. Default language in Settings.
-- **Audio tracks:** pick the audio track on live channels and on movies and episodes.
-- **Source picker:** a title on several providers can play from any of them. Default follows Settings > Providers order, then the best match. A source that fails is skipped and the next one plays.
-- **Picture in picture** (`P`).
-- **Recent channels** row, and `Backspace` jumps back to the last channel.
-- **Profiles:** a "Who's watching?" picker. Each profile has its own favourites, watch later, liked, resume points, history and dashboard layouts. Catalog and settings are shared. Signing in with a Dispatcharr user picks the profile with the same name, if there is one.
-- **Accent colour** picker.
-- **Install as an app** (PWA) on desktop or phone.
-- **Media keys:** OS media keys and the lock screen control playback (Media Session API).
-- **EPG reminders:** set one from the guide (`R`). You get a browser notification when the programme starts, while a Zapp tab or the installed app is open.
-- **Translations:** English base, drop-in locale files. See [docs/I18N.md](docs/I18N.md).
-- **Backup / restore:** Settings > Data exports your data (favourites, watch later, liked, resume points, layouts, settings) as JSON and imports it again (merge or replace). No login sessions, secrets or device tokens in the file. Dispatcharr admins only while the login is on.
-- **Device pairing** for TV apps: a code or QR on the TV, approve in Zapp. See [docs/DEVICE_API.md](docs/DEVICE_API.md).
-- **Database migrations** with a schema version. See [docs/MIGRATIONS.md](docs/MIGRATIONS.md).
-- **Outage banner:** a small banner says when the Zapp server or Dispatcharr cannot be reached, and clears by itself once it is back. It costs no requests while all is well.
-- **Clearer playback errors:** a movie or episode that fails shows a plain message and a Retry button that resumes at the same spot.
-- **Empty states** for lists, rows, search and the guide (no matches, no favourites yet).
-- **Reduced motion:** animations calm down when the OS asks for less motion.
-- **Security headers** and a strict Content Security Policy.
-- **Docker HEALTHCHECK** on `/api/health`.
+**Home and sync**
+- Dashboard: a Catalog tab (billboard, Continue watching, top 10, genre tiles, poster rows, a tab per service) and a Server tab (status, provider connections, CPU, RAM, GPU, disk, DVR). You can drag, resize, add and remove boxes.
+- My Zapp: Continue watching, Watch later, Liked, Favourite channels and History.
+- Dispatcharr sync for the default profile: favourites and reminders two-way, watch progress from other apps read-only. Apps that use the same Dispatcharr app data (for example AerioTV) share them.
+- Optional Trakt scrobbling and watchlist.
+- Backup and restore of your Zapp data as JSON (Settings > Data).
+
+**Android TV app**
+- A 10-foot UI with D-pad navigation, and a native Media3 player for full-screen video (HDR, frame-rate match). The web player is the fallback.
+- Pairing with a code or QR, launcher rows (Watch Next, favourites, Live now) and a hold-Back menu.
+
+**General**
+- Sign in with your Dispatcharr account. Zapp has no separate accounts.
+- Installable as an app (PWA), dark and light themes, an accent colour, reduced motion and translations ([docs/I18N.md](docs/I18N.md)).
+- Security headers, a strict Content Security Policy and a Docker health check.
+
+## Requirements
+
+- A running **Dispatcharr** that Zapp can reach over HTTP. Zapp needs a Dispatcharr service account. An **admin** account is recommended: Zapp uses it to ask for the next stream on failover, free streams at once, check sign-ins against Dispatcharr's users and apply problem reports.
+- **Docker** with Compose. The image includes ffmpeg.
+- Optional: a **TMDB** API key (v3 key or v4 read token) for title pages, genres, cast, theme search and trailers.
+- Optional: an **NVIDIA GPU** with the NVIDIA container toolkit for NVENC transcodes. Without one, Zapp uses libx264.
+- Optional: **Teamarr** for Live now and scores.
+- About 2.5 GB of RAM for the tmpfs if you want 10 minutes of live rewind on 2 channels. Smaller is fine (see below).
 
 ## Quick start
 
 ```sh
-cp docker-compose.example.yml docker-compose.yml   # fill in your values
+curl -O https://raw.githubusercontent.com/Brxdy22/zapp/main/docker-compose.example.yml
+cp docker-compose.example.yml docker-compose.yml   # edit the values
 docker compose up -d
 ```
 
-Open `http://192.168.1.10:8080` (your host's address). The example uses the prebuilt image `brxdy22/zapp:latest`. To build from source, use `build: .` and `docker compose up -d --build`.
+Or clone the repo and copy `docker-compose.example.yml` from it.
 
-Run Zapp next to Dispatcharr (same Docker network or network mode) and set `DISPATCHARR_URL` to an address Zapp can reach, for example `http://dispatcharr:9191`.
+The example publishes **no ports**. Zapp is meant to sit behind a reverse proxy on a shared Docker network (see [Reverse proxy and HTTPS](#reverse-proxy-and-https)). For a quick test on a trusted LAN, uncomment the `ports:` lines and open `http://<docker-host>:8080`.
+
+Put Zapp where it can reach Dispatcharr (on the same Docker network, or in the same network mode). Then set `DISPATCHARR_URL`, for example `http://dispatcharr:9191`.
+
+To build from source, replace `image:` with `build: .` and run `docker compose up -d --build`.
 
 ## Configuration
 
-All config comes from environment variables.
+All settings come from environment variables. Keep secrets (`DISPATCHARR_PASS`, `TMDB_KEY`) in an `env_file`, not in the compose file. Some keys are set by an admin in the web UI instead and stored in Zapp's database: SubDL (Settings > Online subtitles) and Trakt (Settings > Trakt).
 
-| Variable | Purpose | Default |
+**Core**
+
+| Variable | Default | Meaning |
 |---|---|---|
-| `DISPATCHARR_URL` | Base URL of your Dispatcharr server | none |
-| `DISPATCHARR_USER` | Dispatcharr username (admin lets Zapp free streams at once) | none |
-| `DISPATCHARR_PASS` | Dispatcharr password | none |
-| `DATA_DIR` | Folder for the SQLite database and caches | `./data` (`/data` in Docker) |
-| `PORT` | HTTP port | `8080` |
-| `DIST_DIR` | Built frontend folder | `frontend/dist` (`/app/dist` in Docker) |
-| `LIVE_TMP` | Folder for live HLS segments | `DATA_DIR/tmp/live` |
-| `VOD_TMP` | Folder for movie and episode HLS segments | `DATA_DIR/tmp/vod` |
-| `LIVE_AUDIO_COPY` | `1` = copy live audio as is instead of converting to AAC | `0` |
-| `VOD_GPU` | `off` = never try NVENC for transcodes; `auto` uses it when the GPU works | `auto` |
-| `VOD_MAXRATE` | Max video bitrate of transcodes | `8M` |
-| `VOD_DEBUG` | `1` = log every upstream open of a movie | `0` |
-| `VOD_NATIVE_AUDIO` | TV app native player, movies that need a remux: `auto` keeps AC-3 / E-AC-3 / AAC as is and turns DTS / TrueHD into E-AC-3 5.1 when the TV takes it; `aac` = stereo AAC like browsers | `auto` |
-| `DISPATCHARR_SYNC` | Dispatcharr favourites sync (shared with AerioTV): `on` (two-way), `read` (pull only) or `off`. The old name `AERIO_SYNC` still works as a deprecated fallback; `DISPATCHARR_SYNC` wins when both are set | `on` |
-| `TMDB_KEY` | Optional TMDB API key (v3 key or v4 read token) for title pages, genres, popularity and theme search | none |
-| `ZAPP_PUBLIC_URL` | Public base URL used in pairing links and QR codes, e.g. `https://zapp.example.com` | from the request |
-| `TRUSTED_PROXIES` | Comma list of IPs / CIDRs (or `*`) allowed to set `X-Forwarded-For`, `-Proto` and `-Host` | `127.0.0.1,::1` |
-| `LOGIN` | `on`: everyone signs in with a Dispatcharr account. `off`: no sign-in, anyone who reaches Zapp can use it (not advised) | `on` |
+| `DISPATCHARR_URL` | none (required) | Base URL of Dispatcharr, e.g. `http://dispatcharr:9191`. |
+| `DISPATCHARR_USER` | none (required) | Dispatcharr service account. Admin recommended (see [Requirements](#requirements)). |
+| `DISPATCHARR_PASS` | none (required) | Its password. |
+| `LOGIN` | `on` | `on`: every browser signs in with a Dispatcharr account. `off` (also `0`, `false`, `no`): no sign-in. Read [LOGIN=off](#loginoff) first. |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma list of IPs or CIDRs (or `*`) that may set `X-Forwarded-For`, `-Proto` and `-Host`. |
+| `ZAPP_PUBLIC_URL` | from the request | Public base URL for pairing links and QR codes, e.g. `https://zapp.example.com`. |
+| `TMDB_KEY` | none | TMDB v3 API key or v4 read token. Turns on TMDB data. |
+| `DISPATCHARR_SYNC` | `on` | Dispatcharr sync (default profile: favourites and reminders two-way, progress pulled): `on`, `read` (pull only) or `off`. `AERIO_SYNC` is an old name that still works; `DISPATCHARR_SYNC` wins. |
+| `ZAPP_PIN_RESET` | unset | `1` clears the household PIN and the Settings lock at start (if you forgot the PIN). Kid profiles stay. Remove it again after one start. |
+| `DATA_DIR` | `./data` (`/data` in the image) | SQLite database, caches, posters. |
+| `PORT` | `8080` | HTTP port inside the container. |
+| `DIST_DIR` | `frontend/dist` (`/app/dist` in the image) | Built frontend. |
 
-Keep secrets such as `TMDB_KEY` and the password in an env file, not in the compose file:
+**Live**
 
-```yaml
-    env_file: ./zapp.env
-```
+| Variable | Default | Meaning |
+|---|---|---|
+| `LIVE_TMP` | `DATA_DIR/tmp/live` | Live HLS segments (best on a tmpfs). |
+| `LIVE_DVR_SECONDS` | `600` | Live rewind window in seconds (60 to 7200). |
+| `LIVE_MAX_STREAMS` | `2` | Most upstream live channels Zapp holds at once (your provider's limit). Past it, a new channel gets a clear "limit" message and nothing running is stopped. `0` = no cap. |
+| `LIVE_CHANNEL_MB` | auto | Segment cap per channel in MB. Auto: tmpfs size minus up to 256 MB for VOD, split over `LIVE_MAX_STREAMS` + 1. |
+| `LIVE_GIVE_UP` | `4` | Seconds (2 to 30) the first playlist waits for the upstream backlog burst to end before playback starts anyway. |
+| `LIVE_BURST_IDLE_MS` | `250` | Milliseconds (100 to 2000) without a new segment that mark the end of the start burst. Lower starts faster; `400` was the old value. |
+| `LIVE_NEXT_STREAM` | `1` | `0` turns off the "ask Dispatcharr for the next stream" step of failover. |
+| `LIVE_AUDIO_COPY` | `0` | `1` copies live audio as it is, instead of converting it to AAC. |
 
-**Segments in RAM (recommended):** live segments are rewritten every 2 seconds. Keep them off your disk:
+**Movies, series, recordings**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VOD_TMP` | next to `LIVE_TMP` (`.../tmp/vod`) | Movie and episode HLS segments. |
+| `VOD_GPU` | `auto` | `auto` uses NVENC when a GPU works. `off` always uses libx264. |
+| `VOD_MAXRATE` | `8M` | Maximum video bitrate of transcodes. |
+| `VOD_MAX_JOBS` | `6` | ffmpeg VOD jobs at once across all viewers. |
+| `VOD_MAX_TRANSCODE` | `0` (auto) | Transcodes at once. Auto: 4 with NVENC, 2 with libx264. |
+| `VOD_NATIVE_AUDIO` | `auto` | TV app native player, files that need a remux: `auto` keeps AC-3, E-AC-3 and AAC as they are and turns DTS or TrueHD into E-AC-3 5.1 when the TV supports it. `aac` gives stereo AAC. |
+| `VOD_DEBUG` | `0` | `1` logs every upstream open of a movie. |
+| `DVR_DIR` | `/data/recordings` | If this folder is visible inside the container, the disk guard measures it. Otherwise it measures `DATA_DIR`. Zapp itself reads recordings only through the Dispatcharr API. |
+
+**Extras**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TEAMARR_URL` | `http://127.0.0.1:9195` | Teamarr base URL for Live now and scores. Without Teamarr, the Live now list still shows its event channels, but with no scores. |
+
+### Live rewind and RAM
+
+Live segments are rewritten every 2 seconds, so keep them in RAM:
 
 ```yaml
     tmpfs:
       - /data/tmp:size=2560m,uid=1000
 ```
 
-**Live rewind:** the seek bar goes back up to `LIVE_DVR_SECONDS` (default `600` = 10 min) on a playing channel. The segments are kept on the tmpfs, never re-read from the provider. Each channel gets a share of the tmpfs: its size, minus up to 256 MB kept for movies, split over `LIVE_MAX_STREAMS` (default 2) + 1 channels. A channel that would need more loses its oldest minutes. 10 minutes at 5-10 Mbit/s is 375-750 MB per channel, so give 2 live channels about 2.5 GB (`size=2560m`). With 512 MB, each channel gets 128 MB (about 3 minutes at 5 Mbit/s). RAM is used only while channels play. `LIVE_CHANNEL_MB` sets the per-channel cap directly.
+Each channel gets a share of the tmpfs: its size, minus up to 256 MB kept for movies, split over `LIVE_MAX_STREAMS` + 1 channels. 10 minutes at 5 to 10 Mbit/s takes 375 to 750 MB per channel, so 2 channels need about 2.5 GB. With 512 MB, each channel gets 128 MB, which is about 3 minutes at 5 Mbit/s. A channel over its share loses its oldest minutes. RAM is used only while channels play.
 
-**GPU transcode:** movie transcodes use NVENC (`h264_nvenc`) when an NVIDIA GPU is passed to the container and works, else libx264. See the commented `deploy:` block in `docker-compose.example.yml`.
+### GPU
 
-## Reverse proxy
+Pass an NVIDIA GPU to the container (see the commented `deploy:` block in the compose example). On the first transcode Zapp tests NVENC once and uses `h264_nvenc` when it works, else libx264.
 
-Zapp works behind Traefik, nginx or any other HTTP proxy. Point the proxy at port 8080.
+## Reverse proxy and HTTPS
 
-Set `TRUSTED_PROXIES` to the proxy's IP or its Docker subnet, for example `172.18.0.0/16`. Only these peers may set the forwarded headers. If the proxy runs in another container and is not trusted, Zapp sees the proxy as the client: client IPs, secure cookies and pairing URLs then use the direct connection, and every sign-in shares the proxy's rate limit. `*` trusts every peer; use it only when nothing else can reach Zapp.
+Zapp publishes no ports in the example. Put it behind a reverse proxy that terminates HTTPS:
 
-nginx example:
+1. Put Zapp and the proxy on one Docker network.
+2. Set `TRUSTED_PROXIES` to the proxy's IP or that network's subnet (`docker network inspect <network>` shows it; the examples use `192.0.2.0/24`). Only trusted peers may set forwarded headers. If the proxy is not trusted, Zapp sees every request as coming from the proxy: client IPs are lost, secure cookies and pairing links use the wrong scheme, and all sign-ins share one rate limit. `*` trusts every peer; use it only when nothing else can reach Zapp.
+3. Set `ZAPP_PUBLIC_URL` if pairing links or QR codes show the wrong address.
+4. Turn off response buffering for `/api/live/` and `/api/vod/` if your proxy buffers by default (nginx: `proxy_buffering off;`).
+5. Add HSTS at the proxy if you want it. Zapp does not send it, so that plain-HTTP LAN setups keep working.
+
+Traefik-style labels (example names):
+
+```yaml
+services:
+  zapp:
+    # ... as in docker-compose.example.yml ...
+    environment:
+      TRUSTED_PROXIES: "192.0.2.0/24"
+      ZAPP_PUBLIC_URL: "https://zapp.example.com"
+    networks: [proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.zapp.rule=Host(`zapp.example.com`)
+      - traefik.http.routers.zapp.entrypoints=websecure
+      - traefik.http.routers.zapp.tls.certresolver=letsencrypt
+      - traefik.http.services.zapp.loadbalancer.server.port=8080
+      - traefik.http.middlewares.zapp-hsts.headers.stsSeconds=31536000
+      - traefik.http.routers.zapp.middlewares=zapp-hsts
+
+networks:
+  proxy:
+    external: true
+```
+
+nginx:
 
 ```nginx
 location / {
-    proxy_pass http://192.168.1.10:8080;
+    proxy_pass http://zapp:8080;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -128,44 +219,76 @@ location / {
 }
 ```
 
-Set `ZAPP_PUBLIC_URL` if the proxy does not pass `X-Forwarded-Host` and pairing links show the wrong address.
+## Android TV app
 
-## Health check
+Zapp TV is a separate repository: **Zapp-AndroidTV** (by Brxdy22 on GitHub). It runs on Android TV, Google TV and Fire TV (Android 7 / API 24 or newer).
 
-`GET /api/health` always answers 200 while the process runs:
+1. **Install.** Download the signed APK from the TV app's GitHub release and sideload it, e.g. `adb install -r zapp-tv-<version>.apk`, or use a file manager on the TV.
+2. **Server address.** On first start, enter your Zapp URL. Use the HTTPS hostname your proxy serves (e.g. `https://zapp.example.com`), not a LAN IP and port. You can change it later in the hold-Back menu > TV app settings.
+3. **Pair.** The TV shows a 6-character code and a QR code. Scan the QR with a phone, or open Zapp in a browser > Settings > Devices. Sign in, name the TV, pick the profile it watches as, and press Pair device. The code expires after 10 minutes. The TV never sees a password; it gets its own token, which you can revoke in Settings > Devices.
+4. **Update.** Install the newer APK over the old one (`adb install -r`). Pairing and settings stay. TV app settings has an opt-in, once-a-day check that tells you when a newer release is on GitHub. It never installs anything by itself. Settings > Devices and the Server tab show a hint when a TV's app is older than the server.
 
-```json
-{"ok": true, "name": "zapp", "upstream": "ok"}
-```
-
-`upstream` is `"down"` while Dispatcharr is unreachable. The Docker image has a `HEALTHCHECK` on this endpoint.
+APKs signed with a different key cannot update each other: uninstall, reinstall and pair again. Device API details are in [docs/DEVICE_API.md](docs/DEVICE_API.md).
 
 ## Security
 
-- **Sign-in with Dispatcharr:** every browser signs in with a Dispatcharr username and password. Zapp sends them to Dispatcharr's own login (`/api/accounts/token/`) and keeps neither the password nor Dispatcharr's tokens. Any Dispatcharr user that can log in to Dispatcharr can use Zapp; Dispatcharr's network rules for its UI apply too.
-- **Sessions:** a random token in an HttpOnly, SameSite=Lax cookie (Secure when the page came over HTTPS, see [Reverse proxy](#reverse-proxy)). Zapp stores only its SHA-256 hash. Without "Remember me" the cookie ends with the browser and the session after 1 day unused. With it, the session lasts 90 days after its last use and renews itself. Settings > Account shows who is signed in, lists the signed-in browsers (an admin sees everyone's) and signs any of them out. A user deleted or disabled in Dispatcharr loses every Zapp session (checked at app start, at most every 6 hours per user, when Zapp's own account is a Dispatcharr admin).
-- **Admins and users:** with the login on, only a Dispatcharr admin (user level 10+) changes shared settings, runs the Data buttons (rebuild index, TMDB refill, clear posters), adds or edits profiles, manages TV devices and uses backup / restore; others get 403 and do not see those sections. Every signed-in user keeps Clear continue watching and Clear history (Settings > Data; they only touch that user's own active profile), their own player and layout prefs (kept in that browser), language, profile switch, sign out and their own session list, and may approve a TV pairing from its QR link. With `LOGIN=off` everything is open.
-- **Wrong passwords:** after 5 wrong tries from one IP or for one username the wait doubles each time (up to 5 min); 20 across all IPs trigger the same. Dispatcharr's own login limit (3 tries a minute per IP) also applies: Zapp passes the real client IP on.
-- **TV apps** do not sign in with a password: they pair with a code (see [docs/DEVICE_API.md](docs/DEVICE_API.md)).
-- Security headers on every response, and a Content Security Policy on the page.
-- Use HTTPS (or a VPN) if Zapp is open to the internet: the password travels to Zapp on the sign-in request.
+- **Sign-in** uses Dispatcharr's own login. Zapp never stores the password or Dispatcharr's tokens. Any user who can log in to Dispatcharr can use Zapp.
+- **Sessions** use a random token in an HttpOnly, SameSite=Lax cookie (marked Secure over HTTPS). Zapp stores only its SHA-256 hash. Without "Remember me", a session ends with the browser or after 1 day unused. With it, a session lasts 90 days from its last use. Settings > Account lists the signed-in browsers and can sign any of them out. When Zapp's account is a Dispatcharr admin, a user deleted or disabled in Dispatcharr loses their sessions (checked at most every 6 hours per user).
+- **Admins and users:** only Dispatcharr admins change shared settings, run Data actions, edit profiles, manage TV devices, back up or restore, and apply reports. Everyone else gets 403.
+- **Rate limits:** after 5 wrong sign-ins from one IP or for one username, the wait doubles each time (up to 5 minutes). There is also a global limit of 20 failures. The PIN and pairing have lockouts too.
+- **Kid PIN** is hashed with scrypt and enforced on the server.
+- **TV devices** use a revocable token. Media URLs can carry it as `?dt=`, because players cannot always set headers, so it can show up in proxy access logs. Treat those logs as sensitive, or turn off query logging for `/api/live/` and `/api/vod/`.
+- **External player links** from the TV app are signed and short-lived (5 minutes to start, 8 hours at most) and work for one title and one device. The signing key is created anew at each start, so a restart ends any open links.
+- **Headers:** CSP with hashes, `nosniff`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`. No CORS. HSTS is left to your proxy.
+- **HTTPS:** use HTTPS (or a VPN) whenever Zapp is reachable from outside your LAN, because the password travels to Zapp on the sign-in request.
+- Report security issues privately to the repository owner (GitHub security advisory), not in a public issue.
 
-## Good to know
+### LOGIN=off
 
-- **Provider connections:** each different channel uses one provider connection. Four channels in multi view use four. One movie or episode uses one, freed on exit or after 60 s idle.
-- **Delay behind live:** the player sits about 12 seconds behind live on purpose, to avoid buffering.
-- **Freeing streams:** set Dispatcharr's channel shutdown delay low (1 s) for the fastest release.
-- **Network:** Zapp talks to Dispatcharr, and to TMDB only when `TMDB_KEY` is set.
-- **Indexes:** movies and series are copied from Dispatcharr into SQLite at start, then daily. TMDB details fill slowly in the background.
+`LOGIN=off` removes the sign-in. Anyone who can reach Zapp can then use it, and also:
+
+- **Every browser is an admin**: settings, Data actions, profiles, devices, backup or restore, and applying reports.
+- **The Settings lock does not apply.**
+- **Kid profiles cannot be locked.** Their limits still hold while a kid profile is active, but nothing stops a browser from switching to another profile, so the PIN does not protect anything.
+- Anyone can approve a TV pairing.
+
+Use it only on a fully trusted network, behind another auth layer (VPN, proxy auth), or for testing.
+
+### Network
+
+Zapp connects out to Dispatcharr, plus:
+
+- TMDB (`api.themoviedb.org`, `image.tmdb.org`), only with `TMDB_KEY`.
+- YouTube (`youtube-nocookie.com` embeds in the browser), only when trailers are turned on.
+- SubDL, only after an admin adds a key.
+- Trakt, only after an admin connects it.
+- ESPN's public scoreboard and Teamarr, only while a Live now or scores view is open and Teamarr events exist.
+- GitHub (from the TV app only), if the update check is turned on.
+
+## Troubleshooting
+
+- **Health:** `GET /api/health` answers 200 while the process runs: `{"ok": true, "name": "zapp", "upstream": "ok"}`. `upstream` is `"down"` while Dispatcharr cannot be reached. The image's `HEALTHCHECK` uses it.
+- **"Dispatcharr unreachable" banner:** check that `DISPATCHARR_URL` works from inside the container (`docker exec zapp python -c "import urllib.request;print(urllib.request.urlopen('http://dispatcharr:9191').status)"`).
+- **Sign-in always fails or everyone is rate limited together:** the proxy is not in `TRUSTED_PROXIES`.
+- **Pairing link or QR shows the wrong address:** set `ZAPP_PUBLIC_URL`.
+- **"Limit" message on a new channel:** `LIVE_MAX_STREAMS` channels are already playing. Close one, or raise the cap if your provider allows more.
+- **Live stutters or keeps buffering:** set Settings > Player > Live latency to Safe (applies on the next channel start), and check that `/data/tmp` is a tmpfs with enough room.
+- **Streams take long to free:** set Dispatcharr's channel shutdown delay low (1 s). Zapp frees a movie after 60 s without requests.
+- **No posters or cast:** set `TMDB_KEY`. TMDB details fill in slowly in the background after the first index build.
+- **Movies or series missing:** the index syncs from Dispatcharr at start and then daily. Settings > Data > Rebuild index runs it now.
+- **Forgot the PIN:** start once with `ZAPP_PIN_RESET=1`, then remove it.
+- **Transcodes are slow:** pass a GPU (see [GPU](#gpu)), or lower `VOD_MAXRATE`.
+- **TV app says "server unreachable":** check the URL in TV app settings, and that the TV can resolve the hostname and trusts its certificate.
+- Logs: `docker logs zapp`.
 
 ## Keyboard shortcuts
 
-Press `?` anywhere for the full list. Keys do nothing while you type in a search box.
+Press `?` anywhere for the full list. Keys do nothing while you type in a text box.
 
 | Where | Keys |
 |---|---|
-| Live player | `Space`/`K` play/pause, `M` mute, `F` fullscreen, `Up`/`Down` volume, `1`-`4` pick a tile, `P` picture in picture, `Backspace` last channel, `Esc` close the mini player |
-| Movie / episode player | `Space`/`K`, `Left`/`J` and `Right`/`L` skip, `M`, `F`, `Shift+N` next episode, `P` picture in picture, `Shift+P` source picker, `Esc` back to the mini player |
+| Live player | `Space`/`K` play/pause, `M` mute, `F` full screen, `A` picture shape, `Up`/`Down` volume, `1`-`4` pick a tile, `0`-`9` channel number, `S` spotlight, `P` picture in picture, `Backspace` last channel, `Esc` close the mini player |
+| Movie / episode player | `Space`/`K`, `Left`/`J` and `Right`/`L` skip, `M`, `F`, `A`, `Shift+N` next episode, `P` picture in picture, `Shift+P` source picker, `Esc` back to the mini player |
 | Guide | `/` search, `Down`/`Enter` into the guide, arrows move, `Enter` play, `R` reminder, `Esc` clear search |
 | Anywhere | `?` help, `Esc` close |
 
@@ -174,20 +297,19 @@ Press `?` anywhere for the full list. Keys do nothing while you type in a search
 ```sh
 cd backend && python -m zapp.main                 # backend on :8080
 cd frontend && npm install && npm run dev         # Vite dev server, proxies /api
-cd frontend && node --test src/                   # frontend unit tests
+cd frontend && npm test                           # frontend unit tests
 cd backend && python -m pytest tests              # backend tests
-docker build -t zapp .                            # full image
+git archive HEAD | docker build -t zapp -         # image from committed files
 ```
 
-Architecture and performance rules: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
-
-## Docs
-
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): architecture, modules, performance rules
-- [docs/I18N.md](docs/I18N.md): translations
+- [docs/DEVICE_API.md](docs/DEVICE_API.md): TV pairing and the device API
 - [docs/MIGRATIONS.md](docs/MIGRATIONS.md): database schema versions
-- [docs/DEVICE_API.md](docs/DEVICE_API.md): TV pairing, device API, native player plan (`cap=`)
+- [docs/I18N.md](docs/I18N.md): translations
+- [CHANGELOG.md](CHANGELOG.md): release history
 
-## License
+## Licence
 
-MIT. See `LICENSE`.
+MIT, see [LICENSE](LICENSE). Third-party components and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Zapp is not affiliated with Dispatcharr, Teamarr, Trakt, SubDL or ESPN.

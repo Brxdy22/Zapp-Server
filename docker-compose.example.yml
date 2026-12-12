@@ -1,22 +1,36 @@
-# Copy to docker-compose.yml and fill in your own values.
+# Zapp example. Copy to docker-compose.yml and change the values.
+# No ports are published: put Zapp behind a reverse proxy on a shared network (README: Reverse proxy and HTTPS).
 services:
   zapp:
     image: brxdy22/zapp:latest
     # To build from source instead, replace the line above with: build: .
     container_name: zapp
     restart: unless-stopped
+    # Secrets (DISPATCHARR_PASS, TMDB_KEY) are better kept in an env file:
+    # env_file: ./zapp.env
     environment:
-      DISPATCHARR_URL: "http://dispatcharr.example:9191"
-      DISPATCHARR_USER: "change-me"
+      DISPATCHARR_URL: "http://dispatcharr:9191"
+      DISPATCHARR_USER: "change-me"        # admin account recommended
       DISPATCHARR_PASS: "change-me"
       DATA_DIR: "/data"
       PORT: "8080"
-      # Sign-in with a Dispatcharr account (default on); "off" opens Zapp to anyone who can reach it
+      # Proxy network subnet allowed to set X-Forwarded-* headers (docker network inspect proxy)
+      TRUSTED_PROXIES: "192.0.2.0/24"
+      # Public address used in TV pairing links and QR codes
+      ZAPP_PUBLIC_URL: "https://zapp.example.com"
+      # Sign-in with a Dispatcharr account (default on). "off" makes every browser an admin: read the README first.
       # LOGIN: "on"
-      # Optional: TMDB key for movie title/cast pages (better in an env_file)
+      # Optional: TMDB v3 key or v4 read token (title pages, cast, theme search, trailers)
       # TMDB_KEY: "your-tmdb-key"
-    ports:
-      - "8080:8080"
+      # Most live channels held upstream at once (your provider's limit; 0 = no cap)
+      # LIVE_MAX_STREAMS: "2"
+      # Live rewind window in seconds
+      # LIVE_DVR_SECONDS: "600"
+    networks:
+      - proxy
+    # Quick test on a trusted LAN only (no HTTPS):
+    # ports:
+    #   - "8080:8080"
     volumes:
       - zapp-data:/data
     tmpfs:
@@ -29,6 +43,10 @@ services:
     #         - driver: nvidia
     #           count: all
     #           capabilities: [gpu, video]
+
+networks:
+  proxy:
+    external: true   # the network your reverse proxy and Dispatcharr are on
 
 volumes:
   zapp-data:
