@@ -184,6 +184,7 @@ class Sync {
   // idle | off, ok = last good check (epoch s), changed = last change pulled in, error text
   dw = $state.raw({ mode: 'auto', state: 'idle', ok: 0, changed: 0, error: '', rev: -1, every: 5 });
   busy = $state(false); // a click / Settings "Sync now" runs
+  rep = $state(0); // dev139: open "Report a problem" count (server sends 'rep' to admin web sessions only)
 }
 export const S = new Sync();
 let dwRev = -1;
@@ -205,6 +206,7 @@ async function syncNow(method = 'POST') {
     S.error = st.error;
     S.lastOk = st.lastOk;
     S.pending = st.pending;
+    S.rep = st.rep > 0 ? Math.floor(st.rep) : 0; // dev139: open reports (admin web only, key absent else); rides this poll
     if (st.dw) applyDw(st.dw);
     // sync changed the list (a TV starred something): refetch it
     if (st.rev !== rev && (rev !== -1 || st.rev > 0)) {

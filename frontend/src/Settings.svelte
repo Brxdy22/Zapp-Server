@@ -246,7 +246,7 @@
 <div class="set" data-nav-lines data-nav-list bind:this={setEl}>
   <h1>{t('settings.title')}</h1>
   <nav class="sidx" aria-label={t('settings.groups.aria')}>
-    {#each GROUPS as g (g)}<button type="button" onclick={() => jump(g)}>{t(`settings.groups.${g}`)}</button>{/each}
+    {#each GROUPS as g (g)}<button type="button" onclick={() => jump(g)}>{t(`settings.groups.${g}`)}{#if g === 'system' && SY.rep > 0 && !TV}<b class="cnt">{SY.rep}</b>{/if}</button>{/each}
   </nav>
   <div class="gbody">
     <div class="grp" data-grp="play">
@@ -417,6 +417,8 @@
     <div class="grp" data-grp="system">
       <h2 class="gh" tabindex="-1">{t('settings.groups.system')}</h2>
       <div class="cols">
+      <!-- dev139: "Report a problem" queue (admins, web only; lazy chunk, its fix pickers lazy inside it) -->
+      {#if shows(who, 'reports') && !TV}{#await lazy(import('./Reports.svelte'), 'report') then M}<M.default />{/await}{/if}
       {#if shows(who, 'dsync')}
         <section>
           <h2>{t('settings.dsync.title')}</h2>
@@ -514,6 +516,14 @@
   }
   .sidx button:hover {
     background: var(--hover);
+  }
+  .cnt {
+    margin-left: 6px;
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.72rem;
   }
   .gh {
     margin: 22px 0 10px;

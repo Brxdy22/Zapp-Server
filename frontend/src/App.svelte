@@ -6,6 +6,8 @@
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
   import { AM } from './watch.svelte.js';
+  import { RP } from './reportopen.svelte.js';
+  import { S as SY } from './data.svelte.js';
   import { DV, fsHost } from './dvr.svelte.js';
   import { P, exit as exitLive } from './player.svelte.js';
   import { TV } from './tv.js';
@@ -197,6 +199,7 @@
       <a href={`#/${n.id}`} class:on={isOn(n.id)} class:soon={!['live', 'movies', 'series', 'myzapp', 'recordings', 'dashboard', 'settings'].includes(n.id)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d={n.d} /></svg>
         <span>{t('app.nav.' + n.key)}</span>
+        {#if n.id === 'settings' && SY.rep > 0}<b class="nbadge" title={t('app.nav.repBadge', { n: SY.rep })} aria-label={t('app.nav.repBadge', { n: SY.rep })}>{SY.rep > 99 ? '99+' : SY.rep}</b>{/if}
       </a>
     {/each}
     <div class="nfoot"><SyncDot /><ProfileSwitch /></div>
@@ -252,6 +255,10 @@
 {#if AM.anchor}
   <!-- action menu of a "more" button (Continue watching / watched marks) -->
   {#await lazy(import('./ActMenu.svelte'), 'watch') then M}{#key AM.n}<M.default />{/key}{/await}
+{/if}
+{#if RP.ch}
+  <!-- dev139: "Report a problem" picker (lazy chunk with report.js, strings 'report'), loaded on the first pick only -->
+  {#await lazy(import('./ReportPick.svelte'), 'report') then M}{#key RP.n}<M.default />{/key}{/await}
 {/if}
 {#if DV.dlg}
   <!-- dev97 DVR consent (schedule conflict / T-90 s slot ask): lazy chunk, one at a time -->
@@ -450,6 +457,23 @@
   }
   nav a.soon {
     opacity: 0.5;
+  }
+  /* dev139: open report count on Settings (admins; the existing /api/sync poll, no request of its own) */
+  nav a {
+    position: relative;
+  }
+  .nbadge {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.65rem;
+    line-height: 16px;
+    text-align: center;
   }
   nav a.on {
     background: var(--accent-soft);

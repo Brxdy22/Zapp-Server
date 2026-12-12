@@ -22,6 +22,7 @@
   import { t as tt, lazy } from './i18n.svelte.js';
   import Loader from './Loader.svelte';
   import { openActs } from './watch.svelte.js';
+  import { reportItem } from './reportopen.svelte.js';
   import { isFav, toggleFav } from './data.svelte.js';
   import { DV, recNow, askWatch, record, extendRec, stopRec, cancelRec } from './dvr.svelte.js';
 
@@ -343,6 +344,7 @@
       { label: tt('guide.actMv'), run: () => import('./mvtv.js').then((m) => m.startPick()) },
       { label: tt(isFav(ch.id) ? 'guide.favOff' : 'guide.favOn'), run: () => toggleFav(ch.id) },
       ...recActs(ch),
+      reportItem(ch, e.currentTarget), // dev139: lazy picker chunk
       { label: tt('guide.actStop'), run: exit },
     ]);
   }

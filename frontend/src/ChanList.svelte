@@ -13,6 +13,8 @@
   import { CO, orders } from './chorder.svelte.js';
   import { t as tt } from './i18n.svelte.js';
   import { isColl } from './chancoll.js';
+  import { AM, openActs } from './watch.svelte.js';
+  import { RP, reportItem } from './reportopen.svelte.js';
   import { CL, VIS, NUM_MS, FAV, REC, groupItems, listCtx, listOf, indexOfCh, startGroup, stepGroup, moveBy, viewTop, windowRows, numIndex, keyAct, progOf, idleTimer } from './chanlist.js';
 
   let { onclose } = $props();
@@ -60,7 +62,7 @@
     const tk = setInterval(() => (now = Date.now()), 30000);
     return () => {
       clearInterval(tk);
-      if (CL.close === close) {
+      if (CL.close === close || away) {
         CL.open = false;
         CL.close = null;
       }
@@ -120,8 +122,42 @@
     else if (k.a === 'tune') tune(list[fi]);
     else if (k.a === 'close') close();
   }
+  // dev139: hold OK on the list = the row's action menu (Report a problem); a short OK tunes (tvnav.js 'tvok':
+  // the listbox is a [data-hold="ok"], so tvnav owns OK and tells a press from a hold). While focus is in that
+  // menu or the report picker the list stays up: no idle close, Back goes to them (CL.close off, tvnav.js
+  // back() then sends Escape to the focused menu), focus comes back to the list when they close.
+  let away = false;
+  function okTune() {
+    idle.poke();
+    tune(list[fi]);
+  }
+  function hold() {
+    const c = list[fi];
+    if (!c) return;
+    openActs(lb?.querySelector('.row.on') || lb, [reportItem(c, lb)], lb);
+  }
+  function backIn() {
+    if (!away) return;
+    away = false;
+    CL.close = close;
+    idle.poke();
+  }
+  $effect(() => {
+    // menu and picker both gone without giving focus back (pointer outside): the list takes it again
+    if (!AM.anchor && !RP.ch) untrack(() => away && queueMicrotask(() => away && !box?.contains(document.activeElement) && lb?.focus({ preventScroll: true })));
+  });
   // focus left the overlay (watchdog, pointer): close without stealing it back
-  const out = (e) => e.relatedTarget && !box?.contains(e.relatedTarget) && close();
+  function out(e) {
+    const r = e.relatedTarget;
+    if (!r || box?.contains(r)) return;
+    if (r.closest?.('[role="menu"], .rpk')) {
+      away = true;
+      idle.stop();
+      if (CL.close === close) CL.close = null;
+      return;
+    }
+    close();
+  }
   const empty = $derived(
     group === REC ? tt('player.list.recentEmpty') : group === FAV ? tt('guide.empty.favs') : isColl(group) ? tt('guide.empty.coll') : tt('guide.empty.group'),
   );
@@ -129,14 +165,14 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="cl" role="dialog" aria-modal="true" aria-label={tt('player.list.aria')} bind:this={box} onkeydown={key} onfocusout={out} tabindex="-1">
+<div class="cl" role="dialog" aria-modal="true" aria-label={tt('player.list.aria')} bind:this={box} onkeydown={key} onfocusout={out} onfocusin={backIn} tabindex="-1">
   <div class="gh" aria-label={tt('player.list.groupAria', { name: gname, n: list.length })}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
     <b>{gname}</b>
     <span class="n">{num || list.length}</span>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
   </div>
-  <div class="lb" role="listbox" tabindex="-1" bind:this={lb} aria-label={gname} aria-activedescendant={fi >= 0 ? `cl-${fi}` : undefined}>
+  <div class="lb" role="listbox" tabindex="-1" bind:this={lb} data-hold="ok" ontvok={okTune} ontvhold={hold} aria-label={gname} aria-activedescendant={fi >= 0 ? `cl-${fi}` : undefined}>
     {#if !D.loaded}
       <p class="msg">{D.error || tt('player.list.loading')}</p>
     {:else if !list.length}

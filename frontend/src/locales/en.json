@@ -961,7 +961,9 @@
     "recCancel": "Cancel recording",
     "recStop": "Stop recording",
     "recSeries": "Record series",
-    "recSeriesStop": "Stop recording series"
+    "recSeriesStop": "Stop recording series",
+    "report": "Report a problem",
+    "reportSent": "Thanks, sent"
   },
   "dash": {
     "tabCatalog": "Catalog",
@@ -1555,7 +1557,8 @@
       "series": "Series",
       "myzapp": "My Zapp",
       "settings": "Settings",
-      "recordings": "Recordings"
+      "recordings": "Recordings",
+      "repBadge": "{n} open reports"
     },
     "soon": "Coming soon.",
     "h1": {
@@ -1947,6 +1950,76 @@
       "saved": "Saved.",
       "bad": "That does not look like a Trakt Client ID / Secret (16 to 128 letters, digits, - or _; the secret may be left empty).",
       "warn": "A new Client ID unlinks every profile."
+    }
+  },
+  "report": {
+    "title": "Report a problem",
+    "pick": "What is wrong?",
+    "note": "Note (optional)",
+    "notePh": "Optional short note",
+    "kind": {
+      "guide": "Wrong guide",
+      "timeout": "Times out",
+      "dead": "Dead stream",
+      "logo": "Wrong logo",
+      "name": "Wrong name"
+    },
+    "kid": "kid",
+    "adminTitle": "Reports",
+    "adminHint": "Problems reported from the guide, the player and the TV channel list. A fix changes the channel in Dispatcharr, so every TV sees it. Each fix can be undone.",
+    "lineupWarn": "Lineuparr may rewrite channel names and logos later; Teamarr owns its own channels.",
+    "filter": "Show",
+    "st": {
+      "open": "Open",
+      "all": "All"
+    },
+    "status": {
+      "open": "open",
+      "applied": "fixed",
+      "dismissed": "dismissed",
+      "undone": "undone"
+    },
+    "empty": "No reports.",
+    "emptyOpen": "No open reports.",
+    "f": {
+      "prog": "On now: {v}",
+      "noguide": "No guide data from the source for this channel.",
+      "src": "Source: {v}",
+      "err": "Last error: {v}",
+      "eng": "Player: {v}",
+      "fails": "{n} failed streams ({busy} provider busy)"
+    },
+    "busy": "provider busy",
+    "failCode": "failed ({v})",
+    "applied": "Fix: {v}",
+    "fix": "Apply fix",
+    "dismiss": "Dismiss",
+    "undo": "Undo",
+    "undoAnyway": "Undo anyway",
+    "changedAsk": "This channel changed in Dispatcharr since the fix. Undo anyway?",
+    "inTeamarr": "Fix this in Teamarr",
+    "guardNum": "Channel 5000+ is not edited.",
+    "guardTeamarr": "Teamarr channel: fix this in Teamarr.",
+    "apply": "Apply",
+    "fixName": "New channel name",
+    "logoSearch": "Search logos",
+    "logoUrl": "Or paste a logo URL",
+    "epgSearch": "Search guide data (name or tvg-id)",
+    "noguideHint": "No data from source: the guide source has nothing for this channel. A new link may not help.",
+    "noHits": "Nothing found.",
+    "noStreams": "No streams on this channel.",
+    "toBottom": "Move to bottom",
+    "remove": "Remove",
+    "err": {
+      "admin": "Admins only.",
+      "rate": "Too many reports, try again later.",
+      "guardNum": "Channel 5000+ is not edited.",
+      "guardTeamarr": "Teamarr channel: fix this in Teamarr.",
+      "busyStream": "Provider busy is not a dead stream: move it to the bottom instead.",
+      "changed": "The channel changed since the fix.",
+      "upstream": "Dispatcharr refused: {error}",
+      "bad": "Not a valid value.",
+      "any": "Failed: {error}"
     }
   }
 }

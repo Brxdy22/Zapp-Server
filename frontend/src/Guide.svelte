@@ -16,6 +16,7 @@
     P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo, MV, mvHook,
   } from './player.svelte.js';
   import { openActs } from './watch.svelte.js';
+  import { reportItem } from './reportopen.svelte.js';
   import { remOk } from './c3-core.js';
   import { S, setSetting } from './settings.svelte.js';
   import { D, loadData, inGroup, FAV, isFav, toggleFav, hide as hideMark, collSet, collCreate } from './data.svelte.js';
@@ -892,6 +893,7 @@
     const chip = ch.group_id != null && chipSet.chips.find((g) => g.id === chipOf(chipSet.of, ch.group_id));
     if (chip) items.push({ label: tt('guide.hideGroup', { name: chip.name }), run: () => hideIt('group', chip.ids) });
     if (ch.uuid) items.push({ label: tt('guide.coll.menu'), run: () => collActs(ch, anchor) });
+    items.push(reportItem(ch, TV ? gridEl : anchor)); // dev139: lazy picker chunk, nothing loads before the pick
     openActs(anchor || gridEl, items, TV ? gridEl : null);
   }
   // "Collections..." sub menu: each collection with a check (OK toggles, the menu stays for more), then New
