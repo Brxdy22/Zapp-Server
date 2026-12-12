@@ -1,0 +1,569 @@
+"""dev140 Live now + score chips (plan: wiki zapp-live-now-scores-plan).
+
+Map: Teamarr GET /api/v1/channels/managed (TEAMARR_URL, default http://127.0.0.1:9195, no auth; both on the gluetun
+network) = Dispatcharr channel id <-> event (provider, league, sport, teams, start). Read at most every MAP_TTL,
+off the request path (stale served while refreshing; a channel list refresh asks for a new read). Never loaded
+(Teamarr down) = fallback list from channel tvg_id "teamarr-event-*" without scores.
+
+Scores: ONE asyncio loop for every client, alive only while a lease is (a client asked within LEASE s: the
+/api/sync poll with ?sp=1 while a sports surface is open, or GET /api/sports/now). Polls the ESPN public scoreboard
+once per league with an event in window (start-PRE .. start+typical length+AFTER, final dropped after KEEP), every
+POLL s, CONC at a time, TIMEOUT each, backoff per league on errors. Memory only (no table).
+
+Routes: GET /api/sports/now (list, ETag, 304), GET /api/sports/teams (Settings > Sports follow picker).
+/api/sync status carries "sp" (the list's tag) while the profile has an event to show: clients refetch only on change.
+Parsers fail soft: an unknown ESPN / Teamarr shape = no score / no row, never an error.
+"""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from starlette.responses import JSONResponse, Response
+
+from . import profiles  # (profiles imports this module: no from-import)
+
+log = logging.getLogger("zapp.sports")
+
+TEAMARR_URL = os.environ.get("TEAMARR_URL", "http://127.0.0.1:9195").rstrip("/")
+ESPN = "https://site.api.espn.com/apis/site/v2/sports"
+UA = "curl/8.7.1"  # what Teamarr's ESPN client sends
+MAP_TTL = 600  # s a Teamarr map read is kept
+MAP_RETRY = 60  # s before a failed map read is tried again
+MAP_MIN = 30  # s: a channel list refresh asks for a new map read at most this often
+LEASE = 75  # s the score loop keeps running after the last client ask
+POLL = 30  # s between score rounds
+CONC = 2  # leagues fetched at once
+TIMEOUT = 5  # s per upstream call
+BACKOFF_MAX = 300
+PRE = 900  # s before start the scores loop starts looking at an event
+SOON = 1800  # s before start an event shows in Live now
+KEEP = 1800  # s a final keeps its chip
+AFTER = 3 * 3600  # s after the typical end an event stays in window (overtime, delays)
+ROWS_MAX = 2000
+NS = {"Cache-Control": "no-store"}
+
+DUR = {"football": 3.5 * 3600, "basketball": 2.5 * 3600, "hockey": 2.75 * 3600, "baseball": 3.25 * 3600,
+       "soccer": 2 * 3600, "softball": 2.5 * 3600, "lacrosse": 2.5 * 3600, "volleyball": 2.5 * 3600,
+       "rugby": 2 * 3600, "field hockey": 2 * 3600}
+DUR_DEF = 3 * 3600
+NO_SCORE = frozenset(("mma", "boxing", "golf", "tennis", "racing", "cricket", "fighting", "wrestling", "motorsport"))
+# Teamarr league code -> ESPN "<sport>/<league>" where it is not "<sport>/<code>" (Teamarr leagues table, 2.28)
+PATHS = {"college-softball": "baseball/college-softball",
+         "womens-college-field-hockey": "field-hockey/womens-college-field-hockey",
+         "rwc": "rugby/164205", "wrwc": "rugby/289237", "6n": "rugby/180659", "trc": "rugby/244293",
+         "natchamp": "rugby/17567", "super-rugby": "rugby/242041", "urc": "rugby/270557", "prem": "rugby/267979",
+         "top14": "rugby/270559", "ercc": "rugby/271937", "epcr": "rugby/272073", "mlr": "rugby/289262",
+         "cc": "rugby/270555", "npc": "rugby/270563", "urba": "rugby/2009", "itm": "rugby/289234",
+         "lions": "rugby/268565", "om7s": "rugby/282", "ow7s": "rugby/283", "nrl": "rugby-league/3"}
+# NCAA scoreboards: the plain one can miss divisions; groups tried in order until every wanted event is found
+GROUPS = {"college-football": ("80", "90", "35"), "mens-college-basketball": ("50", "51"),
+          "womens-college-basketball": ("50", "51"), "college-baseball": ("26",), "college-softball": ("31",)}
+LABEL = {"mens-college-basketball": "NCAAM", "womens-college-basketball": "NCAAW", "college-football": "NCAAF",
+         "college-baseball": "NCAAB", "college-softball": "NCAAS", "mens-college-hockey": "NCAAH",
+         "womens-college-hockey": "NCAAWH", "eng.1": "EPL", "usa.1": "MLS", "esp.1": "LALIGA", "ger.1": "BUND",
+         "ita.1": "SERIE A", "fra.1": "LIGUE 1", "uefa.champions": "UCL", "uefa.europa": "UEL", "nfl": "NFL",
+         "nba": "NBA", "wnba": "WNBA", "nhl": "NHL", "mlb": "MLB", "ufl": "UFL", "cfl": "CFL"}
+CLOSE = {"basketball": 6, "football": 8, "hockey": 1, "soccer": 1, "baseball": 2, "softball": 2, "lacrosse": 2,
+         "rugby": 7}
+# regulation periods (last one = "late"); college men's basketball plays halves
+REG = {"basketball": 4, "football": 4, "hockey": 3, "soccer": 2, "baseball": 9, "softball": 7, "lacrosse": 4}
+PER = {"basketball": "Q", "football": "Q", "hockey": "P", "lacrosse": "Q"}
+_ABBR = re.compile(r"^[A-Za-z0-9&.'-]{1,12}$")
+FOLLOW = re.compile(r"^[a-z0-9-]{1,20}:[a-z0-9.-]{1,60}:[A-Za-z0-9&.'-]{1,12}$")
+FOLLOW_MAX = 50
+
+
+def clean_follow(v):
+    """prefs sportsFollow: a list of <= FOLLOW_MAX "<provider>:<league>:<ABBR>" keys (dupes dropped), or None."""
+    if not isinstance(v, list) or len(v) > FOLLOW_MAX:
+        return None
+    out = []
+    for k in v:
+        if not isinstance(k, str) or not FOLLOW.match(k):
+            return None
+        if k not in out:
+            out.append(k)
+    return out
+
+
+def _ts(s) -> int:
+    if not isinstance(s, str) or not s:
+        return 0
+    try:
+        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return int(d.timestamp())
+
+
+def _s(v, n=120) -> str:
+    return v.strip()[:n] if isinstance(v, str) else ""
+
+
+def _abbr(v) -> str:
+    v = _s(v, 12)
+    return v if _ABBR.match(v or "-!") else ""
+
+
+def parse_managed(js) -> list:
+    """Teamarr /channels/managed -> [{cid, eid, prov, league, sport, a, h, aa, ha, t}] (bad rows skipped)."""
+    rows = js.get("channels") if isinstance(js, dict) else js
+    out = []
+    for c in rows if isinstance(rows, list) else ():
+        if not isinstance(c, dict) or c.get("deleted_at"):
+            continue
+        cid, eid = c.get("dispatcharr_channel_id"), c.get("event_id")
+        if not isinstance(cid, int) or isinstance(cid, bool) or eid in (None, ""):
+            continue
+        out.append({"cid": cid, "eid": str(eid)[:40], "prov": _s(c.get("event_provider"), 20).lower() or "?",
+                    "league": _s(c.get("league"), 60).lower(), "sport": _s(c.get("sport"), 30).lower(),
+                    "a": _s(c.get("away_team")), "h": _s(c.get("home_team")),
+                    "aa": _abbr(c.get("away_team_abbrev")), "ha": _abbr(c.get("home_team_abbrev")),
+                    "t": _ts(c.get("event_date"))})
+        if len(out) >= ROWS_MAX:
+            break
+    return out
+
+
+def label(league: str) -> str:
+    return LABEL.get(league) or league.upper()[:8]
+
+
+def scorable(r) -> bool:
+    return r["prov"] == "espn" and r["sport"] not in NO_SCORE and bool(r["league"])
+
+
+def path_of(r) -> str:
+    p = PATHS.get(r["league"])
+    if p:
+        return p
+    if "." in r["league"]:
+        return "soccer/" + r["league"]
+    return r["sport"].replace(" ", "-") + "/" + r["league"]
+
+
+def dur(r) -> float:
+    return DUR.get(r["sport"], DUR_DEF)
+
+
+def _int(v):
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def _clock(sport, league, st, p, disp, name, short):
+    """Short status text: "Q3 4:12", "H2 13:53", "P2 8:01", "OT 1:02", "HT", "67'", "Top 5th", "Final"..."""
+    if name == "STATUS_HALFTIME":
+        return "HT"
+    if st == "post":
+        if name in ("STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED", "STATUS_ABANDONED"):
+            return name[7:].title()
+        return (short or "Final")[:14]
+    if st != "in":
+        return ""
+    if name == "STATUS_END_PERIOD" or sport in ("baseball", "softball") or sport not in PER and sport != "soccer":
+        return (short or "")[:14]
+    if sport == "soccer":
+        return (disp or short or "")[:10]
+    reg = 2 if league == "mens-college-basketball" else REG.get(sport, 4)
+    if p is None or p < 1:
+        return (short or "")[:14]
+    tag = ("H" if reg == 2 else PER[sport]) + str(p) if p <= reg else ("OT" if p == reg + 1 else f"{p - reg}OT")
+    return f"{tag} {disp}".strip()[:14] if disp else tag
+
+
+def parse_scoreboard(js, league="", sport="") -> dict:
+    """ESPN scoreboard -> {event id: {as, hs, st, clk, late, close, aa, ha, an, hn}}; unknown shapes skipped."""
+    out = {}
+    evs = js.get("events") if isinstance(js, dict) else None
+    for e in evs if isinstance(evs, list) else ():
+        try:
+            eid = str(e["id"])
+            stat = e.get("status") or {}
+            ty = stat.get("type") or {}
+            st = ty.get("state") if ty.get("state") in ("pre", "in", "post") else ""
+            name = ty.get("name") or ""
+            comp = (e.get("competitions") or [{}])[0]
+            sides = {}
+            for t in comp.get("competitors") or ():
+                if t.get("homeAway") in ("home", "away"):
+                    sides[t["homeAway"]] = t
+            if len(sides) != 2:
+                continue
+            a, h = sides["away"], sides["home"]
+            sa, sh = (_int(a.get("score")), _int(h.get("score"))) if st != "pre" else (None, None)
+            if name in ("STATUS_POSTPONED", "STATUS_CANCELED"):
+                sa = sh = None
+            p = _int(stat.get("period"))
+            reg = 2 if league == "mens-college-basketball" else REG.get(sport)
+            late = st == "in" and reg is not None and p is not None and p >= reg
+            lim = CLOSE.get(sport)
+            close = st == "in" and lim is not None and sa is not None and sh is not None and abs(sa - sh) <= lim
+            out[eid] = {"as": sa, "hs": sh, "st": st,
+                        "clk": _clock(sport, league, st, p, _s(stat.get("displayClock"), 10), name,
+                                      _s(ty.get("shortDetail"), 30)),
+                        "late": bool(late), "close": bool(close),
+                        "aa": _abbr((a.get("team") or {}).get("abbreviation")),
+                        "ha": _abbr((h.get("team") or {}).get("abbreviation"))}
+        except (KeyError, TypeError, AttributeError, IndexError):
+            continue
+    return out
+
+
+def espn_date(t: int) -> str:
+    """ESPN scoreboards are per US Eastern day: the event's ET date (fixed -5 h; -4 h would only move 00:00-01:00
+    EDT starts, which ESPN lists on the next day either way)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.fromtimestamp(t, ZoneInfo("America/New_York")).strftime("%Y%m%d")
+    except Exception:
+        return (datetime.fromtimestamp(t, timezone.utc) - timedelta(hours=5)).strftime("%Y%m%d")
+
+
+class Sports:
+    def __init__(self, channels=None, hidden=None, url=TEAMARR_URL, http=None, clock=time.time):
+        self.channels = channels
+        self.hidden = hidden
+        self.url = url
+        self.http = http
+        self.clock = clock
+        self.rows = None  # Teamarr map rows (None = never loaded)
+        self.map_at = 0.0  # last good read
+        self.map_try = 0.0  # last attempt
+        self.map_err = ""
+        self._chans = None  # channel list object the map was read for
+        self._map_task = None
+        self.sc = {}  # (league, event id) -> score dict (+ "fin" epoch s of the first final seen)
+        self.rev = 0  # bumps on map / score change
+        self.lease = 0.0
+        self._loop = None
+        self.fails = {}  # league path -> (n, next try)
+        self.grp = {}  # (league, event id) -> NCAA group that had it
+        self.seen = {}  # follow key -> (name, league label): teams seen in the map since start
+        self.calls = 0  # upstream calls (tests / Server debugging)
+        self._memo = {}  # id(view) -> (view, rev, bucket, ev, tag)
+        self.poll = POLL
+
+    # ---- map -----------------------------------------------------------------------------------------------
+    def _client(self):
+        if self.http is None:
+            self.http = httpx.AsyncClient(timeout=httpx.Timeout(TIMEOUT), headers={"User-Agent": UA},
+                                          follow_redirects=False)
+        return self.http
+
+    def kick(self, chans=None):
+        """Start a background map read when due (stale / channel list changed); never waits."""
+        now = self.clock()
+        if self._map_task is not None and not self._map_task.done():
+            return
+        if self._chans is None and chans is not None and self.rows is not None:
+            self._chans = chans  # first sight of a list after a read: the base for "changed"
+        due = (now - self.map_at > MAP_TTL and now - self.map_try > MAP_RETRY) or \
+              (chans is not None and self._chans is not None and chans is not self._chans
+               and now - self.map_try > MAP_MIN)
+        if self.rows is None and now - self.map_try > MAP_RETRY:
+            due = True
+        if due:
+            self.map_try = now
+            self._chans = chans if chans is not None else self._chans
+            try:
+                self._map_task = asyncio.get_running_loop().create_task(self.load_map(chans))
+            except RuntimeError:
+                pass
+
+    async def load_map(self, chans=None):
+        self.map_try = self.clock()
+        try:
+            self.calls += 1
+            r = await self._client().get(self.url + "/api/v1/channels/managed", timeout=TIMEOUT)
+            if r.status_code != 200:
+                raise ValueError(f"HTTP {r.status_code}")
+            rows = parse_managed(r.json())
+        except Exception as e:
+            self.map_err = type(e).__name__
+            log.info("teamarr map read failed: %s", self.map_err)
+            return False
+        if chans is not None:
+            self._chans = chans
+        self.map_at, self.map_err = self.clock(), ""
+        if rows != self.rows:
+            self.rows = rows
+            self.rev += 1
+            for r in rows:
+                for ab, n in ((r["aa"], r["a"]), (r["ha"], r["h"])):
+                    if ab and len(self.seen) < ROWS_MAX:
+                        self.seen[f"{r['prov']}:{r['league']}:{ab}"] = (n or ab, label(r["league"]))
+        if self.clock() < self.lease:
+            self.touch_loop()  # a client is looking and the map just arrived: start scores now
+        return True
+
+    # ---- phases --------------------------------------------------------------------------------------------
+    def window(self, r, now) -> bool:
+        """The scores loop looks at this event now."""
+        s = self.sc.get((r["league"], r["eid"]))
+        if s and s.get("fin"):
+            return now - s["fin"] <= KEEP
+        t = r["t"]
+        return bool(t) and t - PRE <= now <= t + dur(r) + AFTER
+
+    def phase(self, r, now):
+        """(st, score dict | None) for Live now / chips, or None = not shown."""
+        s = self.sc.get((r["league"], r["eid"])) if scorable(r) else None
+        t = r["t"]
+        if s:
+            if s.get("fin"):
+                return ("post", s) if now - s["fin"] <= KEEP else None
+            if s["st"] == "in":
+                return "in", s
+        if not t:
+            return None
+        if now < t:
+            return ("pre", s) if t - now <= SOON else None
+        if s is None and not scorable(r) and now < t + dur(r):
+            return "in", None  # no score source: by the clock
+        if now < t + dur(r):
+            return "pre", s  # ESPN still says pre (late start) or not read yet
+        return None
+
+    # ---- list ------------------------------------------------------------------------------------------------
+    def build(self, view, now) -> list:
+        chans = (view or {}).get("channels") or []
+        by = {c["id"]: c for c in chans}
+        out = []
+        if self.rows is None:  # Teamarr never answered: event channels by tvg_id, no scores
+            for c in chans:
+                if str(c.get("tvg_id") or "").startswith("teamarr-event-"):
+                    out.append(self._ev(c, None, "", None, now))
+            return out
+        for r in self.rows:
+            c = by.get(r["cid"])
+            if c is None:
+                continue
+            ph = self.phase(r, now)
+            if ph is None:
+                continue
+            out.append(self._ev(c, r, ph[0], ph[1], now))
+        rank = {"in": 0, "": 1, "pre": 1, "post": 2}
+        out.sort(key=lambda e: (rank[e["st"]], not e["close"], e["t"] or 0, e["num"] if e["num"] is not None else 1e9))
+        return out
+
+    @staticmethod
+    def _ev(c, r, st, s, now):
+        r = r or {}
+        s = s or {}
+        lg, prov = r.get("league", ""), r.get("prov", "")
+        aa, ha = r.get("aa") or s.get("aa", ""), r.get("ha") or s.get("ha", "")
+        return {"cid": c["id"], "num": c.get("number"), "name": c.get("name", ""),
+                "lg": label(lg) if lg else "", "sport": r.get("sport", ""), "league": lg,
+                "a": r.get("a", ""), "h": r.get("h", ""), "aa": aa, "ha": ha,
+                "as": s.get("as"), "hs": s.get("hs"), "st": st, "clk": s.get("clk", "") if st != "pre" else "",
+                "t": r.get("t", 0), "close": bool(s.get("close")) and st == "in", "fin": int(s.get("fin") or 0),
+                "late": bool(s.get("late")) and st == "in",
+                "ka": f"{prov}:{lg}:{aa}" if aa and lg else "", "kh": f"{prov}:{lg}:{ha}" if ha and lg else ""}
+
+    def listing(self, view):
+        """(ev list, tag int) for a profile's channel view; memo per view + rev + 10 s."""
+        now = self.clock()
+        b = int(now // 10)
+        k = id(view)
+        hit = self._memo.get(k)
+        if hit and hit[0] is view and hit[1] == self.rev and hit[2] == b:
+            return hit[3], hit[4]
+        ev = self.build(view, now)
+        raw = json.dumps(ev, separators=(",", ":"), sort_keys=True).encode()
+        tag = int.from_bytes(hashlib.blake2b(raw, digest_size=4).digest(), "big") & 0x7FFFFFFF if ev else 0
+        if len(self._memo) > 50:
+            self._memo.clear()
+        self._memo[k] = (view, self.rev, b, ev, tag)
+        return ev, tag
+
+    # ---- scores loop -----------------------------------------------------------------------------------------
+    def leagues(self, now) -> dict:
+        """{(path, league, sport, date): {event ids}} of scorable events in window."""
+        out = {}
+        for r in self.rows or ():
+            if scorable(r) and self.window(r, now):
+                out.setdefault((path_of(r), r["league"], r["sport"], espn_date(r["t"])), set()).add(r["eid"])
+        return out
+
+    def touch(self):
+        """A client looks: keep / start the loop (only when some scorable event is in window)."""
+        self.lease = self.clock() + LEASE
+        self.touch_loop()
+
+    def touch_loop(self):
+        now = self.clock()
+        if (self._loop is None or self._loop.done()) and self.leagues(now):
+            try:
+                self._loop = asyncio.get_running_loop().create_task(self._run())
+            except RuntimeError:
+                pass
+
+    def running(self) -> bool:
+        return self._loop is not None and not self._loop.done()
+
+    async def _run(self):
+        try:
+            while self.clock() < self.lease:
+                if not await self.tick():
+                    break
+                await asyncio.sleep(self.poll)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("sports loop")
+
+    async def tick(self) -> bool:
+        """One round: every league in window, CONC at a time. False = nothing in window (loop ends)."""
+        now = self.clock()
+        work = self.leagues(now)
+        if not work:
+            return False
+        sem = asyncio.Semaphore(CONC)
+
+        async def one(key, eids):
+            n, nxt = self.fails.get(key[0], (0, 0))
+            if now < nxt:
+                return False
+            async with sem:
+                try:
+                    got = await self.fetch(key, eids)
+                except Exception as e:
+                    n += 1
+                    self.fails[key[0]] = (n, now + min(self.poll * 2 ** n, BACKOFF_MAX))
+                    log.info("scores %s failed (%s), backoff %d", key[0], type(e).__name__, n)
+                    return False
+            self.fails.pop(key[0], None)
+            return self.merge(key[1], got, now)
+
+        res = await asyncio.gather(*(one(k, v) for k, v in work.items()))
+        if any(res):
+            self.rev += 1
+        return True
+
+    async def fetch(self, key, eids) -> dict:
+        path, league, sport, day = key
+        url = f"{ESPN}/{path}/scoreboard"
+        groups = GROUPS.get(league)
+        if not groups:
+            self.calls += 1
+            return parse_scoreboard(await self._get(url, {"dates": day}), league, sport)
+        got = {}
+        want = set(eids)
+        known = [self.grp.get((league, e)) for e in want]
+        order = sorted(set(g for g in known if g), key=groups.index) + [g for g in groups if g not in known]
+        for g in order:
+            self.calls += 1
+            part = parse_scoreboard(await self._get(url, {"dates": day, "groups": g}), league, sport)
+            for e in want & set(part):
+                self.grp[(league, e)] = g
+            got.update(part)
+            if want <= set(got):
+                break
+        return got
+
+    async def _get(self, url, params):
+        r = await self._client().get(url, params=params, timeout=TIMEOUT)
+        if r.status_code != 200:
+            raise ValueError(f"HTTP {r.status_code}")
+        return r.json()
+
+    def merge(self, league, got: dict, now) -> bool:
+        """Store the events of the map from one league answer; True when anything shown changed."""
+        ids = {r["eid"] for r in self.rows or () if r["league"] == league}
+        changed = False
+        for eid in ids & set(got):
+            k = (league, eid)
+            new = dict(got[eid])
+            old = self.sc.get(k)
+            new["fin"] = (old or {}).get("fin") or (int(now) if new["st"] == "post" else 0)
+            if new != old:
+                self.sc[k] = new
+                changed = True
+        if len(self.sc) > ROWS_MAX:
+            live = {(r["league"], r["eid"]) for r in self.rows or ()}
+            self.sc = {k: v for k, v in self.sc.items() if k in live}
+        return changed
+
+    def teams(self) -> list:
+        return sorted(({"k": k, "n": n, "lg": lg} for k, (n, lg) in self.seen.items()),
+                      key=lambda t: (t["lg"], t["n"].casefold()))
+
+    async def close(self):
+        for t in (self._loop, self._map_task):
+            if t is not None and not t.done():
+                t.cancel()
+        if self.http is not None:
+            try:
+                await self.http.aclose()
+            except Exception:
+                pass
+
+
+# ---- glue ------------------------------------------------------------------------------------------------------
+def _view(st, pid):
+    """The profile's channel view from the cached list only (None before the first channel read)."""
+    data = getattr(st.channels, "data", None)
+    if data is None:
+        return None, None
+    return st.hidden.view(data, pid), data
+
+
+def sync_sp(request):
+    """/api/sync: the "sp" tag for the active profile (None = nothing to show). ?sp=1 renews the lease."""
+    st = request.app.state
+    sp = getattr(st, "sports", None)
+    if sp is None:
+        return None
+    try:
+        view, data = _view(st, profiles.of(request))
+        sp.kick(data)
+        if request.query_params.get("sp") == "1":
+            sp.touch()
+        if view is None:
+            return None
+        ev, tag = sp.listing(view)
+        return tag if ev else None
+    except Exception:
+        log.exception("sports sync")
+        return None
+
+
+async def now_route(request):
+    st = request.app.state
+    sp = st.sports
+    try:
+        data = await st.channels.get()
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    sp.kick(data)
+    sp.touch()
+    ev, tag = sp.listing(st.hidden.view(data, profiles.of(request)))
+    etag = f'"sp{tag}"'
+    h = {"Cache-Control": "private, no-cache", "ETag": etag}
+    if etag in request.headers.get("if-none-match", ""):
+        return Response(status_code=304, headers=h)
+    return JSONResponse({"rev": tag, "ok": sp.rows is not None, "ev": ev}, headers=h)
+
+
+async def teams_route(request):
+    st = request.app.state
+    k = getattr(st, "kids", None)
+    if k is not None and k.is_kid(profiles.of(request)):
+        return JSONResponse({"teams": []}, headers=NS)
+    st.sports.kick()
+    return JSONResponse({"teams": st.sports.teams()}, headers=NS)
+
+
+ROUTES = (("/api/sports/now", now_route, ["GET"]),
+          ("/api/sports/teams", teams_route, ["GET"]))

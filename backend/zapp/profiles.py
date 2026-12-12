@@ -22,6 +22,7 @@ GET    /api/profiles/prefs        -> {"prefs": {...}} of the active profile (dev
        webText (s|m|l|xl), chanOrder ({"fav" | "n:<collection name casefolded>": [uuid, ...]}, custom order).
        dev111: smartRows ([{id, name, kind: movie|series, on, f: {sort, minr, ws, q, c, yf, yt, g, gm, coll}}], <= 12).
        dev112: skipBtn / skipAuto (bool), skipLearn ({"<sid>:<season>": [start, end]} s, <= 200, skipmarks.py).
+       dev140: sportsFollow (["<provider>:<league>:<ABBR>"], <= 50, sports.py; empty = no game alerts).
 Device tokens: GET lists every profile (0.6-dev50: the TV switches with POST /api/profiles/switch, kids.py);
 create / edit / delete are 403. Kid profiles, PIN, Settings lock: kids.py.
 """
@@ -34,7 +35,7 @@ import time
 
 from starlette.responses import JSONResponse
 
-from . import skipmarks
+from . import skipmarks, sports
 
 log = logging.getLogger("zapp.profiles")
 
@@ -174,6 +175,7 @@ PREFS = {
     "skipBtn": skipmarks.flag,  # dev112: skip intro / recap / credits buttons (missing = on)
     "skipAuto": skipmarks.flag,  # dev112: auto-skip chapter-marked intros (missing = off)
     "skipLearn": skipmarks.clean_learn,  # dev112: learned intro per series + season
+    "sportsFollow": sports.clean_follow,  # dev140: followed teams ("<provider>:<league>:<ABBR>", <= 50) = alerts
 }
 
 

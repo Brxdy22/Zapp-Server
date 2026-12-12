@@ -1,0 +1,156 @@
+{
+"events": [
+{
+"id": "401892905",
+"date": "2026-12-12T00:00Z",
+"shortName": "NYR @ DET",
+"status": {
+"clock": 482.0,
+"displayClock": "8:02",
+"period": 3,
+"type": {
+"name": "STATUS_IN_PROGRESS",
+"state": "in",
+"completed": false,
+"shortDetail": "8:02 - 3rd"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "3",
+"team": {
+"abbreviation": "DET",
+"displayName": "Detroit Red Wings"
+}
+},
+{
+"homeAway": "away",
+"score": "4",
+"team": {
+"abbreviation": "NYR",
+"displayName": "New York Rangers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401892906",
+"date": "2026-12-12T00:00Z",
+"shortName": "CGY @ PHI",
+"status": {
+"clock": 388.0,
+"displayClock": "6:28",
+"period": 3,
+"type": {
+"name": "STATUS_IN_PROGRESS",
+"state": "in",
+"completed": false,
+"shortDetail": "6:28 - 3rd"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "4",
+"team": {
+"abbreviation": "PHI",
+"displayName": "Philadelphia Flyers"
+}
+},
+{
+"homeAway": "away",
+"score": "0",
+"team": {
+"abbreviation": "CGY",
+"displayName": "Calgary Flames"
+}
+}
+]
+}
+]
+},
+{
+"id": "401892907",
+"date": "2026-12-12T00:00Z",
+"shortName": "NYI @ CAR",
+"status": {
+"clock": 575.0,
+"displayClock": "9:35",
+"period": 3,
+"type": {
+"name": "STATUS_IN_PROGRESS",
+"state": "in",
+"completed": false,
+"shortDetail": "9:35 - 3rd"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "2",
+"team": {
+"abbreviation": "CAR",
+"displayName": "Carolina Hurricanes"
+}
+},
+{
+"homeAway": "away",
+"score": "2",
+"team": {
+"abbreviation": "NYI",
+"displayName": "New York Islanders"
+}
+}
+]
+}
+]
+},
+{
+"id": "401892908",
+"date": "2026-12-12T03:00Z",
+"shortName": "LA @ SJ",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 0,
+"type": {
+"name": "STATUS_SCHEDULED",
+"state": "pre",
+"completed": false,
+"shortDetail": "12/11 - 10:00 PM EST"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "0",
+"team": {
+"abbreviation": "SJ",
+"displayName": "San Jose Sharks"
+}
+},
+{
+"homeAway": "away",
+"score": "0",
+"team": {
+"abbreviation": "LA",
+"displayName": "Los Angeles Kings"
+}
+}
+]
+}
+]
+}
+]
+}

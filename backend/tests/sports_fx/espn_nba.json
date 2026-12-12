@@ -1,0 +1,42 @@
+{
+"events": [
+{
+"id": "401909456",
+"date": "2026-12-12T01:00Z",
+"shortName": "SA VS BOS",
+"status": {
+"clock": 0.1,
+"displayClock": "0.1",
+"period": 2,
+"type": {
+"name": "STATUS_HALFTIME",
+"state": "in",
+"completed": false,
+"shortDetail": "Halftime"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "53",
+"team": {
+"abbreviation": "BOS",
+"displayName": "Boston Celtics"
+}
+},
+{
+"homeAway": "away",
+"score": "40",
+"team": {
+"abbreviation": "SA",
+"displayName": "San Antonio Spurs"
+}
+}
+]
+}
+]
+}
+]
+}

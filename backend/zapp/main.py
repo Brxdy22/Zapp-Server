@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, srcinfo, state, tvrows
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -938,6 +938,9 @@ async def sync_status(request):
     n = reports.rep_of(request)  # dev139: open problem reports, admin web sessions only (an int in memory)
     if n is not None:
         out["rep"] = n
+    sp = sports.sync_sp(request)  # dev140: Live now / score chips tag (memory; ?sp=1 = a sports view is open)
+    if sp is not None:
+        out["sp"] = sp
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
@@ -2215,6 +2218,7 @@ async def lifespan(app):
     app.state.live = Live(app.state.dc, cfg.live_tmp)
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
     app.state.reports = reports.Reports(app.state.db)  # dev139 problem reports (prunes > 90 days)
+    app.state.sports = sports.Sports(app.state.channels, app.state.hidden)  # dev140 Live now + scores (memory only)
     app.state.live.src_of = lambda u: reports.src_of(app.state, u)  # failed job: which stream (memory only)
     app.state.dvr = dvr.Dvr(app.state.dc, cfg.data_dir)
     app.state.logos = Logos(app.state.dc, cfg.data_dir)
@@ -2293,6 +2297,7 @@ async def lifespan(app):
         await app.state.logos.close()
         await app.state.dvrguard.close()
         await app.state.dwatch.close()
+        await app.state.sports.close()
         await app.state.certs.close()
         await app.state.sync.close()
         await app.state.stats.close()
@@ -2425,6 +2430,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in SOURCE_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in HIDDEN_ROUTES),
         *(Route(p, f, methods=m) for p, f, m in reports.ROUTES),  # dev139 Report a problem
+        *(Route(p, f, methods=m) for p, f, m in sports.ROUTES),  # dev140 Live now + score chips
         *(Route(p, f, methods=m) for p, f, m in CHANCOLL_ROUTES),
         Route("/api/stats", stats),
         Route("/api/dvr/recordings", dvr_recordings),
@@ -2633,7 +2639,7 @@ class _NoLiveAccess(logging.Filter):
             return False  # external player links (tvrows.py): never log the signature
         return not (isinstance(args, tuple) and len(args) > 2 and (
             str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection", "/api/vod/services", "/api/search", "/api/sync")) or "/hls/" in str(args[2])
+                                     "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection", "/api/vod/services", "/api/search", "/api/sync", "/api/sports/now")) or "/hls/" in str(args[2])
         ))
 
 

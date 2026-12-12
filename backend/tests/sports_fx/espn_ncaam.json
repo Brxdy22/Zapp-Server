@@ -1,0 +1,650 @@
+{
+"events": [
+{
+"id": "401906856",
+"date": "2026-12-12T01:00Z",
+"shortName": "TENN @ PUR",
+"status": {
+"clock": 833.0,
+"displayClock": "13:53",
+"period": 2,
+"type": {
+"name": "STATUS_IN_PROGRESS",
+"state": "in",
+"completed": false,
+"shortDetail": "13:53 - 2nd"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "53",
+"team": {
+"abbreviation": "PUR",
+"displayName": "Purdue Boilermakers"
+}
+},
+{
+"homeAway": "away",
+"score": "41",
+"team": {
+"abbreviation": "TENN",
+"displayName": "Tennessee Volunteers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401925928",
+"date": "2026-12-12T00:00Z",
+"shortName": "SCST @ NKU",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 3,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final/OT"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "82",
+"team": {
+"abbreviation": "NKU",
+"displayName": "Northern Kentucky Norse"
+}
+},
+{
+"homeAway": "away",
+"score": "76",
+"team": {
+"abbreviation": "SCST",
+"displayName": "South Carolina State Bulldogs"
+}
+}
+]
+}
+]
+},
+{
+"id": "401927355",
+"date": "2026-12-12T00:30Z",
+"shortName": "NCCU @ DRKE",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "85",
+"team": {
+"abbreviation": "DRKE",
+"displayName": "Drake Bulldogs"
+}
+},
+{
+"homeAway": "away",
+"score": "67",
+"team": {
+"abbreviation": "NCCU",
+"displayName": "North Carolina Central Eagles"
+}
+}
+]
+}
+]
+},
+{
+"id": "401924923",
+"date": "2026-12-12T01:00Z",
+"shortName": "WYO @ CSU",
+"status": {
+"clock": 781.0,
+"displayClock": "13:01",
+"period": 2,
+"type": {
+"name": "STATUS_IN_PROGRESS",
+"state": "in",
+"completed": false,
+"shortDetail": "13:01 - 2nd"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "46",
+"team": {
+"abbreviation": "CSU",
+"displayName": "Colorado State Rams"
+}
+},
+{
+"homeAway": "away",
+"score": "46",
+"team": {
+"abbreviation": "WYO",
+"displayName": "Wyoming Cowboys"
+}
+}
+]
+}
+]
+},
+{
+"id": "401911402",
+"date": "2026-12-12T01:00Z",
+"shortName": "GCU @ MEM",
+"status": {
+"clock": 786.0,
+"displayClock": "13:06",
+"period": 2,
+"type": {
+"name": "STATUS_IN_PROGRESS",
+"state": "in",
+"completed": false,
+"shortDetail": "13:06 - 2nd"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "44",
+"team": {
+"abbreviation": "MEM",
+"displayName": "Memphis Tigers"
+}
+},
+{
+"homeAway": "away",
+"score": "48",
+"team": {
+"abbreviation": "GCU",
+"displayName": "Grand Canyon Lopes"
+}
+}
+]
+}
+]
+},
+{
+"id": "401909803",
+"date": "2026-12-12T01:30Z",
+"shortName": "WICH VS KSU",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 1,
+"type": {
+"name": "STATUS_HALFTIME",
+"state": "in",
+"completed": false,
+"shortDetail": "Halftime"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "36",
+"team": {
+"abbreviation": "KSU",
+"displayName": "Kansas State Wildcats"
+}
+},
+{
+"homeAway": "away",
+"score": "36",
+"team": {
+"abbreviation": "WICH",
+"displayName": "Wichita State Shockers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401927372",
+"date": "2026-12-11T17:00Z",
+"shortName": "BRES @ EVAN",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "105",
+"team": {
+"abbreviation": "EVAN",
+"displayName": "Evansville Purple Aces"
+}
+},
+{
+"homeAway": "away",
+"score": "62",
+"team": {
+"abbreviation": "BRES",
+"displayName": "Brescia Bearcats"
+}
+}
+]
+}
+]
+},
+{
+"id": "401926231",
+"date": "2026-12-11T17:00Z",
+"shortName": "DEN @ UTSA",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "73",
+"team": {
+"abbreviation": "UTSA",
+"displayName": "UTSA Roadrunners"
+}
+},
+{
+"homeAway": "away",
+"score": "81",
+"team": {
+"abbreviation": "DEN",
+"displayName": "Denver Pioneers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401929375",
+"date": "2026-12-12T00:00Z",
+"shortName": "CMBL @ UNA",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "118",
+"team": {
+"abbreviation": "UNA",
+"displayName": "North Alabama Lions"
+}
+},
+{
+"homeAway": "away",
+"score": "71",
+"team": {
+"abbreviation": "CMBL",
+"displayName": "Cumberland Phoenix"
+}
+}
+]
+}
+]
+},
+{
+"id": "401926798",
+"date": "2026-12-12T00:00Z",
+"shortName": "KCU @ LIB",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "118",
+"team": {
+"abbreviation": "LIB",
+"displayName": "Liberty Flames"
+}
+},
+{
+"homeAway": "away",
+"score": "47",
+"team": {
+"abbreviation": "KCU",
+"displayName": "Kentucky Christian Knights"
+}
+}
+]
+}
+]
+},
+{
+"id": "401918963",
+"date": "2026-12-12T00:00Z",
+"shortName": "UNCG @ NCSU",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "80",
+"team": {
+"abbreviation": "NCSU",
+"displayName": "NC State Wolfpack"
+}
+},
+{
+"homeAway": "away",
+"score": "49",
+"team": {
+"abbreviation": "UNCG",
+"displayName": "UNC Greensboro Spartans"
+}
+}
+]
+}
+]
+},
+{
+"id": "401912236",
+"date": "2026-12-12T00:00Z",
+"shortName": "ARMY @ COLU",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "88",
+"team": {
+"abbreviation": "COLU",
+"displayName": "Columbia Lions"
+}
+},
+{
+"homeAway": "away",
+"score": "82",
+"team": {
+"abbreviation": "ARMY",
+"displayName": "Army Black Knights"
+}
+}
+]
+}
+]
+},
+{
+"id": "401911710",
+"date": "2026-12-12T00:00Z",
+"shortName": "TNST @ WIU",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 2,
+"type": {
+"name": "STATUS_FINAL",
+"state": "post",
+"completed": true,
+"shortDetail": "Final"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "56",
+"team": {
+"abbreviation": "WIU",
+"displayName": "Western Illinois Leathernecks"
+}
+},
+{
+"homeAway": "away",
+"score": "70",
+"team": {
+"abbreviation": "TNST",
+"displayName": "Tennessee State Tigers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401925016",
+"date": "2026-12-12T02:30Z",
+"shortName": "LAM @ ORST",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 0,
+"type": {
+"name": "STATUS_SCHEDULED",
+"state": "pre",
+"completed": false,
+"shortDetail": "12/11 - 9:30 PM EST"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "0",
+"team": {
+"abbreviation": "ORST",
+"displayName": "Oregon State Beavers"
+}
+},
+{
+"homeAway": "away",
+"score": "0",
+"team": {
+"abbreviation": "LAM",
+"displayName": "Lamar Cardinals"
+}
+}
+]
+}
+]
+},
+{
+"id": "401917566",
+"date": "2026-12-12T02:30Z",
+"shortName": "PV @ USD",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 0,
+"type": {
+"name": "STATUS_SCHEDULED",
+"state": "pre",
+"completed": false,
+"shortDetail": "12/11 - 9:30 PM EST"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "0",
+"team": {
+"abbreviation": "USD",
+"displayName": "San Diego Toreros"
+}
+},
+{
+"homeAway": "away",
+"score": "0",
+"team": {
+"abbreviation": "PV",
+"displayName": "Prairie View A&M Panthers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401927391",
+"date": "2026-12-12T03:00Z",
+"shortName": "UNI @ UCI",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 0,
+"type": {
+"name": "STATUS_SCHEDULED",
+"state": "pre",
+"completed": false,
+"shortDetail": "12/11 - 10:00 PM EST"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "0",
+"team": {
+"abbreviation": "UCI",
+"displayName": "UC Irvine Anteaters"
+}
+},
+{
+"homeAway": "away",
+"score": "0",
+"team": {
+"abbreviation": "UNI",
+"displayName": "Northern Iowa Panthers"
+}
+}
+]
+}
+]
+},
+{
+"id": "401925883",
+"date": "2026-12-12T03:00Z",
+"shortName": "MTST @ SDSU",
+"status": {
+"clock": 0.0,
+"displayClock": "0:00",
+"period": 0,
+"type": {
+"name": "STATUS_SCHEDULED",
+"state": "pre",
+"completed": false,
+"shortDetail": "12/11 - 10:00 PM EST"
+}
+},
+"competitions": [
+{
+"competitors": [
+{
+"homeAway": "home",
+"score": "0",
+"team": {
+"abbreviation": "SDSU",
+"displayName": "San Diego State Aztecs"
+}
+},
+{
+"homeAway": "away",
+"score": "0",
+"team": {
+"abbreviation": "MTST",
+"displayName": "Montana State Bobcats"
+}
+}
+]
+}
+]
+}
+]
+}
