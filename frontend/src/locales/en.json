@@ -963,7 +963,10 @@
     "recSeries": "Record series",
     "recSeriesStop": "Stop recording series",
     "report": "Report a problem",
-    "reportSent": "Thanks, sent"
+    "reportSent": "Thanks, sent",
+    "liveNow": "Live now",
+    "liveNowTitle": "Games on now and starting soon",
+    "final": "Final"
   },
   "dash": {
     "tabCatalog": "Catalog",
@@ -2021,5 +2024,26 @@
       "bad": "Not a valid value.",
       "any": "Failed: {error}"
     }
+  },
+  "sports": {
+    "title": "Sports",
+    "follow": "Follow teams",
+    "off": "Off",
+    "following": {
+      "one": "{count} team",
+      "other": "{count} teams"
+    },
+    "hint": "A banner shows while Zapp is open when a followed team's game starts or is close late. Teams come from the event channels.",
+    "noTeams": "No teams in the event channels right now.",
+    "other": "Not on a channel now",
+    "err": "Could not save. Try again.",
+    "started": "Game started: {g}",
+    "close": "Close game: {g}",
+    "toastText": "ch {n} {name} - OK to watch",
+    "live": "Live",
+    "at": "at {t}",
+    "empty": "No games on right now.",
+    "noScores": "Scores are not available right now.",
+    "closeView": "Close"
   }
 }

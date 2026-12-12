@@ -328,6 +328,8 @@
       {#if !PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))}
         {#await lazy(import('./TraktSettings.svelte'), 'trakt') then M}<M.default admin={shows(who, 'trakt') && !TV} />{/await}
       {/if}
+      <!-- dev140: follow teams for game alerts (lazy; never kids: no Follow UI, no alerts) -->
+      {#if !PR.k.kids[PR.active]}{#await lazy(import('./SportsSettings.svelte'), 'sports') then M}<M.default />{/await}{/if}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
       <!-- dev111 (F3): saved smart home rows of this profile -->

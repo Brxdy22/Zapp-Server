@@ -15,6 +15,9 @@
   import { isColl } from './chancoll.js';
   import { AM, openActs } from './watch.svelte.js';
   import { RP, reportItem } from './reportopen.svelte.js';
+  import { SP, spOpen } from './spstate.svelte.js';
+  import { liveList } from './sports-core.js';
+  import ScoreChip from './ScoreChip.svelte';
   import { CL, VIS, NUM_MS, FAV, REC, groupItems, listCtx, listOf, indexOfCh, startGroup, stepGroup, moveBy, viewTop, windowRows, numIndex, keyAct, progOf, idleTimer } from './chanlist.js';
 
   let { onclose } = $props();
@@ -24,10 +27,20 @@
   // dev110: the guide's custom order / Last watched sort (seen times as at open: no reorder while it is up)
   const arr = $derived(CO.sort === 'num' && !orders() ? null : { sort: CO.sort, ord: orders(), colls: D.colls, seen: CO.sort === 'last' ? untrack(seenMap) : null });
   const ctx = $derived(listCtx(D.channels, D.groups, D.favs, D.colls, shownRecent(), arr));
-  const items = $derived(groupItems(null, D.colls, { all: tt('guide.all'), favs: tt('guide.favs'), recent: tt('recent.title') }, ctx.chips));
+  const items0 = $derived(groupItems(null, D.colls, { all: tt('guide.all'), favs: tt('guide.favs'), recent: tt('recent.title') }, ctx.chips));
+  // dev140: "Live now" first (left of All) while a game is on / starting: its channels in Live now order, chips
+  const LIVE = 'spl';
+  const items = $derived(SP.n > 0 ? [{ id: LIVE, name: tt('guide.liveNow') }, ...items0] : items0);
+  const liveChans = (ev, chans) => {
+    const by = new Map(chans.map((c) => [c.id, c]));
+    return liveList(ev).map((e) => by.get(e.cid)).filter(Boolean);
+  };
   // opens on the guide's group when the playing channel is in it, else All
   let group = $state(untrack(() => startGroup(zap.group?.(), items, ctx, P.ch?.id)));
-  const list = $derived(listOf(group, ctx));
+  const list = $derived(group === LIVE ? liveChans(SP.ev, ctx.channels) : listOf(group, ctx));
+  $effect(() => {
+    if (group === LIVE && !SP.n) untrack(() => setGroup(null)); // games over / 'sp' gone
+  });
   const gname = $derived(items.find((x) => x.id === group)?.name ?? '');
   // selection by channel id: survives a list change; not in the list -> the playing channel, else the first
   let sel = $state(P.ch?.id ?? null);
@@ -55,12 +68,14 @@
   }
   onMount(() => {
     loadData(); // once per page load (Live has it)
+    const spOff = spOpen(); // dev140: a sports surface (status '?sp=1', chips)
     CL.open = true;
     CL.close = close;
     idle.poke();
     lb?.focus({ preventScroll: true });
     const tk = setInterval(() => (now = Date.now()), 30000);
     return () => {
+      spOff();
       clearInterval(tk);
       if (CL.close === close || away) {
         CL.open = false;
@@ -86,7 +101,7 @@
     close();
     if (c.id === P.ch?.id) return;
     // the guide walks the picked group with CH+/- afterwards (Recent is not a guide group)
-    if (group !== REC && zap.setGroup && group !== zap.group?.()) zap.setGroup(group);
+    if (group !== REC && group !== LIVE && zap.setGroup && group !== zap.group?.()) zap.setGroup(group);
     goChannel(c);
   }
   function digit(d) {
@@ -181,6 +196,7 @@
       {#each rows as r (r.c.id)}
         {@const p = nowOf(r.c)}
         {@const f = progOf(p, now)}
+        {@const sc = SP.map[r.c.id]}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           id={`cl-${r.i}`}
@@ -196,7 +212,7 @@
           <span class="logo">{#if r.c.logo_id}<img src={`/api/logo/${r.c.logo_id}`} alt="" decoding="async" onerror={(e) => (e.currentTarget.hidden = true)} />{/if}</span>
           <span class="txt">
             <b>{r.c.name}</b>
-            {#if p}<small>{p.title}</small>{/if}
+            {#if sc}<small class="scw"><ScoreChip c={sc} /></small>{:else if p}<small>{p.title}</small>{/if}
             {#if f != null}<i class="pb"><i style={`width:${Math.round(f * 100)}%`}></i></i>{/if}
           </span>
           {#if r.c.id === P.ch?.id}<span class="pl" aria-label={tt('player.list.playing')}></span>{/if}
