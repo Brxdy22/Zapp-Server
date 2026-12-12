@@ -14,6 +14,9 @@ from starlette.applications import Starlette
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+import subprocess
+import sys
+
 from zapp import db, main, profiles, sports
 from zapp.hidden import Hidden
 from zapp.kids import Kids
@@ -182,6 +185,13 @@ class ParseTest(unittest.TestCase):
             self.assertIsNone(sports.clean_follow(bad), bad)
         self.assertEqual(profiles.clean_prefs({"sportsFollow": ["espn:nba:BOS"]}), {"sportsFollow": ["espn:nba:BOS"]})
         self.assertIsNone(profiles.clean_prefs({"sportsFollow": ["bad"]}))
+
+
+class ImportTest(unittest.TestCase):
+    def test_imports_either_order(self):
+        for first in ("zapp.sports", "zapp.profiles"):
+            r = subprocess.run([sys.executable, "-c", f"import {first}; import zapp.main"], capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr.decode()[-300:])
 
 
 class CoreTest(unittest.TestCase):

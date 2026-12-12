@@ -26,7 +26,6 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from starlette.responses import JSONResponse, Response
 
-from . import profiles  # (profiles imports this module: no from-import)
 
 log = logging.getLogger("zapp.sports")
 
@@ -511,6 +510,11 @@ class Sports:
 
 
 # ---- glue ------------------------------------------------------------------------------------------------------
+def _pid(request):
+    from .profiles import of  # profiles imports this module (PREFS sportsFollow): late import, no cycle
+    return of(request)
+
+
 def _view(st, pid):
     """The profile's channel view from the cached list only (None before the first channel read)."""
     data = getattr(st.channels, "data", None)
@@ -526,7 +530,7 @@ def sync_sp(request):
     if sp is None:
         return None
     try:
-        view, data = _view(st, profiles.of(request))
+        view, data = _view(st, _pid(request))
         sp.kick(data)
         if request.query_params.get("sp") == "1":
             sp.touch()
@@ -548,7 +552,7 @@ async def now_route(request):
         return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
     sp.kick(data)
     sp.touch()
-    ev, tag = sp.listing(st.hidden.view(data, profiles.of(request)))
+    ev, tag = sp.listing(st.hidden.view(data, _pid(request)))
     etag = f'"sp{tag}"'
     h = {"Cache-Control": "private, no-cache", "ETag": etag}
     if etag in request.headers.get("if-none-match", ""):
@@ -559,7 +563,7 @@ async def now_route(request):
 async def teams_route(request):
     st = request.app.state
     k = getattr(st, "kids", None)
-    if k is not None and k.is_kid(profiles.of(request)):
+    if k is not None and k.is_kid(_pid(request)):
         return JSONResponse({"teams": []}, headers=NS)
     st.sports.kick()
     return JSONResponse({"teams": st.sports.teams()}, headers=NS)
