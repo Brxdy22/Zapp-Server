@@ -48,7 +48,9 @@ IDLE = 20  # no segment requests this long = nobody is playing
 GRACE = 1.5  # after the last viewer released (quick zap back / reload reuses the job)
 VIEWER_TTL = 30  # viewer with no playlist request this long is dropped
 WAIT = 15  # max playlist wait on cold start (under hls.js 20 s manifest timeout)
-GIVE_UP = 12  # stop waiting for real-time pace after this long
+# stop waiting for real-time pace after this long (s since the job started). dev142: 12 -> 4 (LIVE_GIVE_UP, 2..30):
+# a long upstream backlog burst no longer holds the first playlist; hls.js starts near the end of what is there
+GIVE_UP = _env_int("LIVE_GIVE_UP", 4, 2, 30)
 BURST_IDLE = 0.4  # newest segment idle this long = backlog burst over (real-time pace)
 START_POLL = 0.1  # cold-start playlist poll (stat/listdir only)
 BUSY_HOLD = 5  # repeat a "busy" answer this long without asking upstream again
@@ -634,6 +636,12 @@ def _compose(text: str, keep: int, discs=(), past=(), head=None, min_seq: int | 
     return "\n".join(out) + "\n"
 
 
+def _ready(job, why: str, segs: int) -> None:
+    """dev142: one INFO line per cold start: how long the first playlist waited and why it was served."""
+    log.info("%s: live ready %.2f s after start (%s, %d segments)", getattr(job, "name", ""),
+             time.time() - job.started, why, segs)
+
+
 def composed(job, text: str, keep: int = LIVE_SEGS) -> bytes:
     """_compose(...).encode() of job's state, memoised on the job (dev108): every tile / viewer of a channel polls
     the playlist every ~2 s and the answer only changes when a segment lands, a run starts, or a prune moves
@@ -869,17 +877,25 @@ class Live:
         """A fresh start first gets the upstream backlog in a burst. Serve the
         playlist only once segments arrive at real-time pace (newest segment
         file idle > BURST_IDLE s, or a > 1 s gap between the last two), else players
-        would start on old backlog segments and stay far behind live."""
+        would start on old backlog segments and stay far behind live. Past GIVE_UP s
+        the first segment is served at once (dev142: hls.js starts 2 s into the short
+        first playlist; a remaining burst leaves it ~10-15 s behind, under the 20 s jump)."""
         if job.caught_up:
             return True
-        if _nsegs(text) >= 1:
+        n = _nsegs(text)
+        if n < 1:
+            return False  # nothing to play yet (give-up too: never an empty first playlist)
+        now = time.time()
+        if now - job.started > GIVE_UP:
+            why = "give-up"
+        else:
             mt = sorted((p.stat().st_mtime for p in job.dir.glob("*.ts")), reverse=True)
-            now = time.time()
-            if mt and (now - mt[0] > BURST_IDLE or (len(mt) >= 2 and mt[0] - mt[1] > 1.0)):
-                job.caught_up = True
-        if time.time() - job.started > GIVE_UP:
-            job.caught_up = True
-        return job.caught_up
+            if not (mt and (now - mt[0] > BURST_IDLE or (len(mt) >= 2 and mt[0] - mt[1] > 1.0))):
+                return False
+            why = "paced"
+        job.caught_up = True
+        _ready(job, why, n)
+        return True
 
     async def playlist(self, uuid: str, vid: str | None = None, name: str = "", audio: int | None = None,
                        lang: str = "", start: str = "") -> tuple[bytes | None, dict | None]:

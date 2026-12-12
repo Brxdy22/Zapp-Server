@@ -31,7 +31,7 @@ class CaughtUp(unittest.TestCase):
     def test_constants(self):
         self.assertEqual(live.BURST_IDLE, 0.4)
         self.assertEqual(live.START_POLL, 0.1)
-        self.assertEqual(live.GIVE_UP, 12)
+        self.assertEqual(live.GIVE_UP, 4)  # dev142: 12 -> 4 (LIVE_GIVE_UP)
         self.assertEqual(live.POLL, 1)  # upstream silence poll untouched
 
     def test_idle_half_second_is_caught_up(self):
