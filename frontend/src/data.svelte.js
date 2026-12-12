@@ -2,6 +2,7 @@ import { loadPlayed, VG } from './vod.svelte.js';
 import { t } from './i18n.svelte.js';
 import { toggled } from './chancoll.js';
 import { remSync } from './reminders.svelte.js';
+import { spSync, spQuery, spMode } from './spstate.svelte.js';
 
 // Shared channel list + favourites, loaded once per page load, plus Dispatcharr sync status.
 // Big arrays are $state.raw: replaced whole, never mutated, so no deep
@@ -199,7 +200,8 @@ async function syncNow(method = 'POST') {
   busy = true;
   if (method === 'POST') lastPull = Date.now();
   try {
-    const r = await fetch('/api/sync', { method });
+    // dev140: GET poll asks '?sp=1' only while a sports surface is open and the tab visible (server lease)
+    const r = await fetch(method === 'GET' ? spQuery() : '/api/sync', { method });
     if (!r.ok) return;
     const st = await r.json();
     S.state = st.state;
@@ -208,6 +210,8 @@ async function syncNow(method = 'POST') {
     S.pending = st.pending;
     S.rep = st.rep > 0 ? Math.floor(st.rep) : 0; // dev139: open reports (admin web only, key absent else); rides this poll
     if (st.dw) applyDw(st.dw);
+    // dev140: scores rev (absent from the GET poll = no live event: chips / Live now gone, nothing fetched)
+    if (method === 'GET' || st.sp != null) spSync(st.sp);
     // sync changed the list (a TV starred something): refetch it
     if (st.rev !== rev && (rev !== -1 || st.rev > 0)) {
       const f = await fetch('/api/favourites');
@@ -307,6 +311,7 @@ let pollT = 0;
 let pollEvery = 0;
 function poll() {
   const every = S.dw.mode === 'off' ? 0 : S.dw.mode === 'auto' ? 5e3 : 60e3;
+  spMode(S.dw.mode); // dev140: not the 5 s auto poll -> the sports store polls /now itself while a surface is open
   if (every === pollEvery && (pollT || !every)) return;
   pollEvery = every;
   clearInterval(pollT);

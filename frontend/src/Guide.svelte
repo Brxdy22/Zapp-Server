@@ -29,6 +29,8 @@
   import { DV, fromGuide, recMark, record, cancelRec, stopRec, progBody, ruleOf, openSeries } from './dvr.svelte.js';
   import { seriesOk } from './dvrcore.js';
   import Star from './Star.svelte';
+  import ScoreChip from './ScoreChip.svelte';
+  import { SP, spOpen } from './spstate.svelte.js';
   import { time, range } from './time.js';
   import Splitter from './Splitter.svelte';
   import ColSplitter from './ColSplitter.svelte';
@@ -711,6 +713,23 @@
 
   let asked = null; // TV: channel OK just started (P.ch follows on the route change)
   let fullFor = $state(null);
+  // dev140: the guide is a sports surface (status poll asks '?sp=1', chips + Live now pill); Live now view = a
+  // lazy dialog (LiveNow.svelte, strings 'sports') opened by the pill; OK there plays like a guide OK
+  // (not while the player is full screen over it: the TV channel list is its own surface then)
+  $effect(() => {
+    if (!P.full) return untrack(spOpen);
+  });
+  let lnOpen = $state(false);
+  let lnBtn = $state();
+  function lnPlay(cid) {
+    const ch = D.channels.find((c) => c.id === cid);
+    if (!ch) return;
+    lnOpen = false;
+    if (!TV) return playRow({ ch });
+    if (!P.off && P.ch?.id === ch.id) return (P.full = true);
+    playRow({ ch });
+    fullFor = ch.id; // TV: full screen (native player) once it is on
+  }
   $effect(() => {
     if (fullFor == null) return;
     if (P.ch?.id === fullFor && !P.off) P.full = true;
@@ -1090,6 +1109,11 @@
     bind:this={searchEl}
     onkeydown={searchKey}
   />
+  {#if SP.n > 0}<!-- dev140: Live now (only while the status carries 'sp' and a game is on / starting) -->
+    <button class="chip livenow" bind:this={lnBtn} onclick={() => (lnOpen = true)} title={tt('guide.liveNowTitle')}
+      ><i aria-hidden="true"></i>{tt('guide.liveNow')} <b>{SP.n}</b></button
+    >
+  {/if}
   {#if TV}
     {#await import('./GroupPick.svelte') then M}<M.default items={groupItems} value={gsel} label={tt('guide.groupAria')} onpick={(id) => (group = id)} />{/await}
   {:else}
@@ -1204,6 +1228,7 @@
         </div>
         {#each visible as row, k (row.ch.id)}
           {@const i = first + k}
+          {@const sc = SP.map[row.ch.id]}
           <div class="row" style="top:{HEAD_H + i * ROW_H}px">
             <div class="chan" class:playing={P.ch?.id === row.ch.id}>
               <button
@@ -1251,7 +1276,7 @@
                   pin = null;
                 }}
                 ondblclick={() => playRow(row)}
-                ><b>{p.title}</b>{#if !p.none}<small>{range(p.s, p.e)}</small>{/if}</button
+                ><b>{p.title}</b>{#if sc && p.s <= now && p.e > now}<small class="scw"><ScoreChip c={sc} /></small>{:else if !p.none}<small>{range(p.s, p.e)}</small>{/if}</button
               >
             {/each}
           </div>
@@ -1263,6 +1288,9 @@
     {/if}
   </div>
   </div>
+  {#if lnOpen}
+    {#await lazy(import('./LiveNow.svelte'), 'sports') then M}<M.default onplay={lnPlay} onclose={() => ((lnOpen = false), lnBtn?.focus({ preventScroll: true }))} />{/await}
+  {/if}
   {#if tip}
     <div class="tip" role="tooltip" bind:this={tipEl}>
       <b>{tip.ch.name}</b>
@@ -1577,6 +1605,22 @@
   }
   .chip:hover {
     background: var(--hover);
+  }
+  /* dev140: Live now pill (red dot = live) */
+  .chip.livenow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  .chip.livenow i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #e53935;
+  }
+  .prog small.scw {
+    line-height: 1;
   }
   .chip.coll {
     display: inline-flex;

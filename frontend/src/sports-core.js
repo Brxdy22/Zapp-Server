@@ -1,0 +1,116 @@
+// dev140 "Live now + score chips": pure helpers (tested in sports140.test.js) for the lazy chunks
+// (sports.svelte.js, LiveNow.svelte, SportsSettings.svelte, the TV channel list).
+// The bits the main bundle needs (spstate.svelte.js) live in spcore.js (re-exported here for the tests): a
+// module shared by the main bundle and lazy chunks lands whole in the main bundle.
+// Ev shape: see the API contract (GET /api/sports/now): cid num name lg a h aa ha as hs st clk t close fin late ka kh.
+
+import { alertsOn } from './spcore.js';
+export { POLL_MS, spWant, spUrl, ownPoll, alertsOn, spOfStatus } from './spcore.js';
+
+export const NOW_URL = '/api/sports/now';
+export const TEAMS_URL = '/api/sports/teams';
+export const FOLLOW_MAX = 50;
+export const FOLLOW_RE = /^[a-z0-9-]{1,20}:[a-z0-9.-]{1,60}:[A-Za-z0-9&.'-]{1,12}$/;
+
+const hasScore = (e) => Number.isFinite(e?.as) && Number.isFinite(e?.hs);
+/** Short team label: the abbrev, else the first 3 letters of the name (upper case). */
+export const abbr = (ab, name) => (ab ? String(ab) : String(name || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 3).toUpperCase());
+
+/** Chip text "AWY 21-17 HOM Q3 4:12" ('' = no chip: not in progress / final, or no score data). */
+export function chipText(e, finalLabel = 'Final') {
+  if (!e || (e.st !== 'in' && e.st !== 'post') || !hasScore(e)) return '';
+  const clk = e.clk || (e.st === 'post' ? finalLabel : '');
+  return `${abbr(e.aa, e.a)} ${e.as}-${e.hs} ${abbr(e.ha, e.h)}${clk ? ' ' + clk : ''}`;
+}
+
+/** Chip of one Ev: {txt, fin, close} or null. */
+export function chipOf(e, finalLabel) {
+  const txt = chipText(e, finalLabel);
+  return txt ? { txt, fin: e.st === 'post', close: !!e.close && e.st === 'in' } : null;
+}
+
+/** cid -> chip (one lookup per visible row). Frozen plain object: rows read it, never write. */
+export function chipMap(evs, finalLabel) {
+  const m = {};
+  for (const e of evs || []) {
+    const c = chipOf(e, finalLabel);
+    if (c && m[e.cid] == null) m[e.cid] = c;
+  }
+  return Object.freeze(m);
+}
+
+const RANK = { in: 0, '': 1, pre: 1, post: 2 };
+/** Live now list: in progress (close first, then by start), then pre / unknown by start, finals last (when
+ *  finals) and dimmed by the view. Stable for ties (server order). */
+export function liveList(evs, { finals = true } = {}) {
+  const l = (evs || []).filter((e) => e && e.cid != null && (e.st in RANK) && (finals || e.st !== 'post'));
+  const start = (e) => (e.t > 0 ? e.t : Infinity);
+  return l
+    .map((e, i) => [e, i])
+    .sort(([a, i], [b, j]) => {
+      const ra = RANK[a.st], rb = RANK[b.st];
+      if (ra !== rb) return ra - rb;
+      if (ra === 0 && !!a.close !== !!b.close) return a.close ? -1 : 1;
+      if (ra === 2) return (b.fin || 0) - (a.fin || 0) || i - j; // newest final first
+      return start(a) - start(b) || i - j;
+    })
+    .map(([e]) => e);
+}
+/** Live now pill count: events not final. */
+export const liveCount = (evs) => (evs || []).reduce((n, e) => n + (e && e.st !== 'post' ? 1 : 0), 0);
+
+/** "Away @ Home" (names; falls back to the channel name when the map had no teams). */
+export const matchup = (e) => (e?.a && e?.h ? `${e.a} @ ${e.h}` : e?.name || '');
+/** Score line for a card ('' = none). */
+export const scoreLine = (e) => (hasScore(e) && (e.st === 'in' || e.st === 'post') ? `${e.as}-${e.hs}` : '');
+
+
+/** Clean a follow list: valid keys, unique, at most FOLLOW_MAX. */
+export const cleanFollow = (l) => [...new Set((Array.isArray(l) ? l : []).filter((k) => typeof k === 'string' && FOLLOW_RE.test(k)))].slice(0, FOLLOW_MAX);
+const followed = (e, set) => (e.ka && set.has(e.ka)) || (e.kh && set.has(e.kh));
+
+/**
+ * Alert diff of one fresh /now answer. prev: Map cid -> Ev of the previous answer, or null (first answer after
+ * load: seed only, no toasts; close-late games already on are marked seen so they never toast later).
+ * seen: Set of 'cid:kind' already alerted this page life (mutated). Returns [{cid, kind: 'start'|'close', ev}].
+ */
+export function alertDiff(prev, evs, follow, seen, { kid = false } = {}) {
+  if (!alertsOn(follow, kid)) return [];
+  const set = new Set(follow);
+  const out = [];
+  for (const e of evs || []) {
+    if (!e || e.cid == null || !followed(e, set) || e.st !== 'in') continue;
+    const was = prev ? prev.get(e.cid) : null;
+    if (prev && was?.st === 'pre' && !seen.has(`${e.cid}:start`)) {
+      seen.add(`${e.cid}:start`);
+      out.push({ cid: e.cid, kind: 'start', ev: e });
+    }
+    if (e.late && e.close && !seen.has(`${e.cid}:close`)) {
+      seen.add(`${e.cid}:close`);
+      if (prev) out.push({ cid: e.cid, kind: 'close', ev: e });
+    }
+  }
+  return out;
+}
+/** cid -> Ev map of an answer (the next alertDiff's prev). */
+export const evMap = (evs) => new Map((evs || []).filter((e) => e && e.cid != null).map((e) => [e.cid, e]));
+
+/** fetch init for GET /api/sports/now (If-None-Match when an ETag is known; no HTTP cache in between). */
+export const nowInit = (etag) => ({ cache: 'no-store', headers: etag ? { 'If-None-Match': etag } : {} });
+
+/** Teams list grouped by league for Settings > Sports: [{lg, teams: [{k, n}]}] (server order kept). */
+export function teamGroups(teams) {
+  const out = [];
+  let cur = null;
+  for (const x of teams || []) {
+    if (!x || !FOLLOW_RE.test(x.k || '')) continue;
+    if (!cur || cur.lg !== x.lg) out.push((cur = { lg: x.lg || '', teams: [] }));
+    cur.teams.push({ k: x.k, n: x.n || x.k });
+  }
+  return out;
+}
+/** Toggle key k in the follow list (bounded). */
+export function toggleFollow(list, k, on) {
+  const l = cleanFollow(list).filter((x) => x !== k);
+  return on && FOLLOW_RE.test(k) ? cleanFollow([...l, k]) : l;
+}
