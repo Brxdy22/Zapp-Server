@@ -1,20 +1,20 @@
-"""DVR recordings (stage S1, read-only): a thin proxy over Dispatcharr's GET /api/channels/recordings/.
+"""DVR recordings (dev95, read-only): a thin proxy over Dispatcharr's GET /api/channels/recordings/.
 
 Each row is normalized to {id, ch, title, sub, start, end, status, poster, progress, size, series, kid_ok}.
 Nothing from Dispatcharr's server-owned keys (file_path, _hls_dir, file_name, file_url, output_file_url) or
 any URL ever leaves this module: posters go through Zapp's own logo proxy (/api/logo/<id>).
 
 One list cached TTL s for every caller (Recordings page, guide markers, Server tab later); invalidate() drops it
-(later stages call it after every Zapp write). Kids: only rows an adult marked custom_properties.zapp.kid_ok.
+(called after every Zapp write). Kids: only rows an adult marked custom_properties.zapp.kid_ok.
 
-S3 (dev97) writes: create (EPG-based when a programme is given, else a manual range), stop, extend, delete,
+dev97 writes: create (EPG-based when a programme is given, else a manual range), stop, extend, delete,
 the Zapp tag custom_properties.zapp (read-modify-write: other keys kept) and the guard's start move. Every write
 drops the cached list. Dispatcharr errors come back as DvrError with a short clean message (never its body text
 verbatim: it may carry paths).
 
-Disk free: the recordings folder when Zapp can see it (DVR_DIR), else Zapp's data dir (same volume on this host;
+Disk free: the recordings folder when Zapp can see it (DVR_DIR), else Zapp's data dir (usually the same volume;
 the recordings folder is not mounted into Zapp on purpose: API only).
-S8 (dev104) disk guard: free space read at most once per DISK_TTL s (one shutil.disk_usage call, cached for every
+dev104 disk guard: free space read at most once per DISK_TTL s (one shutil.disk_usage call, cached for every
 caller); new recordings / series rules / extends are refused below the dvrMinFreeGb setting unless the user confirms
 (confirm_disk); running recordings are never stopped and nothing is ever deleted automatically."""
 import asyncio
@@ -620,7 +620,7 @@ class Dvr:
         await self._done()
         return True
 
-    # ---------- series rules (dev103, S7) ----------
+    # ---------- series rules (dev103) ----------
     # Dispatcharr keeps its rules as one list in its DVR settings: no id, no enabled flag. A rule is addressed by
     # (tvg_id, title[, epg_source_id]); DELETE series-rules/?tvg_id=&title= removes it AND every future row
     # (start >= now) whose custom_properties.program has that tvg_id + title (hand recordings included).

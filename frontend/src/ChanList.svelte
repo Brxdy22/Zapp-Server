@@ -1,5 +1,5 @@
 <script>
-  // dev109 (F1): TV channel list over the full-screen live video (TV only, own lazy chunk; Player.svelte opens it
+  // dev109: TV channel list over the full-screen live video (TV only, own lazy chunk; Player.svelte opens it
   // on OK). The video keeps playing under it. Header = group (Left / Right), list = only the rows on screen
   // (chanlist.js windowRows, VIS rows), playing channel marked, focus a single listbox (aria-activedescendant),
   // Up / Down (key repeat clamps, a single press wraps), PageUp / PageDown / CH+- page, digits jump, OK plays

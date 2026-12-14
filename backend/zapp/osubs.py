@@ -1,4 +1,4 @@
-"""dev114 (F6): online subtitle search for VOD (movies + episodes).
+"""dev114: online subtitle search for VOD (movies + episodes).
 
 Key: set by an admin (Settings > Online subtitles), stored in the settings table under KEY_ROW (not a known
 settings key, so GET /api/settings, state export and import never carry it; replace-import keeps it). The API

@@ -1,4 +1,4 @@
-// dev110 (F2): A/V sync offset, per profile (prefs avOffsetMs, server profiles.py). Pure. Positive = audio later
+// dev110: A/V sync offset, per profile (prefs avOffsetMs, server profiles.py). Pure. Positive = audio later
 // (a WebAudio DelayNode on the night-mode graph, night.js). Audio earlier would need the video delayed, which a
 // <video> cannot do: the range is 0..+500 ms. 0 = no graph at all (nothing made, autoplay untouched).
 export const AV_MAX = 500;

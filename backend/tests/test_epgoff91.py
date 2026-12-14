@@ -1,4 +1,4 @@
-"""dev91 (1.0 plan S7): per-source EPG time offset. Settings validation + clamping, the shift itself (+/-, day
+"""dev91: per-source EPG time offset. Settings validation + clamping, the shift itself (+/-, day
 boundary, DST change day), the Guide's view cache and padded fetch, reminders in guide time, the sources route."""
 import asyncio
 import datetime as dt

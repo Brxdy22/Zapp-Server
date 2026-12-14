@@ -1,4 +1,4 @@
-// dev126 (F9 S4): subtitle look from Settings > Player (size + background box) for every subtitle the page draws:
+// dev126: subtitle look from Settings > Player (size + background box) for every subtitle the page draws:
 // <video> text tracks (::cue: VOD subtitles on the web engine, live captions) and the TV app's page-drawn sidecar
 // layer (nativeplay.js .npsub). The defaults (M + box) add nothing: the page renders exactly as before. One <style>,
 // rewritten only when the CSS changes (a setting change), nothing runs while playing.

@@ -1,4 +1,4 @@
-"""0.6-dev96 DVR stage S2 (dvrslots.py): slot guard core, dry run. Shared channel = free, full account = conflict,
+"""0.6-dev96 DVR (dvrslots.py): slot guard core, dry run. Shared channel = free, full account = conflict,
 overlap counting (once per channel, already-streaming ones not twice), Dispatcharr's own stream choice, unknown
 account, dvrSlots clamp, T-90 s watchdog decision with a fake clock + fake dvr list (logged, kept, never twice),
 nothing scheduled = no Dispatcharr calls past the recordings list, kids 403 on both routes, predictor perf. No
@@ -176,7 +176,7 @@ class Watchdog(unittest.TestCase):
         chans = {10: chan("u10", "Sports One", A)}
         status = {"channels": [{"channel_id": "u20", "m3u_profile_id": 51, "channel_name": "News"},
                                {"channel_id": "u30", "m3u_profile_id": 51, "channel_name": "Movies"}]}
-        g, dc, dv = guard(rows, chans, status, dvrGuard=False)  # dev97: off = this S2 dry run (on: asks / defers)
+        g, dc, dv = guard(rows, chans, status, dvrGuard=False)  # dev97: off = the dry run (on: asks / defers)
         with self.assertLogs("zapp.dvrslots", "INFO") as lg:
             w = asyncio.run(g.tick(NOW))  # T-300: nothing due; wakes again in <= 30 s
             self.assertEqual(w, dvrslots.IDLE)
@@ -203,7 +203,7 @@ class Watchdog(unittest.TestCase):
         g, dc, dv = guard(rows, {10: chan("u10", "Sports One", A)}, status)
         asyncio.run(g.tick(NOW))
         self.assertEqual((g.decisions[-1]["decision"], g.decisions[-1]["reason"]), ("allow", "shared"))
-        rows[0] = row(1, 10, start + 60, start + 660)  # start moved back (S3 defer): a new decision at its T-90
+        rows[0] = row(1, 10, start + 60, start + 660)  # start moved back (dev97 defer): a new decision at its T-90
         g.listed = float("-inf")
         asyncio.run(g.tick(NOW + 60))
         self.assertEqual(len(g.decisions), 2)

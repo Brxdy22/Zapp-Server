@@ -1,5 +1,5 @@
 <script module>
-  // dev111 (F3): row answers by URL (5 min, in-flight shared; a finished index build, VG.n, misses), so a remount or
+  // dev111: row answers by URL (5 min, in-flight shared; a finished index build, VG.n, misses), so a remount or
   // the same filter twice never asks twice. The browser revalidates with the ETag (no-cache): usually a 304.
   import { VG } from './vod.svelte.js';
   const TTL = 300000;

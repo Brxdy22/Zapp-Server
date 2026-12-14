@@ -780,7 +780,7 @@
   .pill.down {
     color: #ff7a7a;
   }
-  /* light theme: 4.5:1+ on the light surfaces (S6 contrast) */
+  /* light theme: 4.5:1+ on the light surfaces (contrast) */
   :global(html.light) .setup li.bad .sv,
   :global(html.light) .err,
   :global(html.light) .bad,

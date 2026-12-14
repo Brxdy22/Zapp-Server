@@ -1,7 +1,7 @@
 """Display titles for movie / series cards (display only).
 
-Provider names carry service / quality / language tags ("4K-NF - Crew (2024)", "EN - Pets (2025) (MULTI SUB)",
-"D+ - Some Film (2025) CHEECH MARIN") and some are dotted ("Doctor.Who.The.Giggle.2023"). clean() gives the
+Provider names carry service / quality / language tags ("4K-NF - Cinder (2024)", "EN - Pocketful (2025) (MULTI SUB)",
+"D+ - Some Film (2025) JANE ROE") and some are dotted ("Captain.Blue.The.Riddle.2023"). clean() gives the
 name to show plus a quality badge ("4K") or None. The raw name stays everywhere else: the index (name,
 fname: search, TMDB), sync, favourites, resume and watch keys (kind + id), the Source picker. The
 name-sort key (sname, catalog._sname) is built from clean(), so tags never decide the A-Z order.
@@ -13,7 +13,7 @@ import re
 from functools import lru_cache
 
 # Tag words a leading "TAG - " / "TAG-TAG | " may be made of. Two-letter upper-case words are language codes
-# (EN, FR...). Anything else ("ACDC - No Bull", "PS5 - ...") is a real title and stays.
+# (EN, FR...). Anything else ("AKRO - No Brake", "ZX9 - ...") is a real title and stays.
 TAGS = {
     "4K", "UHD", "FHD", "HD", "SD", "HDR", "HEVC", "DV",
     "NF", "D+", "DSNP", "AMZ", "AMZN", "PRIME", "ATV", "ATV+", "APL", "APPLE", "HBO", "MAX", "HMAX", "HULU",
@@ -34,7 +34,7 @@ def _tag(word: str) -> bool:
 
 
 def _undot(s: str) -> str:
-    """'Doctor.Who.The.Giggle.2023' -> 'Doctor Who The Giggle 2023'; 'S.W.A.T.', '11.22.63', 'C.I.Ape' stay."""
+    """'Captain.Blue.The.Riddle.2023' -> 'Captain Blue The Riddle 2023'; 'P.L.U.M.B.', '10.21.47', 'D.J.Fox' stay."""
     if " " in s or s.count(".") < 2:
         return s
     parts = [p for p in s.split(".") if p]
@@ -58,10 +58,10 @@ def clean(name, year=None):
             s = s[m.end():]
     u = _undot(s)
     if u != s and year:
-        # a dotted name's trailing year: 'Doctor Who The Giggle 2023' -> 'Doctor Who The Giggle'
+        # a dotted name's trailing year: 'Captain Blue The Riddle 2023' -> 'Captain Blue The Riddle'
         u = re.sub(rf"\s+{year}$", "", u)
     s = u
-    # "(2016) ROWAN ATKINSON", "(2013) (JAPANESE ENG-SUB)": the year, then upper-case notes only -> drop the notes
+    # "(2016) JANE ROE", "(2013) (JAPANESE ENG-SUB)": the year, then upper-case notes only -> drop the notes
     ym = None
     for ym in YEAR.finditer(s):
         pass

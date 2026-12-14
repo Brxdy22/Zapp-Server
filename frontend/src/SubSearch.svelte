@@ -1,5 +1,5 @@
 <script>
-  // dev114 (F6): online subtitle search dialog of the VOD player (lazy chunk, strings 'osubs'). Opened from the
+  // dev114: online subtitle search dialog of the VOD player (lazy chunk, strings 'osubs'). Opened from the
   // tracks menu "Search online…". One search request on open (server: provider by tmdb / imdb id, else name +
   // year, + season / episode), again only when the language changes. Pick = the server downloads, checks and
   // converts it to WebVTT, caches it and remembers it for this title (this profile); onpick adds it as a track.

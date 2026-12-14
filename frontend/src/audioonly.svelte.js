@@ -1,4 +1,4 @@
-// dev110 (F2): audio-only mode for the live and VOD players (Toolbox toggle). This tab's session only
+// dev110: audio-only mode for the live and VOD players (Toolbox toggle). This tab's session only
 // (sessionStorage), never per profile: a fresh start shows video. Players register a getter of their hls.js
 // instance(s) so the level choice follows a toggle at once; a new instance asks aoApply on MANIFEST_PARSED.
 import { aoApply, aoRead } from './audioonly.js';

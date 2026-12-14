@@ -1,4 +1,4 @@
-"""0.6-dev95 DVR stage S1 (dvr.py): read-only recordings proxy. Normalize every status (+ an unknown one), kid_ok
+"""0.6-dev95 DVR (dvr.py): read-only recordings proxy. Normalize every status (+ an unknown one), kid_ok
 default, kid profile filter on the list + 403 on the status route, one 10 s cache + invalidate(), cached list fast
 with 200 rows, no paths / URLs / tokens in the output. Fixtures follow the Dispatcharr Recording shape. No network."""
 import asyncio

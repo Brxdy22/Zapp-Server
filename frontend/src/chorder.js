@@ -1,4 +1,4 @@
-// dev110 (F2): channel order inside Favourites / a collection (custom, per profile: prefs chanOrder, server
+// dev110: channel order inside Favourites / a collection (custom, per profile: prefs chanOrder, server
 // profiles.py) and the "Last watched" sort. Pure (chorder.test.js); the Live guide, the TV channel list
 // (chanlist.js) and Settings (ChanCollSettings.svelte) share it. No order stored = the default order, unchanged.
 // Keys: 'fav' and 'n:<collection name, lower case>' (names survive a state export / import, ids do not).

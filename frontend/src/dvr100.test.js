@@ -1,4 +1,4 @@
-// node --test frontend/src/dvr100.test.js : dev100 DVR S5 Recordings page: grouping / order, progress, sizes,
+// node --test frontend/src/dvr100.test.js : dev100 DVR Recordings page: grouping / order, progress, sizes,
 // optimistic edits, which actions a card offers, 50 rows fast, the page wiring (nav, kids, lazy, delete confirm
 // focus) and its strings.
 import test from 'node:test';

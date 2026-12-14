@@ -1,4 +1,4 @@
-// dev110 (F2): live state around chorder.js: the profile's custom channel order (P.prefs.chanOrder, saved with
+// dev110: live state around chorder.js: the profile's custom channel order (P.prefs.chanOrder, saved with
 // putPref), the guide sort (Number / Last watched: this browser + profile, localStorage like the VOD sort) and
 // the seen times for Last watched (fed in recent.svelte.js, this browser; no request).
 import { P, sfx } from './profiles.svelte.js';

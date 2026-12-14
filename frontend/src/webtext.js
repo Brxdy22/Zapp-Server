@@ -1,4 +1,4 @@
-// dev110 (F2): web text size, storage side (textscale.js is the pure part). main.js applies it before the first
+// dev110: web text size, storage side (textscale.js is the pure part). main.js applies it before the first
 // mount (no text jump); Settings changes it.
 import { P, sfx } from './profiles.svelte.js';
 import { putPref } from './prefput.js';

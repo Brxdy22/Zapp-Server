@@ -147,7 +147,7 @@
           </button>
         {/each}
         {#if data.search && ctl.openSearch}
-          <!-- dev114 (F6): online search (lazy dialog, VodPlayer); the 'osubs' strings came with this chunk's open -->
+          <!-- dev114: online search (lazy dialog, VodPlayer); the 'osubs' strings came with this chunk's open -->
           <button role="menuitem" onclick={() => (hide(), ctl.openSearch())}>
             <span class="dot srch" aria-hidden="true"></span><span class="nm">{t('osubs.search')}</span>
           </button>

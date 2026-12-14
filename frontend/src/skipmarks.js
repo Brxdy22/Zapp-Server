@@ -1,4 +1,4 @@
-// dev112 (F4): skip intro / recap / credits. Pure helpers for VodPlayer (state machine, learned intro store).
+// dev112: skip intro / recap / credits. Pure helpers for VodPlayer (state machine, learned intro store).
 // Marks come with the probe info (info.marks, backend skipmarks.py: container chapters named Intro / Recap /
 // Credits ...). Episodes without a chapter intro: the series + season's learned intro (prefs skipLearn, written when
 // the viewer presses Skip intro), else a plain "Skip intro" (+85 s) in the first 3 min. Per timeupdate this is a

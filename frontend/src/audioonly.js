@@ -1,4 +1,4 @@
-// dev110 (F2): audio-only mode, pure parts (audioonly.test.js). The video is hidden (no picture paint) and a logo /
+// dev110: audio-only mode, pure parts (audioonly.test.js). The video is hidden (no picture paint) and a logo /
 // poster card shows; the sound plays on. Bandwidth: only when the playlist has more than one level (an audio-only
 // level, else the lowest bitrate). Zapp's own live / VOD playlists are single level today, so there it saves the
 // paint work only (the decoder still gets the video).

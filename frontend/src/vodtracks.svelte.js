@@ -4,10 +4,10 @@
 // audio track or subtitles on switch the title to remux.
 // Start pick (dev54, startSub): the viewer's own pick for this title (this session, per profile) wins, then
 // the Settings subtitle pref, then a FORCED track (foreign parts only) in the UI / audio language, else off.
-// dev114 (F6): online subtitles (info.osubs, server cache) follow the embedded ones as {online: id, lang, title,
+// dev114: online subtitles (info.osubs, server cache) follow the embedded ones as {online: id, lang, title,
 // hi}: one whole WebVTT file each (subfeed.subsFile), no job needed, so direct play keeps playing direct. The
 // server remembers this profile's online pick per title (info.osubs.pick; PUT .../osubs/pick on change).
-// dev120 (F9 S3b): native direct play (TV app npVer 2, native(f, 2, true)): no remux for audio / subtitles: the
+// dev120: native direct play (TV app npVer 2, native(f, 2, true)): no remux for audio / subtitles: the
 // app switches its own tracks (f.pick, Exo index = probe position, or Exo's list when they do not map:
 // nativeplay.syncTracks sets xa / xt), bitmap subtitles listed too; online ones stay page-drawn (subfeed.js).
 import { S, setSetting } from './settings.svelte.js';

@@ -1,4 +1,4 @@
-// dev100 DVR S5: the Recordings page's pure logic (lazy: only Recordings.svelte imports it). Rows of
+// dev100 DVR: the Recordings page's pure logic (lazy: only Recordings.svelte imports it). Rows of
 // GET /api/dvr/recordings -> three groups, the card's text bits, optimistic edits. No DOM, no fetch.
 import { REC_DONE } from './dvrcore.js';
 
@@ -66,7 +66,7 @@ export function fmtMaker(locale) {
   };
 }
 
-// ---------- dev101 S6: TV focus (pure; the page does the DOM part) ----------
+// ---------- dev101: TV focus (pure; the page does the DOM part) ----------
 export const KEYS = ['live', 'done', 'sched']; // group order on the page (top to bottom)
 
 /** The card ids on screen, top to bottom / left to right: each group capped (cap = { live, done, sched }). */
@@ -124,7 +124,7 @@ export function applyEdit(items, id, kind, arg) {
   });
 }
 
-// ---------- dev103 S7: series rules row ----------
+// ---------- dev103: series rules row ----------
 /** Focus after rule id leaves the Series rules row: the next card, else the one before, else null. */
 export function ruleNextFocus(ids, id) {
   const i = ids.indexOf(id);

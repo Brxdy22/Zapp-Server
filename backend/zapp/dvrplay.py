@@ -1,4 +1,4 @@
-"""DVR playback (stage S4, dev99): recordings play in Zapp's VOD player, nothing reaches the provider.
+"""DVR playback (dev99): recordings play in Zapp's VOD player, nothing reaches the provider.
 
 Finished (completed / stopped / interrupted with a file): Dispatcharr's MKV at /api/channels/recordings/<id>/file/
 (HTTP Range, a local file read) goes through Zapp's VOD pipeline (vod.py): ffprobe, then remux (video copy, audio

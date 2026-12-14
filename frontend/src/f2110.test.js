@@ -1,4 +1,4 @@
-// dev110 (F2 small batch): A/V offset, channel reorder, Last watched sort, web number entry + text size, audio only.
+// dev110 (small batch): A/V offset, channel reorder, Last watched sort, web number entry + text size, audio only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

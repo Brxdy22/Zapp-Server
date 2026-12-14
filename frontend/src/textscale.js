@@ -1,4 +1,4 @@
-// dev110 (F2): web text size (Settings > Layout on the web; TV keeps its own per-device size, tv.js TVTEXT). Same
+// dev110: web text size (Settings > Layout on the web; TV keeps its own per-device size, tv.js TVTEXT). Same
 // four steps as the TV, as a scale of the desktop's 16 px root font (rem sizes follow, px boxes stay): s 14.6,
 // m 16 (default, nothing set), l 17.4, xl 19.2. Per profile (prefs webText) with this browser's copy as fallback.
 import { TVTEXT } from './tv.js';

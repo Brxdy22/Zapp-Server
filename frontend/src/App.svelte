@@ -126,7 +126,7 @@
     return () => removeEventListener('keydown', on);
   });
 
-  // dev126 (F9 S4): subtitle size / background (Settings > Player); defaults: nothing loaded, no style added
+  // dev126: subtitle size / background (Settings > Player); defaults: nothing loaded, no style added
   $effect(() => {
     const z = S.subSize;
     const b = S.subBg;

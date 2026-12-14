@@ -1,4 +1,4 @@
-// dev113 (F5): Cast / AirPlay on the web (never on a TV: the Android TV app plays itself).
+// dev113: Cast / AirPlay on the web (never on a TV: the Android TV app plays itself).
 // air: Safari's AirPlay picker (webkit events, works for native HLS, direct play and, via castAlt, hls.js).
 // remote: the Remote Playback API (Chrome / Edge: Google Cast; Chrome remotes MSE playback from the tab).
 // No polling and no extra request: the browser reports device availability with an event / callback.

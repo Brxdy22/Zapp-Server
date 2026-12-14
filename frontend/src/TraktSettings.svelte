@@ -1,5 +1,5 @@
 <script>
-  // dev116 (F7): Settings > Trakt (lazy chunk, strings 'trakt'). Shown when an app key is set (P.trakt >= 1: link
+  // dev116: Settings > Trakt (lazy chunk, strings 'trakt'). Shown when an app key is set (P.trakt >= 1: link
   // part, web + TV) and to admins on the web (app part). Link = device code: POST /api/trakt/link -> code + URL, the
   // server polls Trakt; this box asks GET /api/trakt every POLL ms while a code is up (visible page only). App id /
   // secret are write-only (PUT /api/settings/trakt; the server never sends them back). dev117: the secret is optional

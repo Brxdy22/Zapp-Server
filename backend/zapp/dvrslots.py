@@ -1,19 +1,19 @@
-"""DVR slot guard core (stage S2, dry run): never take a provider slot from a viewer without asking.
+"""DVR slot guard core (dev96, dry run): never take a provider slot from a viewer without asking.
 
 A Dispatcharr recording is one TS-proxy client of /proxy/ts/stream/<channel uuid> (ffmpeg, UA
 "Dispatcharr-DVR/recording-<id>"), so it shares the upstream of a channel that already plays (free) and needs a new
 provider connection otherwise. Dispatcharr picks the first stream of the channel whose account has room by its own
-max_streams, which for the main live account is 0 (unlimited) while the provider really allows ~2: Zapp keeps the
+max_streams, which can be 0 (unlimited) while the provider really allows only a few: Zapp keeps the
 real numbers (setting dvrSlots) and predicts.
 
 - predict(): pure verdict {ok, shared, account, used, limit, overlaps, reason, holders} for one window.
 - Guard: channel -> accounts (one channel read with streams, cached), usage now (/proxy/ts/status, shared 3 s memo
-  with srcinfo.py, + /proxy/vod/stats/ + Zapp's live jobs), and the T-90 s watchdog. S2 only LOGS what it would do
+  with srcinfo.py, + /proxy/vod/stats/ + Zapp's live jobs), and the T-90 s watchdog. The dry run only LOGS what it would do
   ("would ask viewers on <channel>: allow/skip") and keeps the last 50 decisions. No writes to Dispatcharr, nothing
   stopped, no toast. Nothing here is on a hot path (guide body, playback poll): the watchdog sleeps >= 30 s while no
   start is near and reads only the recordings list (dvr.py) while nothing is scheduled.
 
-S3 (dev97) acts (setting dvrGuard on; off = the S2 dry run, log only): at T-90 a conflict with a Zapp viewer on that
+dev97 acts (setting dvrGuard on; off = the dry run, log only): at T-90 a conflict with a Zapp viewer on that
 account publishes a slot ask (GET /api/dvr/asks) the viewers' players show; allow = Zapp stops that viewer's live
 job and the slot is held for the recording; skip or no answer in ASK_TTL s = the start is moved DEFER_STEP s
 forward (PATCH, only while still scheduled) and checked again each minute until a slot frees; once less than a
@@ -293,7 +293,7 @@ class Guard:
         return {"live": live, "zapp": zapp, "vod": await self._vod(p2a), "names": names}
 
     async def check(self, ch, start: int, end: int, rec_id=None, rows=None, use=None, accts=None) -> dict:
-        """The verdict for one window (S3's schedule dialog calls this through POST /api/dvr/guard/check).
+        """The verdict for one window (the schedule dialog calls this through POST /api/dvr/guard/check).
         dev106: accts given (ch None) = one new stream on those accounts (a VOD play), no channel read."""
         if rows is None:
             rows = await self.dvr.list()
@@ -427,7 +427,7 @@ class Guard:
             log.debug("dvr guard %s %s: %s", what, rid, type(e).__name__)
 
     async def _disk_warn(self, due):
-        """dev104 S8: a log warning per start due when the disk is below dvrWarnFreeGb (cached read, no action:
+        """dev104: a log warning per start due when the disk is below dvrWarnFreeGb (cached read, no action:
         Zapp never stops or deletes a recording for space)."""
         fn = getattr(self.dvr, "disk_facts", None)
         if fn is None:
@@ -458,7 +458,7 @@ class Guard:
             self.deferring.discard(r["id"])
             if on:  # dev106: hold the slot until the row shows recording (a cold start before that would take it)
                 self.reserved[r["id"]] = (v.get("account"), r["start"] + RESERVE, r.get("title") or "", r["ch"])
-        elif not on:  # S2 dry run
+        elif not on:  # dry run
             who = ", ".join(v["viewers"]) or "?"
             act = "ask"
             text = f"would ask viewers on {who}: allow/skip (no answer = skip, start moved back)"
@@ -669,7 +669,7 @@ class Guard:
         self.reserved.pop(rid, None)
 
     def poke(self):
-        """Re-plan now (S3 calls this after a Zapp write)."""
+        """Re-plan now (called after a Zapp write)."""
         self.listed = float("-inf")
         self.wake.set()
 

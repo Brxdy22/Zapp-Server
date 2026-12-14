@@ -1,4 +1,4 @@
-"""dev119 (F9 S3a): /play?cap= serves the native plan's mode for auto; no / bad cap = the old answer byte for byte."""
+"""dev119: /play?cap= serves the native plan's mode for auto; no / bad cap = the old answer byte for byte."""
 import unittest
 from types import SimpleNamespace
 

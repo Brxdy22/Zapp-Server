@@ -22,7 +22,7 @@
   import { S, UI, setSetting } from './settings.svelte.js';
   import { mediaAction, seekDir, holdTarget } from './vodkeys.js';
   import { fsAct } from './vodfs.js'; // dev102: full screen always on the stage (Zapp controls)
-  import { castKind, CAST, castWatch, castPick, castAlt } from './cast.svelte.js'; // dev113 (F5) Cast / AirPlay
+  import { castKind, CAST, castWatch, castPick, castAlt } from './cast.svelte.js'; // dev113 Cast / AirPlay
   import { vodMedia } from './media.svelte.js'; // media keys / lock screen + P key picture in picture
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
   import { t as tt, lazy } from './i18n.svelte.js';
@@ -52,17 +52,17 @@
   const step = $derived(S.skipStep); // Settings tab value, shared with the live seek bar
 
   let vel; // the <video> element
-  // the engine: vel, or (dev119 F9 S3a) the native facade (nativeplay.js) while the TV app's Media3 player plays
+  // the engine: vel, or (dev119) the native facade (nativeplay.js) while the TV app's Media3 player plays
   let video;
   let nv = null; // native facade while it plays
   let npm = null; // nativeplay.js once loaded (TV app with the np bridge + its Native (beta) switch only)
   let webOnly = false; // native failed before a first frame (or left full screen): this title stays on hls.js
-  // dev126 (F9 S4): user asked for server subtitles (to shift an embedded one): native plays the HLS remux (the
+  // dev126: the viewer picked server subtitles (to shift an embedded one): native plays the HLS remux (the
   // server writes the text track as WebVTT, audio copied when the TV takes it) instead of direct, for this title
   let srvSub = false;
   // TV app with the np bridge (a web browser stops at TV: one const)
   const npApp = () => TV && !rec && typeof window.ZappApp?.np === 'function';
-  // dev120 (F9 S3b): engine of this play + why web (toolbox "Player" row + its short log; TV app with the bridge only)
+  // dev120: engine of this play + why web (toolbox "Player" row + its short log; TV app with the bridge only)
   let eng = $state.raw(null); // {n: native, why, arg}
   const engLog = []; // last 6 {at, n, why, arg}
   function engSet(n, why = '', arg = '') {
@@ -90,7 +90,7 @@
   // svelte-ignore state_referenced_locally
   const tr = new VodTracks(base, vid); // audio / subtitle choice (tracks menu)
   const tctl = tr.ctl(() => pickMode(mode), () => used); // track menu + toolbox subtitles
-  let osOpen = $state(false); // dev114 (F6): online subtitle search dialog (lazy SubSearch.svelte)
+  let osOpen = $state(false); // dev114: online subtitle search dialog (lazy SubSearch.svelte)
   tctl.openSearch = () => (osOpen = true);
   function osClose() {
     osOpen = false;
@@ -139,7 +139,7 @@
   const fsKey = `${rkind}:${id}`;
   // "Play from start" asked for this title (FS, set by the title pages): consumed once
   const fromStart = () => FS.key === fsKey && ((FS.key = ''), true);
-  // dev116 (F7): ev (play | pause | stop) rides on the same report; the server scrobbles it for a profile linked to
+  // dev116: ev (play | pause | stop) rides on the same report; the server scrobbles it for a profile linked to
   // Trakt (no extra request here, nothing for recordings)
   let lastEv = '';
   function report(beacon = false, end = false, stop = false) {
@@ -156,7 +156,7 @@
     if (beacon && navigator.sendBeacon?.(to, body)) return;
     fetch(to, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
   }
-  // dev112 (F4) skip intro / recap / credits (skipmarks.js): plan built once per title from info.marks (+ the
+  // dev112 skip intro / recap / credits (skipmarks.js): plan built once per title from info.marks (+ the
   // learned intro of the series + season, or a plain +85 s Skip intro on episodes); timeupdate only compares <= 7
   // ranges and writes state when the shown mark changes. Off: Settings > Skip buttons (prefs skipBtn).
   const skipOn = $derived(PR.prefs?.skipBtn !== false);
@@ -337,7 +337,7 @@
       if (my === token && !startMs && video && !video.paused) video === nv ? toWeb(true, 'err', 'start') : fail('net', tt('vod.err.start'), 'no first frame');
     }, START_MS);
     try {
-      // dev119 (F9 S3a): native possible here: /info carries the device caps (the server's native plan comes back)
+      // dev119: native possible here: /info carries the device caps (the server's native plan comes back)
       let cap = '';
       if (TV && rec && typeof window.ZappApp?.np === 'function') engSet(false, 'rec'); // dev122: said, not silent
       if (npApp() && !webOnly) {
@@ -439,10 +439,10 @@
     }
   }
 
-  // dev119 (F9 S3a): the TV app's Media3 player plays (full screen movie / episode), the page keeps every control.
+  // dev119: the TV app's Media3 player plays (full screen movie / episode), the page keeps every control.
   // The app gets a path only (never a URL or token: it adds its own device token for its own server). With cap the
   // server's auto = its native plan (direct / remux / transcode); used = that plan (audio pick: remux, as on the web).
-  // dev120 (S3b, npVer 2): direct = the app switches audio / embedded subtitles itself (no a=, no remux), remux /
+  // dev120 (npVer 2): direct = the app switches audio / embedded subtitles itself (no a=, no remux), remux /
   // transcode = audio by server restart; sidecar / online subtitles drawn by the page over the picture (tr.attach).
   function startNative(cap) {
     const plan = info.native.mode;
@@ -486,7 +486,7 @@
     fail(kindOf({ status: h, net, started: startMs > 0 }), tt(h || net ? 'vod.err.network' : 'vod.err.generic'), `native ${e.code}${h ? ` (HTTP ${h})` : ''} ${e.name}`,
       h === 502 ? upOf(jsonOf({ responseText: e.body })) : {});
   }
-  // dev126 (F9 S4): native direct drawing an embedded subtitle: 'text' (server subtitles can shift it) | 'pic' | ''
+  // dev126: native direct drawing an embedded subtitle: 'text' (server subtitles can shift it) | 'pic' | ''
   function srvSubOf() {
     const s = nv && video === nv && tr.nd && tr.sub >= 0 ? tr.subs[tr.sub] : null;
     return !s || s.online ? '' : s.text ? 'text' : 'pic';
@@ -508,11 +508,11 @@
     const my = token;
     release(false).then(() => my === token && start(mode));
   }
-  // S3a is full screen only: leaving it (Back -> mini) moves the title to hls.js at the same spot
+  // npVer 1 native is full screen only: leaving it (Back -> mini) moves the title to hls.js at the same spot
   $effect(() => {
     if (!full) untrack(() => toWeb(false, 'full'));
   });
-  // dev120: audio only on native = the app's video track off (npVer 2); an older APK: the web engine (S3a rule)
+  // dev120: audio only on native = the app's video track off (npVer 2); an older APK: the web engine (npVer 1 rule)
   $effect(() => {
     const on = AO.on;
     untrack(() => nv && (npm.npVer() >= 2 ? nv.videoOff(on) : on && toWeb(true, 'ao')));
@@ -1208,7 +1208,7 @@
     ></video>
 
     {#if AO.on}
-      <!-- dev110 (F2): audio only: poster + title + progress, the sound plays on -->
+      <!-- dev110: audio only: poster + title + progress, the sound plays on -->
       {#await import('./AudioOnly.svelte') then M}<M.default
           img={aoImg(info?.poster ?? seed.get(rec ? `rec:${id}` : `movie:${id}`)?.poster)}
           title={name}
@@ -1224,7 +1224,7 @@
     {/if}
     {#if note}<div class="note" role="status">{note}</div>{/if}
     {#if full && skipI >= 0 && !error && !ended}
-      <!-- dev112 (F4): TV: OK on the stage presses it (tvKey), Back still leaves; hides at the range end -->
+      <!-- dev112: TV: OK on the stage presses it (tvKey), Back still leaves; hides at the range end -->
       <button class="skipb" class:tvf={TV && idle && skipP[skipI]?.src !== 'manual'} onclick={doSkip} onpointerdown={stop}>{tt(labelKey(skipP[skipI]?.type))}</button>
     {/if}
     {#if (ended || credits) && info?.next && !error}
@@ -1758,7 +1758,7 @@
       display: none;
     }
   }
-  /* dev113 (F5): the Cast / AirPlay button while playing on a remote device */
+  /* dev113: the Cast / AirPlay button while playing on a remote device */
   button.on {
     color: var(--accent);
   }

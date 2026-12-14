@@ -1,4 +1,4 @@
-// dev97 DVR S3: guide markers, schedule actions (Guide menu, live player), the consent dialogs and the slot ask
+// dev97 DVR: guide markers, schedule actions (Guide menu, live player), the consent dialogs and the slot ask
 // reads. Small on purpose (main bundle): the dialog itself is a lazy chunk (DvrDialog.svelte, strings 'dvr').
 // Nothing runs while no recording is scheduled: markers arrive with the guide fetch (header), the ask reads start
 // only while a player is open AND a start is within 5 min (one timer to that moment, then every 15 s), never else.
@@ -168,7 +168,7 @@ export function record(body) {
   return guarded(busyKey(b), async () => {
     const r = await call('POST', '/api/dvr/record', b);
     if (isDiskLow(r)) {
-      // dev104 S8: below the minimum free space: ask first (Cancel default); "Record anyway" re-sends confirm_disk
+      // dev104: below the minimum free space: ask first (Cancel default); "Record anyway" re-sends confirm_disk
       DV.msg = null;
       openDlg('disk', { ...diskInfo(r.d), body: b, title });
       return 'disk';
@@ -205,7 +205,7 @@ export const extendRec = (id, m = 30) =>
     });
   });
 
-// dev100 S5 (Recordings page): delete a finished recording (Dispatcharr removes its file) and the kid OK mark
+// dev100 (Recordings page): delete a finished recording (Dispatcharr removes its file) and the kid OK mark
 export const deleteRec = (id) =>
   guarded(busyKey({ id }), async () => changed(await call('DELETE', `/api/dvr/${id}`), 'dvr.toast.deleted', {}, () => pendGone(id)));
 // dev106: the server refuses the mark while recording / once finished (409 reason): a clear toast, list re-read
@@ -325,8 +325,8 @@ export function fsHost(node) {
   };
 }
 
-/** dev99 S4: play one recording in the VOD player (finished: remux from its file; in progress: its live HLS from the
- *  start, Live button for the edge). Resumes a saved spot unless fromStart. The Recordings page (S5) calls this.
+/** dev99: play one recording in the VOD player (finished: remux from its file; in progress: its live HLS from the
+ *  start, Live button for the edge). Resumes a saved spot unless fromStart. The Recordings page calls this.
  *  false: nothing to play (scheduled / failed / no file). */
 export function playRec(item, fromStart = false) {
   if (!recPlayable(item)) return false;
@@ -335,7 +335,7 @@ export function playRec(item, fromStart = false) {
   return true;
 }
 
-// ---------- dev103 S7 series rules ----------
+// ---------- dev103 series rules ----------
 // The guide menu needs "is there a rule for this title?" at once: a memo from the guide header (X-Zapp-Dvr-Rules)
 // or the Recordings page's list read, plus this browser's pending writes. No timer, no polling of its own.
 let rbase = [];

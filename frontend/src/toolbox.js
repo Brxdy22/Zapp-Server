@@ -75,7 +75,7 @@ export function afrText(np, t) {
 
 const HDR_OK = new Set(['dv', 'hdr10', 'hlg', 'sdr', 'tonemap']);
 /**
- * dev124 (F9 S7): toolbox HDR row from the server plan (info.native: hdr_src, hdr_out = expected, hdr_warn) and the
+ * dev124: toolbox HDR row from the server plan (info.native: hdr_src, hdr_out = expected, hdr_warn) and the
  * app's mode (hdr = content, hout = what the TV really shows, APK 0.8.5). -> {text, warn} ('' = nothing to say:
  * SDR all the way). warn: the server transcode loses HDR / DV colours, or the TV does not show what was expected.
  */

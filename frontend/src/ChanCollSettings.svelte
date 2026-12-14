@@ -17,7 +17,7 @@
   let ask = $state(null); // collection id asked "delete?"
   let err = $state('');
 
-  // dev110 (F2): channels in the stored custom order (chorder.js; none stored = guide order as before)
+  // dev110: channels in the stored custom order (chorder.js; none stored = guide order as before)
   const keyOf = (c) => 'n:' + c.name.toLowerCase();
   const chansOf = (c) => {
     const s = new Set(c.uuids);
@@ -126,7 +126,7 @@
       <small>{t('chancoll.none')}</small>
     {/if}
     <ul>
-      <!-- dev110 (F2): Favourites order (same reorder as a collection; no rename / delete) -->
+      <!-- dev110: Favourites order (same reorder as a collection; no rename / delete) -->
       <li>
         <div class="hd">
           <button class="nm" data-nm="fav" aria-expanded={favOpen} onclick={() => (favOpen = !favOpen)}>

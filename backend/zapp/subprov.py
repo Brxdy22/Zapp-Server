@@ -1,4 +1,4 @@
-"""dev114 (F6): online subtitle providers. One small class per provider, chosen by name in PROVIDERS; osubs.py
+"""dev114: online subtitle providers. One small class per provider, chosen by name in PROVIDERS; osubs.py
 holds everything else (key storage, zip checks, WebVTT, cache). A provider only ever talks to its own fixed https
 hosts (SSRF safe): the client never sends a URL, only a provider `ref` that must match REF, and redirects are
 followed by hand only to the provider's own hosts. The API key goes in the query string of the search call only;

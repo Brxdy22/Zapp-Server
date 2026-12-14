@@ -1,4 +1,4 @@
-"""0.6-dev100 DVR stage S5: the Recordings page's list read. GET /api/dvr/recordings carries free_gb (main
+"""0.6-dev100 DVR: the Recordings page's list read. GET /api/dvr/recordings carries free_gb (main
 profiles only: a kid profile gets kid OK rows and no disk facts) and a content ETag (a re-read of the 10 s server
 list is a 304, no body). 50 rows answer well under the 300 ms page budget. Delete of a finished row is a Dispatcharr
 DELETE of that row (which removes its file) through the fake upstream only."""

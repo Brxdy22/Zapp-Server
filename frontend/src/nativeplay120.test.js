@@ -5,7 +5,7 @@ import { NativeVideo, npVer, engineWhy, useNative, mapTracks, syncTracks, cueAt,
 import { setSubDelay, subsFile } from './subfeed.js';
 import { engText, infoRows } from './toolbox.js';
 
-// dev120 (F9 S3b): APK 0.8.1 additions (wiki zapp-f9-media3-plan "S3b bridge contract")
+// dev120: APK 0.8.1 additions
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const EN = JSON.parse(src('./locales/en.json'));
 const t = (k, p = {}) => String(k.split('.').reduce((o, x) => o?.[x], EN) ?? k).replace(/\{(\w+)\}/g, (_, x) => p[x] ?? '');
@@ -73,7 +73,7 @@ test('engine gate matrix: npVer 2 lets subtitles + audio only through, night / A
   ];
   for (const [o, w1, w2] of rows) {
     assert.equal(engineWhy({ ...o, ver: 1 }), w1, JSON.stringify(o));
-    assert.equal(engineWhy(o), w1, 'default ver = 1 (S3a)'); // no ver = APK 0.8.0 rules
+    assert.equal(engineWhy(o), w1, 'default ver = 1'); // no ver = APK 0.8.0 rules
     assert.equal(engineWhy({ ...o, ver: 2 }), w2, JSON.stringify(o));
     assert.equal(useNative({ ...o, ver: 2 }), !w2);
   }
@@ -224,7 +224,7 @@ test('sidecar layer: subfeed.js file cues + delay (+-10 s) on the facade', async
   }
 });
 
-test('facade S3b: open audio/text/rep/video off, pick + videoOff once per value, buf, mode, tracks', () => {
+test('facade npVer 2: open audio/text/rep/video off, pick + videoOff once per value, buf, mode, tracks', () => {
   const { v, app, ev } = rig();
   const ok = v.open({ path: '/api/vod/episodes/9/play?mode=auto&v=ab&cap=x', kind: 'episode', fmt: 'file', audio: 1, text: 0, rep: { kind: 'episode', id: 9, sid: 4 }, vOff: true });
   assert.equal(ok, true);
@@ -296,7 +296,7 @@ test('engine line strings (toolbox) + mode rows', () => {
   for (const k of ['eng', 'npv', 'npa']) assert.ok(EN.tools.row[k], k);
 });
 
-test('VodPlayer / VodTracks / Toolbox wiring (S3b)', () => {
+test('VodPlayer / VodTracks / Toolbox wiring (npVer 2)', () => {
   const s = src('./VodPlayer.svelte');
   assert.match(s, /npm\.engineWhy\(\{ info, full, sub: tr\.sub, night: nightPref\(\), av: avPref\(\), ao: AO\.on, ver: npm\.npVer\(\) \}\)/);
   assert.match(s, /tr\.native\(f, ver, plan === 'direct' && !ss\);\n\s*const use = ss \? 'remux' : tr\.mode\(plan\);/);

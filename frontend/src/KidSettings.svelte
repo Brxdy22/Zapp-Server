@@ -257,7 +257,7 @@
   .msg.bad {
     color: #ff8a80;
   }
-  /* light theme: 4.5:1+ on the light surfaces (S6 contrast) */
+  /* light theme: 4.5:1+ on the light surfaces (contrast) */
   :global(html.light) .warn {
     color: #935400;
   }

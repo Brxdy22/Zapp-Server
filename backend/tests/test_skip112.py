@@ -1,4 +1,4 @@
-"""dev112 (F4): skip intro / recap / credits. Chapter title classifier + chapters() rules, the probe asking ffprobe
+"""dev112: skip intro / recap / credits. Chapter title classifier + chapters() rules, the probe asking ffprobe
 for chapters in its one run, GET .../marks (cached probe only, ETag/304, kid title gate), prefs skipBtn / skipAuto /
 skipLearn (caps, bad entries dropped quietly, PUT + export/import round trip). No network."""
 import json

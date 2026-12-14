@@ -1,4 +1,4 @@
-// dev103 DVR S7: the series dialog's state machine (pure, lazy: only DvrDialog.svelte imports it).
+// dev103 DVR: the series dialog's state machine (pure, lazy: only DvrDialog.svelte imports it).
 // Create: mode New episodes (default) / All, a preview (count + next shows) per mode; no Create without a title (the
 // player learns it from the preview) or when the guide has no data / no programme. Stop: "also remove upcoming" on.
 // Cancel is the default focus (DEFAULT_FOCUS.series); Esc / Back = Cancel; a finished dialog ignores late presses.

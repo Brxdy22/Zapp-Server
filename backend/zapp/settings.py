@@ -26,17 +26,17 @@ DEFAULTS = {
     "theme": "dark",  # UI theme: "dark" (default) or "light"
     "audioLang": "",  # preferred audio language (ISO 639 code), "" = source default
     "subLang": "",  # subtitles: "" off, "on" any track, or an ISO 639 code
-    "subSize": "m",  # dev126 (F9 S4): subtitle size s | m | l | xl (web cues, TV page-drawn + native subtitles)
+    "subSize": "m",  # dev126: subtitle size s | m | l | xl (web cues, TV page-drawn + native subtitles)
     "subBg": True,  # dev126: dark box behind subtitles (False = outlined text)
     "trailers": True,  # dev81: title page trailer autoplay (web); kid profiles never
     "trailersTv": False,  # dev81: same on TV (html.tv), opt-in (second decoder + YouTube page on small devices)
     "epgOffsets": {},  # dev91: {EPG source id (str): minutes -720..720}, guide times shifted per source (guide.py)
-    "dvrGuard": True,  # dev96: DVR slot guard watchdog on (S2: log only, dvrslots.py)
+    "dvrGuard": True,  # dev96: DVR slot guard watchdog on (off: dry run, log only; dvrslots.py)
     # dev96: {Dispatcharr M3U account id (str): real provider slots 1..SLOT_MAX}; an account not listed uses
     # Dispatcharr's max_streams (0 there = no limit known). dev105: empty by default (no install-specific ids
     # ship); set it with PUT /api/settings {"dvrSlots": {...}}.
     "dvrSlots": {},
-    # dev104 DVR S8 disk guard (dvr.py): new recordings / series rules / extends are refused below dvrMinFreeGb
+    # dev104 DVR disk guard (dvr.py): new recordings / series rules / extends are refused below dvrMinFreeGb
     # (GB free on the measured disk) unless the user confirms; below dvrWarnFreeGb the UI marks the disk low.
     # Zapp never stops a running recording and never deletes anything on its own (manual delete only).
     "dvrMinFreeGb": 20,

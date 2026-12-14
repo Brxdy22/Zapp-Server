@@ -1,5 +1,5 @@
 <script>
-  // dev110 (F2): the audio-only card over a hidden video (live tile / VOD stage). Lazy chunk, mounted only while
+  // dev110: the audio-only card over a hidden video (live tile / VOD stage). Lazy chunk, mounted only while
   // audio only is on. One 1 s timer while shown (progress), nothing else; no request (logo / poster URL known).
   import { aoProgress } from './audioonly.js';
   import { t } from './i18n.svelte.js';

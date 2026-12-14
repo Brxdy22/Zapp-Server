@@ -1,4 +1,4 @@
-"""dev116 (F7): Trakt scrobble + watchlist. Provider through httpx.MockTransport only (no network): fixed host +
+"""dev116: Trakt scrobble + watchlist. Provider through httpx.MockTransport only (no network): fixed host +
 pinned headers, device-code link + poll, token refresh (single flight, refused -> unlinked), scrobble state machine
 (debounce, coalesce, bounded queue, ids only, stop retry), watchlist cache / shelf / toggle, app key never returned /
 exported / logged, tokens never returned / logged, gates (admin, devices, kids), resume route ev."""

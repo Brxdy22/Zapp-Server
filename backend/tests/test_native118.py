@@ -1,4 +1,4 @@
-"""dev118 (F9 S2): cap= parsing, pick_native matrix (S0 TV facts), probe extras, no-cap parity on /info + /play."""
+"""dev118: cap= parsing, pick_native matrix (real TV device facts), probe extras, no-cap parity on /info + /play."""
 import asyncio
 import json
 import random
@@ -13,7 +13,7 @@ from starlette.requests import Request
 from zapp import db, main, native as zn
 from zapp import vod as zvod
 
-# caps per TV from wiki zapp-f9-s0-facts (contract grammar; S1 probe gives the runtime truth)
+# caps read on real TV devices (contract grammar; the app's probe gives the runtime truth)
 ONN = ("v:h264,hevc,hevc10,av1,av110,vp9,vp910,mpeg2,dv5,dv8,dv10;a:aac,ac3,eac3,eac3joc,ac4,dts,dtshd,opus,flac,"
        "mp3;p:ac3,eac3,eac3joc;h:hdr10,hlg,hdr10p;c:mkv,mp4,ts,webm")  # soundbar: no DTS; sink: no DV
 SONY = ("v:h264,hevc,hevc10,vp9,vp910,mpeg2,dv4,dv5,dv8;a:aac,ac3,eac3,eac3joc,ac4,dts,dtshd,opus,flac,mp3;"
@@ -53,7 +53,7 @@ class Matrix(unittest.TestCase):
 
     def test_dv5(self):
         i = info(dv=5, compat=0, tr=None)
-        # S7 (dev124): the server transcode cannot reshape DV (green / purple) -> a DV5 decoder plays it direct;
+        # dev124: the server transcode cannot reshape DV (green / purple) -> a DV5 decoder plays it direct;
         # without a DV display the box's DV engine maps it (hdr_out tonemap)
         self.check(i, ONN, "direct", "ok", hdr="dv", hdr_out="tonemap", hdr_src="dv5")
         self.check(i, SONY, "direct", "ok", hdr="dv", audio="pass", hdr_out="dv")
@@ -69,10 +69,10 @@ class Matrix(unittest.TestCase):
         self.check(i, SONY, "direct", "ok", hdr="dv")
         self.check(i, FIRE, "direct", "ok", hdr="dvbase", audio="decode")
         self.check(info(dv=8, compat=1, acodec="truehd"), SONY, "remux", "audio_truehd", hdr="dvbase", audio="pass",
-                   ac="eac3")  # dev126 (S5): TrueHD -> server E-AC-3 5.1, passed through
+                   ac="eac3")  # dev126: TrueHD -> server E-AC-3 5.1, passed through
         self.check(info(dv=8, compat=4, tr="arib-std-b67"), ONN, "direct", "ok", hdr="dvbase")
-        self.check(info(dv=7), ONN, "remux", "dv7", hdr="dvbase", hdr_out="hdr10", audio="pass", ac="copy")  # S7: no Media3 p7 fallback
-        self.check(info(dv=10, compat=0, codec="av1"), ONN, "direct", "ok", hdr="dv", hdr_out="tonemap")  # S7: dv10 decoder
+        self.check(info(dv=7), ONN, "remux", "dv7", hdr="dvbase", hdr_out="hdr10", audio="pass", ac="copy")  # dev124: no Media3 p7 fallback
+        self.check(info(dv=10, compat=0, codec="av1"), ONN, "direct", "ok", hdr="dv", hdr_out="tonemap")  # dev124: dv10 decoder
         self.check(info(dv=10, compat=0, codec="av1"), "v:h264,av110;a:aac;h:hdr10;c:mkv", "transcode", "dv_nofallback")
         self.check(info(dv=10, compat=1, codec="av1"), ONN, "direct", "ok", hdr="dvbase")
 
@@ -97,7 +97,7 @@ class Matrix(unittest.TestCase):
         i = info(acodec="dts", aprof="DTS")
         self.check(i, ONN, "remux", "audio_dts", audio="pass", ac="eac3", hdr="hdr10", heavy=True)  # decoder alone: not used
         self.check(i, SONY, "direct", "ok", audio="pass")
-        self.check(i, FIRE, "remux", "audio_dts", audio="decode", ac="eac3")  # Fire: E-AC-3 decoder, no passthrough
+        self.check(i, FIRE, "remux", "audio_dts", audio="decode", ac="eac3")  # E-AC-3 decoder, no passthrough
         ma = info(acodec="dts", aprof="DTS-HD MA")
         self.check(ma, SONY, "direct", "ok", audio="pass")
         self.check(ma, ONN, "remux", "audio_dtshd")
@@ -240,7 +240,7 @@ class Probe(unittest.TestCase):
         self.assertIn("dv_profile", ent)
         self.assertEqual((i["video"]["fps"], i["video"]["dv_profile"], i["video"]["dv_compat"]), (23.976, 5, 0))
         self.assertEqual(i["auto"], "transcode")  # browser pick unchanged by the new fields
-        self.assertEqual(pick(i, "v:h264,hevc10;a:aac;h:hdr10;c:mkv")["reason"], "dv5")  # S7: no dv5 decoder
+        self.assertEqual(pick(i, "v:h264,hevc10;a:aac;h:hdr10;c:mkv")["reason"], "dv5")  # dev124: no dv5 decoder
 
 
 INFO = {"id": 5, "auto": "remux", "format": MKV, "tracks": {"audio": [], "subs": []}, **info()}
@@ -295,7 +295,7 @@ class Routes(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("x-zapp-native", r.headers)
             r = await main.vod_play(self.req(qs + b"&cap=" + FIRE.encode()))
             self.assertEqual(r.headers["x-zapp-native"], "direct;ok;1")
-            if mode == "remux":  # no cap: auto = the browser pick; dev119 (S3a): with an ok cap auto = native plan
+            if mode == "remux":  # no cap: auto = the browser pick; dev119: with an ok cap auto = native plan
                 self.assertNotIn("x-zapp-mode", r.headers)  # direct (byte proxy), see test_native119
                 self.assertEqual([a[1] for a in self.started], ["remux"])
         r = await main.vod_play(self.req(b"mode=direct&cap=v:h264"))

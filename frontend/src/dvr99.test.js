@@ -1,4 +1,4 @@
-// node --test frontend/src/dvr99.test.js : dev99 DVR S4 playback: which recordings play, the player route, the
+// node --test frontend/src/dvr99.test.js : dev99 DVR playback: which recordings play, the player route, the
 // VOD player's recording kind (base, resume route, no sources, live edge), the router entry (kids too).
 import test from 'node:test';
 import assert from 'node:assert/strict';

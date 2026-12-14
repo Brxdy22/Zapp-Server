@@ -6,7 +6,7 @@ import { NativeVideo, clockAt, useNative, npCap, capOf, fmtOf } from './nativepl
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const CAP = 'v:h264,hevc,hevc10;a:aac,ac3,eac3;p:ac3,eac3;h:hdr10;c:mkv,mp4,ts';
 
-// dev119 (F9 S3a): native Media3 engine, web side (wiki zapp-f9-media3-plan "S3a bridge contract (final)")
+// dev119: native Media3 engine, web side
 function fakeApp(caps = { v: 1, cap: CAP }, answer = () => '{"ok":true}') {
   const sent = [];
   return { sent, np: (j) => (sent.push(JSON.parse(j)), answer(JSON.parse(j))), caps: () => JSON.stringify(caps), cmds: () => sent.map((c) => c.cmd) };
@@ -37,10 +37,10 @@ test('engine choice: native only on an ok server plan, full screen, nothing the 
   assert.equal(useNative({ info: {} }), false); // old server: no native block
   assert.equal(useNative({ info: null }), false);
   assert.equal(useNative({ info, full: false }), false);
-  assert.equal(useNative({ info, sub: 0 }), false); // subtitles: S3b / S4
-  assert.equal(useNative({ info, night: 'night' }), false); // night preset: web engine (S5 rule)
+  assert.equal(useNative({ info, sub: 0 }), false); // subtitles: npVer 2+
+  assert.equal(useNative({ info, night: 'night' }), false); // night preset: web engine (before npVer 4)
   assert.equal(useNative({ info, night: 'off', av: 100 }), false); // A/V delay
-  assert.equal(useNative({ info, ao: true }), false); // audio only: S3b
+  assert.equal(useNative({ info, ao: true }), false); // audio only: npVer 2+
   assert.equal(useNative({ info, night: 'off', av: 0, sub: -1 }), true);
   assert.deepEqual(['direct', 'remux', 'transcode'].map(fmtOf), ['file', 'hls', 'hls']);
 });
@@ -74,7 +74,7 @@ test('facade: open sends a path only with fmt + id, page goes transparent, stop 
   assert.equal(v.open({ path: '/api/vod/movies/5/play?mode=auto&v=ab&cap=x', kind: 'movie', fmt: 'file', startMs: 61234.4, title: 'T' }), true);
   assert.deepEqual(app.sent[0], {
     cmd: 'open', path: '/api/vod/movies/5/play?mode=auto&v=ab&cap=x', kind: 'movie', fmt: 'file', startMs: 61234,
-    live: false, latency: null, audio: null, text: null, title: 'T', id: v.id, rep: null, // dev120: rep (S3b)
+    live: false, latency: null, audio: null, text: null, title: 'T', id: v.id, rep: null, // dev120: rep
   });
   assert.ok(v.id > 0);
   assert.ok(doc.cls.has('np'));

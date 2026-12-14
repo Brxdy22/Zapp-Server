@@ -5,7 +5,7 @@ import { npLive, natOk } from './livegate.js';
 import { liveOpen, natWin, errAct, reopen, PAUSE_MS, TRIES } from './livenp.js';
 import { NativeVideo } from './nativeplay.js';
 
-// dev125 (F9 S9, APK 0.9.0 = npVer 7): native live full screen, pure parts + facade live fields
+// dev125 (APK 0.9.0 = npVer 7): native live full screen, pure parts + facade live fields
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const app = (ver = 7, on = true) => ({ np: () => '{"ok":true}', npEnabled: () => on, npVer: () => ver });
 const tiles = (...ids) => [0, 1, 2, 3].map((k) => ({ ch: ids[k] != null ? { id: ids[k] } : null }));

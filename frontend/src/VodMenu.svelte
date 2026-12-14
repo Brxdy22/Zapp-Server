@@ -163,7 +163,7 @@
       {#if sub === k && !side}{@render subList(k)}{/if}
     {/each}
     {#if onsaverow && idx}
-      <!-- dev111 (F3): this filter as a smart row on Home (name dialog in the grid page) -->
+      <!-- dev111: this filter as a smart row on Home (name dialog in the grid page) -->
       <hr />
       <button role="menuitem" class="row" data-saverow onclick={() => (onclose(true), onsaverow())}>
         <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h12M2 8h7M2 12.5h7M12 9.5v5M9.5 12h5" /></svg>

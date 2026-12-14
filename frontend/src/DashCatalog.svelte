@@ -471,7 +471,7 @@
     {/each}
     {#if becN.every((n) => n === 0)}<p class="muted small shelf-void">{t('dash.cat.becauseNone')}</p>{/if}
   {:else if id === 'smart'}
-    <!-- dev111 (F3): the profile's saved smart rows, saved order; none (or all empty): the locked box hides -->
+    <!-- dev111: the profile's saved smart rows, saved order; none (or all empty): the locked box hides -->
     {@const sr = smartShown(smartRows())}
     <div class="smartbox" class:shelf-void={!sr.length}>
       {#each sr as r (r.id)}<SmartRow row={r} />{/each}
@@ -480,7 +480,7 @@
   {:else if id === 'collections'}
     <Shelf id="collections" idle />
   {:else if id === 'trakt'}
-    <!-- dev116 (F7): linked profiles only (P.trakt from /api/profiles); else nothing asked, the locked box hides -->
+    <!-- dev116: linked profiles only (P.trakt from /api/profiles); else nothing asked, the locked box hides -->
     {#if PF.trakt === 2}
       {#await import('./trakt.svelte.js') then T}<Shelf id="trakt" idList={T.TK} empty={t('catalog.box.traktNone')} idle />{/await}
     {:else}<p class="muted small shelf-void">{t('catalog.box.traktDesc')}</p>{/if}

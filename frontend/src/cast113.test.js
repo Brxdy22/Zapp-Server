@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 
-// dev113 (F5): Cast / AirPlay on the web
+// dev113: Cast / AirPlay on the web
 test('web live tiles allow remote playback; the TV keeps it off', () => {
   const p = src('./Player.svelte');
   assert.doesNotMatch(p, /controlslist="[^"]*noremoteplayback/); // no fixed noremoteplayback any more

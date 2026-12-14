@@ -345,7 +345,7 @@ def gap_wait(closed: dict, account, now: float, same=None, gap: float = GAP) -> 
 class HlsJob:
     def __init__(self, vod, src: Source, mode: str, info: dict, start: int, audio: int = 0, sk=None, ac: str = "aac"):
         self.vod = vod
-        self.ac = ac  # dev126 (F9 S5): audio out: aac (stereo, every web player) | copy | eac3 (native players only)
+        self.ac = ac  # dev126: audio out: aac (stereo, every web player) | copy | eac3 (native players only)
         self.sk = src.mid if sk is None else sk  # session key in Vod.jobs
         self.audio = audio
         self.src = src
@@ -1234,7 +1234,7 @@ class Vod:
         proc = await asyncio.create_subprocess_exec(
             "ffprobe", "-v", "error", *extra, "-show_entries",
             "format=format_name,duration,bit_rate:stream=index,codec_type,codec_name,profile,pix_fmt,channels,width,height"
-            ",color_transfer,color_primaries,avg_frame_rate,r_frame_rate"  # dev118 (F9 S2): fps (native.py)
+            ",color_transfer,color_primaries,avg_frame_rate,r_frame_rate"  # dev118: fps (native.py)
             ":stream_side_data=side_data_type,dv_profile,dv_bl_signal_compatibility_id"  # badges + DV profile
             ":stream_tags=language,title:stream_disposition=default,forced"
             ":chapter=start_time,end_time:chapter_tags=title",  # dev112 skip marks (skipmarks.py), same run

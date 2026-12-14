@@ -1,4 +1,4 @@
-"""dev114 (F6): online subtitle search. Provider (SubDL) through httpx.MockTransport only (no network): query
+"""dev114: online subtitle search. Provider (SubDL) through httpx.MockTransport only (no network): query
 params, fixed hosts / redirects, size caps; zip checks (traversal, packs, caps), decode, SRT -> clean WebVTT; cache
 LRU + picks; key storage never returned / exported / logged; admin + kid gates; routes; info field."""
 import asyncio

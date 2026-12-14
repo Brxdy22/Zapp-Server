@@ -1,4 +1,4 @@
-// dev111 (F3): live smart rows of the profile (P.prefs.smartRows, saved with putPref: P.prefs at once, the server
+// dev111: live smart rows of the profile (P.prefs.smartRows, saved with putPref: P.prefs at once, the server
 // in the background). Read rows() inside $derived / templates (P.prefs is state).
 import { P } from './profiles.svelte.js';
 import { putPref } from './prefput.js';

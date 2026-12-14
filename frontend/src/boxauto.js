@@ -1,4 +1,4 @@
-// dev111 (F3): "auto" layout boxes (Catalog 'smart' = the saved smart rows) also show in a saved custom layout that
+// dev111: "auto" layout boxes (Catalog 'smart' = the saved smart rows) also show in a saved custom layout that
 // predates them, unless the user removed the box (this browser remembers that: removed list). Pure, tested in
 // smartrows.test.js. Inserted after the first anchor present (Continue watching, else the billboard), else first.
 export function withAuto(order, auto, removed = [], anchors = ['continue', 'hero']) {

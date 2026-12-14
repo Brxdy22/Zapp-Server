@@ -1,4 +1,4 @@
-// node --test frontend/src/dvr103.test.js : dev103 DVR S7 series rules: the series dialog's state machine (Cancel
+// node --test frontend/src/dvr103.test.js : dev103 DVR series rules: the series dialog's state machine (Cancel
 // first, New episodes by default, no Create without a title / guide data, Back = Cancel, stop keeps "remove
 // upcoming" on), the rule lookup by title (guide menu: Record series / Stop recording series), the guide header
 // parse, optimistic rule edits, focus after a rule card leaves, and the wiring (Guide hold-OK menu, Toolbox,
@@ -127,7 +127,7 @@ test('wiring: guide menu, toolbox, dialog, recordings row', () => {
   assert.match(dv, /x-zapp-dvr-rules/);
   assert.doesNotMatch(dv, /call\('(POST|DELETE)', ['`]\/api\/dvr\/rules/); // writes + preview: lazy dvrrules.js (dev105: a cut rules header may GET the list)
   assert.match(read('./dvrrules.js'), /\?upcoming=\$\{upcoming \? 1 : 0\}/);
-  assert.doesNotMatch(dv.slice(dv.indexOf('dev103 S7')), /setInterval|setTimeout/); // no polling of its own
+  assert.doesNotMatch(dv.slice(dv.indexOf('dev103 series rules')), /setInterval|setTimeout/); // no polling of its own
 });
 
 test('strings', () => {

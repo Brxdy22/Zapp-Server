@@ -1,4 +1,4 @@
-"""dev111 (F3): smart home rows from saved Refine filters. Row query == grid query (same params, same order, first
+"""dev111: smart home rows from saved Refine filters. Row query == grid query (same params, same order, first
 ROW_N), memo + ETag, kid cap in SQL (and a kind the cap shuts answers empty), prefs smartRows cleaner (types, caps,
 unknown keys dropped, stale values kept quietly), PUT + export/import round trip. No network."""
 import json

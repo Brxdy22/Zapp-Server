@@ -1,4 +1,4 @@
-// dev91 (1.0 plan S7): Settings > EPG time offset control (helpers + the component's a11y / wiring).
+// dev91: Settings > EPG time offset control (helpers + the component's a11y / wiring).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

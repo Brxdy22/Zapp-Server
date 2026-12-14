@@ -448,7 +448,7 @@ export function playIn(i, ch, rebuild = false) {
   if (!video) return;
   P.off = false;
   const cc = liveCc(ch.id); // captions turned on for this channel (session): the full build reads them
-  // dev125 (F9 S9): TV full screen, one tile, TV app with native live (npVer 7): the app's Media3 player (livenative.js)
+  // dev125: TV full screen, one tile, TV app with native live (npVer 7): the app's Media3 player (livenative.js)
   if (TV && natOk({ tv: TV, full: P.full, i, active: P.active, tiles: T, cc, web: NWEB.has(ch.id), app: window.ZappApp })) return natIn(i, ch, rebuild);
   if (r.nv) NL.off(i); // native left (Back to dock, multiview, captions): the app stops, the channel stays registered
   if (!Hls || (cc && !full)) {
@@ -540,7 +540,7 @@ export function playIn(i, ch, rebuild = false) {
       setTimeout(() => h === r.hls && T[i].ch === ch && playIn(i, ch, true), 1000 * r.tries);
     });
     h.on(Hls.Events.MANIFEST_PARSED, (_, d) => (levelsAudioOnly(d?.levels) && audioOnly(), i === P.active && aoStart(h), tryPlay(i, my))); // dev110 audio only: level
-    // dev113 (F5): Safari AirPlay source next to hls.js's MMS (runs after hls.js's own handler, also on recover)
+    // dev113: Safari AirPlay source next to hls.js's MMS (runs after hls.js's own handler, also on recover)
     if (castKind === 'air') h.on(Hls.Events.MEDIA_ATTACHING, () => castAlt(video, src));
     h.loadSource(src);
     h.attachMedia(video);
@@ -601,7 +601,7 @@ function prep(i, ch, rebuild) {
   return ++r.token;
 }
 
-// dev125 (F9 S9): native live (TV only). NL = livenative.js once loaded; NWEB = channels moved to hls.js this session
+// dev125: native live (TV only). NL = livenative.js once loaded; NWEB = channels moved to hls.js this session
 // (native failed on them). An engine switch keeps the registration (same channel, same v= + s=: no release).
 let NL = null;
 const NWEB = new Set();

@@ -1,4 +1,4 @@
-// node --test frontend/src/dvr104.test.js : dev104 DVR S8 disk guard: the 409 disk_low detection, GB text, the low
+// node --test frontend/src/dvr104.test.js : dev104 DVR disk guard: the 409 disk_low detection, GB text, the low
 // flag (Recordings header, Server tab line), the disk dialog's state (Cancel first, Back = Cancel, Record anyway
 // only from its button) and the wiring (confirm_disk re-send, Extend toast, strings).
 import test from 'node:test';

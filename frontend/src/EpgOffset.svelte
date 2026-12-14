@@ -1,5 +1,5 @@
 <script>
-  // Settings > EPG time offset (lazy chunk, dev91 / 1.0 plan S7): minutes per EPG source for a guide whose
+  // Settings > EPG time offset (lazy chunk, dev91): minutes per EPG source for a guide whose
   // times are off (wrong time zone in the source). Saved as the shared setting epgOffsets; the server shifts the
   // guide, now/next and reminders once (guide.py), so web and TV see the same times. One GET on open, one PUT
   // per change (debounced). Web only: TVs may not change settings (devices.DENY).

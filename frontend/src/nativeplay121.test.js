@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { NativeVideo, statsOf, engineWhy, npVer } from './nativeplay.js';
 import { engText, infoRows, statText } from './toolbox.js';
 
-// dev121 (F9 native default, APK 0.8.2 = npVer 3): stats event + toolbox row, web-only reasons said plainly
+// dev121 (native default, APK 0.8.2 = npVer 3): stats event + toolbox row, web-only reasons said plainly
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const EN = JSON.parse(src('./locales/en.json'));
 const get = (k) => k.split('.').reduce((o, x) => o?.[x], EN);

@@ -43,7 +43,7 @@ function tune(g, p) {
   g.gain.gain.value = gain;
 }
 
-// dev110 (F2): A/V sync. The same graph gets a DelayNode (made on the first offset > 0) after the compressor:
+// dev110: A/V sync. The same graph gets a DelayNode (made on the first offset > 0) after the compressor:
 // src -> [comp -> gain] -> [delay] -> out. Both Off on an element with a graph: src straight to the output.
 function wire(g) {
   g.src.disconnect();

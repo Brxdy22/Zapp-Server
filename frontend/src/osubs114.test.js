@@ -1,4 +1,4 @@
-// dev114 (F6): online subtitles: language pick, VodTracks list + direct play, menu entry, lazy chunk wiring.
+// dev114: online subtitles: language pick, VodTracks list + direct play, menu entry, lazy chunk wiring.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

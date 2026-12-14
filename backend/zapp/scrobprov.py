@@ -1,4 +1,4 @@
-"""dev116 (F7): watch-tracking providers (scrobble + watchlist). One small class per provider, chosen by name in
+"""dev116: watch-tracking providers (scrobble + watchlist). One small class per provider, chosen by name in
 PROVIDERS; scrobble.py holds everything else (app key + per-profile tokens, link flow, scrobble queue, watchlist
 cache, routes). Add Simkl later: a class with the same methods (device_code / device_token / refresh / revoke /
 user / scrobble / watchlist / watch_set) and an entry in PROVIDERS.

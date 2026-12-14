@@ -22,7 +22,7 @@ class Recent {
 }
 export const RC = new Recent();
 
-// dev110 (F2): seen time per channel for the guide's "Last watched" sort (up to 300, this browser + profile).
+// dev110: seen time per channel for the guide's "Last watched" sort (up to 300, this browser + profile).
 // Plain object, not state: the guide takes a snapshot when the sort / group changes (no reorder while zapping).
 const SKEY = `zapp.seen${sfx}`;
 export const SEEN = { map: null };

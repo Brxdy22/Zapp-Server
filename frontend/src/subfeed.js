@@ -126,7 +126,7 @@ export function subsOn(video, base, i, vid = '') {
   };
 }
 
-/** dev114 (F6): one whole cached WebVTT file (online subtitle, .../osubs/<id>.vtt) into video: one fetch, all
+/** dev114: one whole cached WebVTT file (online subtitle, .../osubs/<id>.vtt) into video: one fetch, all
  *  cues at once (no polling; works in direct play too). Returns stop(). */
 export function subsFile(video, url) {
   const tt = trackOf(video);

@@ -30,7 +30,7 @@ export function saveNight(p) {
   putPref('night', p);
 }
 
-// dev110 (F2): A/V sync offset (ms of audio delay, avoffset.js), same storage pattern as the night preset
+// dev110: A/V sync offset (ms of audio delay, avoffset.js), same storage pattern as the night preset
 const LSA = 'zapp.avoff' + sfx;
 let localAv;
 export function avPref() {

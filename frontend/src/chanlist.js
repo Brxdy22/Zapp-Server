@@ -1,4 +1,4 @@
-// dev109 (F1): TV "OK = channel list" overlay over the full-screen live video (ChanList.svelte, TV only).
+// dev109: TV "OK = channel list" overlay over the full-screen live video (ChanList.svelte, TV only).
 // Pure parts (chanlist.test.js): group entries, the channels of a group, window slicing (only the rows on
 // screen render, a 1 GB TV stick never builds a 1500-row DOM), moves, number jump, idle timer.
 // The list reuses D.channels (already kid-filtered by the server) and the guide's parsed EPG through

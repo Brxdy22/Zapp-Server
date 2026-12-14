@@ -1,5 +1,5 @@
-"""F9 S7 (0.6-dev124): HDR / Dolby Vision gating in pick_native + hdr_src / hdr_out / hdr_warn, with the REAL caps
-read on the 3 TVs 2026-12-02 (wiki zapp-f9-media3-plan "S1 BUILT"). Fire: `h` empty because its TV was off."""
+"""0.6-dev124: HDR / Dolby Vision gating in pick_native + hdr_src / hdr_out / hdr_warn, with REAL caps read on
+real TV devices. One has an empty `h` (its TV was off: display unknown)."""
 import unittest
 
 from zapp import native as zn
@@ -10,7 +10,7 @@ ONN = ("v:h264,hevc,hevc10,av1,av110,vp9,vp910,mpeg2,dv4,dv5,dv8,dv9,dv10;a:aac,
 SONY = ("v:h264,hevc,hevc10,vp9,vp910,mpeg2,dv4,dv5,dv8,dv9;a:aac,ac3,eac3,dts,dtshd,opus,flac,mp3;"
         "p:ac3,eac3,eac3joc,ac4,dts,dtshd;h:dv,hdr10,hlg;c:mkv,mp4,ts,webm")
 FIRE = "v:h264,hevc,hevc10,vp9,vp910,mpeg2,dv5,dv8,dv9;a:aac,ac3,eac3,opus,mp3;p:;h:;c:mkv,mp4,ts,webm"
-FIRE_ON = FIRE.replace("h:;", "h:hdr10,hdr10p;")  # guess: Samsung TV on (no DV, no HLG listed)
+FIRE_ON = FIRE.replace("h:;", "h:hdr10,hdr10p;")  # guess: its TV on (no DV, no HLG listed)
 SDRTV = FIRE.replace("h:;", "h:hlg;")  # a display that lists some HDR type but not HDR10
 
 

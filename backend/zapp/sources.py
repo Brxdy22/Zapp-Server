@@ -1,4 +1,4 @@
-"""Provider picker for movies and series episodes (0.5 stage C2).
+"""Provider picker for movies and series episodes (0.5).
 
 A title can sit at several M3U accounts (one Dispatcharr relation per account). Which one plays:
   1. the source picked for this title on its page or in the player (memory only: until restart or "Auto");

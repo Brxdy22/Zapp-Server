@@ -1,4 +1,4 @@
-// dev125 (F9 S9): pure rules of native live (livenative.js, lazy TV-only chunk; livenative125.test.js).
+// dev125: pure rules of native live (livenative.js, lazy TV-only chunk; livenative125.test.js).
 import { BEHIND } from './liveseek.js';
 
 export const PAUSE_MS = 15000; // play after a longer pause: fresh open (the server job idles 20 s without loads), as hls.js

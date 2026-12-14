@@ -1,4 +1,4 @@
-// node --test frontend/src/dvr101.test.js : dev101 DVR S6 TV focus pass: focus order of the Recordings page, where
+// node --test frontend/src/dvr101.test.js : dev101 DVR TV focus pass: focus order of the Recordings page, where
 // the focus goes after a card leaves (never <body>), first focus, OK / menu actions per status (kids: Play only),
 // Recordings as a rail page (Back -> rail), and the D-pad wiring of the page, the delete confirm and the consent
 // dialogs (safe default, Back = safe choice, focus trapped, 10-foot type).

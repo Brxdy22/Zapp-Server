@@ -1,7 +1,7 @@
-"""F9 S2 (0.6-dev118): which play mode a native (Media3) TV player should use, from the device's `cap` string.
+"""0.6-dev118: which play mode a native (Media3) TV player should use, from the device's `cap` string.
 
 Pure code, no I/O: the decision reads the probe info the player already has (vod.Vod.info, cached) and the
-`cap=` query param (contract: wiki zapp-f9-media3-plan 3.4 "S1/S2 cap contract (final)").
+`cap=` query param (contract below, final).
 
 cap grammar: `v:tok,..;a:..;p:..;h:..;c:..` (lowercase, chars [a-z0-9:;,], max 512). Unknown sections and
 tokens are ignored, a missing section is empty; malformed / too long / empty = no cap (old behaviour).
@@ -16,17 +16,17 @@ pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy
          dv_unknown, no_h264 / no_aac (ok False)
   audio  pass (bitstream to the sink) | decode (device decoder) | aac (server AAC) | none
   hdr    dv | dvbase (DV played as its HDR10 / HLG / SDR base layer) | hdr10 | hlg | sdr
-  fps    probe frame rate (frame-rate match later, S6) or None; heavy = 4K or >= 25 Mbit/s (low-RAM buffer hint)
-  hdr_src  content format: dv<profile> (dv = profile unknown) | hdr10 | hlg | sdr                       (S7, dev124)
+  fps    probe frame rate (for a later frame-rate match) or None; heavy = 4K or >= 25 Mbit/s (low-RAM buffer hint)
+  hdr_src  content format: dv<profile> (dv = profile unknown) | hdr10 | hlg | sdr                       (dev124)
   hdr_out  what the TV should show: dv | hdr10 | hlg | sdr | tonemap (the HDR type is not in `h`: the box / TV
-           maps it to what the display takes). Empty `h` = unknown display (Fire with the TV off): trust the decoder.
-  ac     audio of the native player's HLS job (remux / transcode; dev126, F9 S5): copy (the device passes or
+           maps it to what the display takes). Empty `h` = unknown display (e.g. a box whose TV is off): trust the decoder.
+  ac     audio of the native player's HLS job (remux / transcode; dev126): copy (the device passes or
          decodes the source AAC / AC-3 / E-AC-3: kept as is, surround + passthrough survive) | eac3 (DTS / TrueHD /
          other multichannel -> E-AC-3 5.1 when the device passes or decodes E-AC-3) | aac (stereo AAC, as before).
          VOD_NATIVE_AUDIO=aac turns copy / eac3 off (old behaviour). Web players never send cap: always aac.
   hdr_warn ''; washed (HDR10 / HLG / DV base transcoded: the server does NOT tone-map -> pale picture) | dvcolors
            (DV without a usable base transcoded: green / purple). Only on transcode.
-Rules (S0 facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, S7):
+Rules (real device facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, dev124):
   DV decoder for the profile + `dv` in `h` -> DV. Else a compatible base layer (compat id 1, 2, 4, 6): profiles
   4 / 8 / 9 / 10 play it in the player (Media3 falls back to the HEVC / AVC / AV1 decoder); profile 7 has no
   Media3 fallback -> HLS remux (mpegts drops the DV config: the player sees plain HEVC = HDR10 base). No base
@@ -170,7 +170,7 @@ def _audio(a: dict, cap: dict) -> str:
     if t in p or (t == "eac3joc" and "eac3" in p):
         return "pass"
     if t in PASS_ONLY:
-        return ""  # DTS / TrueHD: passthrough only (S0: no DTS decoder on Fire, sink without DTS on onn)
+        return ""  # DTS / TrueHD: passthrough only (real devices: some have no DTS decoder, some a sink without DTS)
     if t in d or (t == "eac3joc" and "eac3" in d):
         return "decode"
     return ""
@@ -227,7 +227,7 @@ def _out(kind: str, h: set) -> str:
     if kind == "dv":
         return "dv" if "dv" in h or not h else "tonemap"
     if not h:
-        return kind  # unknown display (empty `h`, e.g. Fire with the TV off): trust the decoder
+        return kind  # unknown display (empty `h`, e.g. a box whose TV is off): trust the decoder
     ok = {"hdr10": ("hdr10", "hdr10p"), "hlg": ("hlg",)}.get(kind, ())
     return kind if any(x in h for x in ok) else "tonemap"
 

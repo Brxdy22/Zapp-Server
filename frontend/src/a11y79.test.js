@@ -1,4 +1,4 @@
-// dev79 (1.0 plan S6): colour token contrast (WCAG AA 4.5:1 small text) in both themes for every accent
+// dev79: colour token contrast (WCAG AA 4.5:1 small text) in both themes for every accent
 // preset, and the focus rings added where a :focus rule removed the outline with nothing in its place.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ const block = (src, head) => {
   return Object.fromEntries([...body.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
 };
 
-test('S6: text, muted, accent and on-accent reach 4.5:1 on every surface, both themes, every accent', () => {
+test('a11y: text, muted, accent and on-accent reach 4.5:1 on every surface, both themes, every accent', () => {
   const app = read('./App.svelte');
   const css = read('./accent.css');
   const themes = { dark: block(app, ':global(:root) {'), light: block(app, ':global(html.light) {') };
@@ -39,7 +39,7 @@ test('S6: text, muted, accent and on-accent reach 4.5:1 on every surface, both t
   }
 });
 
-test('S6: light theme overrides for the fixed warm text colours', () => {
+test('a11y: light theme overrides for the fixed warm text colours', () => {
   for (const [f, sel] of [
     ['SyncDot.svelte', ':global(html.light) .bad .txt'],
     ['Dashboard.svelte', ':global(html.light) .setup li.bad .sv'],
@@ -51,7 +51,7 @@ test('S6: light theme overrides for the fixed warm text colours', () => {
     assert.ok(read('./' + f).includes(sel), `${f} ${sel}`);
 });
 
-test('S6: focus rings where a :focus rule dropped the outline', () => {
+test('a11y: focus rings where a :focus rule dropped the outline', () => {
   const mv = read('./Movies.svelte');
   assert.match(mv, /\.years select:focus:not\(:focus-visible\) \{\s*outline: none;/);
   assert.match(mv, /\.years select:focus-visible \{\s*outline: 2px solid var\(--accent\);/);

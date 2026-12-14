@@ -1,23 +1,23 @@
-// dev119 (F9 S3a): native Media3 engine of the Android TV app (APK 0.8.0+ with window.ZappApp.np), web side.
+// dev119: native Media3 engine of the Android TV app (APK 0.8.0+ with window.ZappApp.np), web side.
 // Lazy chunk: VodPlayer imports it only on a TV whose app has the np bridge and ZappApp.npEnabled() (the per-device
 // "Player: Native (beta)" setting; the gate is inlined there, so a web browser never downloads a byte of this file).
 // NativeVideo is a small <video>-like facade (currentTime, duration, paused, ended, seeking, seekable, buffered,
 // error, play(), pause(), events) so VodPlayer keeps its handlers. The app plays on its own SurfaceView under the
-// transparent page (html.np). Bridge = wiki zapp-f9-media3-plan "S3a bridge contract (final)":
+// transparent page (html.np). Bridge contract:
 //   web -> app: ZappApp.np(JSON {cmd, ...}) -> JSON {ok} | {ok:false, err}; app -> web: window.zappNP.ev(JSON {ev, id, ...}).
 // The app sends state changes at once and the position only every 500 ms while playing (at = its Date.now()); the
 // clock between two position messages is interpolated (pos + (now - at) * rate): no per-frame bridge call, no rAF.
-// dev120 (F9 S3b, APK 0.8.1 = ZappApp.npVer() 2, wiki "S3b bridge contract"): subtitles / audio switch / audio only
+// dev120 (APK 0.8.1 = ZappApp.npVer() 2): subtitles / audio switch / audio only
 // on native: embedded tracks by Exo index (open.audio/text, audio{i}, text{i}; probe order mapped by mapTracks, else
 // Exo's own list), sidecar / online WebVTT drawn here in a DOM overlay (SubLayer: one setTimeout to the next cue
 // boundary, re-armed by the app's events), buffer level from pos.buf, mode{dec,adec}, open.rep (app's final report).
-// dev122 (F9 S5/S10b, APK 0.8.3 = npVer 4, wiki "S5/S10b bridge contract"): night mode + A/V delay run in the app
+// dev122 (APK 0.8.3 = npVer 4): night mode + A/V delay run in the app
 // (Media3 AudioProcessor on PCM): open.night/avdelay + live night{preset}/avdelay{ms}; mode.fx '' | pcm | na.
-// dev123 (F9 S6, APK 0.8.4 = npVer 5, wiki "S6 bridge contract"): frame-rate match in the app: open.fps (server probe)
+// dev123 (APK 0.8.4 = npVer 5): frame-rate match in the app: open.fps (server probe)
 // + mode.afr (off | sys | nofps | none | keep:<hz> | switched:<hz> | failed | '') for the toolbox.
-// dev124 (F9 S7, APK 0.8.5 = npVer 6, wiki "S7 bridge contract"): mode.hout = what the TV really shows
+// dev124 (APK 0.8.5 = npVer 6): mode.hout = what the TV really shows
 // (dv | hdr10 | hlg | sdr | tonemap | '' unknown) for the toolbox HDR row; nothing sent to the app.
-// dev125 (F9 S9, APK 0.9.0 = npVer 7, wiki "S9 bridge contract"): live too (livenative.js): open.live / latency /
+// dev125 (APK 0.9.0 = npVer 7): live too (livenative.js): open.live / latency /
 // latencyMax, pos.edge (the live point in the window, -1 on VOD) and goLive() = {cmd:'live'}.
 import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
@@ -60,7 +60,7 @@ export function npVer(app = globalThis.window?.ZappApp) {
 
 /** Why this start stays on the web engine ('' = native): full (not full screen), plan (server plan not ok), night,
  * av (A/V delay on an APK without npVer 4; dev122: 4+ plays them natively), sub / ao (subtitle / audio only on an APK
- * without npVer 2 = S3a rule). */
+ * without npVer 2 = npVer 1 rule). */
 export function engineWhy({ info, full = true, sub = -1, night = 'off', av = 0, ao = false, ver = 1 } = {}) {
   if (!full) return 'full';
   if (info?.native?.ok !== true) return 'plan';
@@ -75,7 +75,7 @@ export const useNative = (o) => !engineWhy(o);
 export const fxNative = (ver) => ver >= 4;
 /** npVer 5: the app matches the TV refresh rate to open.fps. */
 export const afrNative = (ver) => ver >= 5;
-/** npVer 8 (APK not built yet, wiki "S4 caption style contract"): the app styles its SubtitleView from open.sub. */
+/** npVer 8 (APK not built yet, caption style contract): the app styles its SubtitleView from open.sub. */
 export const subNative = (ver) => ver >= 8;
 /** dev132: npVer 8 (APK 0.9.4): the app draws the picture shape itself (open.aspect + cmd aspect {m}, VOD + live).
  * Older apps answer an unknown command with an error: they never get either. */

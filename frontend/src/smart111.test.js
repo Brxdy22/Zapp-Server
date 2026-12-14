@@ -1,4 +1,4 @@
-// dev111 (F3): smart home rows from saved Refine filters: list ops, filter <-> stored <-> query round trip (the row
+// dev111: smart home rows from saved Refine filters: list ops, filter <-> stored <-> query round trip (the row
 // asks what the grid asks), names, auto layout box, wiring of Movies / VodMenu / DashCatalog / Settings / SmartRow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

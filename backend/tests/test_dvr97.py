@@ -1,4 +1,4 @@
-"""0.6-dev97 DVR stage S3: schedule actions + consent. POST /api/dvr/record (guard verdict first: ok creates, conflict
+"""0.6-dev97 DVR: schedule actions + consent. POST /api/dvr/record (guard verdict first: ok creates, conflict
 409 unless confirm), stop / extend / delete / kid flag (validation, 404 / 409 passthrough, kid_ok merge keeps other
 keys), kids 403 on every new route, slot asks at T-90 (allow stops only that viewer's job; skip / no answer in 60 s
 = start moved 60 s forward, only while scheduled; given up = zapp.skipped + status stopped), a viewer is never

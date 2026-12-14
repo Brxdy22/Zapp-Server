@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { NativeVideo, afrNative, fpsOf } from './nativeplay.js';
 import { afrText, infoRows } from './toolbox.js';
 
-// dev123 (F9 S6, APK 0.8.4 = npVer 5, wiki "S6 bridge contract"): frame-rate match in the app (open.fps, mode.afr)
+// dev123 (APK 0.8.4 = npVer 5): frame-rate match in the app (open.fps, mode.afr)
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const EN = JSON.parse(src('./locales/en.json'));
 const get = (k) => k.split('.').reduce((o, x) => o?.[x], EN);

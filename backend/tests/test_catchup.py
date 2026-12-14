@@ -1,4 +1,4 @@
-"""0.6-dev42 catch-up stage 0: per-channel is_catchup / catchup_days kept from the one channel list call,
+"""0.6-dev42 catch-up: per-channel is_catchup / catchup_days kept from the one channel list call,
 counted once per refresh for the Server tab. No schema change (lives in the channels cache JSON). No network."""
 import asyncio
 import json

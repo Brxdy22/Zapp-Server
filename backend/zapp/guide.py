@@ -5,7 +5,7 @@ Fetches -1 h..+26 h once; requests inside that span are trimmed from the cache, 
 each trimmed window is encoded + gzipped once per minute (Body).
 Later days (dev58 day pills): one Dispatcharr fetch per asked range, kept in memory only (LRU,
 30 min TTL, stale served on error), one fetch at a time, never written to SQLite.
-dev91 (S7) per-source EPG time offset: Settings key epgOffsets {EPG source id: minutes}. self.data / chunks stay
+dev91 per-source EPG time offset: Settings key epgOffsets {EPG source id: minutes}. self.data / chunks stay
 as Dispatcharr sent them; view() shifts a channel's programmes by its EPG source's offset ONCE per data object
 and offsets version (cached), so every /api/guide body (grid, now/next, TV) and /api/reminders (chan_off) see
 the same times. No offsets set: view() is the data itself, no extra work or request. With offsets set the fetch

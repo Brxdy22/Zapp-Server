@@ -1,5 +1,4 @@
-// dev125 (F9 S9): live full screen on the TV app's native Media3 player (APK 0.9.0 = ZappApp.npVer() 7, wiki
-// zapp-f9-media3-plan "S9 bridge contract"). Lazy TV-only chunk: player.svelte.js imports it only after its gate
+// dev125: live full screen on the TV app's native Media3 player (APK 0.9.0 = ZappApp.npVer() 7). Lazy TV-only chunk: player.svelte.js imports it only after its gate
 // (livegate.js natOk: TV, full screen, one tile, captions off, Native on, npVer 7), so a web browser never fetches it.
 // The sound tile's <video> stays mounted and empty (hidden under html.np, the app draws under the transparent page);
 // a NativeVideo facade (nativeplay.js) per tile drives the app: open per channel (zap = a new open on the warm

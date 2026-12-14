@@ -380,7 +380,7 @@
   const inChip = (c, g) =>
     g == null || g === FAV ? inGroup(c, g) : isColl(g) ? !!collMap.get(g)?.has(c.uuid) : chipOf(chipSet.of, c.group_id) === g;
 
-  // dev110 (F2): custom order (Favourites / collections, Settings) and the Last watched sort. The seen times are a
+  // dev110: custom order (Favourites / collections, Settings) and the Last watched sort. The seen times are a
   // snapshot taken when the sort or group changes: zapping never reorders the list under the D-pad / CH+/-.
   const arr = $derived.by(() => {
     const sort = CO.sort;
@@ -746,7 +746,7 @@
     else location.hash = h;
   }
 
-  // dev109 (F1): the TV channel list (ChanList.svelte) over full-screen video reads the guide's group (to open
+  // dev109: the TV channel list (ChanList.svelte) over full-screen video reads the guide's group (to open
   // on it), sets it after a tune from another group (CH+/- walk that group then; the search clears), and the
   // programme airing now from the parsed EPG (memoized per channel; Today view only, else none). No fetch.
   $effect(() => {
@@ -764,7 +764,7 @@
     return () => (zap.group = zap.setGroup = zap.now = null);
   });
 
-  // dev110 (F2): web channel number entry (same state machine as the TV, numentry.js): digits on the Live page
+  // dev110: web channel number entry (same state machine as the TV, numentry.js): digits on the Live page
   // gather top right with the matching channel, 1.5 s after the last one (or Enter) it plays; Esc cancels. Not
   // while typing, in a dialog / menu, or in multiview (1-4 pick a tile there). TV: tvnum.js (everywhere).
   $effect(() => {
@@ -915,7 +915,7 @@
       else if (m.rec) items.push({ label: tt('guide.recStop'), run: () => stopRec(m.id) });
       else items.push({ label: tt('guide.recCancel'), run: () => cancelRec(m.id) });
     }
-    // dev103 S7: Record series (a Dispatcharr series rule on this channel), or Stop recording series when one exists
+    // dev103: Record series (a Dispatcharr series rule on this channel), or Stop recording series when one exists
     if (DV.ok && seriesOk(prog)) {
       const rule = ruleOf(prog.title, ch.id);
       if (rule) items.push({ label: tt('guide.recSeriesStop'), run: () => openSeries({ stop: rule, title: rule.title, ch: ch.id }) });
@@ -1145,7 +1145,7 @@
     {/each}
   </div>
   {/if}
-  <!-- dev110 (F2): sort Number (default / custom order) <-> Last watched (this browser's seen times) -->
+  <!-- dev110: sort Number (default / custom order) <-> Last watched (this browser's seen times) -->
   <button
     class="mode sortb"
     class:on={CO.sort === 'last'}

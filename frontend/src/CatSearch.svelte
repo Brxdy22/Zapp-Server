@@ -285,7 +285,7 @@
     font: inherit;
     font-size: 14px;
   }
-  /* inset 2px ring (border + shadow): the 1px border colour alone was too thin to see (S6) */
+  /* inset 2px ring (border + shadow): the 1px border colour alone was too thin to see */
   input:focus {
     outline: none;
     border-color: var(--accent);

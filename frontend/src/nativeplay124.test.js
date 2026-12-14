@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { NativeVideo } from './nativeplay.js';
 import { hdrText, infoRows } from './toolbox.js';
 
-// dev124 (F9 S7, APK 0.8.5 = npVer 6): toolbox HDR row from info.native (hdr_src / hdr_out / hdr_warn) + mode.hout
+// dev124 (APK 0.8.5 = npVer 6): toolbox HDR row from info.native (hdr_src / hdr_out / hdr_warn) + mode.hout
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const EN = JSON.parse(src('./locales/en.json'));
 const get = (k) => k.split('.').reduce((o, x) => o?.[x], EN);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { subCss, applySub, SUB_SIZES } from './substyle.js';
 import { NativeVideo, subNative, subOf } from './nativeplay.js';
 
-// dev126 (F9 S4): subtitle size / background setting, server subtitles for an embedded track on native direct
+// dev126: subtitle size / background setting, server subtitles for an embedded track on native direct
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const EN = JSON.parse(src('./locales/en.json'));
 

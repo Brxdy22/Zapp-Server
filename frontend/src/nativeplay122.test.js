@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { NativeVideo, engineWhy, fxNative } from './nativeplay.js';
 import { engText } from './toolbox.js';
 
-// dev122 (F9 S5/S10b, APK 0.8.3 = npVer 4, wiki "S5/S10b bridge contract"): night mode + A/V delay run in the app
+// dev122 (APK 0.8.3 = npVer 4): night mode + A/V delay run in the app
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const EN = JSON.parse(src('./locales/en.json'));
 const get = (k) => k.split('.').reduce((o, x) => o?.[x], EN);

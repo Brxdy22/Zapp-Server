@@ -1,16 +1,16 @@
 <script>
-  // dev100 DVR S5: the Recordings page (#/recordings, lazy chunk, strings 'recs'). One GET /api/dvr/recordings
+  // dev100 DVR: the Recordings page (#/recordings, lazy chunk, strings 'recs'). One GET /api/dvr/recordings
   // (server list cached 10 s, content ETag -> a re-read is a 304), three groups: In progress (progress bar), Recorded,
   // Scheduled; CAP cards each, then "More". Writes go through dvr.svelte.js (in-flight guard, one toast host) and
   // edit the page's own list at once (optimistic); the server list follows. Kid profiles: the server sends kid OK
   // rows only and refuses writes, so the page shows Play only (no toggles, no disk facts).
-  // dev101 S6 (TV, D-pad only): each group is one row of cards (like Home rows; the row scrolls to keep the focused
+  // dev101 (TV, D-pad only): each group is one row of cards (like Home rows; the row scrolls to keep the focused
   // card in view), one focus stop per card (its picture button). OK = Play (scheduled / no file: the action menu),
   // hold OK / menu key (web: right-click) = the action menu (ActMenu: Play, Stop, Cancel, Extend +30, Kids, Delete).
   // First focus: first card of In progress, else Recorded, else Scheduled, else the header. A card that leaves
   // (delete / cancel) hands focus to the next card (reclist nextFocus), a card that moves group (stop) keeps it.
   // Nothing runs per key press here: tvnav.js moves the focus, the page only reacts to OK / hold / edits.
-  // dev103 S7: a "Series rules" row (main profile only; GET /api/dvr/rules read with the list, never polled on its
+  // dev103: a "Series rules" row (main profile only; GET /api/dvr/rules read with the list, never polled on its
   // own): title, mode, channel, upcoming / recorded counts; Delete rule (confirm: Cancel first, "also remove
   // upcoming" on). TV: one focus stop per rule card, OK / hold OK = its menu, focus after delete = next / previous
   // rule card, else the last recording card, else the header.

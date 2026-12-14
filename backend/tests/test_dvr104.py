@@ -1,4 +1,4 @@
-"""0.6-dev104 DVR stage S8: disk guard. Fake shutil.disk_usage (no real disk), fake Dispatcharr (test_dvr103.FakeR):
+"""0.6-dev104 DVR: disk guard. Fake shutil.disk_usage (no real disk), fake Dispatcharr (test_dvr103.FakeR):
 - free space read once per DISK_TTL s for every caller (status, Recordings header, write checks);
 - POST /api/dvr/record, POST /api/dvr/rules and POST /api/dvr/{id}/extend refuse with 409 {error: disk_low, free_gb,
   min_gb} below dvrMinFreeGb, nothing written; confirm_disk=true goes on; above the threshold nothing changes;

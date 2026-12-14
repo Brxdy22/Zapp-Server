@@ -1,4 +1,4 @@
-// node --test frontend/src/chanlist.test.js (dev109 F1: TV channel list over full-screen video)
+// node --test frontend/src/chanlist.test.js (dev109: TV channel list over full-screen video)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

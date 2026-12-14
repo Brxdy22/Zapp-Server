@@ -1,4 +1,4 @@
-// dev91 (1.0 plan S7) Settings > EPG time offset (pure, tested): minutes per EPG source, -720..+720, 0 = none.
+// dev91 Settings > EPG time offset (pure, tested): minutes per EPG source, -720..+720, 0 = none.
 // The server shifts the guide once (backend guide.py); this only edits the shared setting epgOffsets.
 
 export const MAX = 720; // same as backend settings.OFF_MAX

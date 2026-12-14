@@ -1,6 +1,6 @@
-"""dev140 Live now + score chips (plan: wiki zapp-live-now-scores-plan).
+"""dev140 Live now + score chips.
 
-Map: Teamarr GET /api/v1/channels/managed (TEAMARR_URL, no auth, e.g. http://127.0.0.1:9195; 1.0-rc1: default
+Map: Teamarr GET /api/v1/channels/managed (TEAMARR_URL, no auth, e.g. http://teamarr:9195; 1.0-rc1: default
 empty = feature off: no Teamarr and no ESPN request ever, Live now = event channels by tvg_id, no scores) = Dispatcharr channel id <-> event (provider, league, sport, teams, start). Read at most every MAP_TTL,
 off the request path (stale served while refreshing; a channel list refresh asks for a new read). Never loaded
 (Teamarr down) = fallback list from channel tvg_id "teamarr-event-*" without scores.

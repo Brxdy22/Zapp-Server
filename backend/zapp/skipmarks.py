@@ -1,4 +1,4 @@
-"""dev112 (F4): skip intro / recap / credits marks for movies and episodes.
+"""dev112: skip intro / recap / credits marks for movies and episodes.
 
 Source: the container CHAPTERS the VOD probe already reads (vod._probe asks ffprobe for chapter start/end/title in
 the same run: no extra open of the source, no extra probe). chapters() keeps only chapters whose title names a
@@ -7,7 +7,7 @@ GET /api/vod/{movies|episodes}/<id>/marks (cached probe only: never probes, neve
 Titles probed before dev112 have no "marks" key: none until their next probe (refresh / source switch).
 
 Recordings: Dispatcharr's comskip runs in "cut" mode here (ads cut out of the MKV, the EDL deleted) and exposes no
-EDL or ranges through its API, so there are no ad ranges to skip (see wiki zapp-post-dvr-plan F4).
+EDL or ranges through its API, so there are no ad ranges to skip.
 
 Per series learned intro (prefs skipLearn, profiles.py): {"<series id>:<season>": [start, end]} seconds, written by
 the player when the viewer presses Skip intro; clean_learn() validates and caps it.

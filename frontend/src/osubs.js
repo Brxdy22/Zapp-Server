@@ -1,4 +1,4 @@
-// dev114 (F6): online subtitle search, pure helpers (no DOM). Tested by osubs114.test.js.
+// dev114: online subtitle search, pure helpers (no DOM). Tested by osubs114.test.js.
 import { norm } from './tracks.js';
 
 export const LKEY = 'zapp.oslang'; // last language picked in the search dialog (this browser)

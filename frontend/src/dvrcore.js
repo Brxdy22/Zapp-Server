@@ -1,4 +1,4 @@
-// dev97 DVR S3: pure helpers (node tested). Guide markers come as one small header beside the guide body
+// dev97 DVR: pure helpers (node tested). Guide markers come as one small header beside the guide body
 // (X-Zapp-Dvr: [[ch, start, end, id, recording 0/1], ...], Unix s); no header = DVR not usable here (kid profile,
 // Dispatcharr down, old server): every DVR action stays hidden.
 export const ASK_POLL = 15000; // ms between slot ask reads while a start is near
@@ -164,7 +164,7 @@ export function conflictText(cf) {
   return { kind: 'full', n: Number.isInteger(cf?.used) ? cf.used : 0 };
 }
 
-// ---------- dev104 S8 disk guard ----------
+// ---------- dev104 disk guard ----------
 // The server refuses a new recording / series rule / extend below the dvrMinFreeGb setting with 409 {error:
 // 'disk_low', free_gb, min_gb}; the disk dialog (kind 'disk', Cancel default) re-sends with confirm_disk: true.
 /** A call() answer is the disk guard's refusal. */
@@ -176,14 +176,14 @@ export const diskInfo = (d) => ({ free: fmtGb(d?.free_gb), min: Number.isFinite(
 /** /api/dvr/status or /api/dvr/recordings body: free space below the warning threshold (old server: never). */
 export const diskWarn = (d) => d?.low === true;
 
-// ---------- dev99 S4 playback ----------
+// ---------- dev99 playback ----------
 export const REC_DONE = ['completed', 'stopped', 'interrupted']; // with a file: plays (server flag `play`)
 /** A recordings list item can be played now: in progress, or finished with a file. */
 export const recPlayable = (it) => !!it && (it.status === 'recording' || (REC_DONE.includes(it.status) && it.play !== false));
 /** Hash of the recording player (full page, VodPlayer kind 'rec'). */
 export const recHash = (id) => `#/vod/rec/${Number(id)}/play`;
 
-// ---------- dev103 S7 series rules ----------
+// ---------- dev103 series rules ----------
 // Guide header X-Zapp-Dvr-Rules: [[title, ch or 0, id, mode, title_mode], ...] (absent = keep what we have).
 /** Header text -> [{title, ch, id, mode, tm}], or null when absent / junk. */
 export function parseRules(h) {

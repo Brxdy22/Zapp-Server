@@ -1,5 +1,5 @@
 <script>
-  // dev111 (F3): name of a smart home row (Save as home row from Refine, or Rename in Settings). Lazy chunk, strings
+  // dev111: name of a smart home row (Save as home row from Refine, or Rename in Settings). Lazy chunk, strings
   // 'smart'. One text field prefilled with a name made from the filter, so a TV remote saves with no typing: TV
   // focus starts on Save (OK on the field opens the on-screen keyboard, tvnav.js). role=dialog aria-modal: tvnav
   // keeps the D-pad inside; Tab wraps here on the web. Esc / TV Back / Cancel closes; focus goes back where it was.

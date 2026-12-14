@@ -39,26 +39,26 @@ class Base(unittest.TestCase):
 
 class Tiers(Base):
     def test_tmdb_tier(self):
-        put(self.c, "movies", 1, "Dune", 2021, 10, OLD)
-        put(self.c, "movies", 101, "Dune", 2021, 10)
+        put(self.c, "movies", 1, "Sandreach", 2021, 10, OLD)
+        put(self.c, "movies", 101, "Sandreach", 2021, 10)
         put(self.c, "movies", 102, "Other", 2021, 11)
         st = self.run_()
         self.assertEqual((st["tmdb"], st["mapped"]), (1, 1))
         self.assertEqual(rows(self.c, "SELECT old, new, how FROM vod_remap"), [(1, 101, "tmdb")])
 
     def test_tmdb_copies_narrowed_by_name_then_quality(self):
-        put(self.c, "movies", 1, "Dune 4K", 2021, 10, OLD, q="4K")
-        put(self.c, "movies", 2, "Dune", 2021, 10, OLD)
-        put(self.c, "movies", 101, "Dune 4K", 2021, 10, q="4K")
-        put(self.c, "movies", 102, "Dune", 2021, 10)
-        put(self.c, "movies", 103, "Dune Part Two", 2021, 10)  # other name, same tmdb (bad Dispatcharr match)
+        put(self.c, "movies", 1, "Sandreach 4K", 2021, 10, OLD, q="4K")
+        put(self.c, "movies", 2, "Sandreach", 2021, 10, OLD)
+        put(self.c, "movies", 101, "Sandreach 4K", 2021, 10, q="4K")
+        put(self.c, "movies", 102, "Sandreach", 2021, 10)
+        put(self.c, "movies", 103, "Sandreach Part Two", 2021, 10)  # other name, same tmdb (bad Dispatcharr match)
         self.run_()
         self.assertEqual(dict(rows(self.c, "SELECT old, new FROM vod_remap")), {1: 101, 2: 102})
 
     def test_tmdb_ambiguous_skips_and_never_falls_to_name(self):
-        put(self.c, "movies", 1, "Dune", 2021, 10, OLD)
-        put(self.c, "movies", 101, "Dune", 2021, 10)
-        put(self.c, "movies", 102, "Dune", 2021, 10)
+        put(self.c, "movies", 1, "Sandreach", 2021, 10, OLD)
+        put(self.c, "movies", 101, "Sandreach", 2021, 10)
+        put(self.c, "movies", 102, "Sandreach", 2021, 10)
         self.c.execute("INSERT INTO watchlater (profile_id, kind, id, added) VALUES (1, 'movie', 1, 5)")
         st = self.run_()
         self.assertEqual((st["ambiguous"], st["mapped"], st["pending"]), (1, 0, 1))
@@ -66,21 +66,21 @@ class Tiers(Base):
         self.assertEqual(rows(self.c, "SELECT old, new, how FROM vod_remap"), [(1, None, "pending")])
 
     def test_name_year_tier(self):
-        put(self.c, "movies", 1, "Heat", 1995, None, OLD)
-        put(self.c, "movies", 2, "Heat", 1986, None, OLD)
-        put(self.c, "movies", 101, "HEAT", 1995)
-        put(self.c, "movies", 102, "Heat", 2023)  # remake: other year, no match for 2
+        put(self.c, "movies", 1, "Kettle", 1995, None, OLD)
+        put(self.c, "movies", 2, "Kettle", 1986, None, OLD)
+        put(self.c, "movies", 101, "KETTLE", 1995)
+        put(self.c, "movies", 102, "Kettle", 2023)  # remake: other year, no match for 2
         self.run_()
         self.assertEqual(dict(rows(self.c, "SELECT old, new FROM vod_remap WHERE new IS NOT NULL")), {1: 101})
 
     def test_name_tier_never_takes_another_tmdb_title(self):
-        put(self.c, "movies", 1, "Heat", 1995, 949, OLD)
-        put(self.c, "movies", 101, "Heat", 1995, 5555)
-        put(self.c, "movies", 102, "Heat", 1995, None)
+        put(self.c, "movies", 1, "Kettle", 1995, 949, OLD)
+        put(self.c, "movies", 101, "Kettle", 1995, 5555)
+        put(self.c, "movies", 102, "Kettle", 1995, None)
         self.run_()  # 101 (tmdb 5555) is another film; 102 (no tmdb id) can be this one
         self.assertEqual(rows(self.c, "SELECT old, new, how FROM vod_remap"), [(1, 102, "name")])
         self.c.execute("DELETE FROM vod_remap")
-        put(self.c, "movies", 102, "Heat", 1995, None, seen=1)  # gone: only the other-tmdb title is left
+        put(self.c, "movies", 102, "Kettle", 1995, None, seen=1)  # gone: only the other-tmdb title is left
         self.run_()
         self.assertNotIn(1, dict(rows(self.c, "SELECT old, new FROM vod_remap")))
 
@@ -94,12 +94,12 @@ class Tiers(Base):
         self.assertEqual(rows(self.c, "SELECT id FROM watchlater"), [(1,)])
 
     def test_keys(self):
-        self.assertEqual(remap.nkey(_sname("Doctor.Who.The.Giggle.2023"), 2023), "doctor who the giggle")
-        self.assertEqual(remap.nkey(_sname("Doctor Who: The Giggle", 2023), 2023), "doctor who the giggle")
-        self.assertEqual(remap.nkey(_sname("Blade Runner 2049", 2017), 2017), "blade runner 2049")
-        self.assertEqual(remap.nkey(_sname("1917", 2019), 2019), "1917")
-        self.assertEqual(remap.name_keys("Doctor.Who.The.Giggle.2023"),
-                         [("doctor who the giggle", 2023), ("doctor who the giggle 2023", None)])
+        self.assertEqual(remap.nkey(_sname("Captain.Blue.The.Riddle.2023"), 2023), "captain blue the riddle")
+        self.assertEqual(remap.nkey(_sname("Captain Blue: The Riddle", 2023), 2023), "captain blue the riddle")
+        self.assertEqual(remap.nkey(_sname("Chrome Courier 2061", 2017), 2017), "chrome courier 2061")
+        self.assertEqual(remap.nkey(_sname("1791", 2019), 2019), "1791")
+        self.assertEqual(remap.name_keys("Captain.Blue.The.Riddle.2023"),
+                         [("captain blue the riddle", 2023), ("captain blue the riddle 2023", None)])
 
 
 def seed_user(c):
@@ -110,11 +110,11 @@ def seed_user(c):
         c.execute("INSERT INTO watchlater (profile_id, kind, id, added) VALUES (?, 'series', 5, 6)", (pid,))
     c.execute("INSERT INTO liked (profile_id, kind, id, added) VALUES (1, 'movie', 1, 5), (1, 'series', 5, 5)")
     c.execute("INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) VALUES "
-              "(1, 'movie', 1, NULL, 'Dune', 50, 100, 30), (1, 'movie', 101, NULL, 'Dune', 10, 100, 20), "
-              "(2, 'movie', 1, NULL, 'Dune', 70, 100, 10), (2, 'movie', 101, NULL, 'Dune', 20, 100, 40), "
+              "(1, 'movie', 1, NULL, 'Sandreach', 50, 100, 30), (1, 'movie', 101, NULL, 'Sandreach', 10, 100, 20), "
+              "(2, 'movie', 1, NULL, 'Sandreach', 70, 100, 10), (2, 'movie', 101, NULL, 'Sandreach', 20, 100, 40), "
               "(1, 'episode', 900, 5, 'Show · S1 E2 · Two', 5, 50, 30)")
     c.execute("INSERT INTO plays (kind, item, name, start, stop, secs, sid, profile_id) VALUES "
-              "('movie', '1', 'Dune', 1, 2, 60, NULL, 1), ('episode', '900', 'Show · S1 E2 · Two', 1, 2, 60, 5, 1), "
+              "('movie', '1', 'Sandreach', 1, 2, 60, NULL, 1), ('episode', '900', 'Show · S1 E2 · Two', 1, 2, 60, 5, 1), "
               "('live', '1', 'Chan 1', 1, 2, 60, NULL, 1)")
     c.execute("INSERT INTO history_hidden (profile_id, kind, item, at) VALUES (1, 'movie', 1, 9)")
     c.execute("INSERT INTO meta (key, value) VALUES ('cw.hidden', ?)",
@@ -131,8 +131,8 @@ def seed_user(c):
 class Tables(Base):
     def setUp(self):
         super().setUp()
-        put(self.c, "movies", 1, "Dune", 2021, 10, OLD)
-        put(self.c, "movies", 101, "Dune", 2021, 10)
+        put(self.c, "movies", 1, "Sandreach", 2021, 10, OLD)
+        put(self.c, "movies", 101, "Sandreach", 2021, 10)
         put(self.c, "series", 5, "Show", 2010, 77, OLD)
         put(self.c, "series", 105, "Show", 2010, 77)
         seed_user(self.c)
@@ -189,7 +189,7 @@ class Tables(Base):
     def test_noop_run(self):
         c = db.connect(Path(self.tmp.name) / "empty")
         try:
-            put(c, "movies", 1, "Dune", 2021, 10)
+            put(c, "movies", 1, "Sandreach", 2021, 10)
             st = remap.run(c, "movie", NEW)
             self.assertEqual((st["stale"], st["mapped"], st["rows"]), (0, 0, {}))
             self.assertEqual(rows(c, "SELECT count(*) FROM vod_remap"), [(0,)])
@@ -200,18 +200,18 @@ class Tables(Base):
 class Rescue(Base):
     def test_orphans_by_name_once_and_known(self):
         c = self.c
-        put(c, "movies", 101, "Doctor Who: The Giggle", 2023)
-        put(c, "movies", 102, "The Cat in the Hat", 2003)
-        put(c, "movies", 103, "The Cat in the Hat", 1971)
-        put(c, "movies", 104, "Matrix", 1999)
-        put(c, "series", 205, "Reacher", 2022)
+        put(c, "movies", 101, "Captain Blue: The Riddle", 2023)
+        put(c, "movies", 102, "The Fox in the Box", 2003)
+        put(c, "movies", 103, "The Fox in the Box", 1971)
+        put(c, "movies", 104, "Lattice", 1999)
+        put(c, "series", 205, "Gravelmoor", 2022)
         c.execute("INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) VALUES "
-                  "(1, 'movie', 1, NULL, 'Doctor.Who.The.Giggle.2023', 5, 50, 1), "
-                  "(1, 'movie', 2, NULL, 'The Cat in the Hat', 5, 50, 1), "
-                  "(1, 'episode', 900, 55, 'Reacher · S3 E1 · Persuader', 5, 50, 1)")
+                  "(1, 'movie', 1, NULL, 'Captain.Blue.The.Riddle.2023', 5, 50, 1), "
+                  "(1, 'movie', 2, NULL, 'The Fox in the Box', 5, 50, 1), "
+                  "(1, 'episode', 900, 55, 'Gravelmoor · S3 E1 · Lockpicker', 5, 50, 1)")
         c.execute("INSERT INTO watchlater (profile_id, kind, id, added) VALUES (1, 'movie', 3, 1), (1, 'movie', 4, 1)")
         c.execute("INSERT INTO cache (key, value, fetched) VALUES ('vodinfo:3', ?, 1)",
-                  (json.dumps({"id": 3, "name": "The Matrix", "year": 1999}),))
+                  (json.dumps({"id": 3, "name": "The Lattice", "year": 1999}),))
         c.commit()
         st = self.run_("movie")
         self.assertEqual((st["orphans"], st["rescued"]), (4, 2))  # 1 by name+year, 3 by the info cache
@@ -221,7 +221,7 @@ class Rescue(Base):
         self.assertEqual(rows(c, "SELECT sid FROM resume WHERE kind='episode'"), [(205,)])
         # once: a later orphan is not rescued by name...
         c.execute("INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) VALUES "
-                  "(1, 'movie', 6, NULL, 'Matrix', 5, 50, 1)")
+                  "(1, 'movie', 6, NULL, 'Lattice', 5, 50, 1)")
         c.commit()
         self.assertEqual(self.run_("movie")["rescued"], 0)
         # ...but an id the remap knows is (a stale client wrote the old id again)
@@ -233,13 +233,13 @@ class Rescue(Base):
 
     def test_pending_title_matched_later(self):
         c = self.c
-        put(c, "movies", 1, "Dune", 2021, 10, OLD)
+        put(c, "movies", 1, "Sandreach", 2021, 10, OLD)
         c.execute("INSERT INTO watchlater (profile_id, kind, id, added) VALUES (1, 'movie', 1, 1)")
         c.commit()
         self.assertEqual(self.run_()["pending"], 1)
         c.execute("DELETE FROM movies WHERE seen < ?", (NEW,))  # the build deletes the stale row
         c.commit()
-        put(c, "movies", 300, "Dune", 2021, 10, seen=300.0)  # a later build: back under a new id
+        put(c, "movies", 300, "Sandreach", 2021, 10, seen=300.0)  # a later build: back under a new id
         st = remap.run(c, "movie", 300.0)
         self.assertEqual(st["tmdb"], 1)
         self.assertEqual(rows(c, "SELECT id FROM watchlater"), [(300,)])
@@ -305,14 +305,14 @@ class Build(unittest.IsolatedAsyncioTestCase):
                 await cat.close()
                 seen = []
                 cat.on_remap.append(lambda k, st: seen.append((k, st["mapped"])))
-                dc.rows = [{"id": 1, "name": "Dune", "year": 2021, "tmdb_id": "10"},
-                           {"id": 2, "name": "Heat", "year": 1995}]
+                dc.rows = [{"id": 1, "name": "Sandreach", "year": 2021, "tmdb_id": "10"},
+                           {"id": 2, "name": "Kettle", "year": 1995}]
                 await cat._build()
                 conn.execute("INSERT INTO watchlater (profile_id, kind, id, added) VALUES (1, 'movie', 1, 1), "
                              "(1, 'movie', 2, 2)")
                 conn.commit()
-                dc.rows = [{"id": 11, "name": "Dune", "year": 2021, "tmdb_id": "10"},
-                           {"id": 12, "name": "Heat", "year": 1995}]
+                dc.rows = [{"id": 11, "name": "Sandreach", "year": 2021, "tmdb_id": "10"},
+                           {"id": 12, "name": "Kettle", "year": 1995}]
                 await cat._build()
                 self.assertEqual(rows(conn, "SELECT id FROM movies ORDER BY 1"), [(11,), (12,)])
                 self.assertEqual(rows(conn, "SELECT id FROM watchlater ORDER BY 1"), [(11,), (12,)])
@@ -332,7 +332,7 @@ class Build(unittest.IsolatedAsyncioTestCase):
                 dc.down_since = None
                 cat = Catalog(dc, conn, SimpleNamespace(on=False), kind="movie")
                 await cat.close()
-                dc.rows = [{"id": 1, "name": "Dune", "year": 2021}]
+                dc.rows = [{"id": 1, "name": "Sandreach", "year": 2021}]
                 await cat._build()
                 w = dwatch.DWatch(dc, conn, catalogs={"movie": cat})
                 cat.daily = w.daily
@@ -358,7 +358,7 @@ class Migration(unittest.TestCase):
             have = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             self.assertNotIn("vod_remap", have)
             c.execute("INSERT INTO resume (profile_id, kind, item, sid, name, pos, dur, updated) VALUES "
-                      "(1, 'episode', 900, 5, 'Show · S2 E7 · x', 1, 2, 3), (1, 'movie', 1, NULL, 'Dune', 1, 2, 3)")
+                      "(1, 'episode', 900, 5, 'Show · S2 E7 · x', 1, 2, 3), (1, 'movie', 1, NULL, 'Sandreach', 1, 2, 3)")
             c.execute("INSERT INTO plays (kind, item, name, sid) VALUES ('episode', '901', 'Show · S1 E1 · y', 5)")
             c.execute("INSERT INTO aerio_progress (kind, item, sid, season, ep) VALUES ('episode', 902, 5, 3, 4)")
             c.commit()

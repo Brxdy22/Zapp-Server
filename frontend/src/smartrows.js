@@ -1,4 +1,4 @@
-// dev111 (F3): smart home rows = saved Movies / Series Refine filters, per profile (prefs smartRows, validated in
+// dev111: smart home rows = saved Movies / Series Refine filters, per profile (prefs smartRows, validated in
 // backend profiles._smart). Pure list ops + filter <-> stored form (unit-tested in smartrows.test.js); live state
 // in smartrows.svelte.js. A row: {id, name, kind: 'movie' | 'series', on, f}; f = the grid's hash keys (sort, minr,
 // ws, q, c, yf, yt, g: [], gm, coll), so "See all" is the grid hash and the row request is the grid's API query

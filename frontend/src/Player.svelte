@@ -16,7 +16,7 @@
   import { cycleAspect, aspectOsd } from './aspect.js';
   import SeekBar from './SeekBar.svelte';
   import { pipOk, PIP, togglePip } from './pip.svelte.js';
-  import { CAST, castWatch, castPick } from './cast.svelte.js'; // dev113 (F5) Cast / AirPlay (web only)
+  import { CAST, castWatch, castPick } from './cast.svelte.js'; // dev113 Cast / AirPlay (web only)
   import { AO } from './audioonly.svelte.js';
   import { lt } from './c3.svelte.js';
   import { t as tt, lazy } from './i18n.svelte.js';
@@ -181,7 +181,7 @@
       queueMicrotask(() => (on ? focus(stage()) : backTo()));
     });
   });
-  // dev125 (F9 S9): full screen in / out, a 2nd tile: the sound tile's engine follows (native live, livegate.js)
+  // dev125: full screen in / out, a 2nd tile: the sound tile's engine follows (native live, livegate.js)
   $effect(() => {
     if (TV) void (P.full, mvOn), untrack(natSync);
   });
@@ -189,7 +189,7 @@
   $effect(() => {
     if (P.full && (!P.ch || P.off)) untrack(() => toFull(false));
   });
-  // dev109 (F1): TV channel list over the full-screen video (ChanList.svelte). Short OK on the full-screen stage
+  // dev109: TV channel list over the full-screen video (ChanList.svelte). Short OK on the full-screen stage
   // (single channel, focus not on the bar) opens it; Left / Right (and Up / Down without D-pad zap) still bring
   // the bar. It closes on OK (tune), Back, 8 s idle, and when full screen / the channel / multiview ends.
   let list = $state(false);
@@ -539,7 +539,7 @@
         <!-- svelte-ignore a11y_media_has_caption -->
         <video bind:this={videos[i]} poster={NOPOSTER} class:aohide={act && AO.on && t.ch} onclick={(e) => vidClick(e, i)} ondblclick={() => vidDbl(i)} use:castWatch controlslist={TV ? 'nodownload noplaybackrate noremoteplayback' : 'nodownload noplaybackrate'} disableremoteplayback={TV || undefined} autoplay playsinline></video>
         {#if act && AO.on && t.ch}
-          <!-- dev110 (F2): audio only (Toolbox): logo + channel + airing programme, the sound plays on -->
+          <!-- dev110: audio only (Toolbox): logo + channel + airing programme, the sound plays on -->
           {#await import('./AudioOnly.svelte') then M}<M.default img={t.ch.logo_id ? `/api/logo/${t.ch.logo_id}` : null} title={t.ch.name} info={() => aoLive(t.ch?.id)} onclick={(e) => vidClick(e, i)} />{/await}
         {/if}
         {#if docked && !t.ch}
@@ -1098,7 +1098,7 @@
       grid-row: 1;
     }
   }
-  /* dev113 (F5): the Cast / AirPlay button while playing on a remote device */
+  /* dev113: the Cast / AirPlay button while playing on a remote device */
   button.on {
     color: var(--accent);
   }

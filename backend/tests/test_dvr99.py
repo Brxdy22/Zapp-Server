@@ -1,4 +1,4 @@
-"""0.6-dev99 DVR stage S4: playback. In progress = Dispatcharr's event HLS through Zapp (playlist rewritten to Zapp's
+"""0.6-dev99 DVR: playback. In progress = Dispatcharr's event HLS through Zapp (playlist rewritten to Zapp's
 segment route, Zapp's JWT only server side: no host, port or token reaches the browser; ENDLIST once stopped;
 AAC passes through, other audio remuxed per segment). Finished = the MKV at /file/ (Range passed through) in a
 second VOD pipeline (RecVod: own sessions, shared job cap, memory probe cache per file size, remux start flags,

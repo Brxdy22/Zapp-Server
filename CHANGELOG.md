@@ -62,6 +62,13 @@ Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143, then 1
 
 ### Security
 - Settings lock, revocable device tokens, signed short-lived links for external players, and a CSP test that covers every inline script. Silent error handling now logs at debug level.
+- Request bodies are size-checked before they are read, on every route (sign-in included).
+- Device tokens in media URLs (`?dt=`) are blanked in the access log.
+- Signed external-player links read their query the same way the route does (no encoded second `mode`).
+- Downloaded subtitles are cleaned in linear time (no slow regex on hostile files).
+- Kid profiles: a "slot busy" message never names a recording that is not marked kid OK, a report can only name a channel the kid can see, and leaving a recording checks the kid rule too.
+- A recording slot ask can be answered only by the viewer whose stream it would stop, or by the main profile / an admin.
+- A "contains" series rule needs at least 4 characters (8 when it covers every channel).
 
 ### Performance
 - Guide without per-cell sticky layers, lazy descriptions, smaller TV buffers, a windowed D-pad grid.
@@ -69,6 +76,17 @@ Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143, then 1
 
 ### Fixes
 - Many fixes from audit rounds: sync never wipes favourites on a lost mirror, EPG times normalised to UTC, a stuck database lock heals itself, VOD seek start guards, CSP test coverage, and more.
+- Kid profiles start the status poll again (sync status falls back to a read when the full sync is refused).
+- A player away from the guide still sees a recording slot ask: the existing status poll carries a small signal, no new poll.
+- The live player's REC dot turns on and off on time, and the Recordings page moves a card to In progress when it starts.
+- Recordings cards without a poster: square picture area, the status chip is no longer cut off.
+- Live now: two games on one channel no longer clash.
+- Importing all profiles maps each file profile to one profile at most (a name clash makes "Name (2)"), so a replace import never wipes one with another.
+- Report fixes: apply and undo run one at a time, so undo always restores the state before the fix.
+- Unlinking Trakt while its token refreshes stays unlinked.
+- Deleting a series rule never brings back a skipped duplicate, and a lost Dispatcharr answer no longer loses hand-made recordings.
+- Out-of-range ISO dates are refused instead of a server error.
+- The image now includes `LICENSE` and `THIRD_PARTY_NOTICES.md`; `npm test` works on Node 22.
 
 ## 0.5.0.1 (2026-11-15)
 - `DISPATCHARR_SYNC` env var (old name `AERIO_SYNC` still works).

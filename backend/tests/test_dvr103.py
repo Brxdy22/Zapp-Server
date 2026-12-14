@@ -1,4 +1,4 @@
-"""0.6-dev103 DVR stage S7: series rules. Fake Dispatcharr built from its source (apps/channels/api_views.py
+"""0.6-dev103 DVR: series rules. Fake Dispatcharr built from its source (apps/channels/api_views.py
 SeriesRulesAPIView / SeriesRulePreviewAPIView / EvaluateSeriesRulesAPIView, managers.future_recordings_for_series,
 tasks._evaluate_series_rules_locked) and the live read-only shape GET series-rules/ = {"rules": []}:
 - rules are one list (no id): upsert by (tvg_id, title, epg_source_id); DELETE ?tvg_id=&title= removes the rule AND

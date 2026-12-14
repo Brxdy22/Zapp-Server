@@ -280,7 +280,7 @@
           <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
           {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
         </div>
-        <!-- dev112 (F4): per profile (prefs skipBtn / skipAuto) -->
+        <!-- dev112: per profile (prefs skipBtn / skipAuto) -->
         <div class="row">
           <div class="lbl"><b>{t('settings.player.skipBtn')}</b><small>{t('settings.player.skipBtnHint')}</small></div>
           {@render toggle(PR.prefs?.skipBtn !== false, () => putPref('skipBtn', PR.prefs?.skipBtn === false), t('settings.player.skipBtn'))}
@@ -307,7 +307,7 @@
             </select>
           </div>
         {/each}
-        <!-- dev126 (F9 S4): subtitle look (substyle.js; TV app native subtitles from APK npVer 8) -->
+        <!-- dev126: subtitle look (substyle.js; TV app native subtitles from APK npVer 8) -->
         <div class="row">
           <div class="lbl"><b>{t('tracks.settings.subSize')}</b><small>{t('tracks.settings.subSizeHint')}</small></div>
           <select aria-label={t('tracks.settings.subSize')} value={S.subSize} onchange={(e) => setSetting('subSize', e.currentTarget.value)}>
@@ -322,9 +322,9 @@
       {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
       <!-- dev91: EPG time offset per source (web only: TVs may not change settings) -->
       {#if shows(who, 'epgoff')}{#if !TV}{#await lazy(import('./EpgOffset.svelte'), 'epgoff') then M}<M.default />{/await}{/if}{/if}
-      <!-- dev114 (F6): online subtitles API key (admins, web only; the key is write-only) -->
+      <!-- dev114: online subtitles API key (admins, web only; the key is write-only) -->
       {#if shows(who, 'osubs')}{#if !TV}{#await lazy(import('./OSubsKey.svelte'), 'osubs') then M}<M.default />{/await}{/if}{/if}
-      <!-- dev116 (F7): Trakt link of this profile (web + TV, app key set) + the app key (admins, web only); never kids -->
+      <!-- dev116: Trakt link of this profile (web + TV, app key set) + the app key (admins, web only); never kids -->
       {#if !PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))}
         {#await lazy(import('./TraktSettings.svelte'), 'trakt') then M}<M.default admin={shows(who, 'trakt') && !TV} />{/await}
       {/if}
@@ -334,7 +334,7 @@
       {#await lazy(import('./TvRowsSettings.svelte'), 'tvrows') then M}<M.default />{/await}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
-      <!-- dev111 (F3): saved smart home rows of this profile -->
+      <!-- dev111: saved smart home rows of this profile -->
       {#await lazy(import('./SmartSettings.svelte'), 'smart', 'vodfilter') then M}<M.default />{/await}
       </div>
     </div>
@@ -372,7 +372,7 @@
           {@render act('float', t('settings.reset'), false, '')}
         </div>
         {#if !TV}
-          <!-- dev110 (F2): web text size, same four steps as the TV (textscale.js), saved for this profile -->
+          <!-- dev110: web text size, same four steps as the TV (textscale.js), saved for this profile -->
           <div class="row">
             <div class="lbl"><b>{t('settings.layout.tvText')}</b><small>{t('settings.layout.webTextHint')}</small></div>
             <select aria-label={t('settings.layout.tvText')} value={webTxt} onchange={(e) => saveText((webTxt = e.currentTarget.value))}>

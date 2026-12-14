@@ -1,5 +1,5 @@
 <script>
-  // dev114 (F6): Settings > Online subtitles (lazy chunk, strings 'osubs', admins, web only: TVs may not change
+  // dev114: Settings > Online subtitles (lazy chunk, strings 'osubs', admins, web only: TVs may not change
   // settings). The SubDL API key is write-only: GET /api/settings/osubs says only whether one is set, the field
   // never shows a stored key. Save = PUT {key}; Remove = PUT {key: ""}.
   import { t } from './i18n.svelte.js';

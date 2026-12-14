@@ -1,4 +1,4 @@
-"""dev126 (F9 S5): native HLS job audio (copy / E-AC-3 / AAC) from the device cap; web players unchanged."""
+"""dev126: native HLS job audio (copy / E-AC-3 / AAC) from the device cap; web players unchanged."""
 import json
 import unittest
 from pathlib import Path

@@ -120,7 +120,7 @@
     menuAt = null;
     if (focus) el?.focus();
   }
-  // dev111 (F3): Refine > Save as home row: name dialog (own lazy chunk + 'smart' strings), saved in profile prefs
+  // dev111: Refine > Save as home row: name dialog (own lazy chunk + 'smart' strings), saved in profile prefs
   let Save = $state(null);
   let saveName = $state('');
   let savedMsg = $state(false);
@@ -600,7 +600,7 @@
     background-color: var(--hover);
   }
   /* like the pills: no ring on a mouse click (the filled background shows it is active); keyboard / D-pad gets
-     the inset ring (S6: it had none) */
+     the inset ring (it had none) */
   .years select:focus:not(:focus-visible) {
     outline: none;
   }

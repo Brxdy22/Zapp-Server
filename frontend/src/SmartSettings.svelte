@@ -1,5 +1,5 @@
 <script>
-  // dev111 (F3): Settings > Home rows (lazy chunk, strings 'smart'): this profile's saved smart rows (prefs
+  // dev111: Settings > Home rows (lazy chunk, strings 'smart'): this profile's saved smart rows (prefs
   // smartRows). Show / hide, rename (SmartName dialog), delete (asks here first), open the grid, reorder like the
   // dev110 channel order: ↑ / ↓ buttons, or OK on the name grabs it, Up / Down move it, OK / Back drops (TV).
   // Every change: P.prefs at once, one PUT in the background. No request to render.

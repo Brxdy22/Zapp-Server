@@ -1,4 +1,4 @@
-"""dev110 (F2): new per-profile prefs: avOffsetMs (audio delay), webText (web text size), chanOrder (custom channel
+"""dev110: new per-profile prefs: avOffsetMs (audio delay), webText (web text size), chanOrder (custom channel
 order of Favourites / collections). Validation, PUT per profile, kid profiles may set them, export/import round trip.
 No network."""
 import json

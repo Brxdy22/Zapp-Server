@@ -1,5 +1,4 @@
-// dev125 (F9 S9): may a live tile play on the TV app's native Media3 player (APK 0.9.0 = ZappApp.npVer() 7, wiki
-// zapp-f9-media3-plan "S9 bridge contract")? Pure (livenative125.test.js). Main bundle (player.svelte.js), tiny: a
+// dev125: may a live tile play on the TV app's native Media3 player (APK 0.9.0 = ZappApp.npVer() 7)? Pure (livenative125.test.js). Main bundle (player.svelte.js), tiny: a
 // web browser stops at the first compare (tv false) and never loads livenative.js.
 
 /** The app plays live natively: np bridge, its Native setting on (asked at each start), bridge version 7+. */

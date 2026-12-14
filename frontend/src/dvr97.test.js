@@ -1,4 +1,4 @@
-// node --test frontend/src/dvr97.test.js : dev97 DVR S3 pure helpers (markers, ask timing, dialog state machine)
+// node --test frontend/src/dvr97.test.js : dev97 DVR pure helpers (markers, ask timing, dialog state machine)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

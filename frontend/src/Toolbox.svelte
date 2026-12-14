@@ -21,7 +21,7 @@
 
   // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl,
   // np(): the native facade while the TV app plays (dev120), eng(): engine {n, why, arg, log}, web(why): to hls.js}
-  // np(): live only (dev125, F9 S9): the TV app's native player facade while the sound tile plays on it (livenative.js)
+  // np(): live only (dev125): the TV app's native player facade while the sound tile plays on it (livenative.js)
   let { live = false, video, hls = () => null, np = () => null, akey, vod = null, look = 'bar' } = $props();
 
   let open = $state(false);
@@ -41,7 +41,7 @@
   let srcName = '';
   let sub = $state.raw(null); // subfeed.js once loaded (VOD subtitles)
   let subs = $state.raw([]); // VOD subtitle choices (subChoices)
-  // dev126 (F9 S4): TV app native player drawing an embedded subtitle itself: 'text' = can move to server subtitles
+  // dev126: TV app native player drawing an embedded subtitle itself: 'text' = can move to server subtitles
   // (delay), 'pic' = picture subtitle (no delay), '' = n/a
   let srvSub = $state('');
   let nat = $state(false); // native player (dev120): no speed; night / A/V move the title to the web player
@@ -298,7 +298,7 @@
           <button disabled={isBusy({ id: m.id })} onclick={() => (stopRec(m.id), hide())}>{t('tools.recStop')}</button>
         </div>
       {/if}
-      <!-- dev103 S7: Record series (the dialog asks the server what is on now; no programme = it says so) -->
+      <!-- dev103: Record series (the dialog asks the server what is on now; no programme = it says so) -->
       <section class="row"><button class="wide" onclick={() => (hide(), openSeries({ ch: ch.id, channel: ch.name }))}>{t('tools.recSeries')}</button></section>
     {/if}
 
@@ -356,7 +356,7 @@
           </div>
         </section>
       {:else if srvSub}
-        <!-- dev126 (F9 S4): Media3 has no subtitle offset: shifting an embedded one = server subtitles (remux) -->
+        <!-- dev126: Media3 has no subtitle offset: shifting an embedded one = server subtitles (remux) -->
         <section>
           <b>{t('tools.subDelay')}</b>
           {#if srvSub === 'text'}
@@ -377,7 +377,7 @@
       {#if SLEEP.at}<p class="hint">{t('tools.sleepAt', { time: clock(SLEEP.at) })}</p>{/if}
     </section>
 
-    <!-- dev110 (F2): audio only (this session): video hidden, logo / poster + title over it -->
+    <!-- dev110: audio only (this session): video hidden, logo / poster + title over it -->
     <section class="row">
       <button class="wide" aria-pressed={AO.on} onclick={() => setAudioOnly(!AO.on)}>{t(AO.on ? 'tools.audioOnlyOff' : 'tools.audioOnly')}</button>
     </section>

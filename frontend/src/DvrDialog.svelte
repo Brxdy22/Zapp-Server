@@ -4,14 +4,14 @@
   // ask (T-90 s slot ask): "Recording X needs a slot: Allow (stops <channel>) / Skip" - default focus Skip, a visible
   // 60 s countdown; running out closes it and sends NOTHING (the server skips by itself): never auto-allows.
   // Esc / TV Back = the safe choice (Cancel / Skip). aria-modal: the TV D-pad stays inside (tvnav.js).
-  // dev101 S6 (TV): GoBack / BrowserBack keys = Back too, Tab stays inside, a held OK that opened it never
+  // dev101 (TV): GoBack / BrowserBack keys = Back too, Tab stays inside, a held OK that opened it never
   // presses a button (key repeat), 10-foot type (countdown big), focus back where it was (else the page's spot).
   import { onMount } from 'svelte';
-  // dev103 S7 series: "Record series" (title, New episodes only (default) / All, a live preview: count + next 3
+  // dev103 series: "Record series" (title, New episodes only (default) / All, a live preview: count + next 3
   // shows from the guide; Cancel default, Create) and "Stop recording series" (also remove upcoming: on). The
   // player opens it with no title: the preview answers with the show on air now.
   import { t, tp, locale } from './i18n.svelte.js';
-  // dev104 S8 disk: "Only X GB free (minimum Y). Record anyway?" - Cancel default, Back = Cancel; Record anyway
+  // dev104 disk: "Only X GB free (minimum Y). Record anyway?" - Cancel default, Back = Cancel; Record anyway
   // re-sends the same recording / series rule with confirm_disk (a slot conflict can still ask after it).
   import { DV, closeDlg, recordAnyway, answerAsk, record } from './dvr.svelte.js';
   import { previewRule, createRule, deleteRule } from './dvrrules.js';

@@ -131,7 +131,7 @@ html.tv .grid:focus .sel {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
-/* ...an empty grid (no channels / no cell picked yet) rings itself, so focus is never invisible (S6) */
+/* ...an empty grid (no channels / no cell picked yet) rings itself, so focus is never invisible */
 html.tv .grid:focus-visible:not(:has(.sel)) {
   outline: 3px solid var(--accent);
   outline-offset: -3px;

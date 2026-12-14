@@ -1,4 +1,4 @@
-"""dev116 (F7): Trakt scrobble + watchlist (provider code in scrobprov.py; Simkl can be one more provider there).
+"""dev116: Trakt scrobble + watchlist (provider code in scrobprov.py; Simkl can be one more provider there).
 
 App key: an admin sets the Trakt app's client id + optional secret (Settings > Trakt, web only; dev117: no
 secret = client_secret never sent). Stored in the settings

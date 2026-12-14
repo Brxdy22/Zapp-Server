@@ -144,7 +144,7 @@ async def dvr_guard(request):
 
 async def dvr_guard_check(request):
     """POST {ch, start, end[, id]} (Unix s) -> the guard verdict {ok, shared, account, used, limit, overlaps,
-    reason, channel, viewers} for that window (S3's schedule dialog). Kids: 403."""
+    reason, channel, viewers} for that window (the schedule dialog). Kids: 403."""
     g = getattr(request.app.state, "dvrguard", None)
     if g is None:
         return JSONResponse({"error": "dvr unavailable"}, status_code=503)
@@ -246,7 +246,7 @@ async def _dvr_create(st, d, g, b, ch, start, end, prog, kid):
             ex = None  # list down: Dispatcharr decides
         if ex is not None:
             return JSONResponse({"item": ex, "existing": True, "conflict": False}, headers=_NS)
-    low = await _disk_low(d, b)  # dev104 S8: below dvrMinFreeGb = 409 disk_low unless confirm_disk
+    low = await _disk_low(d, b)  # dev104: below dvrMinFreeGb = 409 disk_low unless confirm_disk
     if low is not None:
         return low
     v = None
@@ -268,7 +268,7 @@ async def _dvr_create(st, d, g, b, ch, start, end, prog, kid):
 
 
 async def _disk_low(d, b):
-    """dev104 S8 disk guard: a JSONResponse 409 {error: disk_low, free_gb, min_gb, message} when the disk is below
+    """dev104 disk guard: a JSONResponse 409 {error: disk_low, free_gb, min_gb, message} when the disk is below
     dvrMinFreeGb and the body has no confirm_disk=true, else None. Running recordings are never touched."""
     try:
         r = await d.disk_refuse(isinstance(b, dict) and b.get("confirm_disk") is True)
@@ -345,7 +345,7 @@ async def _rec_drop(st, rid):
         logging.getLogger("zapp.dvr").warning("recording %s cleanup: %s", rid, type(e).__name__)
 
 
-# ---------- dev103 DVR S7: series rules (Dispatcharr's EPG title rules; dvr.py) ----------
+# ---------- dev103 DVR: series rules (Dispatcharr's EPG title rules; dvr.py) ----------
 _CTRL = re.compile(r"[\x00-\x1f\x7f]+")
 
 
@@ -439,7 +439,7 @@ async def dvr_rules(request):
     short = _rule_short(title, md[0], sc[0], sc[1])
     if short is not None:
         return short
-    low = await _disk_low(d, b)  # dev104 S8: a new rule books recordings at once
+    low = await _disk_low(d, b)  # dev104: a new rule books recordings at once
     if low is not None:
         return low
     try:
@@ -1467,13 +1467,13 @@ async def vod_info(request):
     if res:
         info = {**info, "resume": res}
     os_ = getattr(request.app.state, "osubs", None)
-    if os_ is not None:  # dev114 (F6): cached online subs + this profile's pick (one indexed read; none = no field)
+    if os_ is not None:  # dev114: cached online subs + this profile's pick (one indexed read; none = no field)
         k = request.app.state.kids if hasattr(request.app.state, "kids") else None
         o = os_.info_of(mid, _pid(request), k is not None and k.is_kid(_pid(request)))
         if o is not None:
             info = {**info, "osubs": o}
     n = znative.answer(info, request.query_params.get("cap"))
-    if n is not None:  # dev118 (F9 S2): native player plan for a valid ?cap= (none / bad cap = no field)
+    if n is not None:  # dev118: native player plan for a valid ?cap= (none / bad cap = no field)
         info = {**info, "native": n}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 
@@ -1524,7 +1524,7 @@ async def vod_warm(request):
     return JSONResponse({"warm": st}, headers={"Cache-Control": "no-store"})
 
 
-# ---------- dev114 (F6): online subtitles ----------
+# ---------- dev114: online subtitles ----------
 _OS_ERR = {"off": 404, "kid": 403, "bad": 400, "big": 422, "pack": 422, "empty": 422, "key": 502, "down": 502}
 
 
@@ -1658,7 +1658,7 @@ def marks_body(info) -> bytes:
 
 
 async def vod_marks(request):
-    """dev112 (F4): GET /api/vod/{movies|episodes}/<id>/marks -> skip marks from the cached probe only (never a
+    """dev112: GET /api/vod/{movies|episodes}/<id>/marks -> skip marks from the cached probe only (never a
     probe, never a source open: no marks before the first play). ETag + 304. Kids: same title gate as playback
     (kidvod path ids)."""
     mid = _key(request)
@@ -1986,16 +1986,16 @@ async def vod_play(request):
             return _busy(b)
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
-    # dev118 (F9 S2) native plan for a valid ?cap= (none / bad cap = None: every answer below byte for byte as before)
+    # dev118: native plan for a valid ?cap= (none / bad cap = None: every answer below byte for byte as before)
     n = znative.answer(info, request.query_params.get("cap"))
     if mode == "auto":
-        # dev119 (F9 S3a): the TV app's native player sends cap: auto = its plan (direct / remux / transcode) when ok
+        # dev119: the TV app's native player sends cap: auto = its plan (direct / remux / transcode) when ok
         mode = n["mode"] if n is not None and n.get("ok") and n.get("mode") in MODES else info["auto"]
     if a >= len((info.get("tracks") or {}).get("audio") or ()):
         a = 0
     if mode == "direct" and a:
         mode = "remux"  # direct play cannot pick an audio track
-    ac = "aac"  # dev126 (F9 S5): a native player's HLS audio: copy / E-AC-3 when its device takes it (web: AAC)
+    ac = "aac"  # dev126: a native player's HLS audio: copy / E-AC-3 when its device takes it (web: AAC)
     if n is not None and n.get("ok") and mode != "direct":
         ac = n["ac"] if not a else znative.hls_audio(info["tracks"]["audio"][a],
                                                      znative.parse_cap(request.query_params.get("cap")))

@@ -1,4 +1,4 @@
-// dev112 (F4): skip intro / recap / credits: plan (chapter marks, learned intro, plain +85 s guess), the show / hide /
+// dev112: skip intro / recap / credits: plan (chapter marks, learned intro, plain +85 s guess), the show / hide /
 // grace state machine, auto-skip once, credits -> Up Next, learned store caps, wiring of VodPlayer / Settings / i18n.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

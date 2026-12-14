@@ -29,7 +29,7 @@
   import { S as ST } from './settings.svelte.js';
   import { P as LP, T as LT_, togglePlay as liveToggle } from './player.svelte.js';
   import { kidOf, P as PF } from './profiles.svelte.js';
-  import { TK, loadTrakt, toggleTrakt } from './trakt.svelte.js'; // dev116 (F7) Trakt watchlist toggle
+  import { TK, loadTrakt, toggleTrakt } from './trakt.svelte.js'; // dev116 Trakt watchlist toggle
   import { gate, lookOk, manualOk } from './trgate.js';
 
   let { id, kind = 'movie' } = $props();
@@ -126,7 +126,7 @@
   });
   const later = $derived(LT.has(kind, id));
   const liked = $derived(LK.has(kind, id)); // thumbs up: local Liked list, same design
-  // dev116 (F7): Trakt watchlist toggle, only for a linked (never kid) profile; ids asked once, on first title page
+  // dev116: Trakt watchlist toggle, only for a linked (never kid) profile; ids asked once, on first title page
   const trk = $derived(PF.trakt === 2 && !kidOf());
   $effect(() => {
     if (trk) loadTrakt();

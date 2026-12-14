@@ -19,7 +19,7 @@ export function ready(o) {
 export function lookOk(o) {
   return !!(o && o.on && !o.kid && !o.saveData && !o.hidden);
 }
-/** Trailer button (with sound, user asked) allowed now: kid profiles never, never over a playing title. dev137: a
+/** Trailer button (with sound) allowed now: kid profiles never, never over a playing title. dev137: a
  *  playing live tile no longer hides it (a background music channel left no trailer at all): the press pauses
  *  the tile first (Title.svelte trLiveOff). Autoplay still waits while any live tile plays,
  *  muted or not (dev138 user rule; gate()). */

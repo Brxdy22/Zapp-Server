@@ -349,7 +349,7 @@ class Shelves:
         self.liked_body.pop(pid, None)
         return True
 
-    # ---------- dev116 (F7): TMDB id lookups for the Trakt watchlist (scrobble.py; read pool) ----------
+    # ---------- dev116: TMDB id lookups for the Trakt watchlist (scrobble.py; read pool) ----------
     def tmdb_of(self, kind, i):
         """(found, tmdb id or None) of one library title."""
         if kind not in KINDS:
@@ -521,7 +521,7 @@ class Shelves:
                 return None
             _, seen = await self._seeds(pid)
             return await co.shelf(page, pid, seen)
-        if sid == "trakt":  # dev116 (F7): Trakt watchlist titles the library has (scrobble.py, per profile)
+        if sid == "trakt":  # dev116: Trakt watchlist titles the library has (scrobble.py, per profile)
             tr = getattr(self.s, "trakt", None)
             return await tr.shelf(self, page, pid) if tr is not None else None
         if sid.startswith("svc:"):

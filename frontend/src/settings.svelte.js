@@ -10,7 +10,7 @@ const KEY = 'zapp.settings';
 export const DEFAULTS = { maxTiles: 4, liveLatency: 'normal', skipStep: 10, autoNext: true, guideWide: false, accent: '', theme: 'dark',
   // Track language prefs (tracks.js): '' = stream default / subtitles off
   audioLang: '', subLang: '',
-  // dev126 (F9 S4): subtitle look (substyle.js; TV app native subtitles from npVer 8): size s|m|l|xl, box behind
+  // dev126: subtitle look (substyle.js; TV app native subtitles from npVer 8): size s|m|l|xl, box behind
   subSize: 'm', subBg: true,
   // Title page trailers (dev82): web on, TV opt-in; kid profiles never (Title.svelte)
   trailers: true, trailersTv: false };
