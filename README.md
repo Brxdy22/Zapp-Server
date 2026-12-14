@@ -6,8 +6,21 @@ It runs as one small container. The backend is Python (Starlette) with SQLite an
 
 Version 1.0. Author: Brxdy22. Licence: MIT.
 
+## Screenshots
+
+All screenshots use made-up demo data (channels, guide, titles and artwork).
+
+| TV guide | Movies |
+| --- | --- |
+| ![TV guide](docs/screenshots/guide.webp) | ![Movies grid](docs/screenshots/movies.webp) |
+| **Series page** | **Settings** |
+| ![Series page](docs/screenshots/series.webp) | ![Settings](docs/screenshots/settings.webp) |
+| **Phone** | **Android TV (Zapp TV)** |
+| ![Guide on a phone](docs/screenshots/phone-guide.webp) | ![Movies in TV mode](docs/screenshots/tv-movies.webp) |
+
 ## Contents
 
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
