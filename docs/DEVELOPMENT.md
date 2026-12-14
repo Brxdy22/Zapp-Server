@@ -13,8 +13,14 @@ cd frontend && npm install && npm run dev
 Tests:
 
 ```sh
-cd frontend && node --test src/          # pure JS helpers (*.test.js)
-cd backend && python -m pytest tests     # unittest-style tests, pytest runs them
+# frontend: Node 22+ (the glob in the test script needs it), from frontend/
+cd frontend && npm ci && npm test
+
+# backend: stdlib unittest inside the built image (has ffmpeg and the deps).
+# Mount the whole repo: some tests read frontend files.
+git archive HEAD | docker build -t zapp -
+docker run --rm -v "$PWD":/r:ro -w /r/backend/tests \
+  -e PYTHONPATH=/r/backend:/r/backend/tests zapp python -m unittest
 ```
 
 Image: `docker build -t zapp .` (two stages: Node builds the frontend, Python slim runs it with ffmpeg).

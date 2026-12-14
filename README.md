@@ -310,9 +310,10 @@ Press `?` anywhere for the full list. Keys do nothing while you type in a text b
 ```sh
 cd backend && python -m zapp.main                 # backend on :8080
 cd frontend && npm install && npm run dev         # Vite dev server, proxies /api
-cd frontend && npm test                           # frontend unit tests
-cd backend && python -m pytest tests              # backend tests
 git archive HEAD | docker build -t zapp -         # image from committed files
+cd frontend && npm ci && npm test                 # frontend unit tests (Node 22+)
+docker run --rm -v "$PWD":/r:ro -w /r/backend/tests \
+  -e PYTHONPATH=/r/backend:/r/backend/tests zapp python -m unittest   # backend tests, in the built image
 ```
 
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): architecture, modules, performance rules
