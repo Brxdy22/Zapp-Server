@@ -9,6 +9,7 @@
 
   let groups = $state.raw(null); // null = not loaded
   let err = $state(false);
+  let off = $state(false); // server has no TEAMARR_URL: no teams list (1.0-rc1)
   let asked = false;
   const follow = $derived(cleanFollow(PR.prefs?.sportsFollow));
   const on = $derived(new Set(follow));
@@ -18,7 +19,7 @@
     asked = true;
     fetch(TEAMS_URL)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d) => (groups = teamGroups(d?.teams)))
+      .then((d) => ((off = d?.off === true), (groups = teamGroups(d?.teams))))
       .catch(() => ((err = true), (groups = []), (asked = false)));
   }
   async function set(k, v) {
@@ -41,7 +42,7 @@
       {#if groups === null}
         <small>{t('common.loading')}</small>
       {:else if !groups.length && !extra.length}
-        <small>{t('sports.noTeams')}</small>
+        <small>{t(off ? 'sports.offHint' : 'sports.noTeams')}</small>
       {:else}
         {#each groups as g (g.lg)}
           <fieldset>

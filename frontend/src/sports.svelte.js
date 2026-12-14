@@ -50,7 +50,7 @@ export function reset() {
 
 function apply(d) {
   const ev = Array.isArray(d?.ev) ? d.ev : [];
-  SP.ok = d?.ok !== false;
+  SP.ok = d?.ok !== false || d?.off === true; // off (no TEAMARR_URL): no scores by choice, no outage note
   SP.ev = ev;
   SP.map = chipMap(ev, t('guide.final'));
   SP.n = liveCount(ev);

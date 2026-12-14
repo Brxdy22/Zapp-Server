@@ -71,20 +71,27 @@ def app_of(raw) -> str | None:
 
 
 def _ver(s):
-    """"0.6.0" -> (0, 6, 0); a "-rc1" style suffix is ignored. None if not a version."""
+    """"0.6.0" -> ((0, 6, 0), (1,)); "1.0-rc1" -> ((1, 0), (0, "rc", 1)): a pre-release sorts below its release.
+    None if not a version."""
     try:
-        return tuple(int(x) for x in s.split("-")[0].split("."))
+        base, _, pre = s.strip().partition("-")
+        nums = tuple(int(x) for x in base.split("."))
     except (AttributeError, ValueError):
         return None
+    if not pre:
+        return nums, (1,)
+    m = re.fullmatch(r"([A-Za-z.]*?)\.?(\d*)", pre)
+    return nums, (0, m.group(1).lower(), int(m.group(2) or 0)) if m else (0, pre.lower(), 0)
 
 
 def older(app, ref=TV_APP) -> bool:
-    """True when the device's app version is lower than the one built with this server (missing: False)."""
+    """True when the device's app version is lower than the one built with this server (missing: False).
+    0.9.6 < 1.0-rc1 < 1.0-rc2 < 1.0 = 1.0.0."""
     a, b = _ver(app), _ver(ref)
     if a is None or b is None:
         return False
-    n = max(len(a), len(b))
-    return a + (0,) * (n - len(a)) < b + (0,) * (n - len(b))
+    n = max(len(a[0]), len(b[0]))
+    return (a[0] + (0,) * (n - len(a[0])), a[1]) < (b[0] + (0,) * (n - len(b[0])), b[1])
 
 # Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
 DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices")

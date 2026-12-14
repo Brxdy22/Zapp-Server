@@ -4,7 +4,10 @@ Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-Androi
 
 ## 1.0 (unreleased)
 
-Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143.
+Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143, then 1.0-rc1 (TV app 1.0-rc1).
+
+### Upgrade notes
+- `TEAMARR_URL` now defaults to empty, which turns Live now scores and team alerts off. Set it (e.g. `http://teamarr:9195`) to keep them.
 
 ### Android TV app
 - Zapp TV, a separate Android TV / Google TV / Fire TV app, uses this server. It pairs with a code or QR and gets its own revocable token (no password on the TV).
@@ -12,7 +15,7 @@ Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143.
 - Native Media3 player for full-screen movies, episodes and live: subtitles, audio switch, night mode and A/V delay, frame-rate match and HDR / Dolby Vision rules. The web player is the fallback.
 - Launcher rows (Watch Next, favourites, Live now, groups and collections) with now/next on cards, deep links and signed short-lived links for external players.
 - Remote keys: OK play/pause, hold to seek, media keys, CH+/- and number entry, a full-screen channel list overlay and a recents strip.
-- Settings > Devices and the Server tab show each TV's app version and a hint when it is older than the server.
+- Settings > Devices and the Server tab show each TV's app version and a hint when it is older than the server. The check understands release candidates (0.9.6 < 1.0-rc1 < 1.0).
 
 ### Live TV and guide
 - Live rewind up to 10 minutes (`LIVE_DVR_SECONDS`), kept in RAM with a cap per channel.
@@ -23,7 +26,7 @@ Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143.
 - Per-source EPG time offset.
 - Named channel collections per profile, hidden channels and groups, and channel reorder in Favourites and collections.
 - Live latency setting (Low, Normal, Safe), and the safe delay by default on music channels.
-- Live now view with score chips and follow-team alerts (Teamarr event channels).
+- Live now view with score chips and follow-team alerts (Teamarr event channels). Off unless `TEAMARR_URL` is set: with it empty (the default) Zapp never contacts Teamarr or ESPN.
 - Report a problem on a channel: a queue, with admin apply / undo on Dispatcharr.
 - Reminder banner in the app, and reminders sync with Dispatcharr.
 

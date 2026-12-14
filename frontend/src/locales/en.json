@@ -2035,6 +2035,7 @@
     },
     "hint": "A banner shows while Zapp is open when a followed team's game starts or is close late. Teams come from the event channels.",
     "noTeams": "No teams in the event channels right now.",
+    "offHint": "Team alerts need Teamarr. Set TEAMARR_URL on the server to turn them on.",
     "other": "Not on a channel now",
     "err": "Could not save. Try again.",
     "started": "Game started: {g}",

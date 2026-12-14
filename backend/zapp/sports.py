@@ -1,7 +1,7 @@
 """dev140 Live now + score chips (plan: wiki zapp-live-now-scores-plan).
 
-Map: Teamarr GET /api/v1/channels/managed (TEAMARR_URL, default http://127.0.0.1:9195, no auth; both on the gluetun
-network) = Dispatcharr channel id <-> event (provider, league, sport, teams, start). Read at most every MAP_TTL,
+Map: Teamarr GET /api/v1/channels/managed (TEAMARR_URL, no auth, e.g. http://127.0.0.1:9195; 1.0-rc1: default
+empty = feature off: no Teamarr and no ESPN request ever, Live now = event channels by tvg_id, no scores) = Dispatcharr channel id <-> event (provider, league, sport, teams, start). Read at most every MAP_TTL,
 off the request path (stale served while refreshing; a channel list refresh asks for a new read). Never loaded
 (Teamarr down) = fallback list from channel tvg_id "teamarr-event-*" without scores.
 
@@ -29,7 +29,7 @@ from starlette.responses import JSONResponse, Response
 
 log = logging.getLogger("zapp.sports")
 
-TEAMARR_URL = os.environ.get("TEAMARR_URL", "http://127.0.0.1:9195").rstrip("/")
+TEAMARR_URL = os.environ.get("TEAMARR_URL", "").strip().rstrip("/")  # empty = off (1.0-rc1)
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
 UA = "curl/8.7.1"  # what Teamarr's ESPN client sends
 MAP_TTL = 600  # s a Teamarr map read is kept
@@ -233,7 +233,8 @@ class Sports:
     def __init__(self, channels=None, hidden=None, url=TEAMARR_URL, http=None, clock=time.time):
         self.channels = channels
         self.hidden = hidden
-        self.url = url
+        self.url = (url or "").strip().rstrip("/")
+        self.off = not self.url  # no Teamarr configured: never reads the map, so never polls ESPN either
         self.http = http
         self.clock = clock
         self.rows = None  # Teamarr map rows (None = never loaded)
@@ -262,6 +263,8 @@ class Sports:
 
     def kick(self, chans=None):
         """Start a background map read when due (stale / channel list changed); never waits."""
+        if self.off:
+            return
         now = self.clock()
         if self._map_task is not None and not self._map_task.done():
             return
@@ -281,6 +284,8 @@ class Sports:
                 pass
 
     async def load_map(self, chans=None):
+        if self.off:
+            return False
         self.map_try = self.clock()
         try:
             self.calls += 1
@@ -402,7 +407,7 @@ class Sports:
 
     def touch_loop(self):
         now = self.clock()
-        if (self._loop is None or self._loop.done()) and self.leagues(now):
+        if not self.off and (self._loop is None or self._loop.done()) and self.leagues(now):
             try:
                 self._loop = asyncio.get_running_loop().create_task(self._run())
             except RuntimeError:
@@ -563,7 +568,8 @@ async def now_route(request):
     h = {"Cache-Control": "private, no-cache", "ETag": etag}
     if etag in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=h)
-    return JSONResponse({"rev": tag, "ok": sp.rows is not None, "ev": ev}, headers=h)
+    # off: no scores by choice, not an outage (clients show no "scores not available" note)
+    return JSONResponse({"rev": tag, "ok": sp.rows is not None, "off": sp.off, "ev": ev}, headers=h)
 
 
 async def teams_route(request):
@@ -572,7 +578,7 @@ async def teams_route(request):
     if k is not None and k.is_kid(_pid(request)):
         return JSONResponse({"teams": []}, headers=NS)
     st.sports.kick()
-    return JSONResponse({"teams": st.sports.teams()}, headers=NS)
+    return JSONResponse({"teams": st.sports.teams(), "off": st.sports.off}, headers=NS)
 
 
 ROUTES = (("/api/sports/now", now_route, ["GET"]),

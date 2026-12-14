@@ -26,6 +26,8 @@ services:
       # LIVE_MAX_STREAMS: "2"
       # Live rewind window in seconds
       # LIVE_DVR_SECONDS: "600"
+      # Optional: Teamarr for Live now scores and team alerts (empty = off, no Teamarr or ESPN requests)
+      # TEAMARR_URL: "http://teamarr:9195"
     networks:
       - proxy
     # Quick test on a trusted LAN only (no HTTPS):

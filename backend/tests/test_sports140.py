@@ -22,6 +22,7 @@ from zapp.hidden import Hidden
 from zapp.kids import Kids
 
 FX = Path(__file__).parent / "sports_fx"
+TA = "http://teamarr.test"  # TEAMARR_URL is empty (off) by default since 1.0-rc1
 
 
 def fx(name):
@@ -198,7 +199,7 @@ class CoreTest(unittest.TestCase):
     def mk(self, rows, clock=None):
         self.clk = clock or Clock()
         self.http = FakeHttp({"channels": rows})
-        s = sports.Sports(http=self.http, clock=self.clk)
+        s = sports.Sports(http=self.http, clock=self.clk, url=TA)
         s.poll = 0
         run(s.load_map())
         return s
@@ -324,7 +325,7 @@ class CoreTest(unittest.TestCase):
         clk = Clock()
         http = FakeHttp()
         http.fail.add("teamarr")
-        s = sports.Sports(http=http, clock=clk)
+        s = sports.Sports(http=http, clock=clk, url=TA)
         self.assertFalse(run(s.load_map()))
         ev = s.build(view(1, 2, tvg={1: "teamarr-event-123"}), T0)
         self.assertEqual([(e["cid"], e["st"], e["as"]) for e in ev], [(1, "", None)])
@@ -403,7 +404,7 @@ class RouteTest(unittest.TestCase):
         self.clk = Clock()
         self.http = FakeHttp({"channels": [row(1, "e1", t=T0 - 600), row(2, "e2", t=T0 - 300)]})
         self.http.boards["basketball/nba"] = {"events": [board("e1"), board("e2", a=5, h=40)]}
-        s.sports = self.sp = sports.Sports(s.channels, s.hidden, http=self.http, clock=self.clk)
+        s.sports = self.sp = sports.Sports(s.channels, s.hidden, http=self.http, clock=self.clk, url=TA)
         self.sp.poll = 3600  # one round per test unless ticked by hand
         self.c = TestClient(_ident(app))
         self.c.__enter__()

@@ -66,7 +66,7 @@ any of them.
 - **YouTube** (privacy-enhanced embeds): trailers, when turned on.
 - **SubDL**: online subtitle search, with an admin's own key.
 - **Trakt**: scrobble and watchlist, with an admin's own app.
-- **ESPN** public scoreboard: live scores for Teamarr event channels.
+- **ESPN** public scoreboard: live scores for Teamarr event channels, only with `TEAMARR_URL` set.
 
 ## Licence texts
 

@@ -4,7 +4,7 @@ Zapp is a self-hosted web player for [Dispatcharr](https://github.com/Dispatchar
 
 It runs as one small container. The backend is Python (Starlette) with SQLite and starts ffmpeg when it needs it. The frontend is Svelte 5 with hls.js. Zapp only talks to your Dispatcharr server and, if you turn them on, a few metadata services (see [Network](#network)).
 
-Author: Brxdy22. Licence: MIT.
+Version 1.0. Author: Brxdy22. Licence: MIT.
 
 ## Contents
 
@@ -31,7 +31,7 @@ Author: Brxdy22. Licence: MIT.
 - EPG time offset per source, applied once on the server to the guide, now/next and reminders.
 - Reminders: you get a notification when a programme starts.
 - Live failover. When a stream goes silent, Zapp reconnects first. If it is still silent, it asks Dispatcharr for the channel's next stream (this step needs an admin account). A "Reconnecting" chip shows meanwhile.
-- Live now view with score chips and alerts for teams you follow. Needs Teamarr event channels (see `TEAMARR_URL`).
+- Live now view with score chips and alerts for teams you follow. Needs Teamarr event channels and `TEAMARR_URL` (off by default).
 - Report a problem on a channel. Reports go into a queue, and an admin can apply or undo the fix in Dispatcharr.
 
 **Multiview**
@@ -156,7 +156,7 @@ All settings come from environment variables. Keep secrets (`DISPATCHARR_PASS`, 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TEAMARR_URL` | `http://127.0.0.1:9195` | Teamarr base URL for Live now and scores. Without Teamarr, the Live now list still shows its event channels, but with no scores. |
+| `TEAMARR_URL` | empty (off) | Teamarr base URL for Live now, scores and team alerts, e.g. `http://teamarr:9195`. Empty: Zapp never contacts Teamarr or ESPN; Teamarr event channels (if any) still show in Live now, without scores. |
 
 ### Live rewind and RAM
 
@@ -262,7 +262,7 @@ Zapp connects out to Dispatcharr, plus:
 - YouTube (`youtube-nocookie.com` embeds in the browser), only when trailers are turned on.
 - SubDL, only after an admin adds a key.
 - Trakt, only after an admin connects it.
-- ESPN's public scoreboard and Teamarr, only while a Live now or scores view is open and Teamarr events exist.
+- Teamarr and ESPN's public scoreboard, only with `TEAMARR_URL` set, and ESPN only while a Live now or scores view is open and Teamarr events exist.
 - GitHub (from the TV app only), if the update check is turned on.
 
 ## Troubleshooting

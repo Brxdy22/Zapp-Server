@@ -173,9 +173,9 @@ class BurstIdle143(unittest.TestCase):
 
 class TvApp(unittest.TestCase):
     def test_tv_app_096(self):
-        self.assertEqual(TV_APP, "0.9.6")
+        self.assertFalse(devices.older(TV_APP))  # pinned since 1.0-rc1 in test_rc1
         self.assertTrue(devices.older("0.9.5"))
-        self.assertFalse(devices.older("0.9.6"))
+        self.assertTrue(devices.older("0.9.6"))
 
 
 if __name__ == "__main__":
