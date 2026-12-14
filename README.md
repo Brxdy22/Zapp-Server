@@ -234,9 +234,9 @@ location / {
 
 ## Android TV app
 
-Zapp TV is a separate repository: **Zapp-AndroidTV** (by Brxdy22 on GitHub). It runs on Android TV, Google TV and Fire TV (Android 7 / API 24 or newer).
+Zapp TV is a separate repository: [Zapp-AndroidTV](https://github.com/Brxdy22/Zapp-AndroidTV). It runs on Android TV, Google TV and Fire TV (Android 7 / API 24 or newer).
 
-1. **Install.** Download the signed APK from the TV app's GitHub release and sideload it, e.g. `adb install -r zapp-tv-<version>.apk`, or use a file manager on the TV.
+1. **Install.** Download the signed APK from the [Zapp-AndroidTV releases](https://github.com/Brxdy22/Zapp-AndroidTV/releases) and sideload it, e.g. `adb install -r zapp-tv-<version>.apk`, or use a file manager on the TV.
 2. **Server address.** On first start, enter your Zapp URL. Use the HTTPS hostname your proxy serves (e.g. `https://zapp.example.com`), not a LAN IP and port. You can change it later in the hold-Back menu > TV app settings.
 3. **Pair.** The TV shows a 6-character code and a QR code. Scan the QR with a phone, or open Zapp in a browser > Settings > Devices. Sign in, name the TV, pick the profile it watches as, and press Pair device. The code expires after 10 minutes. The TV never sees a password; it gets its own token, which you can revoke in Settings > Devices.
 4. **Update.** Install the newer APK over the old one (`adb install -r`). Pairing and settings stay. TV app settings has an opt-in, once-a-day check that tells you when a newer release is on GitHub. It never installs anything by itself. Settings > Devices and the Server tab show a hint when a TV's app is older than the server.

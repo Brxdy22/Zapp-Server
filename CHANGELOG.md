@@ -2,7 +2,7 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## 1.0 (unreleased)
+## 1.0 (2026-12-14)
 
 Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143, then 1.0-rc1 (TV app 1.0-rc1).
 
