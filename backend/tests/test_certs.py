@@ -168,7 +168,7 @@ class Handle(unittest.IsolatedAsyncioTestCase):
         shows.episode = episode
         return SimpleNamespace(kids=kd, certs=ce, shows=shows)
 
-    async def run(self, path, body=None, headers=()):
+    async def call(self, path, body=None, headers=()):
         seen = {}
         out = []
 
@@ -187,15 +187,15 @@ class Handle(unittest.IsolatedAsyncioTestCase):
         return out[0]["status"], (json.loads(out[-1]["body"]) if out[-1].get("body") else None), dict(out[0]["headers"]), seen
 
     async def test_ids(self):
-        self.assertEqual((await self.run("/api/vod/movies/2/play"))[0], 403)
-        self.assertEqual((await self.run("/api/vod/movies/1/play"))[0], 200)
-        self.assertEqual((await self.run("/api/vod/series/9/details"))[0], 403)
-        self.assertEqual((await self.run("/api/vod/episodes/70/play"))[0], 200)
-        self.assertEqual((await self.run("/api/vod/episodes/71/hls/a/3.ts"))[0], 403)
-        self.assertEqual((await self.run("/api/vod/episodes/99/play"))[0], 403)  # unknown episode: blocked
+        self.assertEqual((await self.call("/api/vod/movies/2/play"))[0], 403)
+        self.assertEqual((await self.call("/api/vod/movies/1/play"))[0], 200)
+        self.assertEqual((await self.call("/api/vod/series/9/details"))[0], 403)
+        self.assertEqual((await self.call("/api/vod/episodes/70/play"))[0], 200)
+        self.assertEqual((await self.call("/api/vod/episodes/71/hls/a/3.ts"))[0], 403)
+        self.assertEqual((await self.call("/api/vod/episodes/99/play"))[0], 403)  # unknown episode: blocked
 
     async def test_body_filter(self):
-        st, b, h, seen = await self.run("/api/vod/watchlater", {"items": [{"kind": "movie", "id": 1}, {"kind": "movie", "id": 2}]},
+        st, b, h, seen = await self.call("/api/vod/watchlater", {"items": [{"kind": "movie", "id": 1}, {"kind": "movie", "id": 2}]},
                                         [(b"accept-encoding", b"gzip"), (b"if-none-match", b"x"), (b"cookie", b"a=1")])
         self.assertEqual(b, {"items": [{"kind": "movie", "id": 1}]})
         self.assertNotIn(b"accept-encoding", seen["headers"])
@@ -203,9 +203,9 @@ class Handle(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"cookie", seen["headers"])
         self.assertNotIn(b"etag", h)
         self.assertEqual(int(h[b"content-length"]), len(json.dumps(b, separators=(",", ":"))))
-        st, b, _, _ = await self.run("/api/vod/person/77", {"items": [{"id": 1}, {"id": 3}], "series": [{"id": 8}]})
+        st, b, _, _ = await self.call("/api/vod/person/77", {"items": [{"id": 1}, {"id": 3}], "series": [{"id": 8}]})
         self.assertEqual(b["items"], [{"id": 1}])
-        st, b, _, _ = await self.run("/api/search", {"movies": {"items": [{"kind": "movie", "id": 3}]}})
+        st, b, _, _ = await self.call("/api/search", {"movies": {"items": [{"kind": "movie", "id": 3}]}})
         self.assertEqual(b["movies"]["items"], [])
 
 
