@@ -126,7 +126,7 @@ class Marks(unittest.IsolatedAsyncioTestCase):
 
 
 class KidGate(unittest.IsolatedAsyncioTestCase):
-    state, go = _H.state, _H.run
+    state, go = _H.state, _H.call
 
     async def test_marks_gate(self):
         self.assertEqual((await self.go("/api/vod/movies/2/marks"))[0], 403)

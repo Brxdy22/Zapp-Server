@@ -318,7 +318,7 @@ class Gates(unittest.TestCase):
 
 
 class KidGate(unittest.IsolatedAsyncioTestCase):
-    state, go = _H.state, _H.run
+    state, go = _H.state, _H.call
 
     async def test_title_gate(self):
         self.assertEqual((await self.go("/api/vod/movies/2/osubs/abcdef0123456789.vtt"))[0], 403)
