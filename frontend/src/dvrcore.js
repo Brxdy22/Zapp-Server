@@ -4,7 +4,6 @@
 export const ASK_POLL = 15000; // ms between slot ask reads while a start is near
 export const SOON = 5 * 60000; // ms: a start this close (or just past) turns the ask reads on
 export const LATE = 3 * 60000; // ms after a start the reads keep going (an ask lives 60 s from T-90; defers move it)
-export const LIST_EVERY = 5 * 60000; // ms: the marker list is read again at most this often while a player is open
 export const OVERLAP = 60000; // ms a recording must cover a cell to mark it (no sliver at a boundary)
 export const DEFAULT_FOCUS = { conflict: 'cancel', ask: 'skip', series: 'cancel', disk: 'cancel' }; // safe choices: never record over / stop by default
 
@@ -100,6 +99,16 @@ export function markFor(idx, ch, s, e) {
 export function markAt(idx, ch, t) {
   for (const m of idx?.get(Number(ch)) || []) if (m.s <= t && t < m.e) return m;
   return null;
+}
+
+/** ms until the next mark starts or ends (the REC dot / guide marks turn then), Infinity = none ahead. */
+export function nextEdge(list, now) {
+  let w = Infinity;
+  for (const m of list || []) {
+    const t = m.s > now ? m.s : m.e > now ? m.e : Infinity;
+    if (t - now < w) w = t - now;
+  }
+  return w;
 }
 
 /** Should the slot asks be read now? A scheduled start within SOON ahead or LATE past. */

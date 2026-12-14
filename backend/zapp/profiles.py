@@ -37,6 +37,7 @@ import time
 from starlette.responses import JSONResponse
 
 from . import skipmarks, sports
+from .reqbody import capped
 
 log = logging.getLogger("zapp.profiles")
 
@@ -443,8 +444,8 @@ def forget(state, pid):
 
 
 async def _body(request):
-    raw = await request.body()
-    if len(raw) > 2048:
+    raw = await capped(request, 2048)
+    if raw is None:
         return None
     try:
         return json.loads(raw)

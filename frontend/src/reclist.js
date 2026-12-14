@@ -10,6 +10,16 @@ export const canDelete = (it) => DONE.has(it?.status);
 export const canCancel = (it) => it?.status === 'scheduled';
 export const canStop = (it) => it?.status === 'recording';
 
+/** ms until a scheduled item starts or a recording one ends (the page re-reads its list then), Infinity = none. */
+export function nextFlip(items, now) {
+  let w = Infinity;
+  for (const it of items || []) {
+    const t = it?.status === 'scheduled' ? it.start : it?.status === 'recording' ? it.end : 0;
+    if (t > 0 && t * 1000 > now - 60000) w = Math.min(w, Math.max(0, t * 1000 - now));
+  }
+  return w;
+}
+
 /** items -> { live, done, sched }: in progress (oldest start first), recorded (newest first), scheduled (soonest
  *  first). Unknown statuses count as recorded (they have a past window). One pass + three small sorts. */
 export function group(items) {

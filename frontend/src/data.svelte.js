@@ -194,14 +194,22 @@ let prog = -1;
 let lastPull = 0;
 let checkTimer;
 let busy = false;
+let postNo = false; // POST /api/sync refused (kid profile: read only): status via GET from then on
 
 async function syncNow(method = 'POST') {
   if (busy) return;
   busy = true;
   if (method === 'POST') lastPull = Date.now();
+  if (postNo) method = 'GET';
   try {
     // dev140: GET poll asks '?sp=1' only while a sports surface is open and the tab visible (server lease)
-    const r = await fetch(method === 'GET' ? spQuery() : '/api/sync', { method });
+    let r = await fetch(method === 'GET' ? spQuery() : '/api/sync', { method });
+    if (r.status === 403 && method === 'POST') {
+      // a kid profile may only read the status: fall back to GET so applyDw -> poll() still starts
+      postNo = true;
+      method = 'GET';
+      r = await fetch(spQuery(), { method });
+    }
     if (!r.ok) return;
     const st = await r.json();
     S.state = st.state;
@@ -210,6 +218,7 @@ async function syncNow(method = 'POST') {
     S.pending = st.pending;
     S.rep = st.rep > 0 ? Math.floor(st.rep) : 0; // dev139: open reports (admin web only, key absent else); rides this poll
     if (st.dw) applyDw(st.dw);
+    if (st.ask) dispatchEvent(new CustomEvent('zappask', { detail: st.ask })); // slot ask up (dvr.svelte.js)
     // dev140: scores rev (absent from the GET poll = no live event: chips / Live now gone, nothing fetched)
     if (method === 'GET' || st.sp != null) spSync(st.sp);
     // sync changed the list (a TV starred something): refetch it

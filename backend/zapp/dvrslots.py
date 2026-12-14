@@ -543,6 +543,23 @@ class Guard:
         return [{k: v for k, v in a.items() if not k.startswith("_") and k not in ("start", "end", "ch")}
                 | {"left": max(0, int(a["expires"] - now))} for a in self.asks.values() if a["expires"] > now]
 
+    def ask_tag(self, now: float | None = None) -> int:
+        """Newest open ask's expiry (Unix s), 0 = none: rides the status poll so a player away from the guide
+        reads GET /api/dvr/asks only when an ask is up (memory, no call)."""
+        now = self.clock() if now is None else now
+        return max((int(a["expires"]) for a in self.asks.values() if a["expires"] > now), default=0)
+
+    def may_answer(self, rid: int, vid) -> bool:
+        """A viewer whose live job is one the ask would stop (vid among that job's viewers). The main profile /
+        an admin is let through by the route without this check. No such ask: True (answer() says 404)."""
+        a = self.asks.get(rid)
+        if a is None:
+            return True
+        if not vid:
+            return False
+        jobs = getattr(self.live, "jobs", None) or {}
+        return any(vid in (getattr(jobs.get(u), "viewers", None) or ()) for u in a.get("_uuids") or ())
+
     async def answer(self, rid: int, ans: str, ch=None):
         """A viewer's answer: allow = stop that viewer's live job (the existing live stop path), the slot is held
         for the recording; skip = defer. None = no such ask (answered elsewhere / ran out)."""

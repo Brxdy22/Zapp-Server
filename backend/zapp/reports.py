@@ -206,6 +206,7 @@ class Reports:
     def __init__(self, conn, now=None):
         self.conn = conn
         self.lock = asyncio.Lock()  # one write at a time (merge = read + write)
+        self.alock = asyncio.Lock()  # one apply / undo at a time: a 2nd never snapshots over the 1st's undo
         self.rate: dict = {}  # (kind, key) -> [times]
         self.epg = None  # (fetched, [(id, name, tvg_id, src name, fold key)])
         self.elock = asyncio.Lock()
@@ -457,6 +458,8 @@ async def report_post(request):
     did, sid, pid = s.get("device"), s.get("sid"), _pid(request)
     k = getattr(st, "kids", None)
     kid = bool(k is not None and k.is_kid(pid))
+    if kid and not k.live_ok(pid, ch.get("group_id"), bool(ch.get("adult", False))):
+        return _err("cid", 404, "unknown channel")  # a channel outside the kid's groups: as if it did not exist
     key = ("d", did) if did is not None else ("s", sid) if sid is not None else (
         "ip", request.client.host if request.client else "")
     if not rp.rate_ok(key):
@@ -658,6 +661,11 @@ async def apply_route(request):
     """POST /api/reports/{id}/apply {action, value}: one PATCH on the Dispatcharr channel, snapshot kept for undo."""
     if not admin(request):
         return _deny()
+    async with request.app.state.reports.alock:  # status read, PATCH and undo snapshot as one step
+        return await _apply(request)
+
+
+async def _apply(request):
     st = request.app.state
     rp = st.reports
     row = await rp.row(request.path_params["rid"])
@@ -703,6 +711,11 @@ async def undo_route(request):
     """POST /api/reports/{id}/undo {force?}: PATCH the snapshot back; 409 changed when the channel changed since."""
     if not admin(request):
         return _deny()
+    async with request.app.state.reports.alock:
+        return await _undo(request)
+
+
+async def _undo(request):
     st = request.app.state
     rp = st.reports
     row = await rp.row(request.path_params["rid"])

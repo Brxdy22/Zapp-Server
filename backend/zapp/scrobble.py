@@ -34,6 +34,7 @@ from starlette.responses import JSONResponse, Response
 
 from . import scrobprov
 from .body import Body
+from .reqbody import capped
 from .profiles import of as _pid
 
 log = logging.getLogger("zapp.trakt")
@@ -269,10 +270,14 @@ class Scrobble:
                 tok = await self.prov.refresh(self.client(), self.app, t2["refresh"])
             except scrobprov.ProviderError as e:
                 if e.code == "auth":
-                    log.warning("%s link of profile %s expired (refresh refused): link again", self.prov.name, pid)
-                    self._forget(pid)
+                    if self.toks.get(pid) is t2:
+                        log.warning("%s link of profile %s expired (refresh refused): link again", self.prov.name,
+                                    pid)
+                        self._forget(pid)
                     return None
-                return t2["access"] if t2["expires"] > time.time() else None
+                return t2["access"] if t2["expires"] > time.time() and self.toks.get(pid) is t2 else None
+            if self.toks.get(pid) is not t2:  # unlinked (or linked again) while the refresh ran: never bring it back
+                return None
             self._save(pid, tok)
             log.info("%s token refreshed for profile %s", self.prov.name, pid)
             return tok["access"]
@@ -458,9 +463,7 @@ def _err(code, status):
 
 
 async def _json(request, limit=2048):
-    from .main import _capped_body
-
-    raw = await _capped_body(request, limit)
+    raw = await capped(request, limit)
     try:
         return json.loads(raw) if raw is not None else None
     except ValueError:

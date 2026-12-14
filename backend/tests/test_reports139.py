@@ -138,7 +138,7 @@ class Base(unittest.TestCase):
         s.dc = self.dc
         s.reports = self.rp = reports.Reports(self.conn)
         chans = [{"id": c["id"], "uuid": f"u{c['id']}", "number": c["channel_number"], "name": c["name"],
-                  "logo_id": c["logo_id"], "tvg_id": c["tvg_id"]} for c in self.dc.ch.values()]
+                  "logo_id": c["logo_id"], "tvg_id": c["tvg_id"], "group_id": 1} for c in self.dc.ch.values()]
         s.channels = SimpleNamespace(by_id={c["id"]: c for c in chans}, refreshed=0)
 
         async def ch_refresh():

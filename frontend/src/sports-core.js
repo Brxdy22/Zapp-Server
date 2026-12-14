@@ -56,6 +56,16 @@ export function liveList(evs, { finals = true } = {}) {
     })
     .map(([e]) => e);
 }
+/** [key, event] per card: unique even when one channel carries two games (a final and the next one). */
+export function cardKeys(l) {
+  const n = new Map();
+  return (l || []).map((e) => {
+    const b = `${e.cid}|${e.t || 0}|${e.a || ''}|${e.h || ''}`;
+    const c = n.get(b) || 0;
+    n.set(b, c + 1);
+    return [c ? `${b}#${c}` : b, e];
+  });
+}
 /** Live now pill count: events not final. */
 export const liveCount = (evs) => (evs || []).reduce((n, e) => n + (e && e.st !== 'post' ? 1 : 0), 0);
 

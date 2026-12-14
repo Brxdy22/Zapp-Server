@@ -15,12 +15,14 @@ PUT    /api/chancolls/{id}/ch/{uuid}        -> add a channel: 404 not in the pro
                                                its groups, 409 full
 DELETE /api/chancolls/{id}/ch/{uuid}        -> remove (also a gone uuid)
 """
+import json
 import re
 
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
 
 from .profiles import of as _pid
+from .reqbody import capped
 
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS chan_colls (profile_id INTEGER NOT NULL, coll_id INTEGER NOT NULL, "
@@ -32,6 +34,7 @@ MAX_COLLS = 30
 MAX_ITEMS = 500
 NAME_MAX = 32
 UUID_MAX = 64
+BODY_MAX = 64 * 1024  # bytes: an order of MAX_ITEMS uuids fits with room
 _BAD = re.compile(r"[\x00-\x1f\x7f]")
 _UUID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 NS = {"Cache-Control": "no-store"}
@@ -182,7 +185,8 @@ async def _lists(st, pid):
 
 async def _json(request):
     try:
-        b = await request.json()
+        raw = await capped(request, BODY_MAX)
+        b = json.loads(raw) if raw is not None else None
     except Exception:
         b = None
     if not isinstance(b, dict):

@@ -33,6 +33,7 @@ import time
 from starlette.responses import JSONResponse, Response
 
 from .dispatcharr import LoginError
+from .reqbody import capped
 
 log = logging.getLogger("zapp.auth")
 
@@ -324,8 +325,8 @@ def _cookie(request, resp, tok, remember=True):
 
 
 async def _json(request, limit=512):
-    raw = await request.body()
-    if len(raw) > limit:
+    raw = await capped(request, limit)  # cap checked before buffering (pre-login route)
+    if raw is None:
         return None
     try:
         d = json.loads(raw or b"{}")

@@ -147,7 +147,8 @@ class VodRoom(unittest.TestCase):
         tvm.run(f)
 
     def test_busy_body_names_recording(self):
-        r = main._busy(2, {"rec": 7, "title": "Match"})
+        req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))  # no kid profiles: the title shows
+        r = main._busy(2, {"rec": 7, "title": "Match"}, req)
         self.assertEqual((r.status_code, json.loads(r.body)),
                          (503, {"error": "source busy", "reason": "busy", "account": 2, "rec": 7, "title": "Match"}))
         self.assertNotIn(b"rec", main._busy(2).body)

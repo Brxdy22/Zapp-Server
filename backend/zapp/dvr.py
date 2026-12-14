@@ -62,6 +62,9 @@ def iso(t: int) -> str:
         raise DvrError(400, "bad time")
 
 
+TS_MAX = 4102444800  # 2100-01-01 UTC: a time past this (or before 1970) is junk, never a recording
+
+
 def epg_iso(t: int) -> str:
     """epoch s -> the ISO form Dispatcharr's series rules write into custom_properties.program
     (ProgramData.start_time.isoformat(): "2026-11-28T20:00:00+00:00")."""
@@ -139,11 +142,12 @@ def _ts(v):
         return None
     try:
         t = dt.datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
-    except ValueError:
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=dt.timezone.utc)
+        s = int(t.timestamp())
+    except (ValueError, OverflowError, OSError):  # year 1 / 9999 with an offset: out of range, not a 500
         return None
-    if t.tzinfo is None:
-        t = t.replace(tzinfo=dt.timezone.utc)
-    return int(t.timestamp())
+    return s if 0 < s < TS_MAX else None
 
 
 def _int(v):
@@ -817,17 +821,27 @@ class Dvr:
                     continue
                 if src is not None and pg.get("epg_source_id") not in (None, src):
                     continue
+                z = cp.get("zapp") if isinstance(cp.get("zapp"), dict) else {}
+                if z.get("skipped"):
+                    continue  # a guard-skipped row (stopped, hidden): never put back (it would record as new)
                 if is_hand(cp) or not upcoming:  # dev105: the flag, not any zapp dict (kid marks are no hand)
                     keep.append(row)
             q = {"tvg_id": tvg, "title": title}
             if src is not None:
                 q["epg_source_id"] = src
-            r = await self.dc.delete(RULES, params=q, timeout=TIMEOUT)
-            rule_check(r, "delete")
+            err = None
             try:
-                removed = _int(r.json().get("removed")) or 0
-            except Exception:
-                removed = 0
+                r = await self.dc.delete(RULES, params=q, timeout=TIMEOUT)
+                rule_check(r, "delete")
+                try:
+                    removed = _int(r.json().get("removed")) or 0
+                except Exception:
+                    removed = 0
+            except Exception as e:
+                # timeout / refusal: the DELETE may have run anyway. Put back only the kept rows that are gone now
+                # (none when the list cannot be read: never a duplicate), then report the error.
+                err, removed = e, 0
+                keep = await self._gone(keep)
             back = 0
             for row in keep:
                 try:
@@ -838,8 +852,28 @@ class Dvr:
             self._rules_done()
             await self._done()
             self.rfetched = float("-inf")
+            if err is not None:
+                if back:
+                    log.warning("dvr: series rule delete failed (%s); %d kept row(s) put back", type(err).__name__,
+                                back)
+                raise err
             log.info("dvr: series rule %s removed (%d upcoming removed, %d kept)", rid, max(0, removed - back), back)
             return {"removed": max(0, removed - back), "kept": back, "lost": len(keep) - back}
+
+    async def _gone(self, rows: list) -> list:
+        """The rows of `rows` no longer in Dispatcharr's list ([] when the list cannot be read)."""
+        if not rows:
+            return []
+        try:
+            d = await self.dc.get_json(PATH)
+        except Exception as e:
+            log.warning("dvr: series rule delete: list re-read failed (%s): nothing put back", type(e).__name__)
+            return []
+        d = d.get("results") if isinstance(d, dict) else d
+        if not isinstance(d, list):
+            return []
+        ids = {x.get("id") for x in d if isinstance(x, dict)}
+        return [r for r in rows if r.get("id") not in ids]
 
     async def _restore(self, row: dict) -> bool:
         """Create a deleted future row again. EPG-based rows get their programme times back (Dispatcharr adds its

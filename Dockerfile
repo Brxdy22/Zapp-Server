@@ -19,6 +19,7 @@ WORKDIR /app
 COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/zapp ./zapp
+COPY LICENSE THIRD_PARTY_NOTICES.md ./
 COPY --from=frontend /src/dist ./dist
 ENV DATA_DIR=/data \
     DIST_DIR=/app/dist \

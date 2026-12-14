@@ -7,13 +7,13 @@
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { SP, spOpen } from './spstate.svelte.js';
-  import { liveList, matchup, scoreLine } from './sports-core.js';
+  import { liveList, matchup, scoreLine, cardKeys } from './sports-core.js';
   import { time } from './time.js';
   import { TV } from './tv.js';
 
   let { onplay, onclose } = $props();
   let box = $state();
-  const list = $derived(liveList(SP.ev));
+  const list = $derived(cardKeys(liveList(SP.ev)));
 
   onMount(() => {
     const off = spOpen();
@@ -60,7 +60,7 @@
       <p class="note">{t('sports.empty')}</p>
     {:else}
       <div class="cards">
-        {#each list as e (e.cid)}
+        {#each list as [k, e] (k)}
           {@const sc = scoreLine(e)}
           <button type="button" class="card" class:fin={e.st === 'post'} class:close={e.close && e.st === 'in'} onclick={() => onplay?.(e.cid)}>
             <span class="top">

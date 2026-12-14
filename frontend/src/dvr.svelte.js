@@ -3,11 +3,11 @@
 // Nothing runs while no recording is scheduled: markers arrive with the guide fetch (header), the ask reads start
 // only while a player is open AND a start is within 5 min (one timer to that moment, then every 15 s), never else.
 // DV.ok is false for kid profiles (the server sends no markers) and while the DVR is unreachable: all hidden.
-import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL } from './dvrcore.js';
+import { parseMarks, marksOfItems, markOfItem, indexMarks, markFor, markAt, asksDue, asksWait, asksFor, ASK_POLL, nextEdge } from './dvrcore.js';
 import { applyPend, prunePend, busyKey, PEND_MS, recPlayable } from './dvrcore.js';
 import { parseRules, rulesOfItems, ruleFor, applyRulePend, isDiskLow, diskInfo, answerSteps, seenAdd } from './dvrcore.js';
 import { play as playVod, seed } from './vod.svelte.js';
-import { T, P, closeTile, exit } from './player.svelte.js';
+import { T, P, closeTile, exit, tileVid } from './player.svelte.js';
 
 export const DV = $state({ ok: false, ver: 0, dlg: null, n: 0, msg: null, busy: 0 });
 let base = []; // the server's marks (guide header / recordings list)
@@ -15,6 +15,7 @@ let list = []; // base + this browser's pending writes (what the UI shows)
 let idx = new Map();
 const pend = { add: new Map(), gone: new Map() }; // dev98 optimistic marks (dvrcore applyPend)
 let pendT = 0;
+let edgeT = 0;
 
 function set(m) {
   base = m;
@@ -27,8 +28,15 @@ function show() {
   idx = indexMarks(list);
   DV.ver++;
   plan();
+  edge();
   clearTimeout(pendT);
   pendT = any ? setTimeout(show, PEND_MS + 100) : 0; // one timer only while something is pending
+}
+// One timer to the next mark start / end: the live player's REC dot (recNow reads the clock) follows it then
+function edge() {
+  clearTimeout(edgeT);
+  const w = nextEdge(list, Date.now());
+  edgeT = w === Infinity ? 0 : setTimeout(() => (DV.ver++, edge()), Math.min(w + 250, 2 ** 31 - 1));
 }
 const until = () => Date.now() + PEND_MS;
 function pendAdd(m) {
@@ -226,11 +234,23 @@ let open = false;
 let timer = 0;
 const seen = new Set();
 
+let askTag = 0; // newest slot ask seen on the status poll (data.svelte.js 'zappask'), its time
+let askAt = 0;
 /** Player.svelte: a player is open (or not). */
 export function askWatch(on) {
   open = !!on;
   plan();
+  if (open && Date.now() - askAt < 60e3 && !DV.dlg) readAsks(); // an ask came up just before this player opened
 }
+// The status poll carries the newest open ask's tag: a player away from the guide (stale or no markers) still reads
+// GET /api/dvr/asks, once per new ask, no poll of its own.
+addEventListener('zappask', (e) => {
+  const tag = +e.detail || 0;
+  if (!tag || tag === askTag) return;
+  askTag = tag;
+  askAt = Date.now();
+  if (open && !DV.dlg && !document.hidden) readAsks();
+});
 function plan(delay = 0) {
   clearTimeout(timer);
   timer = 0;
@@ -261,11 +281,12 @@ async function readAsks() {
 export async function answerAsk(a, choice) {
   if (choice !== 'allow' && choice !== 'skip') return;
   const vic = new Set(a.victims || []);
-  const ch = T.find((t) => t.ch && vic.has(t.ch.id))?.ch.id;
+  const ti = T.findIndex((t) => t.ch && vic.has(t.ch.id));
+  const ch = ti >= 0 ? T[ti].ch.id : undefined;
   let r = null;
   const res = await answerSteps(
     choice,
-    async () => (r = await call('POST', `/api/dvr/asks/${a.rec}`, ch ? { answer: choice, ch } : { answer: choice })),
+    async () => (r = await call('POST', `/api/dvr/asks/${a.rec}`, ch ? { answer: choice, ch, v: tileVid(ti) } : { answer: choice })),
     () => {
       const on = T.map((t, i) => (t.ch ? i : -1)).filter((i) => i >= 0);
       const hit = on.filter((i) => vic.has(T[i].ch.id));

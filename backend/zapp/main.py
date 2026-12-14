@@ -22,6 +22,7 @@ from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kid
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
+from .reqbody import capped as _capped_body
 from .catalog import SORTS, WATCH, Catalog
 from .colls import Colls
 from .channels import Channels
@@ -375,6 +376,21 @@ async def _rule_scope(st, b):
     return None, (tvg or "").strip(), None
 
 
+CONTAINS_MIN = 4  # chars: a "contains" rule pinned to a channel / guide id
+CONTAINS_WIDE = 8  # chars: a "contains" rule on every channel's guide (a tiny one would book a huge number)
+
+
+def _rule_short(title, tm, ch, tvg):
+    """A JSONResponse when a "contains" title is too short for its scope, else None."""
+    if tm != "contains":
+        return None
+    need = CONTAINS_MIN if (ch is not None or tvg) else CONTAINS_WIDE
+    if len(title) >= need:
+        return None
+    return JSONResponse({"error": f"title too short: {need}+ characters for a contains rule", "code": "short",
+                         "min": need}, status_code=400, headers=_NS)
+
+
 def _rule_modes(b):
     tm, mode = b.get("title_mode", "exact"), b.get("mode", "new")
     if tm not in dvr.TITLE_MODES or mode not in dvr.MODES:
@@ -420,6 +436,9 @@ async def dvr_rules(request):
     sc = await _rule_scope(st, b)
     if isinstance(sc, Response):
         return sc
+    short = _rule_short(title, md[0], sc[0], sc[1])
+    if short is not None:
+        return short
     low = await _disk_low(d, b)  # dev104 S8: a new rule books recordings at once
     if low is not None:
         return low
@@ -730,6 +749,11 @@ async def dvr_release(request):
     """POST: the player left (stops its file read + remux job now; the idle reaper would in 60 s)."""
     rv = getattr(request.app.state, "recvod", None)
     rid = request.path_params["rid"]
+    k = getattr(request.app.state, "kids", None)
+    if k is not None and k.is_kid(_pid(request)):  # a kid profile: only a row it may play (as info / play)
+        _, err = await _rec_for(request)
+        if err is not None:
+            return err
     if rv is not None and _posint(rid):
         await rv.release(dvrplay.key(rid), _vid(request))
     return Response(status_code=204)
@@ -783,6 +807,10 @@ async def dvr_ask(request):
     ch = b.get("ch") if isinstance(b, dict) else None
     if a not in ("allow", "skip") or not (ch is None or _posint(ch)):
         return JSONResponse({"error": "bad body"}, status_code=400)
+    # only the viewer the ask would stop (its player's viewer id v), or the main profile / an admin, answers
+    if not (_pid(request) == DEFAULT or reports.admin(request)) and not g.may_answer(
+            request.path_params["rid"], ok_viewer(b.get("v") if isinstance(b.get("v"), str) else None)):
+        return JSONResponse({"error": "not your stream", "code": "viewer"}, status_code=403, headers=_NS)
     try:
         r = await g.answer(request.path_params["rid"], a, ch)
     except Exception as e:
@@ -938,6 +966,12 @@ async def sync_status(request):
     n = reports.rep_of(request)  # dev139: open problem reports, admin web sessions only (an int in memory)
     if n is not None:
         out["rep"] = n
+    g = getattr(request.app.state, "dvrguard", None)
+    if g is not None and g.asks:  # a slot ask is up: its tag tells players away from the guide to read the asks
+        k = getattr(request.app.state, "kids", None)
+        tag = 0 if k is not None and k.is_kid(_pid(request)) else g.ask_tag()
+        if tag:
+            out["ask"] = tag
     sp = sports.sync_sp(request)  # dev140: Live now / score chips tag (memory; ?sp=1 = a sports view is open)
     if sp is not None:
         out["sp"] = sp
@@ -1088,8 +1122,9 @@ async def live_playlist(request):
         except Exception:
             rb = None  # guard inputs slow / down: unchanged behaviour
         if rb:
-            t = rb["title"] or "?"
-            return JSONResponse({"reason": "recording", "rec": rb["rec"], "title": rb["title"],
+            tt = _rec_title(request, rb)
+            t = tt or "?"
+            return JSONResponse({"reason": "recording", "rec": rb["rec"], "title": tt,
                                  "error": f"Slot used by recording {t}", "detail": ""}, status_code=503,
                                 headers={"Cache-Control": "no-store", "Retry-After": "30"})
     body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"], a, al, s)
@@ -1415,7 +1450,7 @@ async def vod_info(request):
         if isinstance(mid, str):  # episode: series + next/previous (fresh, not part of the probe cache)
             info = {**info, **await request.app.state.shows.nav(int(mid[1:]))}
     except SourceBusy as e:
-        return _busy(e.account, e.rec)
+        return _busy(e.account, e.rec, request)
     except UpstreamDown as e:
         return _held(e)
     except Exception as e:
@@ -1636,12 +1671,24 @@ async def vod_marks(request):
     return Response(body, media_type="application/json", headers=h)
 
 
-def _busy(account, rec=None):
+def _rec_title(request, rb) -> str:
+    """Title of the recording that holds a slot, for a "slot busy" answer: blank for a kid profile unless that
+    recording is marked kid OK (cached list, no call)."""
+    t = rb.get("title") or ""
+    k = getattr(request.app.state, "kids", None)
+    if not t or k is None or not k.is_kid(_pid(request)):
+        return t
+    rows = getattr(getattr(request.app.state, "dvr", None), "rows", None) or ()
+    r = next((r for r in rows if isinstance(r, dict) and r.get("id") == rb.get("rec")), None)
+    return t if r is not None and r.get("kid_ok") is True else ""
+
+
+def _busy(account, rec=None, request=None):
     """503 for a picked source with no free slot: the player says "Source busy" with a retry (no fallback).
     dev106: rec = {rec, title} when the slot is held for a recording about to start (same retry loop)."""
     d = {"error": "source busy", "reason": "busy", "account": account}
     if rec:
-        d |= {"rec": rec.get("rec"), "title": rec.get("title") or ""}
+        d |= {"rec": rec.get("rec"), "title": _rec_title(request, rec) if request is not None else ""}
     return JSONResponse(d, status_code=503, headers={"Cache-Control": "no-store"})
 
 
@@ -1692,8 +1739,8 @@ async def vod_resume(request):
     """Player position report: {"kind": "movie"|"episode", "id", "sid"?, "pos", "dur", "ev"?} (s). 204.
     Tiny, off the stream path; the player sends one every ~15 s while playing and on pause/close.
     dev116: ev = play | pause | stop feeds the Trakt scrobble of a linked profile (queued, never awaited here)."""
-    raw = await request.body()
-    if len(raw) > RESUME_MAX:
+    raw = await _capped_body(request, RESUME_MAX)
+    if raw is None:
         return JSONResponse({"error": "too large"}, status_code=413)
     try:
         d = json.loads(raw)
@@ -1731,28 +1778,6 @@ async def vod_continue(request):
 
 MARK_MAX = 64 * 1024  # bytes: a whole long series in one mark
 _posint = lambda x: isinstance(x, int) and not isinstance(x, bool) and 0 < x < 2 ** 53  # noqa: E731
-
-
-async def _capped_body(request, limit):
-    """dev105: the body, or None when it is over limit bytes; checked before buffering (Content-Length first,
-    then the stream is cut as soon as it passes limit)."""
-    hd = getattr(request, "headers", None)
-    cl = hd.get("content-length") if hd is not None else None
-    if not hasattr(request, "stream"):  # a bare test request: body() only
-        raw = await request.body()
-        return raw if len(raw) <= limit else None
-    if cl is not None:
-        try:
-            if int(cl) > limit:
-                return None
-        except ValueError:
-            return None
-    buf = bytearray()
-    async for chunk in request.stream():
-        buf += chunk
-        if len(buf) > limit:
-            return None
-    return bytes(buf)
 
 
 async def _small_json(request, limit):
@@ -1950,7 +1975,7 @@ async def vod_play(request):
     try:
         info = await vod.info(mid, v=_vid(request))
     except SourceBusy as e:
-        return _busy(e.account, e.rec)
+        return _busy(e.account, e.rec, request)
     except UpstreamDown as e:
         return _held(e)
     except Exception as e:
@@ -2333,8 +2358,8 @@ async def dashboard_layout(request):
         conn.commit()
         return JSONResponse({"layout": None}, headers=h)
     if request.method == "PUT":
-        raw = await request.body()
-        if len(raw) > LAYOUT_MAX:
+        raw = await _capped_body(request, LAYOUT_MAX)
+        if raw is None:
             return JSONResponse({"error": "too large"}, status_code=413)
         try:
             lay = _layout(json.loads(raw))
@@ -2630,17 +2655,27 @@ async def app(scope, receive, send):  # noqa: F811
     return await _gzip(scope, receive, send)
 
 
+_DT_Q = re.compile(r"([?&]dt=)[^&#\s]*")
+
+
 class _NoLiveAccess(logging.Filter):
-    """Drop access-log lines for playlist/segment/stats polling."""
+    """Drop access-log lines for playlist/segment/stats polling; a device token in the query (?dt= on
+    recording / VOD play and logo URLs) is blanked, never logged."""
 
     def filter(self, record):
         args = record.args
         if isinstance(args, tuple) and len(args) > 2 and "st=" in str(args[2]):
             return False  # external player links (tvrows.py): never log the signature
-        return not (isinstance(args, tuple) and len(args) > 2 and (
-            str(args[2]).startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
-                                     "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection", "/api/vod/services", "/api/search", "/api/sync", "/api/sports/now")) or "/hls/" in str(args[2])
-        ))
+        if not (isinstance(args, tuple) and len(args) > 2):
+            return True
+        p = str(args[2])
+        if p.startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
+                         "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection",
+                         "/api/vod/services", "/api/search", "/api/sync", "/api/sports/now")) or "/hls/" in p:
+            return False
+        if "dt=" in p:
+            record.args = args[:2] + (_DT_Q.sub(r"\1-", p),) + args[3:]
+        return True
 
 
 class _NoCutNoise(logging.Filter):

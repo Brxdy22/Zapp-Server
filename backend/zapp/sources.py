@@ -23,6 +23,8 @@ from urllib.parse import urlsplit
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
+from .reqbody import capped
+
 log = logging.getLogger("zapp.sources")
 
 EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
@@ -472,8 +474,8 @@ async def sources_route(request):
     src = request.app.state.sources
     key = _key(request)
     if request.method == "POST":
-        raw = await request.body()
-        if len(raw) > MAX_BODY:
+        raw = await capped(request, MAX_BODY)
+        if raw is None:
             raise HTTPException(413)
         try:
             body = json.loads(raw or b"{}")

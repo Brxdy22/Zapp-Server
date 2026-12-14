@@ -22,7 +22,7 @@
   import { recPlayable, diskWarn, fmtGb } from './dvrcore.js';
   import { openActs } from './watch.svelte.js';
   import { TV } from './tv.js';
-  import { CAP, TICK_MS, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop, nextFocus, firstGroup, okAct, cardActs, ruleNextFocus } from './reclist.js';
+  import { CAP, TICK_MS, nextFlip, group, progressOf, fmtSize, fmtMaker, applyEdit, canDelete, canCancel, canStop, nextFocus, firstGroup, okAct, cardActs, ruleNextFocus } from './reclist.js';
 
   const KID = !!kidOf();
   const STS = ['recording', 'completed', 'stopped', 'interrupted', 'failed', 'scheduled'];
@@ -85,6 +85,13 @@
       if (++n % 2 === 0) load(false);
     }, TICK_MS);
     return () => clearInterval(iv);
+  });
+  // one timer to the next start / end: a scheduled card moves to In progress (and the live tick starts) on time
+  $effect(() => {
+    const w = nextFlip(items, Date.now());
+    if (w === Infinity) return;
+    const ft = setTimeout(() => !document.hidden && load(false), Math.min(w + 5000, 2 ** 31 - 1));
+    return () => clearTimeout(ft);
   });
 
   // Optimistic write: the card changes now; a failed write (toast from dvr.svelte.js) re-reads the list. dev105: the
@@ -474,6 +481,7 @@
     aspect-ratio: 16 / 9;
     padding: 0;
     border: 0;
+    border-radius: 0; /* not the pill of the page's button rule: that made a round blob and cut the status chip */
     background: var(--block);
     cursor: pointer;
     overflow: hidden;

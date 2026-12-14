@@ -35,6 +35,7 @@ from . import __version__
 from . import settings as zsettings
 from .settings import clean_layout, layout_key
 from . import profiles as zprof
+from .reqbody import capped
 from .profiles import DEFAULT, layout_prefix
 from . import hidden as zhidden
 from . import chancolls as zcolls
@@ -307,9 +308,23 @@ def plan(p, to, src, rows) -> dict:
     profs = p["profiles"]
     if to == "all":
         by = {r["name"].casefold(): i for i, r in rows.items()}
+        names = set(by)
+        taken = set()  # each existing profile gets one file profile at most (replace would wipe the first)
         targets = []
         for fp in profs:
-            pid = DEFAULT if fp["default"] else by.get(fp["name"].casefold())
+            pid = DEFAULT if fp["default"] and DEFAULT not in taken else by.get(fp["name"].casefold())
+            if pid is not None and pid in taken:
+                pid = None
+            if pid is None:  # a new profile: its name kept unique ("Name (2)")
+                n, k = fp["name"], 2
+                while n.casefold() in names:
+                    n = f"{fp['name'][:zprof.NAME_MAX - 5]} ({k})"
+                    k += 1
+                names.add(n.casefold())
+                if n != fp["name"]:
+                    fp = {**fp, "name": n}
+            else:
+                taken.add(pid)
             targets.append((pid, fp))
         if len(rows) + sum(1 for pid, _ in targets if pid is None) > zprof.MAX:
             raise Bad(f"profile limit ({zprof.MAX}) reached")
@@ -466,8 +481,8 @@ async def import_route(request):
     src = qp.get("src") or "0"
     if not (src.isdigit() and len(src) < 4):
         return JSONResponse({"error": "bad src"}, status_code=400)
-    raw = await request.body()
-    if len(raw) > MAX_BODY:
+    raw = await capped(request, MAX_BODY)
+    if raw is None:
         return JSONResponse({"error": "too large"}, status_code=413)
     try:
         p = await asyncio.to_thread(parse, raw)

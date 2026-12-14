@@ -145,6 +145,7 @@ let SID = 0;
 // Server-side viewer ids: one per tile per page load
 const PAGE = Math.random().toString(36).slice(2, 10);
 const vid = (i) => `${PAGE}${i}`;
+export const tileVid = vid; // dvr.svelte.js: a slot ask answer names the tile it would stop
 
 // Tell the server this tile stopped watching r.cur, so the provider
 // connection is freed after a short grace instead of an idle timeout.

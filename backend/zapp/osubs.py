@@ -145,17 +145,39 @@ def decode(b: bytes) -> str:
 
 
 _TS = re.compile(r"^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})[,.](\d{1,3})")
-_TAG = re.compile(r"<[^>]*>")
+# Linear on hostile text: a tag / ASS run stops at the next opener, so many "<" or "{\\" with no closer cost one
+# pass, not one scan to the end per opener (downloaded files are untrusted).
+_TAG = re.compile(r"<[^<>]*>")
 _KEEP = re.compile(r"^</?(i|b|u)>$", re.I)
-_ASS = re.compile(r"\{\\[^}]*\}")
+_ASS = re.compile(r"\{\\[^{}]*\}")
+_CODE = re.compile(r"(?i)<(script|style)\b")
+_CODE_END = {"script": re.compile(r"(?i)</script\s*>"), "style": re.compile(r"(?i)</style\s*>")}
+CUE_MAX = 4096  # chars of one cue's text looked at (6 lines x 300 shown)
 
 
 def _secs(h, m, s, ms) -> float:
     return int(h or 0) * 3600 + int(m) * 60 + int(s) + int(ms.ljust(3, "0")) / 1000
 
 
+def _drop_code(t: str) -> str:
+    """<script>/<style> blocks out, one forward pass (an unclosed one is left for the tag strip)."""
+    out = []
+    pos = 0
+    while True:
+        m = _CODE.search(t, pos)
+        if not m:
+            break
+        c = _CODE_END[m.group(1).lower()].search(t, m.end())
+        if not c:
+            break
+        out.append(t[pos:m.start()])
+        pos = c.end()
+    out.append(t[pos:])
+    return "".join(out)
+
+
 def _clean_text(t: str) -> str:
-    t = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", "", t)
+    t = _drop_code(t[:CUE_MAX])
     t = _ASS.sub("", t)
     out = []
     pos = 0

@@ -28,11 +28,13 @@ import logging
 import re
 import secrets
 import time
+from urllib.parse import parse_qsl
 
 from starlette.responses import JSONResponse, Response
 
 from . import kidvod
 from .profiles import DEFAULT
+from .reqbody import capped
 from .titles import disp
 
 log = logging.getLogger("zapp.tvrows")
@@ -106,18 +108,19 @@ def check(st: str, path: str, alive, now=None):
 def signed_of(scope, path):
     """The ?st= of a play request, or None (cheap: only looked at when the query has st=)."""
     qs = scope.get("query_string") or b""
-    if b"st=" not in qs or not path.endswith("/play"):
+    if b"st" not in qs or not path.endswith("/play"):
         return None
-    st = mode = None
-    for part in qs.decode("latin-1").split("&"):
-        k, _, v = part.partition("=")
-        if k == "st":
-            st = v
-        elif k == "mode":
-            mode = v
-    if st is None:
+    # decoded the way the route reads its query (Starlette: parse_qsl), so a percent-encoded name ("m%6Fde=hls",
+    # "%73t=") cannot slip a second value past this check; any repeat of st / mode = refused
+    try:
+        q = parse_qsl(qs.decode("latin-1"), keep_blank_values=True)
+    except ValueError:
+        return ""
+    st = [v for k, v in q if k == "st"]
+    mode = [v for k, v in q if k == "mode"]
+    if not st:
         return None
-    return st if mode == "direct" else ""  # "" = refused (a link works for direct play only)
+    return st[0] if len(st) == 1 and mode == ["direct"] else ""  # "" = refused (a link works for direct play only)
 
 
 # ---------- rows ----------
@@ -394,9 +397,9 @@ async def handoff_route(request):
     did = _device(request)
     if did is None:
         return _err("TV apps only", "device", 403)
-    raw = await request.body()
+    raw = await capped(request, 256)
     try:
-        d = json.loads(raw) if len(raw) <= 256 else None
+        d = json.loads(raw) if raw is not None else None
     except ValueError:
         d = None
     i = d.get("id") if isinstance(d, dict) else None
