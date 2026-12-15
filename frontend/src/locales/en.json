@@ -280,7 +280,52 @@
     "revoke": "Revoke",
     "revokeAll": "Revoke all",
     "confirmAll": "Sign out every device?",
-    "yesAll": "Yes, revoke all"
+    "yesAll": "Yes, revoke all",
+    "upd": {
+      "avail": "TV app {from} → {to}",
+      "update": "Update",
+      "all": "Update all",
+      "hint": "The TV installs when it is idle, then asks for a confirm on screen. Playback is never stopped.",
+      "askedAll": {
+        "one": "Update asked for {count} device.",
+        "other": "Update asked for {count} devices."
+      },
+      "requested": "Update requested",
+      "downloading": "Downloading",
+      "downloadingPct": "Downloading {pct}%",
+      "verifying": "Verifying",
+      "confirm": "Waiting for confirm on TV",
+      "installed": "Installed",
+      "failed": "Failed",
+      "failedWhy": "Failed: {detail}"
+    }
+  },
+  "tvapp": {
+    "title": "TV app",
+    "hint": "The Android TV app this server offers to paired TVs. Upload a newer APK, then press Update in Devices.",
+    "stored": "Stored",
+    "previous": "Previous",
+    "none": "No TV app stored.",
+    "info": "{size} · sha256 {sha} · uploaded {date}",
+    "upload": "Upload APK",
+    "file": "APK file",
+    "versionName": "Version (e.g. 1.1)",
+    "versionCode": "Version code",
+    "uploadBtn": "Upload",
+    "uploading": "Uploading {pct}%",
+    "uploaded": "Stored TV app {v}.",
+    "note": "Needs 'Install unknown apps' allowed once on each TV, and a confirm on the TV.",
+    "remove": "Remove",
+    "confirmRemove": "Remove every stored TV app?",
+    "yesRemove": "Yes, remove",
+    "removed": "Removed.",
+    "errFile": "Pick an .apk file (80 MB max).",
+    "errBig": "The APK is over 80 MB.",
+    "errVer": "Version must look like 1.1 or 1.1.1.",
+    "errCode": "Version code must be a whole number from 1.",
+    "errOlder": "Version code is lower than the stored one.",
+    "errAdmin": "Admins only.",
+    "errServer": "{error}"
   },
   "tools": {
     "button": "Player tools",

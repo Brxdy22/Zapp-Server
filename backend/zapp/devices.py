@@ -94,7 +94,8 @@ def older(app, ref=TV_APP) -> bool:
     return (a[0] + (0,) * (n - len(a[0])), a[1]) < (b[0] + (0,) * (n - len(b[0])), b[1])
 
 # Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
-DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices")
+DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices",
+        "/api/tvapp")  # 1.1-dev4: TV app store (admin web only)
 # Stream / image URLs: the only ones that also take ?dt=<token> (players cannot always set headers).
 MEDIA = ("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/still/")
 MEDIA_VOD = ("/api/vod/movies/", "/api/vod/episodes/", "/api/dvr/")  # dvr: recordings play (dev99)
@@ -156,6 +157,9 @@ class Devices:
         self.poll_rate = Rate(POLL_PER_MIN)
         self.per_ip = Limiter(5)  # wrong codes on approve
         self.glob = Limiter(20)
+        self.tvapp = None  # 1.1-dev4 tvapp.Store (main.py lifespan): newest stored APK
+        self.upd = {}  # id -> True: an admin asked this TV to update (memory only)
+        self.ustat = {}  # id -> {state, detail, pct, at}: the TV's last update report (memory only)
 
     # ---------- tokens (hot path) ----------
     def check(self, token):
@@ -201,6 +205,8 @@ class Devices:
             if app is not None and app != m.get("app"):
                 m["app"] = app
                 self._bg(self._write_app, did, app)
+                if self.upd.get(did) and self.available(did) is None:
+                    self.upd.pop(did, None)  # now on the stored version (or newer): request done
         m["last_seen"] = now
         if now - self.saved.get(did, 0) < SEEN_EVERY:
             return
@@ -295,10 +301,50 @@ class Devices:
         return {"id": did, "name": name, "created": now, "profile": profile}
 
     # ---------- management ----------
+    def stored(self):
+        """versionName of the newest stored TV APK (tvapp.py), or None."""
+        return self.tvapp.version() if self.tvapp is not None else None
+
+    def available(self, did, stored=None):
+        """The stored APK version when it is newer than this device's app, else None."""
+        v = stored if stored is not None else self.stored()
+        m = self.meta.get(did)
+        return v if v and m is not None and older(m.get("app"), v) else None
+
     def list(self):
-        """Newest first; app = TV app version (None until it reports one), old = older than TV_APP."""
-        return [{"id": i, **m, "old": older(m.get("app"))}
-                for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"])]
+        """Newest first; app = TV app version (None until it reports one), old = older than TV_APP or the stored
+        APK. 1.1-dev4: available (newer stored version or None), requested, status (last update report)."""
+        v = self.stored()
+        out = []
+        for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"]):
+            av = self.available(i, v)
+            out.append({"id": i, **m, "old": older(m.get("app")) or av is not None, "available": av,
+                        "requested": bool(self.upd.get(i)), "status": self.ustat.get(i)})
+        return out
+
+    def request_update(self, did):
+        """Admin asks one TV to update: True, False (unknown device), None (nothing newer stored for it)."""
+        if did not in self.meta:
+            return False
+        if self.available(did) is None:
+            return None
+        self.upd[did] = True
+        self.ustat.pop(did, None)
+        return True
+
+    def update_all(self) -> int:
+        n = 0
+        for did in self.meta:
+            if self.request_update(did):
+                n += 1
+        return n
+
+    def set_status(self, did, state, detail=None, pct=None, now=None):
+        if did not in self.meta:
+            return
+        self.ustat[did] = {"state": state, "detail": detail, "pct": pct, "at": now or time.time()}
+        if state == "installed":
+            self.upd.pop(did, None)
 
     def apps(self, now=None):
         """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES). dev92: devices not seen for
@@ -323,6 +369,8 @@ class Devices:
         self.meta.pop(did, None)
         self.saved.pop(did, None)
         self.raw.pop(did, None)
+        self.upd.pop(did, None)
+        self.ustat.pop(did, None)
         log.info("device %s revoked", did)
         return True
 
@@ -334,6 +382,8 @@ class Devices:
         self.meta.clear()
         self.saved.clear()
         self.raw.clear()
+        self.upd.clear()
+        self.ustat.clear()
         for e in self.pending.values():  # approved-but-uncollected tokens die too
             e["token"] = None
             e["exp"] = 0
@@ -525,7 +575,24 @@ async def devices_list(request):
     d = request.app.state.devices
     if request.method == "DELETE":
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
-    return JSONResponse({"devices": d.list(), "tv_app": TV_APP}, headers=_NS)
+    return JSONResponse({"devices": d.list(), "tv_app": TV_APP, "stored": d.stored()}, headers=_NS)
+
+
+async def device_update(request):
+    """POST /api/devices/<id>/update: ask that TV to update to the stored APK (it pulls when idle)."""
+    d = request.app.state.devices
+    did = request.path_params["did"]
+    r = d.request_update(did)
+    if r is False:
+        return _err("no such device", 404)
+    if r is None:
+        return _err("no newer app", 409)
+    return JSONResponse({"device": next(x for x in d.list() if x["id"] == did)}, headers=_NS)
+
+
+async def devices_update_all(request):
+    """POST /api/devices/update-all: ask every TV older than the stored APK to update."""
+    return JSONResponse({"requested": request.app.state.devices.update_all()}, headers=_NS)
 
 
 async def device_one(request):
@@ -557,11 +624,18 @@ async def device_me(request):
         return Response(status_code=204)
     m = d.meta[did]
     pr = d.profiles.rows.get(m["profile"]) if d.profiles is not None else None
-    return JSONResponse({"id": did, "name": m["name"], "created": m["created"], "profile": m["profile"],
-                         "profile_name": pr["name"] if pr else None}, headers=_NS)
+    out = {"id": did, "name": m["name"], "created": m["created"], "profile": m["profile"],
+           "profile_name": pr["name"] if pr else None}
+    from .tvapp import offer  # 1.1-dev4: newer TV app stored -> app_update (additive)
+    o = offer(d, did, app_raw(request.scope))
+    if o is not None:
+        out["app_update"] = {k: o[k] for k in ("version", "code", "sha256", "size", "requested")}
+    return JSONResponse(out, headers=_NS)
 
 
 ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/poll", pair_poll, ["GET"]),
           ("/api/device/pair/approve", pair_approve, ["POST"]), ("/api/device/me", device_me, ["GET", "DELETE"]),
-          ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]))
+          ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]),
+          ("/api/devices/{did:int}/update", device_update, ["POST"]),
+          ("/api/devices/update-all", devices_update_all, ["POST"]))
 OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no login session needed

@@ -446,6 +446,8 @@
       {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
       <AuthSettings />
       {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
+      <!-- 1.1-dev4: the TV APK this server offers to paired TVs (admins, web only, never kids; lazy chunk) -->
+      {#if shows(who, 'tvapp') && !TV && !PR.k.kids[PR.active]}{#await lazy(import('./TvAppSettings.svelte'), 'tvapp') then M}<M.default />{/await}{/if}
       </div>
     </div>
     <div class="grp" data-grp="system" id="set-system">

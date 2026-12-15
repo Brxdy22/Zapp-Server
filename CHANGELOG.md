@@ -2,7 +2,23 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev3)
+## Unreleased (1.1-dev4)
+
+### 1.1-dev4: update the TV app from Zapp
+
+#### Features
+- Settings > TV app (admins, web): upload a signed Zapp TV APK with its version name and code. Zapp shows the stored version, size and checksum, keeps the newest and the previous upload, and can remove them.
+- Settings > Devices shows each TV's app version and the newer one available, an Update button per TV and Update all, and live status (downloading, verifying, waiting for confirm on the TV, installed, failed).
+- TVs ask Zapp for a newer app, download it from Zapp (resumable) and report progress. The server never reaches into a TV.
+
+#### Improvements
+- The "TV app older" hint also compares against the uploaded APK.
+
+#### Notes and limits
+- Each TV needs "Install unknown apps" allowed once for Zapp TV, and Android asks for a confirm on the TV. The TV picks the moment (e.g. idle); nothing stops playback.
+- Upload cap 80 MB. Zapp checks that the file is a zip and computes its sha256; the TV checks the signing certificate.
+- Update requests and status are kept in memory: a server restart clears them.
+- Needs a TV app build that supports server updates.
 
 ### 1.1-dev3: Settings layout fills the page
 

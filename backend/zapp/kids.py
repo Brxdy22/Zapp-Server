@@ -63,7 +63,7 @@ _NS = {"Cache-Control": "no-store"}
 DENY = ("/api/settings/action/", "/api/state/", "/api/devices", "/api/device/pair/approve", "/api/stats",
         "/api/dashboard/", "/api/vod/fill", "/api/auth/sessions", "/api/vod/trailer",
         "/api/dvr/status", "/api/dvr/guard", "/api/dvr/rules", "/api/trakt",  # dev103: series rules (also under the /api/dvr/ rule)
-        "/api/reports")  # dev139: the report queue and its fixes are admin only; sending a report is REPORT below
+        "/api/reports", "/api/tvapp")  # dev139: the report queue and its fixes are admin only; sending a report is REPORT below
 REPORT = "/api/reports"  # dev139: POST exactly this path = send a problem report, allowed for a kid profile
 DVR_KID = ("/api/dvr/recordings",)  # dev97: the only DVR path a kid profile may use (kid OK rows only); every other
 # /api/dvr/ path (status, guard, record, stop, extend, delete, kid flag, asks) is refused

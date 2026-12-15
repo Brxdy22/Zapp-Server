@@ -32,6 +32,7 @@ within the code window (at least 2 minutes after approval) is dropped and the de
 | PUT | `/api/devices/<id>` `{profile}` | web | `{"device":{...}}` tie the TV to another profile; 400 unknown profile; 404 unknown |
 | DELETE | `/api/devices/<id>` | web | 204 revoke one; 404 unknown |
 | DELETE | `/api/devices` | web | `{"revoked": n}` revoke all |
+| GET | `/api/device/app-update`, `/api/device/app-apk`; POST `/api/device/app-update/status` | device token | TV app update (1.1-dev4), see below |
 
 Times are Unix seconds (float). `last_seen` is updated at most every 5 minutes.
 
@@ -71,6 +72,42 @@ its user agent with `ZappTV/<versionName>` (the header wins). The server stores 
 (`devices.app`) and shows it in Settings > Devices and on the Server tab, with a "TV app older than server" hint
 when it is below the app version built with that server (`zapp.TV_APP`, 0.9.3 since 0.6-dev126). `GET /api/devices`
 gives `{"devices": [{..., "app": "0.9.3" | null, "old": bool}], "tv_app": "0.9.3"}`.
+
+## TV app update (1.1-dev4)
+
+Pull only: the server never reaches into a TV. An admin uploads a signed APK in Settings > TV app; the TV asks,
+downloads, checks and installs it (Android asks the user to confirm; "Install unknown apps" must be allowed once
+for Zapp TV). The TV decides when (e.g. idle); the server never blocks playback.
+
+| Method | Path | Auth | Answer |
+|---|---|---|---|
+| GET | `/api/device/app-update` | device token | **204** when nothing stored is newer than the caller's `X-Zapp-App` version (else the last stored one); else `{version, code, sha256, size, url:"/api/device/app-apk", requested}` |
+| GET/HEAD | `/api/device/app-apk` | device token | the newest APK, `Content-Type: application/vnd.android.package-archive`, `ETag: "<sha256>"`, `Accept-Ranges: bytes` (`Range` gives 206, resume a cut download with `Range: bytes=<n>-` + `If-Range: "<sha256>"`); never gzip; 404 when none stored |
+| POST | `/api/device/app-update/status` `{state, detail?, pct?}` | device token | 204. `state`: `downloading` / `verifying` / `awaiting-confirm` / `installed` / `failed`; `detail` string (cut to 120 chars, control chars removed); `pct` int (clamped 0-100). 400 on a bad body |
+| GET | `/api/device/me` | device token | adds `app_update: {version, code, sha256, size, requested}` only when a newer APK is stored |
+
+- `requested` = an admin pressed Update (one TV or Update all). It clears on `installed` or when the TV reports
+  the stored version (or newer) in `X-Zapp-App`. Requests and status live in server memory (a restart clears them).
+- Check `sha256` and `size` of the download before installing; the TV also checks the signing certificate
+  (the server only checks the zip magic and size, it does not verify signatures).
+- Web, no device token: these routes answer 401.
+
+Admin (web session, Dispatcharr admin; a device token or kid profile gets 403):
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/tvapp` | `{current: {versionName, versionCode, size, sha256, uploaded} \| null, previous: {...} \| null}` |
+| POST | `/api/tvapp` multipart `versionName`, `versionCode`, `file` | same shape; 400 bad version (`1.1`, `1.1.1`, up to 4 parts) / code / not a zip / missing file; 409 versionCode lower than stored, or another upload running; 413 over 80 MB |
+| DELETE | `/api/tvapp` | `{current: null, previous: null}` (all stored APKs removed) |
+| POST | `/api/devices/<id>/update` | `{device}`; 404 unknown; 409 `no newer app` |
+| POST | `/api/devices/update-all` | `{requested: n}` (devices whose app is older than the stored version) |
+
+`GET /api/devices` rows add `available` (stored version when newer than the device's app, else null), `requested`
+and `status` (`{state, detail, pct, at}` or null); the answer adds `stored` (versionName or null). `old` is true
+when the app is older than `tv_app` or than the stored APK.
+
+Store: `DATA_DIR/tvapp/` holds `zapp-tv-<versionName>.apk`, `.sha256` (sha256sum format) and `meta.json`; newest
+and previous only. File names come from the validated versionName, never the uploaded name.
 
 ## Native player plan (0.6-dev118 .. dev126)
 

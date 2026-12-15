@@ -3,8 +3,12 @@
   //  - Settings > Devices: approve a code by hand, list paired devices, revoke one / all.
   //  - #/pair?code=XXXXXX page (the TV's QR opens it): code prefilled, approve only (page = true).
   // Nothing runs until this chunk mounts; the device list is fetched once on mount (Settings only).
-  import { t } from './i18n.svelte.js';
+  // 1.1-dev4 TV app updates: per row installed -> available version, Update (POST), the TV's status; Update all.
+  // The list polls ONLY while a TV has an update asked / under way (5 s, then 30 s; stops when hidden or done),
+  // and reloads once when Settings > TV app uploads or removes an APK ('zapp:tvapp' event).
+  import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
+  import { pending, anyPending, pollDelay, statusKey } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -19,7 +23,13 @@
   let list = $state(null); // null until loaded (Settings only)
   let tvApp = $state(''); // TV app version built with this server (dev68+)
   let confirmAll = $state(false);
+  let updBusy = $state(''); // device id being asked, or 'all'
+  let updMsg = $state('');
+  let updBad = $state(false);
   let tick = 0;
+  let pollT = 0;
+  let polls = 0;
+  let alive = true;
   let nameEl;
   let prof = $state(P.active); // profile the new TV signs in as (select shown with 2+ profiles)
   const multi = $derived(P.list.length > 1);
@@ -31,6 +41,28 @@
     return () => clearInterval(tick);
   });
 
+  $effect(() => {
+    if (page) return;
+    const vis = () => !document.hidden && anyPending(list) && load();
+    const again = () => load();
+    document.addEventListener('visibilitychange', vis);
+    window.addEventListener('zapp:tvapp', again);
+    return () => {
+      alive = false;
+      clearTimeout(pollT);
+      document.removeEventListener('visibilitychange', vis);
+      window.removeEventListener('zapp:tvapp', again);
+    };
+  });
+
+  // next poll only while an update is on its way (no polling otherwise)
+  function schedule() {
+    clearTimeout(pollT);
+    if (!alive || page || !anyPending(list)) return void (polls = 0);
+    if (document.hidden) return; // visibilitychange picks it up again
+    pollT = setTimeout(load, pollDelay(polls++));
+  }
+
   async function load() {
     try {
       const r = await fetch('/api/devices', { cache: 'no-store' });
@@ -40,7 +72,38 @@
         tvApp = j.tv_app || '';
       }
     } catch {}
+    schedule();
   }
+
+  async function update(id) {
+    if (updBusy) return;
+    updBusy = id ?? 'all';
+    updMsg = '';
+    try {
+      const r = await fetch(id == null ? '/api/devices/update-all' : `/api/devices/${id}/update`, { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      updBad = false;
+      if (id == null) {
+        updMsg = tp('devices.upd.askedAll', j.requested ?? 0);
+        polls = 0;
+        await load();
+      } else if (j.device) {
+        list = list.map((x) => (x.id === id ? { ...x, ...j.device } : x));
+        polls = 0;
+        schedule();
+      }
+    } catch (e) {
+      updBad = true;
+      updMsg = t('common.failed', { error: e.message || e });
+    }
+    updBusy = '';
+  }
+
+  const stText = (d) => {
+    const k = statusKey(d);
+    return k ? t(k[0], k[1]) : '';
+  };
 
   function countdown(s) {
     wait = s;
@@ -148,8 +211,13 @@
             <li>
               <div class="dn">
                 <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
-                {#if d.app}<small class:old={d.old}>{t('devices.app', { v: d.app })}{#if d.old} · {t('devices.appOld', { v: tvApp })}{/if}</small>{/if}
+                {#if d.available}<small class="upd">{t('devices.upd.avail', { from: d.app || '?', to: d.available })}</small>
+                {:else if d.app}<small class:old={d.old}>{t('devices.app', { v: d.app })}{#if d.old} · {t('devices.appOld', { v: tvApp })}{/if}</small>{/if}
+                {#if d.status || d.requested}<small class="st" class:bad={d.status?.state === 'failed'} role="status">{stText(d)}</small>{/if}
               </div>
+              {#if d.available && !pending(d)}
+                <button class="btn pri" disabled={!!updBusy} onclick={() => update(d.id)}>{t('devices.upd.update')}</button>
+              {/if}
               {#if multi}
                 <select aria-label={t('profiles.deviceProfileOf', { name: d.name })} value={d.profile || 1}
                   onchange={(e) => setProf(d, Number(e.currentTarget.value))}>
@@ -160,6 +228,13 @@
             </li>
           {/each}
         </ul>
+        {#if list.some((d) => d.available)}
+          <div class="act">
+            <small class="uh">{t('devices.upd.hint')}</small>
+            {#if updMsg}<span class="msg" class:bad={updBad} role="status">{updMsg}</span>{/if}
+            <button class="btn" disabled={!!updBusy} onclick={() => update(null)}>{t('devices.upd.all')}</button>
+          </div>
+        {/if}
         <div class="act">
           {#if confirmAll}
             <span class="msg bad">{t('devices.confirmAll')}</span>
@@ -372,6 +447,15 @@
   .dn small.old {
     color: #ffb74d;
   }
+  .dn small.upd {
+    color: var(--accent);
+  }
+  .dn small.st.bad {
+    color: #ff8a80;
+  }
+  .uh {
+    flex: 1 1 200px;
+  }
   .act {
     display: flex;
     flex-wrap: wrap;
@@ -386,6 +470,9 @@
   /* light theme (Settings > Layout > Theme): html.light */
   :global(html.light) .btn.danger,
   :global(html.light) .msg.bad {
+    color: #bf2727;
+  }
+  :global(html.light) .dn small.st.bad {
     color: #bf2727;
   }
   :global(html.light) .dn small.old {

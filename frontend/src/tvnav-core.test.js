@@ -344,7 +344,7 @@ test('Settings: every section sits in one of the 6 index groups, in order', () =
     content: ['TvRowsSettings', 'HiddenSettings', 'ChanCollSettings', 'SmartSettings', 'SportsSettings'],
     look: ["settings.layout.title", '<C3Settings />'],
     services: ['TraktSettings', 'OSubsKey', 'ProviderOrder', 'EpgOffset', 'ChanProfile'],
-    people: ['ProfilesSettings', '<AuthSettings />', 'Devices'],
+    people: ['ProfilesSettings', '<AuthSettings />', 'Devices', 'TvAppSettings'],
     system: ['Reports.svelte', "settings.dsync.title", "settings.data.title", '<StateIO />'],
   };
   for (const [g, list] of Object.entries(IN)) for (const c of list) assert.ok(part(g).includes(c), `${c} in ${g}`);

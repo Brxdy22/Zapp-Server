@@ -40,6 +40,9 @@ test('Settings hides every admin section behind shows(who, ...)', () => {
     assert.ok(s.indexOf('{/if}', open) > at, `${sec} gate closes before ${mark}`);
   }
   assert.ok(!/\{#if shows\(who, '[a-z]+'\)\}\s*<AuthSettings/.test(s), 'Account (own sessions, sign out) stays for all');
+  // 1.1-dev4 TV app card: admins, web only (not TV mode), never a kid profile; lazy chunk with its own strings
+  assert.match(s, /\{#if shows\(who, 'tvapp'\) && !TV && !PR\.k\.kids\[PR\.active\]\}\{#await lazy\(import\('\.\/TvAppSettings\.svelte'\), 'tvapp'\)/);
+  assert.ok(ADMIN_SECTIONS.includes('tvapp'));
   // Data: tmdb-refill and clear-posters inside the gate; the section and the two clear buttons outside it
   const body = s.slice(s.indexOf('</script>'));
   const dOpen = body.indexOf("{#if shows(who, 'data')}");

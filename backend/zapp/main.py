@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvrows
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -2301,6 +2301,7 @@ async def lifespan(app):
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
+    app.state.tvapp = app.state.devices.tvapp = tvapp.Store(cfg.data_dir / "tvapp")  # 1.1-dev4 TV app updates
     app.state.kids = app.state.hidden.kids = app.state.channels.kids = kids.Kids(app.state.db)
     app.state.kids.prune(set(app.state.auth.meta))
     app.state.certs = Certs(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
@@ -2519,6 +2520,7 @@ app = Starlette(
         Route("/api/health", health),
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in tvapp.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in tvrows.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in kids.ROUTES),
@@ -2723,7 +2725,7 @@ async def app(scope, receive, send):  # noqa: F811
                 return await kidvod.handle(_inner.state, scope, receive, send, inner)  # kid VOD cap
             if kp in kd.cfg and kidvod._ID.match(path):
                 return await kids.forbid(send)  # dev105: no ratings yet = no title (play / sources / info) for kids
-    if media:
+    if media or path == tvapp.APK_PATH:  # APK: Range + exact length, never gzip
         return await _inner(scope, receive, send)
     return await _gzip(scope, receive, send)
 
