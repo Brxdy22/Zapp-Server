@@ -23,7 +23,9 @@ import hmac
 import logging
 import os
 import re
+import json
 import secrets
+import threading
 import time
 from collections import deque
 from urllib.parse import parse_qsl
@@ -48,6 +50,21 @@ SEEN_EVERY = 300  # s between last_seen writes per device
 STALE_DAYS = 30  # dev92: Server tab hides paired devices not seen for this long (Settings > Devices lists them all)
 NAME_MAX = 40
 
+# 1.1-dev6 TV app update runs. One run per device: requested (admin asked, TV not heard yet) -> waiting (the TV
+# fetched the request: it starts when nothing plays) -> permission (TV 1.1 sends failed "install permission
+# needed" and then waits for the user: not final) -> downloading (pct) -> verifying -> awaiting-confirm
+# (-> installing, future TV builds) -> installed | failed. installed is also set when the device later reports
+# X-Zapp-App >= the target (TV 1.1 is killed by the install and reports only after it restarts).
+# A failure ends the request (upd cleared): Retry asks again. No report for STALE[state] s = "no response"
+# (a flag for the UI, never a failure). State + last HIST_MAX results per device live in table meta (key UPD_KEY,
+# one small JSON value, written off the loop on step changes only, never on pct ticks): no schema change.
+UPD_KEY = "tvapp.updates"
+HIST_MAX = 5
+ACTIVE = ("requested", "waiting", "permission", "downloading", "verifying", "awaiting-confirm", "installing")
+STALE = {"requested": 600, "waiting": 900, "permission": 1800, "downloading": 300, "verifying": 300,
+         "awaiting-confirm": 1800, "installing": 600}
+PERM_DETAIL = "install permission needed"  # TV 1.1 SelfUpdate.kt: reported as failed, the flow goes on after it
+BATCH_KEEP = 86400  # s an Update all summary stays visible
 SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
 hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1, app TEXT)"""
 _APP = re.compile(rb"ZappTV/(\d{1,4}(?:\.\d{1,4}){0,3}(?:-[A-Za-z0-9.]{1,16})?)")
@@ -158,8 +175,13 @@ class Devices:
         self.per_ip = Limiter(5)  # wrong codes on approve
         self.glob = Limiter(20)
         self.tvapp = None  # 1.1-dev4 tvapp.Store (main.py lifespan): newest stored APK
-        self.upd = {}  # id -> True: an admin asked this TV to update (memory only)
-        self.ustat = {}  # id -> {state, detail, pct, at}: the TV's last update report (memory only)
+        self.upd = {}  # id -> True: an admin asked this TV to update and that run has not ended yet
+        self.ustat = {}  # id -> current / last update run (1.1-dev6: see _new_run); persisted in meta UPD_KEY
+        self.uhist = {}  # id -> [finished results, newest first, <= HIST_MAX]
+        self.batch = None  # last Update all: {"at", "ids"}
+        self._ublob = None  # newest serialised update state, written off the loop
+        self._ulock = threading.Lock()
+        self._load_upd()
 
     # ---------- tokens (hot path) ----------
     def check(self, token):
@@ -205,8 +227,7 @@ class Devices:
             if app is not None and app != m.get("app"):
                 m["app"] = app
                 self._bg(self._write_app, did, app)
-                if self.upd.get(did) and self.available(did) is None:
-                    self.upd.pop(did, None)  # now on the stored version (or newer): request done
+                self._version_seen(did, app, now)
         m["last_seen"] = now
         if now - self.saved.get(did, 0) < SEEN_EVERY:
             return
@@ -311,40 +332,213 @@ class Devices:
         m = self.meta.get(did)
         return v if v and m is not None and older(m.get("app"), v) else None
 
-    def list(self):
+    def list(self, now=None):
         """Newest first; app = TV app version (None until it reports one), old = older than TV_APP or the stored
-        APK. 1.1-dev4: available (newer stored version or None), requested, status (last update report)."""
+        APK. 1.1-dev4: available (newer stored version or None), requested, status (update run, see view_run).
+        1.1-dev6: hist (last results, newest first)."""
         v = self.stored()
+        now = now or time.time()
         out = []
         for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"]):
             av = self.available(i, v)
             out.append({"id": i, **m, "old": older(m.get("app")) or av is not None, "available": av,
-                        "requested": bool(self.upd.get(i)), "status": self.ustat.get(i)})
+                        "requested": bool(self.upd.get(i)), "status": self.view_run(i, now),
+                        "hist": self.uhist.get(i, [])})
         return out
 
-    def request_update(self, did):
-        """Admin asks one TV to update: True, False (unknown device), None (nothing newer stored for it)."""
+    # ---------- 1.1-dev6 update runs ----------
+    def _new_run(self, did, now, target, requested_at=None):
+        m = self.meta.get(did) or {}
+        r = {"state": "requested", "detail": None, "pct": None, "target": target, "from": m.get("app"),
+             "requested_at": requested_at, "started": None, "at": now, "heard": now, "finished": None,
+             "result": None, "via": None, "last": None}
+        self.ustat[did] = r
+        return r
+
+    @staticmethod
+    def _active(r) -> bool:
+        return bool(r) and r.get("finished") is None
+
+    def view_run(self, did, now=None):
+        """The run as the admin UI sees it (copy) with stale = no report for STALE[state] s, or None."""
+        r = self.ustat.get(did)
+        if r is None:
+            return None
+        now = now or time.time()
+        out = dict(r)
+        out["stale"] = self._active(r) and now - (r.get("heard") or r.get("at") or now) > STALE.get(r["state"], 600)
+        return out
+
+    def request_update(self, did, now=None):
+        """Admin asks one TV to update: True, False (unknown device), None (nothing newer stored for it).
+        Starts a new run (Retry after a failure is the same call); an active run for the same target is kept."""
         if did not in self.meta:
             return False
-        if self.available(did) is None:
+        av = self.available(did)
+        if av is None:
             return None
+        now = now or time.time()
+        r = self.ustat.get(did)
         self.upd[did] = True
-        self.ustat.pop(did, None)
+        if not (self._active(r) and r.get("target") == av):
+            self._new_run(did, now, av, requested_at=now)
+        elif r.get("requested_at") is None:
+            r["requested_at"] = now  # the TV had started on its own: now it is asked too
+        self._persist()
         return True
 
-    def update_all(self) -> int:
-        n = 0
-        for did in self.meta:
-            if self.request_update(did):
-                n += 1
-        return n
+    def update_all(self, now=None) -> int:
+        now = now or time.time()
+        ids = [did for did in list(self.meta) if self.request_update(did, now)]
+        self.mark_batch(ids, now)
+        return len(ids)
+
+    def mark_batch(self, ids, now=None):
+        """Remember an Update all (also tvfetch's update mode) for the 'Updating n of m TVs' line."""
+        if ids:
+            self.batch = {"at": now or time.time(), "ids": list(ids)}
+            self._persist()
+
+    def batch_view(self, now=None):
+        """{at, total, active, installed, failed, stale} of the last Update all (BATCH_KEEP s), or None."""
+        b, now = self.batch, now or time.time()
+        if not b or now - b["at"] > BATCH_KEEP:
+            return None
+        out = {"at": b["at"], "total": 0, "active": 0, "installed": 0, "failed": 0, "stale": 0}
+        for did in b["ids"]:
+            r = self.view_run(did, now)
+            if r is None or did not in self.meta:
+                continue
+            out["total"] += 1
+            if r["result"] in ("installed", "failed"):
+                out[r["result"]] += 1
+            elif r["stale"]:
+                out["stale"] += 1
+            else:
+                out["active"] += 1
+        return out if out["total"] else None
+
+    def acked(self, did, now=None):
+        """The TV fetched its offer with requested = true (GET app-update or /me): it knows; it waits for idle."""
+        r = self.ustat.get(did)
+        if not self._active(r):
+            return
+        now = now or time.time()
+        r["heard"] = now
+        if r["state"] == "requested":
+            r["state"], r["at"] = "waiting", now
+            self._persist()
 
     def set_status(self, did, state, detail=None, pct=None, now=None):
+        """A report from the TV (POST /api/device/app-update/status)."""
         if did not in self.meta:
             return
-        self.ustat[did] = {"state": state, "detail": detail, "pct": pct, "at": now or time.time()}
-        if state == "installed":
-            self.upd.pop(did, None)
+        now = now or time.time()
+        r = self.ustat.get(did)
+        if state == "failed" and detail == PERM_DETAIL:
+            state = "permission"  # TV 1.1: not final, it goes on once the user allows installs
+        if not self._active(r):
+            if state == "installed" and r and r.get("result") == "installed" and now - (r["finished"] or 0) < 86400:
+                r["detail"] = r["detail"] or detail
+                return  # already finished from the version report: the late 'installed' is a duplicate
+            r = self._new_run(did, now, self.stored())  # started on the TV itself (its own Update button)
+        prev = r["state"]
+        r["heard"] = r["at"] = now
+        r["started"] = r["started"] or now
+        if state in ("installed", "failed"):
+            r["last"] = prev  # the step it ended in (UI: where it failed)
+            self._finish(did, r, state, now, detail, "report")
+            return
+        r["state"] = state
+        r["detail"] = detail
+        if state == "downloading":
+            r["pct"] = pct if pct is not None else (r["pct"] if prev == "downloading" else None)
+        else:
+            r["pct"] = None
+        if state != prev:
+            self._persist()  # step changes only: pct ticks stay in memory
+
+    def _finish(self, did, r, result, now, detail=None, via=None):
+        r.update(state=result, result=result, finished=now, at=now, heard=now, via=via,
+                 pct=100 if result == "installed" else None)
+        if detail is not None or result == "failed":
+            r["detail"] = detail
+        if result == "installed" and r.get("target") is None:
+            r["target"] = (self.meta.get(did) or {}).get("app")
+        self.upd.pop(did, None)
+        h = self.uhist.setdefault(did, [])
+        h.insert(0, {"result": result, "target": r.get("target"), "from": r.get("from"), "detail": r.get("detail"),
+                     "requested_at": r.get("requested_at"), "finished": now, "via": via, "last": r.get("last")})
+        del h[HIST_MAX:]
+        self._persist()
+
+    def _version_seen(self, did, app, now):
+        """The device reports a new app version: an active run whose target it reached is installed."""
+        r = self.ustat.get(did)
+        if self._active(r):
+            tgt = r.get("target") or self.stored()
+            if tgt and not older(app, tgt):
+                r["last"] = r["state"]
+                self._finish(did, r, "installed", now, r.get("detail") if r["state"] != "permission" else None,
+                             "version")
+                return
+        if self.upd.get(did) and self.available(did) is None:
+            self.upd.pop(did, None)  # now on the stored version (or newer): request done
+            self._persist()
+
+    def _load_upd(self):
+        try:
+            self.conn.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")  # = db.py
+            row = self.conn.execute("SELECT value FROM meta WHERE key=?", (UPD_KEY,)).fetchone()
+            j = json.loads(row[0]) if row and row[0] else {}
+            for k, r in (j.get("runs") or {}).items():
+                if int(k) in self.meta and isinstance(r, dict) and r.get("state"):
+                    self.ustat[int(k)] = r
+            for k, h in (j.get("hist") or {}).items():
+                if int(k) in self.meta and isinstance(h, list):
+                    self.uhist[int(k)] = [x for x in h if isinstance(x, dict)][:HIST_MAX]
+            for k in j.get("upd") or ():
+                if int(k) in self.meta and self._active(self.ustat.get(int(k))):
+                    self.upd[int(k)] = True
+            b = j.get("batch")
+            if isinstance(b, dict) and isinstance(b.get("ids"), list):
+                self.batch = {"at": float(b.get("at") or 0), "ids": [int(x) for x in b["ids"]]}
+        except Exception:
+            log.warning("update state unreadable: ignored", exc_info=True)
+
+    def _persist(self):
+        """Serialise now (small, on the loop), write the newest copy off the loop."""
+        self._ublob = json.dumps({"runs": self.ustat, "hist": self.uhist, "upd": [k for k, v in self.upd.items() if v],
+                                  "batch": self.batch}, separators=(",", ":"))
+        self._bg(self._write_upd)
+
+    def _write_upd(self):
+        with self._ulock:
+            blob = self._ublob
+            if blob is None:
+                return
+            try:
+                self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (UPD_KEY, blob))
+                self.conn.commit()
+            except Exception:
+                log.warning("update state write failed", exc_info=True)
+
+    def updates(self, now=None) -> dict:
+        """GET /api/devices/updates: just the update progress (fast poll while a run is active)."""
+        now = now or time.time()
+        v = self.stored()
+        devs, active, stale = [], 0, 0
+        for i, m in self.meta.items():
+            st = self.view_run(i, now)
+            if st is not None and self._active(st):
+                if st["stale"]:
+                    stale += 1
+                else:
+                    active += 1
+            devs.append({"id": i, "app": m.get("app"), "available": self.available(i, v),
+                         "requested": bool(self.upd.get(i)), "status": st, "hist": self.uhist.get(i, [])})
+        return {"now": now, "stored": v, "active": active, "stale": stale, "batch": self.batch_view(now),
+                "devices": devs}
 
     def apps(self, now=None):
         """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES). dev92: devices not seen for
@@ -370,7 +564,9 @@ class Devices:
         self.saved.pop(did, None)
         self.raw.pop(did, None)
         self.upd.pop(did, None)
-        self.ustat.pop(did, None)
+        had = [self.ustat.pop(did, None), self.uhist.pop(did, None)]
+        if any(x is not None for x in had):
+            self._persist()
         log.info("device %s revoked", did)
         return True
 
@@ -384,6 +580,9 @@ class Devices:
         self.raw.clear()
         self.upd.clear()
         self.ustat.clear()
+        self.uhist.clear()
+        self.batch = None
+        self._persist()
         for e in self.pending.values():  # approved-but-uncollected tokens die too
             e["token"] = None
             e["exp"] = 0
@@ -575,7 +774,8 @@ async def devices_list(request):
     d = request.app.state.devices
     if request.method == "DELETE":
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
-    return JSONResponse({"devices": d.list(), "tv_app": TV_APP, "stored": d.stored()}, headers=_NS)
+    return JSONResponse({"devices": d.list(), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view()},
+                        headers=_NS)
 
 
 async def device_update(request):
@@ -588,6 +788,12 @@ async def device_update(request):
     if r is None:
         return _err("no newer app", 409)
     return JSONResponse({"device": next(x for x in d.list() if x["id"] == did)}, headers=_NS)
+
+
+async def devices_updates(request):
+    """GET /api/devices/updates (1.1-dev6, admin web only like all /api/devices): update progress only, for the
+    2 s poll Settings > Devices runs while a TV update is under way."""
+    return JSONResponse(request.app.state.devices.updates(), headers=_NS)
 
 
 async def devices_update_all(request):
@@ -637,5 +843,6 @@ ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/p
           ("/api/device/pair/approve", pair_approve, ["POST"]), ("/api/device/me", device_me, ["GET", "DELETE"]),
           ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]),
           ("/api/devices/{did:int}/update", device_update, ["POST"]),
-          ("/api/devices/update-all", devices_update_all, ["POST"]))
+          ("/api/devices/update-all", devices_update_all, ["POST"]),
+          ("/api/devices/updates", devices_updates, ["GET"]))
 OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no login session needed

@@ -36,7 +36,8 @@ VERSION = re.compile(r"\d{1,4}(?:\.\d{1,4}){1,3}\Z")  # 1.1, 1.1.1, 1.0.0.1
 CODE_MAX = 2100000000  # Android's versionCode ceiling
 MAGIC = b"PK\x03\x04"
 APK_TYPE = "application/vnd.android.package-archive"
-STATES = ("downloading", "verifying", "awaiting-confirm", "installed", "failed")
+STATES = ("downloading", "verifying", "awaiting-confirm", "installed", "failed",
+          "waiting", "installing")  # 1.1-dev6: optional extra steps a later TV build may send (1.1 does not)
 DETAIL_MAX = 120
 STATUS_BODY = 2048  # longer detail is cut to DETAIL_MAX
 FLUSH = 1024 * 1024
@@ -351,8 +352,11 @@ def offer(d, did, raw=None) -> dict | None:
     app = zdev.app_of(raw) or d.meta.get(did, {}).get("app")
     if not zdev.older(app, cur["versionName"]):
         return None
+    req = bool(d.upd.get(did))
+    if req and hasattr(d, "acked"):
+        d.acked(did)  # 1.1-dev6: the TV now knows it was asked (stage "waiting for idle")
     return {"version": cur["versionName"], "code": cur["versionCode"], "sha256": cur["sha256"], "size": cur["size"],
-            "url": "/api/device/app-apk", "requested": bool(d.upd.get(did))}
+            "url": "/api/device/app-apk", "requested": req}
 
 
 async def app_update(request):
@@ -380,7 +384,8 @@ async def app_apk(request):
 
 
 async def app_status(request):
-    """Device: POST {state, detail?, pct?} -> 204. Kept in memory; installed clears the update request."""
+    """Device: POST {state, detail?, pct?} -> 204. 1.1-dev6: feeds the update run (devices.set_status: step times,
+    history, persisted); installed / failed end the request."""
     did, d = _did(request)
     if did is None:
         return _no()

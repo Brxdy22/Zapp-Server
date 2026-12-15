@@ -83,11 +83,15 @@ for Zapp TV). The TV decides when (e.g. idle); the server never blocks playback.
 |---|---|---|---|
 | GET | `/api/device/app-update` | device token | **204** when nothing stored is newer than the caller's `X-Zapp-App` version (else the last stored one); else `{version, code, sha256, size, url:"/api/device/app-apk", requested}` |
 | GET/HEAD | `/api/device/app-apk` | device token | the newest APK, `Content-Type: application/vnd.android.package-archive`, `ETag: "<sha256>"`, `Accept-Ranges: bytes` (`Range` gives 206, resume a cut download with `Range: bytes=<n>-` + `If-Range: "<sha256>"`); never gzip; 404 when none stored |
-| POST | `/api/device/app-update/status` `{state, detail?, pct?}` | device token | 204. `state`: `downloading` / `verifying` / `awaiting-confirm` / `installed` / `failed`; `detail` string (cut to 120 chars, control chars removed); `pct` int (clamped 0-100). 400 on a bad body |
+| POST | `/api/device/app-update/status` `{state, detail?, pct?}` | device token | 204. `state`: `downloading` / `verifying` / `awaiting-confirm` / `installed` / `failed` (1.1-dev6 also takes the optional `waiting` = waits for idle and `installing`; TV 1.1 does not send them); `detail` string (cut to 120 chars, control chars removed); `pct` int (clamped 0-100). 400 on a bad body |
 | GET | `/api/device/me` | device token | adds `app_update: {version, code, sha256, size, requested}` only when a newer APK is stored |
 
-- `requested` = an admin pressed Update (one TV or Update all). It clears on `installed` or when the TV reports
-  the stored version (or newer) in `X-Zapp-App`. Requests and status live in server memory (a restart clears them).
+- `requested` = an admin pressed Update (one TV or Update all) and that run has not ended. It clears on `installed`,
+  on `failed` (1.1-dev6: a failure ends the request, the admin presses Retry), or when the TV reports the stored
+  version (or newer) in `X-Zapp-App` (counted as installed: the install restarts the app before it can report).
+  `failed` with detail `install permission needed` is not final (the TV waits for the user to allow installs).
+- 1.1-dev6: the run (step times, result) and the last 5 results per TV are kept in the server DB (restart-safe).
+  Fetching the offer with `requested: true` (this route or `/me`) marks the run "TV waits for idle".
 - Check `sha256` and `size` of the download before installing; the TV also checks the signing certificate
   (the server only checks the zip magic and size, it does not verify signatures).
 - Web, no device token: these routes answer 401.
@@ -96,6 +100,7 @@ Admin (web session, Dispatcharr admin; a device token or kid profile gets 403):
 
 | Method | Path | Answer |
 |---|---|---|
+| GET | `/api/devices/updates` | 1.1-dev6: update progress only (fast poll): `{now, stored, active, stale, batch, devices: [{id, app, available, requested, status, hist}]}`; `status` = run `{state, detail, pct, target, from, requested_at, started, at, heard, finished, result, via, last, stale}` |
 | GET | `/api/tvapp` | `{current: {versionName, versionCode, size, sha256, uploaded} \| null, previous: {...} \| null}` |
 | POST | `/api/tvapp` multipart `versionName`, `versionCode`, `file` | same shape; 400 bad version (`1.1`, `1.1.1`, up to 4 parts) / code / not a zip / missing file; 409 versionCode lower than stored, or another upload running; 413 over 80 MB |
 | DELETE | `/api/tvapp` | `{current: null, previous: null}` (all stored APKs removed) |

@@ -24,33 +24,96 @@ export const fmtSize = (b) => (Number.isFinite(b) && b >= 0 ? `${(b / 1048576).t
 /** first 12 hex chars of a sha256 */
 export const shortSha = (s) => (typeof s === 'string' ? s.slice(0, 12) : '');
 
-const BUSY = ['downloading', 'verifying', 'awaiting-confirm'];
+// 1.1-dev6 update progress (Settings > Devices, UpdateProgress.svelte). Server run states (devices.py):
+// requested -> waiting (TV got the request, starts when nothing plays) | permission (TV needs "install unknown
+// apps") -> downloading (pct) -> verifying -> awaiting-confirm -> installing (later TV builds) -> installed | failed.
+export const STEPS = ['requested', 'waiting', 'downloading', 'verifying', 'confirm', 'installing', 'installed'];
+const STEP_OF = { requested: 0, waiting: 1, permission: 1, downloading: 2, verifying: 3, 'awaiting-confirm': 4, installing: 5, installed: 6 };
+const ACTIVE = ['requested', 'waiting', 'permission', 'downloading', 'verifying', 'awaiting-confirm', 'installing'];
 
-/** a device still on its way (update asked, or the TV reports a non-final step): Devices polls only then */
-export const pending = (d) => !!d && ((d.requested && !d.status) || BUSY.includes(d.status?.state));
+/** a run still under way (not finished); stale runs count too (they may answer later) */
+export const active = (st) => !!st && !st.finished && ACTIVE.includes(st.state);
+/** a device still on its way: update asked without a run yet, or an active run */
+export const pending = (d) => !!d && ((d.requested && !d.status) || active(d.status));
 export const anyPending = (list) => Array.isArray(list) && list.some(pending);
 
-/** poll delay: 5 s for the first 2 minutes, then 30 s (a TV that is off never answers) */
-export const pollDelay = (n) => (n < 24 ? 5000 : 30000);
+/** index into STEPS of the current step (failed: the step it failed in, from st.last; unknown: -1) */
+export function stepOf(st) {
+  if (!st) return -1;
+  if (st.state === 'failed') return STEP_OF[st.last] ?? -1;
+  return STEP_OF[st.state] ?? -1;
+}
 
-/** device status -> [i18n key, params] for the Devices row; null when nothing to show */
+/** progress bar: {mode: 'det'|'ind'|'done'|'fail'|'idle', pct} -- determinate only when the TV sent a pct */
+export function barOf(st) {
+  if (!st) return { mode: 'idle', pct: 0 };
+  if (st.state === 'installed') return { mode: 'done', pct: 100 };
+  if (st.state === 'failed') return { mode: 'fail', pct: 100 };
+  if (st.stale || st.state === 'requested' || st.state === 'permission') return { mode: 'idle', pct: 0 };
+  if (st.state === 'downloading' && Number.isFinite(st.pct)) return { mode: 'det', pct: Math.max(0, Math.min(100, st.pct)) };
+  return { mode: 'ind', pct: 0 };
+}
+
+/** poll delay for GET /api/devices/updates: 2 s while a TV answers, 30 s while only silent ones wait, 0 = stop.
+ *  u = {active, stale} from the server (or counts made from the list); hidden tab: always stop. */
+export function pollMs(u, hidden) {
+  if (hidden || !u) return 0;
+  if (u.active > 0) return 2000;
+  if (u.stale > 0) return 30000;
+  return 0;
+}
+
+/** counts like the server's {active, stale}, from device rows (used right after a click, before the first poll) */
+export function counts(list) {
+  let a = 0, s = 0;
+  for (const d of Array.isArray(list) ? list : []) {
+    if (d.requested && !d.status) a++;
+    else if (active(d.status)) d.status.stale ? s++ : a++;
+  }
+  return { active: a, stale: s };
+}
+
+/** current status line -> [i18n key, params]; null when nothing to show */
 export function statusKey(d) {
   const st = d?.status;
   if (!st || !st.state) return d?.requested ? ['devices.upd.requested', {}] : null;
+  if (st.stale && active(st)) return ['devices.upd.noResponse', {}];
   switch (st.state) {
+    case 'requested':
+      return ['devices.upd.requested', {}];
+    case 'waiting':
+      return ['devices.upd.waiting', {}];
+    case 'permission':
+      return ['devices.upd.permission', {}];
     case 'downloading':
       return Number.isFinite(st.pct) ? ['devices.upd.downloadingPct', { pct: st.pct }] : ['devices.upd.downloading', {}];
     case 'verifying':
       return ['devices.upd.verifying', {}];
     case 'awaiting-confirm':
       return ['devices.upd.confirm', {}];
+    case 'installing':
+      return ['devices.upd.installing', {}];
     case 'installed':
-      return ['devices.upd.installed', {}];
+      return st.target ? ['devices.upd.installedV', { v: String(st.target) }] : ['devices.upd.installed', {}];
     case 'failed':
       return st.detail ? ['devices.upd.failedWhy', { detail: String(st.detail) }] : ['devices.upd.failed', {}];
     default:
       return null;
   }
+}
+
+/** history entry -> [i18n key, params] */
+export const histKey = (h) =>
+  h?.result === 'installed'
+    ? ['devices.upd.histOk', { v: String(h.target || '?') }]
+    : ['devices.upd.histFail', { v: String(h?.target || '?'), detail: String(h?.detail || '?') }];
+
+/** Update all line -> [i18n key, params]; null when no batch */
+export function batchKey(b) {
+  if (!b || !b.total) return null;
+  const done = b.installed + b.failed;
+  if (b.active + b.stale > 0) return ['devices.upd.batchRun', { n: done, m: b.total, failed: b.failed }];
+  return b.failed ? ['devices.upd.batchFail', { ok: b.installed, m: b.total, failed: b.failed }] : ['devices.upd.batchOk', { m: b.total }];
 }
 
 /** Upload error JSON / status -> [i18n key, params]; the server's own text wins when it sent one */

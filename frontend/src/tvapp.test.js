@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { okVersion, okCode, okApk, fmtSize, shortSha, pending, anyPending, pollDelay, statusKey, uploadErr, MAX_APK } from './tvapp.js';
+import { okVersion, okCode, okApk, fmtSize, shortSha, pending, anyPending, statusKey, uploadErr, MAX_APK } from './tvapp.js';
 
 const en = JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url), 'utf8'));
 const get = (k) => k.split('.').reduce((o, p) => o?.[p], en);
@@ -38,7 +38,7 @@ test('size and sha formatting', () => {
   assert.equal(shortSha(null), '');
 });
 
-test('pending: requested without status, or a non-final step; polls back off', () => {
+test('pending: requested without status, or a non-final step', () => {
   assert.equal(pending({ requested: true, status: null }), true);
   for (const s of ['downloading', 'verifying', 'awaiting-confirm']) assert.equal(pending({ requested: false, status: { state: s } }), true, s);
   for (const s of ['installed', 'failed']) assert.equal(pending({ requested: true, status: { state: s } }), false, s);
@@ -46,9 +46,6 @@ test('pending: requested without status, or a non-final step; polls back off', (
   assert.equal(anyPending([{}, { requested: true }]), true);
   assert.equal(anyPending([{}, { status: { state: 'installed' } }]), false);
   assert.equal(anyPending(null), false);
-  assert.equal(pollDelay(0), 5000);
-  assert.equal(pollDelay(23), 5000);
-  assert.equal(pollDelay(24), 30000);
 });
 
 test('statusKey: every state maps to an en.json string', () => {
@@ -59,6 +56,7 @@ test('statusKey: every state maps to an en.json string', () => {
     [{ status: { state: 'verifying' } }, 'devices.upd.verifying'],
     [{ status: { state: 'awaiting-confirm' } }, 'devices.upd.confirm'],
     [{ status: { state: 'installed' } }, 'devices.upd.installed'],
+    [{ status: { state: 'installed', target: '1.1.1' } }, 'devices.upd.installedV', { v: '1.1.1' }],
     [{ status: { state: 'failed', detail: 'bad signature' } }, 'devices.upd.failedWhy', { detail: 'bad signature' }],
     [{ status: { state: 'failed', detail: null } }, 'devices.upd.failed'],
   ];
@@ -84,7 +82,7 @@ test('upload errors: server text first, then by status', () => {
 
 test('TV app card + Devices: no polling unless an update is on its way, timers cleaned', () => {
   const dev = readFileSync(new URL('./Devices.svelte', import.meta.url), 'utf8');
-  assert.match(dev, /if \(!alive \|\| page \|\| !anyPending\(list\)\) return/);
+  assert.match(dev, /if \(!alive \|\| page \|\| TVM\) return;\s*const ms = pollMs\(srv \|\| counts\(list\), document\.hidden\);/);
   assert.match(dev, /clearTimeout\(pollT\);\s*document\.removeEventListener\('visibilitychange', vis\)/);
   assert.ok(!/setInterval\(load/.test(dev));
   const card = readFileSync(new URL('./TvAppSettings.svelte', import.meta.url), 'utf8');

@@ -324,13 +324,15 @@ class Fetcher:
 
     def request_older(self) -> int:
         """update mode: ask every TV whose app is older than the stored APK (not already asked, not failed)."""
-        d, n = self.devices, 0
+        d, ids = self.devices, []
         for did in list(d.meta):
             if d.upd.get(did) or (d.ustat.get(did) or {}).get("state") == "failed":
                 continue
             if d.request_update(did):
-                n += 1
-        return n
+                ids.append(did)
+        if hasattr(d, "mark_batch"):
+            d.mark_batch(ids)  # 1.1-dev6: "Updating n of m TVs" in Settings > Devices
+        return len(ids)
 
     # ---------- background ----------
     def start(self):

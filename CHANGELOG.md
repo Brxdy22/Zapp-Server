@@ -2,7 +2,29 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev5)
+## Unreleased (1.1-dev6)
+
+### 1.1-dev6: live progress for TV app updates
+
+#### Features
+- Settings > Devices shows each TV's update as steps (Requested, Waiting for TV idle, Downloading, Verifying, Confirm on TV, Installing, Installed) with a progress bar: it fills with the download percentage when the TV sends one and moves on its own for the other steps.
+- Success and failure show an icon and text, not colour only, with the failure reason and the step it stopped at. A Retry button appears after a failure.
+- Each TV keeps its last 5 update results with their time (Last results).
+- Update all shows "Updating TVs: n of m done", then a summary (all installed, or how many failed).
+
+#### Improvements
+- An update counts as installed when the TV comes back with the new version, even if the install closed the app before it could report.
+- "Install permission needed" is shown as a step to do on the TV, not as a failure: the TV goes on once installs are allowed.
+- A TV that stays silent (off or asleep) shows "No response from the TV yet" instead of a failure; it goes on when the TV is back.
+- Update state and results are saved: a server restart no longer clears them.
+- A failure now ends the request; Retry asks again.
+
+#### Performance
+- The page asks for progress every 2 seconds only while a TV is updating and the page is visible, every 30 seconds while only silent TVs wait, and not at all otherwise. The poll uses a small progress-only answer. The progress view is a separate small download, loaded only when a TV has an update to show.
+
+#### Notes and limits
+- TV app 1.1 reports download progress in quarters (0, 25, 50, 75 %) and does not report the wait for idle or the install itself; Zapp infers those steps.
+- TV app 1.1 pauses for 6 hours after a failure: a Retry in that time starts when the pause ends. Update in the TV app's settings starts at once.
 
 ### 1.1-dev5: get the TV app from GitHub
 

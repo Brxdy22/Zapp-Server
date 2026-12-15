@@ -4,11 +4,13 @@
   //  - #/pair?code=XXXXXX page (the TV's QR opens it): code prefilled, approve only (page = true).
   // Nothing runs until this chunk mounts; the device list is fetched once on mount (Settings only).
   // 1.1-dev4 TV app updates: per row installed -> available version, Update (POST), the TV's status; Update all.
-  // The list polls ONLY while a TV has an update asked / under way (5 s, then 30 s; stops when hidden or done),
-  // and reloads once when Settings > TV app uploads or removes an APK ('zapp:tvapp' event).
+  // 1.1-dev6 progress: per row UpdateProgress.svelte (lazy, only once a row has an update run / history). Polls the
+  // light GET /api/devices/updates ONLY while an update is under way and the page is visible: 2 s while a TV
+  // answers, 30 s while only silent ("no response") TVs wait, none when idle or hidden (tvapp.js pollMs).
+  // Reloads the full list once when Settings > TV app uploads or removes an APK ('zapp:tvapp' event).
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
-  import { pending, anyPending, pollDelay, statusKey } from './tvapp.js';
+  import { pending, counts, pollMs, batchKey } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -28,8 +30,11 @@
   let updBad = $state(false);
   let tick = 0;
   let pollT = 0;
-  let polls = 0;
+  let srv = null; // {active, stale} from the last updates poll (null: count from the list)
+  let batch = $state(null); // last Update all summary
+  let UP = $state(null); // UpdateProgress component, imported on first need
   let alive = true;
+  const TVM = typeof document !== 'undefined' && document.documentElement.classList.contains('tv'); // never on TV
   let nameEl;
   let prof = $state(P.active); // profile the new TV signs in as (select shown with 2+ profiles)
   const multi = $derived(P.list.length > 1);
@@ -43,7 +48,7 @@
 
   $effect(() => {
     if (page) return;
-    const vis = () => !document.hidden && anyPending(list) && load();
+    const vis = () => (document.hidden ? clearTimeout(pollT) : schedule(true));
     const again = () => load();
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('zapp:tvapp', again);
@@ -55,12 +60,17 @@
     };
   });
 
-  // next poll only while an update is on its way (no polling otherwise)
-  function schedule() {
+  // next poll only while an update is on its way (no polling otherwise); now = poll at once (tab shown again)
+  function schedule(now = false) {
     clearTimeout(pollT);
-    if (!alive || page || !anyPending(list)) return void (polls = 0);
-    if (document.hidden) return; // visibilitychange picks it up again
-    pollT = setTimeout(load, pollDelay(polls++));
+    if (!alive || page || TVM) return;
+    const ms = pollMs(srv || counts(list), document.hidden);
+    if (ms) pollT = setTimeout(poll, now ? 0 : ms);
+  }
+
+  function need() {
+    if (!UP && !TVM && list?.some((d) => d.status || d.requested || d.hist?.length))
+      import('./UpdateProgress.svelte').then((m) => (UP = m.default));
   }
 
   async function load() {
@@ -70,8 +80,29 @@
         const j = await r.json();
         list = j.devices;
         tvApp = j.tv_app || '';
+        batch = j.batch || null;
+        srv = null;
+        need();
       }
     } catch {}
+    schedule();
+  }
+
+  // light poll: progress fields only, merged into the rows (names / profiles stay from the full list)
+  async function poll() {
+    try {
+      const r = await fetch('/api/devices/updates', { cache: 'no-store' });
+      if (r.ok && list) {
+        const j = await r.json();
+        const by = new Map(j.devices.map((x) => [x.id, x]));
+        list = list.map((x) => (by.has(x.id) ? { ...x, ...by.get(x.id) } : x));
+        batch = j.batch || null;
+        srv = { active: j.active, stale: j.stale };
+        need();
+      } else srv = { active: 0, stale: 0 }; // 403 / error: stop
+    } catch {
+      srv = { active: 0, stale: 1 }; // network blip: slow retry only
+    }
     schedule();
   }
 
@@ -86,11 +117,11 @@
       updBad = false;
       if (id == null) {
         updMsg = tp('devices.upd.askedAll', j.requested ?? 0);
-        polls = 0;
         await load();
       } else if (j.device) {
         list = list.map((x) => (x.id === id ? { ...x, ...j.device } : x));
-        polls = 0;
+        srv = null;
+        need();
         schedule();
       }
     } catch (e) {
@@ -100,10 +131,10 @@
     updBusy = '';
   }
 
-  const stText = (d) => {
-    const k = statusKey(d);
+  const batchLine = $derived.by(() => {
+    const k = batchKey(batch);
     return k ? t(k[0], k[1]) : '';
-  };
+  });
 
   function countdown(s) {
     wait = s;
@@ -213,7 +244,7 @@
                 <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
                 {#if d.available}<small class="upd">{t('devices.upd.avail', { from: d.app || '?', to: d.available })}</small>
                 {:else if d.app}<small class:old={d.old}>{t('devices.app', { v: d.app })}{#if d.old} · {t('devices.appOld', { v: tvApp })}{/if}</small>{/if}
-                {#if d.status || d.requested}<small class="st" class:bad={d.status?.state === 'failed'} role="status">{stText(d)}</small>{/if}
+                {#if UP && !TVM && (d.status || d.requested || d.hist?.length)}<UP {d} busy={!!updBusy} onretry={() => update(d.id)} />{/if}
               </div>
               {#if d.available && !pending(d)}
                 <button class="btn pri" disabled={!!updBusy} onclick={() => update(d.id)}>{t('devices.upd.update')}</button>
@@ -228,6 +259,7 @@
             </li>
           {/each}
         </ul>
+        {#if batchLine && !TVM}<p class="batch" class:bad={batch?.failed > 0} role="status">{batchLine}</p>{/if}
         {#if list.some((d) => d.available)}
           <div class="act">
             <small class="uh">{t('devices.upd.hint')}</small>
@@ -450,7 +482,12 @@
   .dn small.upd {
     color: var(--accent);
   }
-  .dn small.st.bad {
+  .batch {
+    margin: 8px 0 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .batch.bad {
     color: #ff8a80;
   }
   .uh {
@@ -472,7 +509,7 @@
   :global(html.light) .msg.bad {
     color: #bf2727;
   }
-  :global(html.light) .dn small.st.bad {
+  :global(html.light) .batch.bad {
     color: #bf2727;
   }
   :global(html.light) .dn small.old {

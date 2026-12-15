@@ -213,7 +213,7 @@ class Api(unittest.TestCase):
         for bad in ({"state": "rooted"}, {"state": "failed", "detail": 3}, {"state": "downloading", "pct": "5"},
                     [], {"state": "x" * 3000}):
             self.assertEqual(self.tv.post("/api/device/app-update/status", headers=h, json=bad).status_code, 400, bad)
-        self.assertTrue(self.web.get("/api/devices").json()["devices"][0]["requested"])
+        self.assertFalse(self.web.get("/api/devices").json()["devices"][0]["requested"])  # 1.1-dev6: failed ends it
         self.tv.post("/api/device/app-update/status", headers=h, json={"state": "installed"})
         row = self.web.get("/api/devices").json()["devices"][0]
         self.assertEqual((row["requested"], row["status"]["state"]), (False, "installed"))

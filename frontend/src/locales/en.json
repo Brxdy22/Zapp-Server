@@ -297,7 +297,31 @@
       "confirm": "Waiting for confirm on TV",
       "installed": "Installed",
       "failed": "Failed",
-      "failedWhy": "Failed: {detail}"
+      "failedWhy": "Failed: {detail}",
+      "waiting": "TV has the request: waits until nothing plays",
+      "permission": "Allow installs on the TV: Zapp asks for \"Install unknown apps\" on screen",
+      "installing": "Installing",
+      "installedV": "Installed {v}",
+      "noResponse": "No response from the TV yet (off or asleep?). It goes on when the TV is back.",
+      "retry": "Retry",
+      "retryHint": "The TV pauses 6 h after a failure, so Retry may start only then. Update in the TV app's settings starts at once.",
+      "progress": "Update progress for {name}",
+      "failedAt": "Stopped at: {step}",
+      "histTitle": "Last results",
+      "histOk": "Installed {v}",
+      "histFail": "{v} failed: {detail}",
+      "batchRun": "Updating TVs: {n} of {m} done",
+      "batchFail": "Update all: {ok} of {m} installed, {failed} failed",
+      "batchOk": "Update all: all {m} TVs installed",
+      "steps": {
+        "requested": "Requested",
+        "waiting": "Waiting for TV idle",
+        "downloading": "Downloading",
+        "verifying": "Verifying",
+        "confirm": "Confirm on TV",
+        "installing": "Installing",
+        "installed": "Installed"
+      }
     }
   },
   "tvapp": {
