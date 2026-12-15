@@ -250,7 +250,8 @@
 {/snippet}
 
 <!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js). Sections in 6 groups (id set-<g>); an index jumps to a
-     group (left column on wide web screens, a sticky row of pills on narrow web, a row on TV); wide web: 2 columns per group -->
+     group (left column on wide web screens, a sticky row of pills on narrow web, a row on TV); web: 1 or 2 balanced
+     columns per group by the room there is (CSS multicol, no JS) -->
 <div class="set" data-nav-lines data-nav-list bind:this={setEl}>
   <h1>{t('settings.title')}</h1>
   <nav class="sidx" aria-label={t('settings.groups.aria')}>
@@ -288,6 +289,16 @@
           <div class="lbl"><b>{t('settings.player.autoNext')}</b><small>{t('settings.player.autoNextHint')}</small></div>
           {@render toggle(S.autoNext, () => setSetting('autoNext', !S.autoNext), t('settings.player.autoNext'))}
         </div>
+        {#each ['trailers', 'trailersTv'] as k (k)}
+          <div class="row">
+            <div class="lbl"><b>{t(`settings.player.${k}`)}</b><small>{t(`settings.player.${k}Hint`)}</small></div>
+            {@render toggle(S[k], () => setSetting(k, !S[k]), t(`settings.player.${k}`))}
+          </div>
+        {/each}
+      </section>
+      <!-- 1.1: skip buttons and audio / subtitles as their own cards, so the 2 web columns balance -->
+      <section>
+        <h2>{t('settings.player.skipTitle')}</h2>
         <!-- dev112: per profile (prefs skipBtn / skipAuto) -->
         <div class="row">
           <div class="lbl"><b>{t('settings.player.skipBtn')}</b><small>{t('settings.player.skipBtnHint')}</small></div>
@@ -299,12 +310,9 @@
             {@render toggle(PR.prefs?.skipAuto === true, () => putPref('skipAuto', PR.prefs?.skipAuto !== true), t('settings.player.skipAuto'))}
           </div>
         {/if}
-        {#each ['trailers', 'trailersTv'] as k (k)}
-          <div class="row">
-            <div class="lbl"><b>{t(`settings.player.${k}`)}</b><small>{t(`settings.player.${k}Hint`)}</small></div>
-            {@render toggle(S[k], () => setSetting(k, !S[k]), t(`settings.player.${k}`))}
-          </div>
-        {/each}
+      </section>
+      <section>
+        <h2>{t('tracks.button')}</h2>
         {#each [['audioLang', 'audio', [['', 'audioAuto']]], ['subLang', 'subs', [['', 'subsOff'], ['on', 'subsAny']]]] as [k, n, fixed] (k)}
           <div class="row">
             <div class="lbl"><b>{t(`tracks.settings.${n}`)}</b><small>{t(`tracks.settings.${n}Hint`)}</small></div>
@@ -584,11 +592,26 @@
   .grp:first-child .gh {
     margin-top: 0;
   }
-  /* wide web screens: the index is a left column (sticky inside the page scroller), each group 2 columns.
-     TV stays one column (html.tv: D-pad lines) */
+  /* web: each group's cards fill 1 or 2 columns, whatever fits (column-width: 2 once each column gets 440px, at any
+     window width), balanced by height. A group with one card spans the full width (no blank half). TV stays one
+     column (html.tv: D-pad lines). Lazy cards get the same gap as the inline ones */
+  :global(html:not(.tv)) .set {
+    max-width: 1680px;
+  }
+  :global(html:not(.tv)) .cols {
+    columns: 440px 2;
+    column-gap: 18px;
+  }
+  :global(html:not(.tv)) .cols:not(:has(> :global(:nth-child(2)))) {
+    columns: auto;
+  }
+  :global(html:not(.tv)) .cols > :global(section) {
+    break-inside: avoid;
+    margin-bottom: 18px;
+  }
+  /* wide web screens: the index is a left column (sticky inside the page scroller) */
   @media (min-width: 1280px) {
     :global(html:not(.tv)) .set {
-      max-width: 1480px;
       display: grid;
       grid-template-columns: 160px minmax(0, 1fr);
       column-gap: 24px;
@@ -606,13 +629,6 @@
     :global(html:not(.tv)) .sidx button {
       text-align: left;
       border-radius: 8px;
-    }
-    :global(html:not(.tv)) .cols {
-      column-count: 2;
-      column-gap: 18px;
-    }
-    :global(html:not(.tv)) .cols > :global(section) {
-      break-inside: avoid;
     }
   }
   h1 {

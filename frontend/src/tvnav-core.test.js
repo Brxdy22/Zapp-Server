@@ -340,7 +340,7 @@ test('Settings: every section sits in one of the 6 index groups, in order', () =
   const at = groups.map((g) => markup.indexOf(`data-grp="${g}"`));
   const part = (g) => { const i = groups.indexOf(g); return markup.slice(at[i], at[i + 1] ?? markup.length); };
   const IN = {
-    play: ["settings.player.title"],
+    play: ["settings.player.title", "settings.player.skipTitle", "tracks.button"],
     content: ['TvRowsSettings', 'HiddenSettings', 'ChanCollSettings', 'SmartSettings', 'SportsSettings'],
     look: ["settings.layout.title", '<C3Settings />'],
     services: ['TraktSettings', 'OSubsKey', 'ProviderOrder', 'EpgOffset', 'ChanProfile'],
@@ -351,6 +351,20 @@ test('Settings: every section sits in one of the 6 index groups, in order', () =
   // only services may be empty: it hides with its index button (jump() never targets an empty group)
   assert.match(markup, /\{#if svcOn\}\s*<div class="grp" data-grp="services"/);
   assert.match(src, /\{#each groups as g \(g\)\}<button/);
+});
+
+test('Settings: web groups autofit 1-2 balanced columns (CSS only), Playback split in 3 cards; TV stays one column', () => {
+  const src = readFileSync(new URL('./Settings.svelte', import.meta.url), 'utf8');
+  const css = src.slice(src.indexOf('<style>'));
+  assert.match(css, /:global\(html:not\(\.tv\)\) \.cols \{\s*columns: 440px 2;/);
+  assert.match(css, /\.cols:not\(:has\(> :global\(:nth-child\(2\)\)\)\) \{\s*columns: auto;/);
+  assert.match(css, /\.cols > :global\(section\) \{\s*break-inside: avoid;/);
+  assert.ok(!/html\.tv\)[^{]*\.cols/.test(css), 'no TV column rule');
+  const play = src.slice(src.indexOf('data-grp="play"'), src.indexOf('data-grp="content"'));
+  assert.equal((play.match(/<section>/g) || []).length, 3);
+  for (const k of ["settings.player.skipBtn')", "skipAuto')", "'audioLang'", "'subSize'", "'trailers', 'trailersTv'"]) assert.ok(play.includes(k), k);
+  const en = JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url), 'utf8'));
+  assert.ok(en.settings.player.skipTitle && en.tracks.button);
 });
 
 test('Settings: every index group has its label in en.json (settings.groups.<g>)', () => {

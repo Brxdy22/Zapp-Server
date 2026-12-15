@@ -2,7 +2,17 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev2)
+## Unreleased (1.1-dev3)
+
+### 1.1-dev3: Settings layout fills the page
+
+#### Improvements
+- Playback is now 3 cards: Player (tiles, latency, skip step, autoplay, trailers), Intro and credits (skip buttons, auto-skip) and Audio and subtitles (languages, subtitle size and background). The two columns balance instead of one tall card with an empty right side.
+- On the web each group uses 1 or 2 columns by the room there is, at any window width (2 once each column gets about 440 px, so mid-size windows get 2 too). A group with a single card spans the full width.
+- Every card in a group has the same gap, also cards that load on demand. The page may grow a bit wider on large screens.
+
+#### Notes and limits
+- CSS only: no new scripts or scroll listeners. No setting changed, moved group or changed who can see it. TVs keep the single column; there the skip-button lines now come after the trailer lines.
 
 ### 1.1-dev2: Settings regrouped
 
