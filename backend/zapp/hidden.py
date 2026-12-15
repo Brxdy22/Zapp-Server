@@ -114,7 +114,8 @@ async def hidden_route(request):
                         for c in data["channels"] if c["id"] in hc],
            "groups": [{"id": g, "name": gname.get(g) or f"#{g}",
                        "count": sum(1 for c in data["channels"] if c.get("group_id") == g)} for g in sorted(hg)],
-           "gone": len(hc - {c["id"] for c in data["channels"]})}  # marks of channels Dispatcharr lists no more
+           # marks of channels Dispatcharr lists no more (1.1: one only outside the channel profile is not gone)
+           "gone": len(hc - {c["id"] for c in data["channels"]} - (getattr(st.channels, "all_ids", None) or set()))}
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 

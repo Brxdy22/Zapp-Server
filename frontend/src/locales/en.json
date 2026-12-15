@@ -578,6 +578,17 @@
     "resetAria": "{name}: no offset",
     "saved": "Saved. The guide shows the new times on its next load."
   },
+  "chprof": {
+    "title": "Channel profile",
+    "hint": "Show only the channels of one Dispatcharr channel profile in Zapp: Live, guide, favourites and reminders, on the web and on TVs. Recordings stay visible. If the profile is gone or empty, Zapp shows all channels.",
+    "all": "All channels",
+    "count": {
+      "one": "{count} channel",
+      "other": "{count} channels"
+    },
+    "missing": "Profile {id} (not in Dispatcharr)",
+    "saved": "Saved. Channel lists reload in a few seconds."
+  },
   "pip": {
     "enter": "Picture in picture (P)",
     "exit": "Leave picture in picture (P)",

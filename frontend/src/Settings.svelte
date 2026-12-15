@@ -421,6 +421,8 @@
     <div class="grp" data-grp="system">
       <h2 class="gh" tabindex="-1">{t('settings.groups.system')}</h2>
       <div class="cols">
+      <!-- 1.1: limit Zapp to one Dispatcharr channel profile (admins, web only; lazy chunk) -->
+      {#if shows(who, 'chprof')}{#if !TV}{#await lazy(import('./ChanProfile.svelte'), 'chprof') then M}<M.default />{/await}{/if}{/if}
       <!-- dev139: "Report a problem" queue (admins, web only; lazy chunk, its fix pickers lazy inside it) -->
       {#if shows(who, 'reports') && !TV}{#await lazy(import('./Reports.svelte'), 'report') then M}<M.default />{/await}{/if}
       {#if shows(who, 'dsync')}

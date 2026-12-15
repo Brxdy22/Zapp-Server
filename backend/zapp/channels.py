@@ -10,7 +10,8 @@ from . import db as dbm
 from .search import unaccent
 
 TTL = 300
-KEY = "channels.v2"
+KEY = "channels.v2"  # the full list (channelProfile "all"); a picked profile caches under cache_key(pid)
+PROFILES = "/api/channels/profiles/"
 log = logging.getLogger("zapp.channels")
 
 
@@ -79,6 +80,31 @@ def remap_ids(stale: dict, chans: list) -> dict:
     return out
 
 
+def cache_key(profile) -> str:
+    """1.1: channelProfile "all" keeps the old key (same blob); a profile id gets its own, so a filtered list is never
+    served for "all" (or the other way round) after a switch or a restart."""
+    return KEY if profile == "all" else f"{KEY}.p{profile}"
+
+
+def profile_ids(p) -> set | None:
+    """Channel ids enabled in one Dispatcharr channel profile. Accepts both shapes: a plain id list (Dispatcharr
+    today) or entries like {"channel_id"|"channel"|"id": n, "enabled": bool} (enabled false = out). None = unreadable."""
+    raw = p.get("channels") if isinstance(p, dict) else None
+    if not isinstance(raw, list):
+        return None
+    out = set()
+    for e in raw:
+        if type(e) is int:
+            out.add(e)
+        elif isinstance(e, dict):
+            if e.get("enabled") is False:
+                continue
+            cid = next((e[k] for k in ("channel_id", "channel", "id") if type(e.get(k)) is int), None)
+            if cid is not None:
+                out.add(cid)
+    return out
+
+
 def catchup(row: dict, c: dict):
     """Catch-up flags from the same channel list (no extra call). Kept only when on, so the payload stays lean
     while no provider sends archive (tv_archive=0 everywhere today)."""
@@ -117,9 +143,19 @@ class Channels:
         self.kids = None  # kids.Kids (main): kid profiles' live group ids follow a group made again (dev77)
         self.gkeys = None  # {group id: name} (meta GKEYS), loaded on the first refresh
         self.moved = {"groups": 0, "uuids": 0, "channels": 0}  # ids moved since start (Settings sync panel)
+        self.profile = "all"  # 1.1 channelProfile: "all" or a Dispatcharr channel profile id (set by main)
+        self.all_ids = set()  # ids of the full Dispatcharr list (a filtered-out id is not a gone id)
+        self.outside = {}  # {id: row} of channels the profile leaves out (DVR rule names; memory only, never served)
+
+    def set_profile(self, profile):
+        """channelProfile changed (main): mark the list stale; main then refresh()es it in the background."""
+        profile = profile if type(profile) is int else "all"
+        if profile != self.profile:
+            self.profile = profile
+            self.fetched = 0.0  # stale now: the old list is served until main's refresh() lands (no empty page)
 
     def _load(self):
-        row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (KEY,)).fetchone()
+        row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (cache_key(self.profile),)).fetchone()
         return (json.loads(row[0]), row[1]) if row else (None, 0.0)
 
     async def _fetch(self):
@@ -150,6 +186,28 @@ class Channels:
             key=lambda g: unaccent(g["name"]),  # accents ignored: "Émissions" with E
         )
         return {"channels": out, "groups": grp}
+
+    async def _filter(self, data, profile):
+        """1.1: keep only the channels of Dispatcharr channel profile `profile` (groups only if still used). The
+        profile gone, empty or the call failing -> the full list (logged), never an empty Live page."""
+        if profile == "all":
+            return data
+        try:
+            rows = await self.dc.get_json(PROFILES)
+            p = next((r for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict) and r.get("id") == profile), None)
+            ids = profile_ids(p) if p is not None else None
+        except Exception as e:
+            log.warning("channel profile %s: profiles call failed (%s), showing all channels", profile, type(e).__name__)
+            return data
+        if p is None:
+            log.warning("channel profile %s not in Dispatcharr, showing all channels", profile)
+            return data
+        chans = [c for c in data["channels"] if c["id"] in (ids or ())]
+        if not chans:
+            log.warning("channel profile %s has no channels, showing all channels", profile)
+            return data
+        used = {c["group_id"] for c in chans}
+        return {"channels": chans, "groups": [g for g in data["groups"] if g["id"] in used]}
 
     def _has(self, t) -> bool:
         return bool(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone())
@@ -228,7 +286,7 @@ class Channels:
             hit += self._remap_colls(chans)
         except Exception:
             log.warning("group / collection remap failed", exc_info=True)
-        ids = {ch["id"] for ch in chans}
+        ids = {ch["id"] for ch in chans} | self.all_ids  # 1.1: filtered out by the channel profile != gone
         tables = [t for t in KEYED if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()]
         used = set()
         for t in tables:
@@ -262,15 +320,24 @@ class Channels:
 
     async def _refresh(self):
         try:
+            prof = self.profile
             data = await self._fetch()
+            self.all_ids = {c["id"] for c in data["channels"]}
             try:
-                self._remap(data["channels"], data["groups"])
+                self._remap(data["channels"], data["groups"])  # the full list: ids / groups only filtered never move
             except Exception:
                 log.warning("channel id remap failed", exc_info=True)
+            full = data
+            data = await self._filter(full, prof)
+            if prof != self.profile:  # changed while the profiles call ran: filter again for the new one
+                prof = self.profile
+                data = await self._filter(full, prof)
             now = time.time()
             raw = await asyncio.to_thread(json.dumps, data)  # dev108: MB-sized blob, dump + write off the loop
             await dbm.write_off(self.conn, "INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
-                                (KEY, raw, now))
+                                (cache_key(prof), raw, now))
+            ids = {c["id"] for c in data["channels"]}
+            self.outside = {c["id"]: c for c in full["channels"] if c["id"] not in ids} if data is not full else {}
             self._set(data, now)
         except Exception:
             if self.data is None:

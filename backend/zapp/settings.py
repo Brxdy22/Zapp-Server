@@ -41,6 +41,9 @@ DEFAULTS = {
     # Zapp never stops a running recording and never deletes anything on its own (manual delete only).
     "dvrMinFreeGb": 20,
     "dvrWarnFreeGb": 50,
+    # 1.1: "all" (every Dispatcharr channel, the old behaviour) or one Dispatcharr channel profile id: Live, guide,
+    # favourites and reminders show only its channels (channels.py; recordings stay). Admin-only like every PUT.
+    "channelProfile": "all",
 }
 DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
@@ -119,6 +122,7 @@ _OK = {
     "dvrSlots": ok_slots,
     "dvrMinFreeGb": _gb_int,
     "dvrWarnFreeGb": _gb_int,
+    "channelProfile": lambda v: v == "all" or (type(v) is int and 0 < v < 10 ** 12),
 }
 _FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb}  # applied after the check (clean, stored)
 MAX_BODY = 4096

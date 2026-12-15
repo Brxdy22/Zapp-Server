@@ -25,7 +25,7 @@ from .body import Body
 from .reqbody import capped as _capped_body
 from .catalog import SORTS, WATCH, Catalog
 from .colls import Colls
-from .channels import Channels
+from .channels import Channels, profile_ids
 from .dispatcharr import Dispatcharr
 from .guide import Guide
 from . import guide as guide_mod
@@ -410,8 +410,9 @@ async def _gid(st, c) -> str:
 def _chan_rows(st):
     g = getattr(st, "guide", None)
     gid = g.gid if g is not None and hasattr(g, "gid") else (lambda c: c.get("tvg_id"))
-    return {cid: {"name": c.get("name"), "tvg_id": gid(c)}
-            for cid, c in (getattr(getattr(st, "channels", None), "by_id", None) or {}).items()}
+    ch = getattr(st, "channels", None)
+    rows = {**(getattr(ch, "outside", None) or {}), **(getattr(ch, "by_id", None) or {})}  # 1.1: rules keep names
+    return {cid: {"name": c.get("name"), "tvg_id": gid(c)} for cid, c in rows.items()}
 
 
 async def dvr_rules(request):
@@ -933,7 +934,19 @@ async def favourites(request):
     else:
         ids = [r[0] for r in request.app.state.db.execute(
             "SELECT channel_id FROM favourites WHERE profile_id = ? ORDER BY pos, channel_id", (pid,))]
+    on = _in_profile(request.app.state)
+    if on is not None:  # 1.1: only channels of the picked channel profile (the stored list stays whole)
+        ids = [i for i in ids if i in on]
     return JSONResponse(ids, headers={"Cache-Control": "no-store"})
+
+
+def _in_profile(st):
+    """1.1: channels.by_id while Settings channelProfile picks a Dispatcharr profile and the list is loaded, else
+    None (no filter: "all", or nothing to check against yet)."""
+    ch = getattr(st, "channels", None)
+    if ch is None or type(getattr(ch, "profile", "all")) is not int or not ch.by_id:
+        return None
+    return ch.by_id
 
 
 async def favourite(request):
@@ -1003,6 +1016,9 @@ async def reminders(request):
         s.changed()  # Dispatcharr push, debounced (no-op when sync is off)
     off = await _rem_off(request.app.state)
     rows = s.rems()
+    on = _in_profile(request.app.state)
+    if on is not None:  # 1.1: reminders of channels outside the channel profile stay stored (and synced), unshown
+        rows = [r for r in rows if r[0] in on]
     if off:  # source times -> the guide's shifted times (offset changes apply to old reminders too)
         rows = [_rem_shift(r, off.get(str(r[0]), 0)) for r in rows]
     return JSONResponse({"rows": rows, "rev": s.rem_rev}, headers={"Cache-Control": "no-store"})
@@ -2301,6 +2317,7 @@ async def lifespan(app):
     pbk = app.state.playback
     app.state.sync.on_progress = lambda rows: asyncio.to_thread(pbk.set_aerio, rows)  # AerioTV progress, read-only
     _apply_offsets(app.state, app.state.settings.get()["settings"]["epgOffsets"])  # dev91 EPG offsets
+    _apply_profile(app.state, app.state.settings.get()["settings"]["channelProfile"], boot=True)  # 1.1
     app.state.dwatch = DWatch(app.state.dc, app.state.db, app.state.channels, app.state.guide, app.state.sync,
                               app.state.sources, {"movie": app.state.catalog, "series": app.state.series})
     app.state.dwatch.start()
@@ -2402,8 +2419,63 @@ async def settings_get_put(request):
             _apply_offsets(request.app.state, out["settings"]["epgOffsets"])
         if ("dvrMinFreeGb" in patch or "dvrWarnFreeGb" in patch) and hasattr(request.app.state, "dvr"):
             request.app.state.dvr.limits_changed()
+        if "channelProfile" in patch:
+            _apply_profile(request.app.state, out["settings"]["channelProfile"])
         return JSONResponse(out, headers=h)
     return JSONResponse(s.get(), headers=h)
+
+
+_PROF_TASKS: set = set()
+
+
+def _apply_profile(st, profile, boot=False):
+    """1.1 Settings channelProfile -> the channel list. A change refreshes channels then the guide in the background
+    (the PUT answers at once; the old list is served meanwhile), reloads hidden marks and bumps the change rev so
+    open browsers / TVs refetch."""
+    ch = getattr(st, "channels", None)
+    if ch is None:
+        return None
+    before = ch.profile
+    ch.set_profile(profile)
+    if boot or ch.profile == before:
+        return None
+
+    async def go():
+        try:
+            await ch.refresh()
+            g = getattr(st, "guide", None)
+            if g is not None:
+                await g.refresh()
+        except Exception as e:
+            logging.getLogger("zapp").warning("channel profile switch refresh: %s", type(e).__name__)
+        h = getattr(st, "hidden", None)
+        if h is not None:
+            h.reload()
+        w = getattr(st, "dwatch", None)
+        if w is not None:
+            w.rev += 1
+    t = asyncio.create_task(go())
+    _PROF_TASKS.add(t)
+    t.add_done_callback(_PROF_TASKS.discard)
+    return t
+
+
+async def channel_profiles(request):
+    """GET /api/settings/channel-profiles (Settings > Server > Channel profile): Dispatcharr's channel profiles
+    (id, name, channel count) for the picker, plus the current pick ("all" or an id). Web only (devices.DENY)."""
+    st = request.app.state
+    cur = st.settings.get()["settings"]["channelProfile"]
+    try:
+        rows = await st.dc.get_json("/api/channels/profiles/")
+    except Exception:
+        return JSONResponse({"error": "dispatcharr unavailable"}, status_code=502)
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and type(r.get("id")) is int:
+            ids = profile_ids(r)
+            out.append({"id": r["id"], "name": str(r.get("name") or r["id"]), "count": len(ids) if ids is not None else None})
+    out.sort(key=lambda r: (r["name"].lower(), r["id"]))
+    return JSONResponse({"profiles": out, "current": cur}, headers={"Cache-Control": "no-store"})
 
 
 def _apply_offsets(st, offs):
@@ -2485,6 +2557,7 @@ app = Starlette(
         Route("/api/settings", settings_get_put, methods=["GET", "PUT"]),
         Route("/api/settings/action/{name}", settings_action, methods=["POST"]),
         Route("/api/settings/epg-sources", epg_sources),
+        Route("/api/settings/channel-profiles", channel_profiles),  # 1.1 channel profile picker
         Route("/api/settings/osubs", osubs_key, methods=["GET", "PUT"]),  # dev114 online subtitles key
         Route("/api/channels", channels),
         Route("/api/guide", guide),

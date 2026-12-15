@@ -5,6 +5,7 @@ only for the part that changed.
 Part registry (PARTS): name -> how often it looks, what its signal is, what a change runs.
   fast parts, every check (auto: every AUTO s), under the check lock (also the browser's POST /api/sync):
     ch    /api/channels/channels/summary/  hash (~70 KB)      -> channels.refresh + guide.refresh
+          (+ /api/channels/profiles/ while Settings channelProfile picks one: membership edits count, 1.1)
     epg   /api/epg/sources/ state hash (~1 KB)                -> guide.refresh
     app   App Data value (sync.FavSync.peek)                  -> FavSync.run (favourites, AerioTV progress)
   slow parts, only from the loop (never on a request), in their own task so a check never waits for them:
@@ -227,7 +228,10 @@ class DWatch:
     async def check(self) -> bool:
         """Look for changes, pull what changed. True when something changed. Raises on a failed call."""
         async with self._lock:
-            ch = _h(await self._get("/api/channels/channels/summary/"))
+            ch = await self._get("/api/channels/channels/summary/")
+            if type(getattr(self.channels, "profile", "all")) is int:  # 1.1: profile membership edits count too
+                ch += b"|" + await self._get("/api/channels/profiles/")
+            ch = _h(ch)
             ep = epg_sig(json.loads(await self._get("/api/epg/sources/")))
             ad = await self.favs.peek() if self.favs is not None else None
             first = not self.sigs

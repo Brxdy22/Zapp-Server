@@ -30,7 +30,7 @@ test('settings: section lazy, never for kids, admin part web only; strings prese
   const s = src('./Settings.svelte');
   assert.match(s, /\{#if !PR\.k\.kids\[PR\.active\] && \(PR\.trakt \|\| \(shows\(who, 'trakt'\) && !TV\)\)\}/);
   assert.match(s, /lazy\(import\('\.\/TraktSettings\.svelte'\), 'trakt'\)/);
-  assert.match(src('./access.js'), /'osubs', 'trakt'\]/);
+  assert.match(src('./access.js'), /'osubs', 'trakt'[,\]]/);
   const en = JSON.parse(src('./locales/en.json'));
   for (const k of ['title', 'hint', 'link', 'unlink', 'step', 'linked']) assert.ok(en.trakt[k], k);
   assert.match(en.trakt.hint, /Nothing is imported/);

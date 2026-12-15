@@ -2,6 +2,20 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## Unreleased (1.1-dev1)
+
+### Features
+- Settings > Channel profile (admins, web): limit Zapp to one Dispatcharr channel profile, or keep all channels (the default). Live, the guide, favourites and reminders show only that profile's channels, on the web and on TVs.
+
+### Improvements
+- A change of the profile's channels in Dispatcharr is picked up by the change watch, so lists reload on their own.
+- Switching the profile reloads channels and the guide in the background; open browsers and TVs refetch.
+
+### Notes and limits
+- Recordings of channels outside the profile stay visible and playable.
+- Favourites, hidden marks, reminders and collections of channels outside the profile are kept, just not shown. They come back when you switch to all channels.
+- A profile that is gone, empty or unreadable falls back to all channels (logged).
+
 ## 1.0 (2026-12-14)
 
 Since 0.5.0.1. The development builds were tagged 0.6-dev1 to 0.6-dev143, then 1.0-rc1 (TV app 1.0-rc1).

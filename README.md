@@ -42,6 +42,7 @@ All screenshots use made-up demo data (channels, guide, titles and artwork).
 - Channel number entry, recent channels (`Backspace` jumps to the last one), and favourites.
 - Named channel collections per profile. Hide channels or whole groups per profile.
 - EPG time offset per source, applied once on the server to the guide, now/next and reminders.
+- Channel profile (Settings > Channel profile, admins): limit Zapp to one Dispatcharr channel profile, or show all channels (the default). Live, the guide, favourites and reminders follow it on the web and on TVs; recordings stay visible. A profile that is gone or empty falls back to all channels.
 - Reminders: you get a notification when a programme starts.
 - Live failover. When a stream goes silent, Zapp reconnects first. If it is still silent, it asks Dispatcharr for the channel's next stream (this step needs an admin account). A "Reconnecting" chip shows meanwhile.
 - Live now view with score chips and alerts for teams you follow. Needs Teamarr event channels and `TEAMARR_URL` (off by default).
@@ -120,7 +121,7 @@ To build from source, replace `image:` with `build: .` and run `docker compose u
 
 ## Configuration
 
-All settings come from environment variables. Keep secrets (`DISPATCHARR_PASS`, `TMDB_KEY`) in an `env_file`, not in the compose file. Some keys are set by an admin in the web UI instead and stored in Zapp's database: SubDL (Settings > Online subtitles) and Trakt (Settings > Trakt).
+All settings come from environment variables. Keep secrets (`DISPATCHARR_PASS`, `TMDB_KEY`) in an `env_file`, not in the compose file. Some keys are set by an admin in the web UI instead and stored in Zapp's database: SubDL (Settings > Online subtitles), Trakt (Settings > Trakt) and the channel profile (Settings > Channel profile, setting `channelProfile`: `"all"` or a Dispatcharr channel profile id).
 
 **Core**
 
