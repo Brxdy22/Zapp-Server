@@ -188,7 +188,15 @@
     };
   });
   // ---------- section index ----------
-  const GROUPS = ['play', 'look', 'people', 'system'];
+  const GROUPS = ['play', 'content', 'look', 'services', 'people', 'system'];
+  // only `services` can be empty (non-admin, TV, kid): no index button and no group then, so jump() never lands on
+  // an empty group. Same conditions as the cards in it (Trakt, online subtitles, providers, EPG offset, channel profile)
+  const svcOn = $derived(
+    (!PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))) ||
+      shows(who, 'providers') ||
+      (!TV && (shows(who, 'osubs') || shows(who, 'epgoff') || shows(who, 'chprof'))),
+  );
+  const groups = $derived(svcOn ? GROUPS : GROUPS.filter((g) => g !== 'services'));
   let setEl = $state(null);
   // a jump: one scroll, no scroll listener. TV: focus the group's first control (D-pad goes on from there)
   function jump(g) {
@@ -241,15 +249,15 @@
   </div>
 {/snippet}
 
-<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js). Sections in 4 groups; an index jumps to a group
-     (left column on wide web screens, a row of buttons on top elsewhere / TV); wide web: 2 columns per group -->
+<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js). Sections in 6 groups (id set-<g>); an index jumps to a
+     group (left column on wide web screens, a sticky row of pills on narrow web, a row on TV); wide web: 2 columns per group -->
 <div class="set" data-nav-lines data-nav-list bind:this={setEl}>
   <h1>{t('settings.title')}</h1>
   <nav class="sidx" aria-label={t('settings.groups.aria')}>
-    {#each GROUPS as g (g)}<button type="button" onclick={() => jump(g)}>{t(`settings.groups.${g}`)}{#if g === 'system' && SY.rep > 0 && !TV}<b class="cnt">{SY.rep}</b>{/if}</button>{/each}
+    {#each groups as g (g)}<button type="button" onclick={() => jump(g)}>{t(`settings.groups.${g}`)}{#if g === 'system' && SY.rep > 0 && !TV}<b class="cnt">{SY.rep}</b>{/if}</button>{/each}
   </nav>
   <div class="gbody">
-    <div class="grp" data-grp="play">
+    <div class="grp" data-grp="play" id="set-play">
       <h2 class="gh" tabindex="-1">{t('settings.groups.play')}</h2>
       <div class="cols">
       <section>
@@ -319,26 +327,22 @@
           {@render toggle(S.subBg, () => setSetting('subBg', !S.subBg), t('tracks.settings.subBg'))}
         </div>
       </section>
-      {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
-      <!-- dev91: EPG time offset per source (web only: TVs may not change settings) -->
-      {#if shows(who, 'epgoff')}{#if !TV}{#await lazy(import('./EpgOffset.svelte'), 'epgoff') then M}<M.default />{/await}{/if}{/if}
-      <!-- dev114: online subtitles API key (admins, web only; the key is write-only) -->
-      {#if shows(who, 'osubs')}{#if !TV}{#await lazy(import('./OSubsKey.svelte'), 'osubs') then M}<M.default />{/await}{/if}{/if}
-      <!-- dev116: Trakt link of this profile (web + TV, app key set) + the app key (admins, web only); never kids -->
-      {#if !PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))}
-        {#await lazy(import('./TraktSettings.svelte'), 'trakt') then M}<M.default admin={shows(who, 'trakt') && !TV} />{/await}
-      {/if}
-      <!-- dev140: follow teams for game alerts (lazy; never kids: no Follow UI, no alerts) -->
-      {#if !PR.k.kids[PR.active]}{#await lazy(import('./SportsSettings.svelte'), 'sports') then M}<M.default />{/await}{/if}
+      </div>
+    </div>
+    <div class="grp" data-grp="content" id="set-content">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.content')}</h2>
+      <div class="cols">
       <!-- dev141: Android TV launcher rows of this profile (lazy chunk; groups / collections of the profile's own list) -->
       {#await lazy(import('./TvRowsSettings.svelte'), 'tvrows') then M}<M.default />{/await}
       {#await import('./HiddenSettings.svelte') then M}<M.default />{/await}
       {#await lazy(import('./ChanCollSettings.svelte'), 'chancoll') then M}<M.default />{/await}
       <!-- dev111: saved smart home rows of this profile -->
       {#await lazy(import('./SmartSettings.svelte'), 'smart', 'vodfilter') then M}<M.default />{/await}
+      <!-- dev140: follow teams for game alerts (lazy; never kids: no Follow UI, no alerts) -->
+      {#if !PR.k.kids[PR.active]}{#await lazy(import('./SportsSettings.svelte'), 'sports') then M}<M.default />{/await}{/if}
       </div>
     </div>
-    <div class="grp" data-grp="look">
+    <div class="grp" data-grp="look" id="set-look">
       <h2 class="gh" tabindex="-1">{t('settings.groups.look')}</h2>
       <div class="cols">
       <section>
@@ -410,7 +414,25 @@
       <C3Settings />
       </div>
     </div>
-    <div class="grp" data-grp="people">
+    {#if svcOn}
+    <div class="grp" data-grp="services" id="set-services">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.services')}</h2>
+      <div class="cols">
+      <!-- dev116: Trakt link of this profile (web + TV, app key set) + the app key (admins, web only); never kids -->
+      {#if !PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))}
+        {#await lazy(import('./TraktSettings.svelte'), 'trakt') then M}<M.default admin={shows(who, 'trakt') && !TV} />{/await}
+      {/if}
+      <!-- dev114: online subtitles API key (admins, web only; the key is write-only) -->
+      {#if shows(who, 'osubs')}{#if !TV}{#await lazy(import('./OSubsKey.svelte'), 'osubs') then M}<M.default />{/await}{/if}{/if}
+      {#if shows(who, 'providers')}{#await import('./ProviderOrder.svelte') then M}<M.default />{/await}{/if}
+      <!-- dev91: EPG time offset per source (web only: TVs may not change settings) -->
+      {#if shows(who, 'epgoff')}{#if !TV}{#await lazy(import('./EpgOffset.svelte'), 'epgoff') then M}<M.default />{/await}{/if}{/if}
+      <!-- 1.1: limit Zapp to one Dispatcharr channel profile (admins, web only; lazy chunk) -->
+      {#if shows(who, 'chprof')}{#if !TV}{#await lazy(import('./ChanProfile.svelte'), 'chprof') then M}<M.default />{/await}{/if}{/if}
+      </div>
+    </div>
+    {/if}
+    <div class="grp" data-grp="people" id="set-people">
       <h2 class="gh" tabindex="-1">{t('settings.groups.people')}</h2>
       <div class="cols">
       {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
@@ -418,11 +440,9 @@
       {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
       </div>
     </div>
-    <div class="grp" data-grp="system">
+    <div class="grp" data-grp="system" id="set-system">
       <h2 class="gh" tabindex="-1">{t('settings.groups.system')}</h2>
       <div class="cols">
-      <!-- 1.1: limit Zapp to one Dispatcharr channel profile (admins, web only; lazy chunk) -->
-      {#if shows(who, 'chprof')}{#if !TV}{#await lazy(import('./ChanProfile.svelte'), 'chprof') then M}<M.default />{/await}{/if}{/if}
       <!-- dev139: "Report a problem" queue (admins, web only; lazy chunk, its fix pickers lazy inside it) -->
       {#if shows(who, 'reports') && !TV}{#await lazy(import('./Reports.svelte'), 'report') then M}<M.default />{/await}{/if}
       {#if shows(who, 'dsync')}
@@ -522,6 +542,27 @@
   }
   .sidx button:hover {
     background: var(--hover);
+  }
+  /* narrow web: the pill row stays on top while the page scrolls (one row, swipe sideways). CSS only, no scroll
+     listener. TV keeps the plain row (D-pad lines) */
+  @media (max-width: 1279.98px) {
+    :global(html:not(.tv)) .sidx {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      scrollbar-width: none;
+      margin: 0 -8px 14px;
+      padding: 6px 8px;
+      background: var(--bg);
+    }
+    :global(html:not(.tv)) .sidx button {
+      flex: none;
+    }
+    :global(html:not(.tv)) .grp {
+      scroll-margin-top: 52px;
+    }
   }
   .cnt {
     margin-left: 6px;

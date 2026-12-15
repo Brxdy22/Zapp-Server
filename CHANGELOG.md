@@ -2,16 +2,30 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev1)
+## Unreleased (1.1-dev2)
 
-### Features
+### 1.1-dev2: Settings regrouped
+
+#### Improvements
+- Settings now has 6 groups, in this order: Playback, Home and content, Look and layout, Accounts and services, Profiles and access, System and data.
+- Home and content holds TV launcher rows, hidden items, channel collections, smart rows and followed teams. Accounts and services holds Trakt, online subtitles, provider order, EPG time offset and the channel profile.
+- A group with nothing to show for you (e.g. Accounts and services for a kid profile or a non-admin on a TV) is hidden with its index button, so the index never jumps to an empty group.
+- Each group has a stable id (`set-play`, `set-content`, `set-look`, `set-services`, `set-people`, `set-system`). The index buttons still jump in place (the app uses hash routes, so these are not URL links).
+- On narrow screens and phones the group pills stay on top while you scroll (one row, swipe sideways). Wide screens keep the left index column; TVs keep the plain row.
+
+#### Notes and limits
+- No setting moved in or out of what you can see: admin, kid, TV and web-only rules are unchanged. Cards still load on demand.
+
+### 1.1-dev1: channel profile
+
+#### Features
 - Settings > Channel profile (admins, web): limit Zapp to one Dispatcharr channel profile, or keep all channels (the default). Live, the guide, favourites and reminders show only that profile's channels, on the web and on TVs.
 
-### Improvements
+#### Improvements
 - A change of the profile's channels in Dispatcharr is picked up by the change watch, so lists reload on their own.
 - Switching the profile reloads channels and the guide in the background; open browsers and TVs refetch.
 
-### Notes and limits
+#### Notes and limits
 - Recordings of channels outside the profile stay visible and playable.
 - Favourites, hidden marks, reminders and collections of channels outside the profile are kept, just not shown. They come back when you switch to all channels.
 - A profile that is gone, empty or unreadable falls back to all channels (logged).

@@ -18,7 +18,9 @@
     "groups": {
       "aria": "Settings sections",
       "play": "Playback",
+      "content": "Home and content",
       "look": "Look and layout",
+      "services": "Accounts and services",
       "people": "Profiles and access",
       "system": "System and data"
     },
