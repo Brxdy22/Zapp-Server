@@ -240,7 +240,7 @@ Zapp TV is a separate repository: [Zapp-AndroidTV](https://github.com/Brxdy22/Za
 1. **Install.** Download the signed APK from the [Zapp-AndroidTV releases](https://github.com/Brxdy22/Zapp-AndroidTV/releases) and sideload it, e.g. `adb install -r zapp-tv-<version>.apk`, or use a file manager on the TV.
 2. **Server address.** On first start, enter your Zapp URL. Use the HTTPS hostname your proxy serves (e.g. `https://zapp.example.com`), not a LAN IP and port. You can change it later in the hold-Back menu > TV app settings.
 3. **Pair.** The TV shows a 6-character code and a QR code. Scan the QR with a phone, or open Zapp in a browser > Settings > Devices. Sign in, name the TV, pick the profile it watches as, and press Pair device. The code expires after 10 minutes. The TV never sees a password; it gets its own token, which you can revoke in Settings > Devices.
-4. **Update.** An admin can upload a new APK in Settings > TV app (web, up to 80 MB); TVs fetch it from Zapp and press Update in Settings > Devices (or Update all) to ask a TV to install it. Each TV needs "Install unknown apps" allowed once for Zapp TV and a confirm on the TV. Or install the newer APK over the old one (`adb install -r`). Pairing and settings stay. TV app settings has an opt-in, once-a-day check that tells you when a newer release is on GitHub. It never installs anything by itself. Settings > Devices and the Server tab show a hint when a TV's app is older than the server.
+4. **Update.** An admin can upload a new APK in Settings > TV app (web, up to 80 MB); TVs fetch it from Zapp and press Update in Settings > Devices (or Update all) to ask a TV to install it. Each TV needs "Install unknown apps" allowed once for Zapp TV and a confirm on the TV. Instead of uploading, Settings > TV app can get new versions from the TV app's GitHub releases: **Automatic** Off (default), Download new versions (checks once a day, stores a newer APK) or Download and update TVs (also asks every TV with an older app to update), plus **Check now**. The release must ship `zapp-tv-<version>.apk`, `zapp-tv-<version>.apk.sha256` and `zapp-tv-<version>.json` (`{"versionName": "<version>", "versionCode": N}`; or a `versionCode: N` line in the release notes); Zapp checks the sha256, never stores an older version code and never installs anything itself. Or install the newer APK over the old one (`adb install -r`). Pairing and settings stay. TV app settings has an opt-in, once-a-day check that tells you when a newer release is on GitHub. It never installs anything by itself. Settings > Devices and the Server tab show a hint when a TV's app is older than the server.
 
 APKs signed with a different key cannot update each other: uninstall, reinstall and pair again. Device API details are in [docs/DEVICE_API.md](docs/DEVICE_API.md).
 
@@ -277,7 +277,7 @@ Zapp connects out to Dispatcharr, plus:
 - SubDL, only after an admin adds a key.
 - Trakt, only after an admin connects it.
 - Teamarr and ESPN's public scoreboard, only with `TEAMARR_URL` set, and ESPN only while a Live now or scores view is open and Teamarr events exist.
-- GitHub (from the TV app only), if the update check is turned on.
+- GitHub (from the TV app, if its update check is turned on; from the server, `api.github.com` and the release download hosts under `github.com` / `githubusercontent.com`, only when an admin turns on Settings > TV app > Automatic or presses Check now). No login or token is sent.
 
 ## Troubleshooting
 

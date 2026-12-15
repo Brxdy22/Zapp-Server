@@ -3,8 +3,10 @@
   // version (+ the previous one), uploads a new APK (XHR for upload progress), removes all. One GET on open,
   // nothing polls. Admins, web only, never kids (Settings.svelte gates it; the server checks admin too).
   // Uploading or removing fires a 'zapp:tvapp' window event so the Devices card reloads its list once.
+  // 1.1-dev5: "Get new versions from GitHub": mode (Settings tvAppAuto), repo (tvAppRepo), Check now
+  // (POST /api/tvapp/check, one request, no polling) and the last check line; manual upload stays as fallback.
   import { t } from './i18n.svelte.js';
-  import { okVersion, okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK } from './tvapp.js';
+  import { okVersion, okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, okRepo, lastKey } from './tvapp.js';
 
   let cur = $state(undefined); // undefined while loading, null when none stored
   let prev = $state(null);
@@ -17,11 +19,77 @@
   let arm = $state(false); // Remove confirm
   let fileEl;
   let xhr = null;
+  let auto = $state(null); // {mode, repo, last, running} from GET /api/tvapp
+  let repo = $state('');
+  let checking = $state(false);
+  let amsg = $state('');
+  let abad = $state(false);
 
   const set = (j) => {
     cur = j?.current || null;
     prev = j?.previous || null;
+    if (j?.auto) {
+      auto = j.auto;
+      repo = j.auto.repo || '';
+    }
   };
+  const afail = (k, p) => {
+    abad = true;
+    amsg = t(k, p);
+  };
+
+  async function put(body) {
+    const r = await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(r.status === 403 ? t('tvapp.errAdmin') : `HTTP ${r.status}`);
+  }
+
+  async function setMode(m) {
+    if (!auto || !AUTO_MODES.includes(m) || m === auto.mode) return;
+    const was = auto.mode;
+    auto.mode = m;
+    try {
+      await put({ tvAppAuto: m });
+      abad = false;
+      amsg = t('tvapp.auto.saved');
+    } catch (e) {
+      auto.mode = was;
+      afail('common.failed', { error: e.message || e });
+    }
+  }
+
+  async function saveRepo(e) {
+    e.preventDefault();
+    const v = repo.trim();
+    if (!okRepo(v)) return afail('tvapp.auto.errRepo');
+    try {
+      await put({ tvAppRepo: v });
+      auto.repo = v;
+      abad = false;
+      amsg = t('tvapp.auto.saved');
+    } catch (err) {
+      afail('common.failed', { error: err.message || err });
+    }
+  }
+
+  async function checkNow() {
+    if (checking) return;
+    checking = true;
+    amsg = '';
+    try {
+      const r = await fetch('/api/tvapp/check', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 409) return afail('tvapp.auto.busy');
+      if (!r.ok) return afail(...uploadErr(r.status, j));
+      const had = cur?.versionCode;
+      set(j);
+      abad = !j.result?.ok;
+      if (j.result?.stored && cur?.versionCode !== had) changed();
+    } catch {
+      afail('common.unreachable');
+    } finally {
+      checking = false;
+    }
+  }
   const changed = () => window.dispatchEvent(new Event('zapp:tvapp'));
 
   async function load() {
@@ -102,6 +170,7 @@
     }
   }
 
+  const lk = $derived(lastKey(auto?.last));
   const when = (s) => (s ? new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 </script>
 
@@ -123,6 +192,33 @@
       <small>{t('tvapp.none')}</small>
     {/if}
   </div>
+  {#if auto}
+    <div class="row col">
+      <b>{t('tvapp.auto.title')}</b>
+      <div class="line">
+        <label for="tvapp-mode">{t('tvapp.auto.mode')}</label>
+        <select id="tvapp-mode" value={auto.mode} onchange={(e) => setMode(e.currentTarget.value)}>
+          {#each AUTO_MODES as m (m)}<option value={m}>{t(`tvapp.auto.${m}`)}</option>{/each}
+        </select>
+        <button class="btn" onclick={checkNow} disabled={checking || pct >= 0}>
+          {checking ? t('tvapp.auto.checking') : t('tvapp.auto.check')}
+        </button>
+      </div>
+      <small>{t('tvapp.auto.hint')}</small>
+      <small class:bad={auto.last && !auto.last.ok}>
+        {#if lk}{t('tvapp.auto.last', { date: when(auto.last.at) })} {t(lk[0], lk[1])}{:else}{t('tvapp.auto.never')}{/if}
+      </small>
+      <details>
+        <summary>{t('tvapp.auto.repo')}</summary>
+        <form onsubmit={saveRepo}>
+          <input class="repo" aria-label={t('tvapp.auto.repo')} maxlength="140" autocomplete="off" spellcheck="false" bind:value={repo} />
+          <button class="btn" type="submit">{t('tvapp.auto.save')}</button>
+        </form>
+        <small>{t('tvapp.auto.repoHint')}</small>
+      </details>
+      <p class="msg" class:bad={abad} role="status">{amsg}</p>
+    </div>
+  {/if}
   <div class="row col">
     <b>{t('tvapp.upload')}</b>
     <form onsubmit={upload}>
@@ -221,6 +317,34 @@
   input.vc {
     width: 9em;
   }
+  .line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--block);
+    color: var(--text);
+    max-width: 100%;
+  }
+  input.repo {
+    width: 22em;
+  }
+  details summary {
+    cursor: pointer;
+    font-size: 0.85rem;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  small.bad {
+    color: #ff8a80;
+  }
   progress {
     width: 100%;
     height: 6px;
@@ -270,7 +394,8 @@
     padding: 0 0 12px;
   }
   :global(html.light) .btn.danger,
-  :global(html.light) .msg.bad {
+  :global(html.light) .msg.bad,
+  :global(html.light) small.bad {
     color: #bf2727;
   }
 </style>

@@ -44,6 +44,10 @@ DEFAULTS = {
     # 1.1: "all" (every Dispatcharr channel, the old behaviour) or one Dispatcharr channel profile id: Live, guide,
     # favourites and reminders show only its channels (channels.py; recordings stay). Admin-only like every PUT.
     "channelProfile": "all",
+    # 1.1-dev5 TV app from GitHub Releases (tvfetch.py): "off" | "fetch" (daily, store a newer APK) | "update" (fetch
+    # + ask every older TV to update). tvAppRepo = the public TV repo (owner/name on github.com). Admin-only like every PUT.
+    "tvAppAuto": "off",
+    "tvAppRepo": "Brxdy22/Zapp-AndroidTV",
 }
 DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
@@ -101,6 +105,11 @@ def fix_slots(v) -> dict:
     return out
 
 
+def _repo_ok(v) -> bool:
+    from .tvfetch import ok_repo  # 1.1-dev5
+    return ok_repo(v)
+
+
 _LANG = re.compile(r"[a-z]{2,3}")
 _OK = {
     "maxTiles": lambda v: type(v) is int and v in (1, 2, 4),
@@ -123,6 +132,8 @@ _OK = {
     "dvrMinFreeGb": _gb_int,
     "dvrWarnFreeGb": _gb_int,
     "channelProfile": lambda v: v == "all" or (type(v) is int and 0 < v < 10 ** 12),
+    "tvAppAuto": lambda v: v in ("off", "fetch", "update"),
+    "tvAppRepo": lambda v: _repo_ok(v),
 }
 _FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb}  # applied after the check (clean, stored)
 MAX_BODY = 4096

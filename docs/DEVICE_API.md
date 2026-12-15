@@ -99,12 +99,19 @@ Admin (web session, Dispatcharr admin; a device token or kid profile gets 403):
 | GET | `/api/tvapp` | `{current: {versionName, versionCode, size, sha256, uploaded} \| null, previous: {...} \| null}` |
 | POST | `/api/tvapp` multipart `versionName`, `versionCode`, `file` | same shape; 400 bad version (`1.1`, `1.1.1`, up to 4 parts) / code / not a zip / missing file; 409 versionCode lower than stored, or another upload running; 413 over 80 MB |
 | DELETE | `/api/tvapp` | `{current: null, previous: null}` (all stored APKs removed) |
+| POST | `/api/tvapp/check[?force=1]` | 1.1-dev5: fetch the latest GitHub release now; same shape as GET plus `result: {at, ok, version, error, stored}`; 409 while a check runs |
 | POST | `/api/devices/<id>/update` | `{device}`; 404 unknown; 409 `no newer app` |
 | POST | `/api/devices/update-all` | `{requested: n}` (devices whose app is older than the stored version) |
 
 `GET /api/devices` rows add `available` (stored version when newer than the device's app, else null), `requested`
 and `status` (`{state, detail, pct, at}` or null); the answer adds `stored` (versionName or null). `old` is true
 when the app is older than `tv_app` or than the stored APK.
+
+1.1-dev5: `GET /api/tvapp` also returns `auto: {mode, repo, last, running}` (`mode` = Settings `tvAppAuto`: `off` |
+`fetch` | `update`; `repo` = `tvAppRepo`; `last` = last check or null) and `latest_remote: {version, code} | null`.
+The GitHub fetch (server side, `tvfetch.py`) reads `https://api.github.com/repos/<repo>/releases/latest` and needs the
+assets `zapp-tv-<ver>.apk`, `zapp-tv-<ver>.apk.sha256` and `zapp-tv-<ver>.json` (`{"versionName", "versionCode"}`, or a
+`versionCode: N` line in the notes). Device routes are unchanged.
 
 Store: `DATA_DIR/tvapp/` holds `zapp-tv-<versionName>.apk`, `.sha256` (sha256sum format) and `meta.json`; newest
 and previous only. File names come from the validated versionName, never the uploaded name.

@@ -314,7 +314,7 @@ def _store(request) -> Store | None:
 
 
 async def tvapp(request):
-    """Admin: GET -> {current, previous}; POST multipart -> store a new APK; DELETE -> remove all."""
+    """Admin: GET -> {current, previous, auto?, latest_remote?}; POST multipart -> store a new APK; DELETE -> remove all."""
     st = _store(request)
     if st is None:
         return JSONResponse({"error": "not ready"}, status_code=503, headers=_NS)
@@ -327,7 +327,8 @@ async def tvapp(request):
         if st.busy:
             return JSONResponse({"error": "an upload is running"}, status_code=409, headers=_NS)
         await asyncio.to_thread(st.clear)
-    return JSONResponse(st.view(), headers=_NS)
+    f = getattr(request.app.state, "tvfetch", None)  # 1.1-dev5: GitHub auto/manual fetch state (additive)
+    return JSONResponse({**st.view(), **f.view()} if f is not None else st.view(), headers=_NS)
 
 
 # ---------- device side ----------

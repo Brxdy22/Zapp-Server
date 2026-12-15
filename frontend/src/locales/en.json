@@ -325,7 +325,28 @@
     "errCode": "Version code must be a whole number from 1.",
     "errOlder": "Version code is lower than the stored one.",
     "errAdmin": "Admins only.",
-    "errServer": "{error}"
+    "errServer": "{error}",
+    "auto": {
+      "title": "Get new versions from GitHub",
+      "mode": "Automatic",
+      "off": "Off",
+      "fetch": "Download new versions",
+      "update": "Download and update TVs",
+      "hint": "Checks the TV app's GitHub releases once a day. Download and update TVs also asks every TV with an older app to update (each TV installs when idle, with a confirm on the TV).",
+      "check": "Check now",
+      "checking": "Checking...",
+      "repo": "GitHub repository",
+      "repoHint": "owner/name of the public TV app repository on github.com.",
+      "save": "Save",
+      "errRepo": "Repository must look like owner/name.",
+      "saved": "Saved.",
+      "never": "Not checked yet.",
+      "last": "Last check {date}:",
+      "lastOk": "latest is {v}, nothing new.",
+      "lastStored": "stored new version {v}.",
+      "lastFail": "failed: {error}",
+      "busy": "A check is already running."
+    }
   },
   "tools": {
     "button": "Player tools",

@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvrows
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -2302,6 +2302,9 @@ async def lifespan(app):
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
     app.state.tvapp = app.state.devices.tvapp = tvapp.Store(cfg.data_dir / "tvapp")  # 1.1-dev4 TV app updates
+    # 1.1-dev5: TV app from GitHub Releases (Settings tvAppAuto); first auto check 5 min after boot, then daily
+    app.state.tvfetch = tvfetch.Fetcher(app.state.tvapp, app.state.devices, app.state.settings)
+    app.state.tvfetch.start()
     app.state.kids = app.state.hidden.kids = app.state.channels.kids = kids.Kids(app.state.db)
     app.state.kids.prune(set(app.state.auth.meta))
     app.state.certs = Certs(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
@@ -2337,6 +2340,7 @@ async def lifespan(app):
     finally:
         dbkeep.cancel()
         logo_boot.cancel()
+        await app.state.tvfetch.close()
         await app.state.logos.close()
         await app.state.dvrguard.close()
         await app.state.dwatch.close()
@@ -2422,6 +2426,8 @@ async def settings_get_put(request):
             request.app.state.dvr.limits_changed()
         if "channelProfile" in patch:
             _apply_profile(request.app.state, out["settings"]["channelProfile"])
+        if ("tvAppAuto" in patch or "tvAppRepo" in patch) and getattr(request.app.state, "tvfetch", None) is not None:
+            request.app.state.tvfetch.kick()  # 1.1-dev5: re-read the mode now
         return JSONResponse(out, headers=h)
     return JSONResponse(s.get(), headers=h)
 
@@ -2521,6 +2527,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in tvapp.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in tvfetch.ROUTES),  # 1.1-dev5 POST /api/tvapp/check
         *(Route(p, f, methods=m) for p, f, m in tvrows.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in kids.ROUTES),

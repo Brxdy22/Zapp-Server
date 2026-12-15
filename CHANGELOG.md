@@ -2,7 +2,23 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev4)
+## Unreleased (1.1-dev5)
+
+### 1.1-dev5: get the TV app from GitHub
+
+#### Features
+- Settings > TV app > Get new versions from GitHub (admins, web): Automatic Off (default), Download new versions (checks once a day and stores a newer APK) or Download and update TVs (also asks every TV with an older app to update; each TV installs when idle, with a confirm on the TV).
+- Check now runs the same check at once and shows the result. The card shows the last check (time, version, or the error).
+- The source repository is a setting (owner/name on github.com); the default is the public Zapp TV app repository.
+
+#### Improvements
+- Manual upload stays as a fallback. Per-TV Update and Update all are unchanged.
+
+#### Notes and limits
+- A release must ship `zapp-tv-<version>.apk`, `zapp-tv-<version>.apk.sha256` and `zapp-tv-<version>.json` with `{"versionName", "versionCode"}` (or a `versionCode: N` line in its notes). Without the version code or the checksum nothing is stored and the card says why. Drafts and pre-releases are skipped.
+- Zapp only talks to GitHub over HTTPS (api.github.com and the release download hosts), without a login, and only when Automatic is on or Check now is pressed. First automatic check 5 minutes after start, then about every 24 hours.
+- The download must match the release's sha256 and size, be a zip and stay under 80 MB. A version code at or below the stored one is skipped (never a downgrade). One check at a time, never during an upload.
+- The last check result is kept in memory: a restart clears it.
 
 ### 1.1-dev4: update the TV app from Zapp
 

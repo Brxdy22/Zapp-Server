@@ -61,3 +61,21 @@ export function uploadErr(status, body) {
   if (status === 403) return ['tvapp.errAdmin', {}];
   return ['common.failedHttp', { status }];
 }
+
+// 1.1-dev5: TV app from GitHub Releases (Settings > TV app "Get new versions"), server side in tvfetch.py.
+export const AUTO_MODES = ['off', 'fetch', 'update'];
+export const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
+
+/** owner/name of a github.com repo (same rule as the server) */
+export const okRepo = (v) => {
+  const s = String(v ?? '').trim();
+  return REPO_RE.test(s) && s.split('/')[1].replace(/\./g, '') !== '';
+};
+
+/** last GitHub check {at, ok, version, error, stored} -> [i18n key, params]; null when never checked */
+export function lastKey(l) {
+  if (!l || !l.at) return null;
+  if (!l.ok) return ['tvapp.auto.lastFail', { error: String(l.error || '?') }];
+  if (l.stored) return ['tvapp.auto.lastStored', { v: String(l.version || '') }];
+  return ['tvapp.auto.lastOk', { v: String(l.version || '') }];
+}

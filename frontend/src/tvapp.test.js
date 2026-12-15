@@ -93,3 +93,18 @@ test('TV app card + Devices: no polling unless an update is on its way, timers c
   for (const k of card.matchAll(/t\('(tvapp\.[\w.]+)'/g)) assert.equal(typeof get(k[1]), 'string', k[1]);
   for (const k of dev.matchAll(/t\('(devices\.upd\.[\w.]+)'/g)) assert.equal(typeof get(k[1]), 'string', k[1]);
 });
+
+test('1.1-dev5 GitHub fetch helpers: repo rule, modes, last check line', async () => {
+  const { okRepo, lastKey, AUTO_MODES } = await import('./tvapp.js');
+  assert.deepEqual(AUTO_MODES, ['off', 'fetch', 'update']);
+  for (const ok of ['Brxdy22/Zapp-AndroidTV', 'a/b', 'org-x/repo.name_1']) assert.ok(okRepo(ok), ok);
+  for (const bad of ['', 'a', 'a/b/c', '../x', 'a/..', 'a/.', '-a/b', 'a b/c', 'https://github.com/a/b', null]) assert.ok(!okRepo(bad), bad);
+  assert.equal(lastKey(null), null);
+  assert.deepEqual(lastKey({ at: 1, ok: false, error: 'GitHub unreachable (ConnectError)' }), ['tvapp.auto.lastFail', { error: 'GitHub unreachable (ConnectError)' }]);
+  assert.deepEqual(lastKey({ at: 1, ok: true, version: '1.1', stored: true }), ['tvapp.auto.lastStored', { v: '1.1' }]);
+  assert.deepEqual(lastKey({ at: 1, ok: true, version: '1.1', stored: false }), ['tvapp.auto.lastOk', { v: '1.1' }]);
+  for (const m of AUTO_MODES) assert.equal(typeof get(`tvapp.auto.${m}`), 'string', m);
+  for (const k of ['lastFail', 'lastStored', 'lastOk']) assert.equal(typeof get(`tvapp.auto.${k}`), 'string', k);
+  const card = readFileSync(new URL('./TvAppSettings.svelte', import.meta.url), 'utf8');
+  assert.match(card, /fetch\('\/api\/tvapp\/check', \{ method: 'POST' \}\)/);
+});
