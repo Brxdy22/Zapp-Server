@@ -5,6 +5,8 @@
   // Pure display: no timers here (Devices.svelte polls), the indeterminate bar is a CSS transform animation.
   // 1.1-dev7: Approve step (awaiting-approval: full bar, waits for a person; the Approve button lives in the row)
   // and cancelled runs (neither ok nor failed).
+  // 1.1-dev8: steps + bar only while a run is open (tvapp.js active). A finished run (installed / failed / cancelled)
+  // is one compact result line with its time: it never looks like an update in progress.
   import { t } from './i18n.svelte.js';
   import { STEPS, stepOf, barOf, statusKey, histKey, active } from './tvapp.js';
 
@@ -33,16 +35,18 @@
 
 {#if run || st}
   <div class="up" class:ok class:bad class:stale={st?.stale && run}>
-    <ol class="steps" aria-hidden="true">
-      {#each STEPS as s, i (s)}
-        <li class:done={ok || i < cur} class:cur={!ok && i === cur} class:fail={bad && i === cur}>{stepLabel(s, i)}</li>
-      {/each}
-    </ol>
-    <div class="bar {bar.mode}" role="progressbar" aria-label={t('devices.upd.progress', { name: d.name })}
-      aria-valuemin="0" aria-valuemax="100"
-      aria-valuenow={bar.mode === 'det' || bar.mode === 'done' ? bar.pct : undefined} aria-valuetext={line}>
-      <span style:transform={bar.mode === 'det' ? `scaleX(${bar.pct / 100})` : undefined}></span>
-    </div>
+    {#if run}
+      <ol class="steps" aria-hidden="true">
+        {#each STEPS as s, i (s)}
+          <li class:done={i < cur} class:cur={i === cur}>{stepLabel(s, i)}</li>
+        {/each}
+      </ol>
+      <div class="bar {bar.mode}" role="progressbar" aria-label={t('devices.upd.progress', { name: d.name })}
+        aria-valuemin="0" aria-valuemax="100"
+        aria-valuenow={bar.mode === 'det' ? bar.pct : undefined} aria-valuetext={line}>
+        <span style:transform={bar.mode === 'det' ? `scaleX(${bar.pct / 100})` : undefined}></span>
+      </div>
+    {/if}
     <p class="line" role="status">
       {#if ok}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
       {:else if bad}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>{/if}
@@ -116,12 +120,6 @@
     background: var(--accent);
     border-color: var(--accent);
   }
-  .steps li.fail,
-  .steps li.fail::before {
-    color: #ff8a80;
-    border-color: #ff8a80;
-    background: none;
-  }
   .bar {
     position: relative;
     height: 6px;
@@ -142,14 +140,6 @@
     right: auto;
     transform: none;
     animation: slide 1.4s ease-in-out infinite;
-  }
-  .bar.done span {
-    transform: none;
-    background: #43a047;
-  }
-  .bar.fail span {
-    transform: none;
-    background: #e53935;
   }
   .stale .bar span {
     opacity: 0.4;
@@ -239,7 +229,6 @@
   }
   :global(html.light) .bad .line,
   :global(html.light) .why,
-  :global(html.light) .steps li.fail,
   :global(html.light) .hist li.bad span {
     color: #bf2727;
   }

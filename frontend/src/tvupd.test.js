@@ -94,7 +94,7 @@ test('Update all line: n of m while running, summary after', () => {
 test('component: progressbar a11y, icon + text, Retry, no timers, lazy, never on TV', () => {
   const c = read('./UpdateProgress.svelte');
   assert.match(c, /role="progressbar"/);
-  assert.match(c, /aria-valuenow=\{bar\.mode === 'det' \|\| bar\.mode === 'done' \? bar\.pct : undefined\}/);
+  assert.match(c, /aria-valuenow=\{bar\.mode === 'det' \? bar\.pct : undefined\}/); // dev8: the bar shows only while a run is open
   assert.match(c, /aria-valuetext=\{line\}/);
   assert.match(c, /aria-valuemin="0" aria-valuemax="100"/);
   assert.match(c, /\{#if ok\}<svg[^>]*aria-hidden="true"/);
@@ -108,6 +108,6 @@ test('component: progressbar a11y, icon + text, Retry, no timers, lazy, never on
   assert.match(dev, /fetch\('\/api\/devices\/updates', \{ cache: 'no-store' \}\)/);
   assert.match(dev, /classList\.contains\('tv'\)/);
   assert.match(dev, /\{#if UP && !TVM/);
-  assert.match(dev, /document\.hidden \? clearTimeout\(pollT\) : schedule\(true\)/);
+  assert.match(dev, /document\.hidden \? clearTimeout\(pollT\) : \(stamp\(\), schedule\(true\)\)/);
   assert.ok(!/setInterval\((load|poll)/.test(dev));
 });

@@ -11,9 +11,13 @@
   // 1.1-dev7: every row always has its own control (Update to X / Up to date / no APK hint, tvapp.js rowCtl), one TV
   // at a time, independent of Update all. A TV that waits in awaiting-approval gets Approve install + Cancel (and
   // Approve all with 2+); Cancel also on any running update. No new timers: the 2 s poll above covers the wait.
+  // 1.1-dev8: true state. Each row shows "last seen <relative>" (server clock, refreshed on load / poll / tab shown)
+  // and, when a newer APK exists or an update is open and the TV has been silent > 10 min, an "Unconfirmed" line
+  // (the version is only what the TV last reported; Zapp cannot reach TVs, nothing here pings them). Polls drop rows
+  // of devices the server no longer has and reload the list once when a new (re-paired) device shows up.
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
-  import { pending, counts, pollMs, batchKey, rowCtl, needsApproval, approvalCount } from './tvapp.js';
+  import { pending, counts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -39,6 +43,12 @@
   let batch = $state(null); // last Update all summary
   let UP = $state(null); // UpdateProgress component, imported on first need
   let alive = true;
+  let skew = 0; // server clock - browser clock (s), from GET /api/devices now
+  let nowS = $state(Date.now() / 1000); // "now" for the relative times (no ticking timer: refreshed on load / poll / show)
+  const stamp = (srvNow) => {
+    if (Number.isFinite(srvNow)) skew = srvNow - Date.now() / 1000;
+    nowS = Date.now() / 1000 + skew;
+  };
   const TVM = typeof document !== 'undefined' && document.documentElement.classList.contains('tv'); // never on TV
   let nameEl;
   let prof = $state(P.active); // profile the new TV signs in as (select shown with 2+ profiles)
@@ -53,7 +63,7 @@
 
   $effect(() => {
     if (page) return;
-    const vis = () => (document.hidden ? clearTimeout(pollT) : schedule(true));
+    const vis = () => (document.hidden ? clearTimeout(pollT) : (stamp(), schedule(true)));
     const again = () => load();
     document.addEventListener('visibilitychange', vis);
     window.addEventListener('zapp:tvapp', again);
@@ -89,6 +99,7 @@
         approveMode = j.approve || 'on';
         batch = j.batch || null;
         srv = null;
+        stamp(j.now);
         need();
       }
     } catch {}
@@ -101,9 +112,11 @@
       const r = await fetch('/api/devices/updates', { cache: 'no-store' });
       if (r.ok && list) {
         const j = await r.json();
-        const by = new Map(j.devices.map((x) => [x.id, x]));
-        list = list.map((x) => (by.has(x.id) ? { ...x, ...by.get(x.id) } : x));
+        const m = mergeUpdates(list, j.devices);
+        list = m.list;
+        if (m.fresh) return load(); // a device the list lacks (re-paired elsewhere): names / profiles need the full list
         batch = j.batch || null;
+        stamp(j.now);
         stored = j.stored ?? null;
         if (j.approve) approveMode = j.approve;
         srv = { active: j.active, stale: j.stale };
@@ -280,7 +293,7 @@
       {@render form()}
     </div>
     <div class="row col">
-      <div class="lbl"><b>{t('devices.list')}</b><small>{t('devices.listHint')}</small></div>
+      <div class="lbl"><b>{t('devices.list')}</b><small>{t('devices.listHint')}</small><small>{t('devices.reportHint')}</small></div>
       {#if list === null}
         <small>{t('common.loading')}</small>
       {:else if !list.length}
@@ -296,12 +309,14 @@
           {#each list as d (d.id)}
             {@const c = rowCtl(d, stored)}
             {@const ask = !TVM && needsApproval(d, approveMode)}
+            {@const unc = !TVM && unconfirmed(d, nowS)}
             <li class:ask>
               <div class="dn">
-                <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
+                <b>{d.name}</b><small>{t('devices.added', { added: fmt(d.created) })} · <span title={fmt(d.last_seen)}>{t('devices.lastSeen', { seen: t(...agoKey(d.last_seen, nowS)) })}</span></small>
                 <small class:old={d.old && !d.available}>
                   {d.app ? t('devices.upd.installedApp', { v: d.app }) : t('devices.upd.unknownApp')}{#if d.old && !d.available && !stored} · {t('devices.appOld', { v: tvApp })}{/if}
                 </small>
+                {#if unc}<small class="unc">{t('devices.unconfirmed')}</small>{/if}
                 {#if ask}
                   <div class="appr" aria-live="polite">
                     <b>{t('devices.upd.ready', { name: d.name })}</b>
@@ -560,7 +575,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .dn small.old {
+  .dn small.old,
+  .dn small.unc {
     color: #ffb74d;
   }
   .ctl {
@@ -632,7 +648,8 @@
   :global(html.light) .batch.bad {
     color: #bf2727;
   }
-  :global(html.light) .dn small.old {
+  :global(html.light) .dn small.old,
+  :global(html.light) .dn small.unc {
     color: #935400;
   }
 

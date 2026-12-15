@@ -2,7 +2,21 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev7)
+## Unreleased (1.1-dev8)
+
+### 1.1-dev8: Settings > Devices shows the true state of each TV
+
+#### Improvements
+- Each TV row shows the installed TV app version and "Last seen" as a relative time (just now, 5 min ago, 3 h ago, 2 d ago); hover for the exact date.
+- When a newer TV app is stored or an update is open and the TV has not contacted Zapp for more than 10 minutes, the row says "Unconfirmed: version as of last contact. Open Zapp TV or wait for it to check in."
+- A short hint under Paired devices explains that Zapp cannot reach a TV: each TV reports its version when Zapp TV runs, so after an install by adb, open Zapp TV once. Nothing in Zapp pings TVs.
+
+#### Fixes
+- Finished updates (installed, failed, cancelled) no longer show the steps and progress bar: only one result line with its time. The steps and bar appear only while an update is really under way.
+- An update that was requested or waiting closes as installed as soon as the TV's reported version already meets the target: when the TV reports again (also with an unchanged version, e.g. after an adb install), when it asks for updates, and when Settings > Devices loads or refreshes.
+- The "Updating TVs: n of m" line counts every finished update as done, also from older saved state, and drops TVs that were revoked or paired again (new device). Saved runs, history and request flags of devices that no longer exist are dropped on start and on revoke.
+- The Devices list drops rows of TVs removed elsewhere and reloads once when a new (re-paired) TV appears while it refreshes.
+
 
 ### 1.1-dev7: approve TV app installs from Zapp, one TV at a time
 

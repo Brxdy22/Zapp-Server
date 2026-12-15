@@ -158,6 +158,38 @@ export function rowCtl(d, stored) {
   return { kind: 'uptodate', v: String(stored) };
 }
 
+// 1.1-dev8: the true state. The server cannot reach a TV: a TV's app version is only what it last reported
+// (X-Zapp-App on its requests). An adb install kills the app and does not start it again, so the row may show the
+// old version until Zapp TV runs. Show "last seen" and, when it matters, say the version is unconfirmed.
+export const UNCONFIRMED_S = 600; // 10 min without contact
+
+/** relative time of a unix ts (s) against now (s) -> [i18n key, params]; never / future = 'never' / 'now' */
+export function agoKey(ts, now) {
+  if (!Number.isFinite(ts) || ts <= 0) return ['devices.ago.never', {}];
+  const s = Math.max(0, (Number.isFinite(now) ? now : Date.now() / 1000) - ts);
+  if (s < 60) return ['devices.ago.now', {}];
+  if (s < 3600) return ['devices.ago.min', { n: Math.floor(s / 60) }];
+  if (s < 172800) return ['devices.ago.hour', { n: Math.floor(s / 3600) }];
+  return ['devices.ago.day', { n: Math.floor(s / 86400) }];
+}
+
+/** the shown app version may be out of date: a newer APK is stored or an update is open, and the TV has not
+ *  contacted Zapp for UNCONFIRMED_S (or never) */
+export function unconfirmed(d, now) {
+  if (!d || !(d.available || pending(d))) return false;
+  const t = Number.isFinite(now) ? now : Date.now() / 1000;
+  return !Number.isFinite(d.last_seen) || !d.last_seen || t - d.last_seen > UNCONFIRMED_S;
+}
+
+/** merge a GET /api/devices/updates answer into the rows: rows of devices the server no longer has are dropped;
+ *  -> {list, fresh} where fresh = the server has a device the list lacks (re-paired / new: load the full list) */
+export function mergeUpdates(list, devs) {
+  const by = new Map((Array.isArray(devs) ? devs : []).map((x) => [x.id, x]));
+  const rows = Array.isArray(list) ? list : [];
+  const out = rows.filter((x) => by.has(x.id)).map((x) => ({ ...x, ...by.get(x.id) }));
+  return { list: out, fresh: out.length < by.size };
+}
+
 /** Upload error JSON / status -> [i18n key, params]; the server's own text wins when it sent one */
 export function uploadErr(status, body) {
   if (body && typeof body.error === 'string' && body.error) return ['tvapp.errServer', { error: body.error }];

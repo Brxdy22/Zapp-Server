@@ -231,10 +231,11 @@ class Devices:
         if raw is not None and raw != self.raw.get(did):
             self.raw[did] = raw
             app = app_of(raw)
-            if app is not None and app != m.get("app"):
-                m["app"] = app
-                self._bg(self._write_app, did, app)
-                self._version_seen(did, app, now)
+            if app is not None:
+                if app != m.get("app"):
+                    m["app"] = app
+                    self._bg(self._write_app, did, app)
+                self._version_seen(did, app, now)  # dev8: also an unchanged version (re-report after an adb install)
         m["last_seen"] = now
         if now - self.saved.get(did, 0) < SEEN_EVERY:
             return
@@ -345,6 +346,7 @@ class Devices:
         1.1-dev6: hist (last results, newest first)."""
         v = self.stored()
         now = now or time.time()
+        self.reconcile(now)
         out = []
         for i, m in sorted(self.meta.items(), key=lambda kv: -kv[1]["created"]):
             av = self.available(i, v)
@@ -366,7 +368,35 @@ class Devices:
 
     @staticmethod
     def _active(r) -> bool:
-        return bool(r) and r.get("finished") is None
+        """dev8: a final state (installed / failed / cancelled, or anything unknown) is never active, even when a
+        saved run lacks its finished time."""
+        return bool(r) and r.get("finished") is None and r.get("state") in ACTIVE
+
+    def reconcile(self, now=None) -> int:
+        """1.1-dev8: close what the stored versions already answer, without any call to a TV (the server cannot reach
+        TVs). A requested / waiting run whose device's last reported app is >= its target ends as installed (an adb
+        install kills the app, so the TV may not report again until it is opened); a leftover request flag with no
+        active run and nothing newer stored is dropped. Cheap: MAX_DEVICES dict checks. Returns runs closed."""
+        now = now or time.time()
+        n, dirty = 0, False
+        v = None
+        for did, r in list(self.ustat.items()):
+            m = self.meta.get(did)
+            if m is None:
+                continue
+            if self._active(r) and r["state"] in ("requested", "waiting"):
+                tgt = r.get("target") or (v := v or self.stored())
+                if tgt and m.get("app") and not older(m["app"], tgt):
+                    r["last"] = r["state"]
+                    self._finish(did, r, "installed", now, None, "version")
+                    n += 1
+        for did in [k for k, x in self.upd.items() if x]:
+            if did not in self.meta or (not self._active(self.ustat.get(did)) and self.available(did) is None):
+                self.upd.pop(did, None)
+                dirty = True
+        if dirty and not n:
+            self._persist()
+        return n
 
     def view_run(self, did, now=None):
         """The run as the admin UI sees it (copy) with stale = no report for STALE[state] s, or None."""
@@ -420,8 +450,9 @@ class Devices:
             if r is None or did not in self.meta:
                 continue
             out["total"] += 1
-            if r["result"] in ("installed", "failed", "cancelled"):
-                out[r["result"]] += 1
+            res = r.get("result") or r.get("state")
+            if not self._active(r):  # dev8: any final state counts as done, never as "updating"
+                out[res if res in ("installed", "failed") else "cancelled"] += 1
             elif r["stale"]:
                 out["stale"] += 1
             else:
@@ -435,6 +466,8 @@ class Devices:
         if not self._active(r):
             return
         now = now or time.time()
+        if self.reconcile(now) and not self._active(self.ustat.get(did)):
+            return  # dev8: its stored version already met the target
         r["heard"] = now
         if req and r["state"] == "requested":
             r["state"], r["at"] = "waiting", now
@@ -565,7 +598,8 @@ class Devices:
                     self.upd[int(k)] = True
             b = j.get("batch")
             if isinstance(b, dict) and isinstance(b.get("ids"), list):
-                self.batch = {"at": float(b.get("at") or 0), "ids": [int(x) for x in b["ids"]]}
+                ids = [int(x) for x in b["ids"] if int(x) in self.meta]  # dev8: drop revoked / re-paired ids
+                self.batch = {"at": float(b.get("at") or 0), "ids": ids} if ids else None
         except Exception:
             log.warning("update state unreadable: ignored", exc_info=True)
 
@@ -589,6 +623,7 @@ class Devices:
     def updates(self, now=None) -> dict:
         """GET /api/devices/updates: just the update progress (fast poll while a run is active)."""
         now = now or time.time()
+        self.reconcile(now)
         v = self.stored()
         devs, active, stale = [], 0, 0
         for i, m in self.meta.items():
@@ -598,7 +633,7 @@ class Devices:
                     stale += 1
                 else:
                     active += 1
-            devs.append({"id": i, "app": m.get("app"), "available": self.available(i, v),
+            devs.append({"id": i, "app": m.get("app"), "last_seen": m.get("last_seen"), "available": self.available(i, v),
                          "requested": bool(self.upd.get(i)), "status": st, "hist": self.uhist.get(i, [])})
         return {"now": now, "stored": v, "active": active, "stale": stale, "batch": self.batch_view(now),
                 "approve": "on" if self.approval_on() else "off", "devices": devs}
@@ -628,6 +663,11 @@ class Devices:
         self.raw.pop(did, None)
         self.upd.pop(did, None)
         had = [self.ustat.pop(did, None), self.uhist.pop(did, None)]
+        if self.batch and did in self.batch["ids"]:  # dev8: no orphan id in the Update all line
+            self.batch["ids"] = [x for x in self.batch["ids"] if x != did]
+            if not self.batch["ids"]:
+                self.batch = None
+            had.append(True)
         if any(x is not None for x in had):
             self._persist()
         log.info("device %s revoked", did)
@@ -837,8 +877,9 @@ async def devices_list(request):
     d = request.app.state.devices
     if request.method == "DELETE":
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
-    return JSONResponse({"devices": d.list(), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view(),
-                         "approve": "on" if d.approval_on() else "off"}, headers=_NS)
+    now = time.time()
+    return JSONResponse({"devices": d.list(now), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view(now),
+                         "approve": "on" if d.approval_on() else "off", "now": now}, headers=_NS)
 
 
 async def device_update(request):
