@@ -6,7 +6,8 @@
   // 1.1-dev5: "Get new versions from GitHub": mode (Settings tvAppAuto), repo (tvAppRepo), Check now
   // (POST /api/tvapp/check, one request, no polling) and the last check line; manual upload stays as fallback.
   import { t } from './i18n.svelte.js';
-  import { okVersion, okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, okRepo, lastKey } from './tvapp.js';
+  // 1.1-dev7: Install approval (Settings tvAppApprove on/off): TVs 1.1.1+ wait for Approve install in Devices.
+  import { okVersion, okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, APPROVE_MODES, okRepo, lastKey } from './tvapp.js';
 
   let cur = $state(undefined); // undefined while loading, null when none stored
   let prev = $state(null);
@@ -53,6 +54,21 @@
       amsg = t('tvapp.auto.saved');
     } catch (e) {
       auto.mode = was;
+      afail('common.failed', { error: e.message || e });
+    }
+  }
+
+  async function setApprove(m) {
+    if (!auto || !APPROVE_MODES.includes(m) || m === auto.approve) return;
+    const was = auto.approve;
+    auto.approve = m;
+    try {
+      await put({ tvAppApprove: m });
+      abad = false;
+      amsg = t('tvapp.auto.saved');
+      changed(); // Devices card shows / hides Approve install
+    } catch (e) {
+      auto.approve = was;
       afail('common.failed', { error: e.message || e });
     }
   }
@@ -193,6 +209,17 @@
     {/if}
   </div>
   {#if auto}
+    <div class="row col">
+      <b>{t('tvapp.approve.title')}</b>
+      <div class="line">
+        <label for="tvapp-approve">{t('tvapp.approve.label')}</label>
+        <select id="tvapp-approve" value={auto.approve || 'on'} onchange={(e) => setApprove(e.currentTarget.value)}>
+          {#each APPROVE_MODES as m (m)}<option value={m}>{t(`tvapp.approve.${m}`)}</option>{/each}
+        </select>
+      </div>
+      <small>{(auto.approve || 'on') === 'off' ? t('tvapp.approve.offHint') : t('tvapp.approve.onHint')}</small>
+      <small>{t('tvapp.approve.hint')}</small>
+    </div>
     <div class="row col">
       <b>{t('tvapp.auto.title')}</b>
       <div class="line">

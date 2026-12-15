@@ -8,9 +8,12 @@
   // light GET /api/devices/updates ONLY while an update is under way and the page is visible: 2 s while a TV
   // answers, 30 s while only silent ("no response") TVs wait, none when idle or hidden (tvapp.js pollMs).
   // Reloads the full list once when Settings > TV app uploads or removes an APK ('zapp:tvapp' event).
+  // 1.1-dev7: every row always has its own control (Update to X / Up to date / no APK hint, tvapp.js rowCtl), one TV
+  // at a time, independent of Update all. A TV that waits in awaiting-approval gets Approve install + Cancel (and
+  // Approve all with 2+); Cancel also on any running update. No new timers: the 2 s poll above covers the wait.
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
-  import { pending, counts, pollMs, batchKey } from './tvapp.js';
+  import { pending, counts, pollMs, batchKey, rowCtl, needsApproval, approvalCount } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -24,6 +27,8 @@
   let wait = $state(0);
   let list = $state(null); // null until loaded (Settings only)
   let tvApp = $state(''); // TV app version built with this server (dev68+)
+  let stored = $state(null); // newest stored APK version (null: none stored)
+  let approveMode = $state('on'); // Settings tvAppApprove
   let confirmAll = $state(false);
   let updBusy = $state(''); // device id being asked, or 'all'
   let updMsg = $state('');
@@ -80,6 +85,8 @@
         const j = await r.json();
         list = j.devices;
         tvApp = j.tv_app || '';
+        stored = j.stored ?? null;
+        approveMode = j.approve || 'on';
         batch = j.batch || null;
         srv = null;
         need();
@@ -97,6 +104,8 @@
         const by = new Map(j.devices.map((x) => [x.id, x]));
         list = list.map((x) => (by.has(x.id) ? { ...x, ...by.get(x.id) } : x));
         batch = j.batch || null;
+        stored = j.stored ?? null;
+        if (j.approve) approveMode = j.approve;
         srv = { active: j.active, stale: j.stale };
         need();
       } else srv = { active: 0, stale: 0 }; // 403 / error: stop
@@ -130,6 +139,46 @@
     }
     updBusy = '';
   }
+
+  // 1.1-dev7 approve / cancel one TV (act = 'approve' | 'cancel'), approve all waiting TVs
+  async function act(id, act) {
+    if (updBusy) return;
+    updBusy = id;
+    updMsg = '';
+    try {
+      const r = await fetch(`/api/devices/${id}/${act}`, { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 409) await load(); // the TV moved on meanwhile: show where it is now
+      else if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      else if (j.device) {
+        list = list.map((x) => (x.id === id ? { ...x, ...j.device } : x));
+        srv = null;
+        need();
+        schedule();
+      }
+      updBad = false;
+    } catch (e) {
+      updBad = true;
+      updMsg = t('common.failed', { error: e.message || e });
+    }
+    updBusy = '';
+  }
+
+  async function approveAll() {
+    if (updBusy) return;
+    updBusy = 'all';
+    try {
+      const r = await fetch('/api/devices/approve-all', { method: 'POST' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await load();
+    } catch (e) {
+      updBad = true;
+      updMsg = t('common.failed', { error: e.message || e });
+    }
+    updBusy = '';
+  }
+
+  const waitN = $derived(approvalCount(list, approveMode));
 
   const batchLine = $derived.by(() => {
     const k = batchKey(batch);
@@ -237,17 +286,52 @@
       {:else if !list.length}
         <small>{t('devices.none')}</small>
       {:else}
+        {#if waitN > 1 && !TVM}
+          <div class="act top">
+            <small class="uh">{t('devices.upd.alsoTv')}</small>
+            <button class="btn pri" disabled={!!updBusy} onclick={approveAll}>{t('devices.upd.approveAll', { n: waitN })}</button>
+          </div>
+        {/if}
         <ul>
           {#each list as d (d.id)}
-            <li>
+            {@const c = rowCtl(d, stored)}
+            {@const ask = !TVM && needsApproval(d, approveMode)}
+            <li class:ask>
               <div class="dn">
                 <b>{d.name}</b><small>{t('devices.seen', { added: fmt(d.created), seen: fmt(d.last_seen) })}</small>
-                {#if d.available}<small class="upd">{t('devices.upd.avail', { from: d.app || '?', to: d.available })}</small>
-                {:else if d.app}<small class:old={d.old}>{t('devices.app', { v: d.app })}{#if d.old} · {t('devices.appOld', { v: tvApp })}{/if}</small>{/if}
+                <small class:old={d.old && !d.available}>
+                  {d.app ? t('devices.upd.installedApp', { v: d.app }) : t('devices.upd.unknownApp')}{#if d.old && !d.available && !stored} · {t('devices.appOld', { v: tvApp })}{/if}
+                </small>
+                {#if ask}
+                  <div class="appr" aria-live="polite">
+                    <b>{t('devices.upd.ready', { name: d.name })}</b>
+                    <div class="btns">
+                      <button class="btn pri" disabled={!!updBusy} aria-label={t('devices.upd.approveAria', { name: d.name })}
+                        onclick={() => act(d.id, 'approve')}>{t('devices.upd.approve')}</button>
+                      <button class="btn" disabled={!!updBusy} aria-label={t('devices.upd.cancelAria', { name: d.name })}
+                        onclick={() => act(d.id, 'cancel')}>{t('devices.upd.cancel')}</button>
+                    </div>
+                    <small>{t('devices.upd.alsoTv')}</small>
+                  </div>
+                {/if}
                 {#if UP && !TVM && (d.status || d.requested || d.hist?.length)}<UP {d} busy={!!updBusy} onretry={() => update(d.id)} />{/if}
               </div>
-              {#if d.available && !pending(d)}
-                <button class="btn pri" disabled={!!updBusy} onclick={() => update(d.id)}>{t('devices.upd.update')}</button>
+              {#if !TVM}
+                <div class="ctl">
+                  {#if c.kind === 'update'}
+                    <button class="btn pri" disabled={!!updBusy} aria-label={t('devices.upd.updateAria', { name: d.name, v: c.v })}
+                      onclick={() => update(d.id)}>{t('devices.upd.updateTo', { v: c.v })}</button>
+                  {:else if c.kind === 'run'}
+                    {#if !ask}<button class="btn" disabled={!!updBusy} aria-label={t('devices.upd.cancelAria', { name: d.name })}
+                        onclick={() => act(d.id, 'cancel')}>{t('devices.upd.cancel')}</button>{/if}
+                  {:else if c.kind === 'nostore'}
+                    <small class="nost">{t('devices.upd.noStore')}</small>
+                  {:else}
+                    <button class="btn" disabled title={c.kind === 'unknown' ? t('devices.upd.unknownApp') : undefined}>
+                      {c.kind === 'unknown' ? t('devices.upd.update') : t('devices.upd.upToDate')}
+                    </button>
+                  {/if}
+                </div>
               {/if}
               {#if multi}
                 <select aria-label={t('profiles.deviceProfileOf', { name: d.name })} value={d.profile || 1}
@@ -260,10 +344,10 @@
           {/each}
         </ul>
         {#if batchLine && !TVM}<p class="batch" class:bad={batch?.failed > 0} role="status">{batchLine}</p>{/if}
+        {#if updMsg}<p class="msg" class:bad={updBad} role="status">{updMsg}</p>{/if}
         {#if list.some((d) => d.available)}
           <div class="act">
             <small class="uh">{t('devices.upd.hint')}</small>
-            {#if updMsg}<span class="msg" class:bad={updBad} role="status">{updMsg}</span>{/if}
             <button class="btn" disabled={!!updBusy} onclick={() => update(null)}>{t('devices.upd.all')}</button>
           </div>
         {/if}
@@ -479,8 +563,44 @@
   .dn small.old {
     color: #ffb74d;
   }
-  .dn small.upd {
-    color: var(--accent);
+  .ctl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ctl small.nost {
+    max-width: 16em;
+    text-align: right;
+  }
+  li.ask {
+    border-left: 3px solid var(--accent);
+    padding-left: 10px;
+  }
+  .appr {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 6px 0 2px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--block);
+    border: 1px solid var(--accent);
+    max-width: 640px;
+  }
+  .appr b {
+    white-space: normal;
+  }
+  .appr .btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .appr .btn.pri {
+    font-size: 0.95rem;
+    padding: 8px 18px;
+  }
+  .act.top {
+    padding: 0 0 8px;
   }
   .batch {
     margin: 8px 0 0;

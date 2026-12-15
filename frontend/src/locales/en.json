@@ -285,7 +285,7 @@
       "avail": "TV app {from} → {to}",
       "update": "Update",
       "all": "Update all",
-      "hint": "The TV installs when it is idle, then asks for a confirm on screen. Playback is never stopped.",
+      "hint": "The TV downloads when it is idle, then waits for Approve install here (if Install approval is on) and may show a confirm on screen. Playback is never stopped.",
       "askedAll": {
         "one": "Update asked for {count} device.",
         "other": "Update asked for {count} devices."
@@ -313,11 +313,29 @@
       "batchRun": "Updating TVs: {n} of {m} done",
       "batchFail": "Update all: {ok} of {m} installed, {failed} failed",
       "batchOk": "Update all: all {m} TVs installed",
+      "approval": "Downloaded and checked: waiting for Approve install",
+      "approvedGo": "Approved: the TV starts the install in a few seconds",
+      "cancelled": "Cancelled",
+      "histCancel": "{v} cancelled",
+      "ready": "Ready to install on {name}",
+      "approve": "Approve install",
+      "approveAria": "Approve install on {name}",
+      "approveAll": "Approve all ({n})",
+      "cancel": "Cancel",
+      "cancelAria": "Cancel the update on {name}",
+      "alsoTv": "You can also confirm on the TV. Some TVs still show Android's own install screen.",
+      "updateTo": "Update to {v}",
+      "updateAria": "Update {name} to TV app {v}",
+      "upToDate": "Up to date",
+      "noStore": "No APK stored. Check GitHub or upload.",
+      "unknownApp": "TV app version not reported yet",
+      "installedApp": "Installed: TV app {v}",
       "steps": {
         "requested": "Requested",
         "waiting": "Waiting for TV idle",
         "downloading": "Downloading",
         "verifying": "Verifying",
+        "approval": "Approve",
         "confirm": "Confirm on TV",
         "installing": "Installing",
         "installed": "Installed"
@@ -370,6 +388,15 @@
       "lastStored": "stored new version {v}.",
       "lastFail": "failed: {error}",
       "busy": "A check is already running."
+    },
+    "approve": {
+      "title": "Install approval",
+      "label": "Ask me before a TV installs",
+      "on": "On",
+      "off": "Off",
+      "onHint": "TVs download the new app, then wait until you press Approve install in Devices (or Install now on the TV).",
+      "offHint": "TVs install as soon as the download is checked.",
+      "hint": "Only TV app 1.1.1 and newer wait for approval. Older TV apps install as before."
     }
   },
   "tools": {

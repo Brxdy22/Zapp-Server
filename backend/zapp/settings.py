@@ -48,6 +48,9 @@ DEFAULTS = {
     # + ask every older TV to update). tvAppRepo = the public TV repo (owner/name on github.com). Admin-only like every PUT.
     "tvAppAuto": "off",
     "tvAppRepo": "Brxdy22/Zapp-AndroidTV",
+    # 1.1-dev7: "on" = a TV that downloaded + verified a new app waits for Approve install in Settings > Devices (or
+    # its own Install now button); "off" = it installs at once (TV 1.1 and older never wait). Admin-only like every PUT.
+    "tvAppApprove": "on",
 }
 DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
@@ -134,6 +137,7 @@ _OK = {
     "channelProfile": lambda v: v == "all" or (type(v) is int and 0 < v < 10 ** 12),
     "tvAppAuto": lambda v: v in ("off", "fetch", "update"),
     "tvAppRepo": lambda v: _repo_ok(v),
+    "tvAppApprove": lambda v: v in ("on", "off"),
 }
 _FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb}  # applied after the check (clean, stored)
 MAX_BODY = 4096
@@ -171,6 +175,15 @@ class Settings:
             if k in _OK and _OK[k](v):
                 out[k] = _FIX[k](v) if k in _FIX else v
         return out
+
+    def value(self, key):
+        """One setting (default when unset or invalid): a single-row read for hot-ish paths (1.1-dev7 /me)."""
+        row = self.conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        try:
+            v = json.loads(row[0]) if row else None
+        except ValueError:
+            v = None
+        return v if row and key in _OK and _OK[key](v) else DEFAULTS.get(key)
 
     def get(self) -> dict:
         """{"settings": all keys with defaults filled, "saved": keys stored on the server}."""

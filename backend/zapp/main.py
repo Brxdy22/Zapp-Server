@@ -2301,6 +2301,7 @@ async def lifespan(app):
     app.state.profiles = profiles.Profiles(app.state.db)
     app.state.auth = auth.Auth(app.state.db, app.state.dc.user_login, app.state.dc.user_lookup, cfg.login)
     app.state.devices = devices.Devices(app.state.db, app.state.profiles)
+    app.state.devices.settings = app.state.settings  # 1.1-dev7 tvAppApprove (update approval)
     app.state.tvapp = app.state.devices.tvapp = tvapp.Store(cfg.data_dir / "tvapp")  # 1.1-dev4 TV app updates
     # 1.1-dev5: TV app from GitHub Releases (Settings tvAppAuto); first auto check 5 min after boot, then daily
     app.state.tvfetch = tvfetch.Fetcher(app.state.tvapp, app.state.devices, app.state.settings)

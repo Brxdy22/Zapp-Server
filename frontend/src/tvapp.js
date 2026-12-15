@@ -26,10 +26,21 @@ export const shortSha = (s) => (typeof s === 'string' ? s.slice(0, 12) : '');
 
 // 1.1-dev6 update progress (Settings > Devices, UpdateProgress.svelte). Server run states (devices.py):
 // requested -> waiting (TV got the request, starts when nothing plays) | permission (TV needs "install unknown
-// apps") -> downloading (pct) -> verifying -> awaiting-confirm -> installing (later TV builds) -> installed | failed.
-export const STEPS = ['requested', 'waiting', 'downloading', 'verifying', 'confirm', 'installing', 'installed'];
-const STEP_OF = { requested: 0, waiting: 1, permission: 1, downloading: 2, verifying: 3, 'awaiting-confirm': 4, installing: 5, installed: 6 };
-const ACTIVE = ['requested', 'waiting', 'permission', 'downloading', 'verifying', 'awaiting-confirm', 'installing'];
+// apps") -> downloading (pct) -> verifying -> awaiting-approval (1.1-dev7, TV 1.1.1+: Approve in Zapp or on the TV)
+// -> awaiting-confirm -> installing (later TV builds) -> installed | failed | cancelled (admin Cancel).
+export const STEPS = ['requested', 'waiting', 'downloading', 'verifying', 'approval', 'confirm', 'installing', 'installed'];
+const STEP_OF = {
+  requested: 0,
+  waiting: 1,
+  permission: 1,
+  downloading: 2,
+  verifying: 3,
+  'awaiting-approval': 4,
+  'awaiting-confirm': 5,
+  installing: 6,
+  installed: 7,
+};
+const ACTIVE = ['requested', 'waiting', 'permission', 'downloading', 'verifying', 'awaiting-approval', 'awaiting-confirm', 'installing'];
 
 /** a run still under way (not finished); stale runs count too (they may answer later) */
 export const active = (st) => !!st && !st.finished && ACTIVE.includes(st.state);
@@ -40,7 +51,7 @@ export const anyPending = (list) => Array.isArray(list) && list.some(pending);
 /** index into STEPS of the current step (failed: the step it failed in, from st.last; unknown: -1) */
 export function stepOf(st) {
   if (!st) return -1;
-  if (st.state === 'failed') return STEP_OF[st.last] ?? -1;
+  if (st.state === 'failed' || st.state === 'cancelled') return STEP_OF[st.last] ?? -1;
   return STEP_OF[st.state] ?? -1;
 }
 
@@ -49,6 +60,8 @@ export function barOf(st) {
   if (!st) return { mode: 'idle', pct: 0 };
   if (st.state === 'installed') return { mode: 'done', pct: 100 };
   if (st.state === 'failed') return { mode: 'fail', pct: 100 };
+  if (st.state === 'cancelled') return { mode: 'idle', pct: 0 };
+  if (st.state === 'awaiting-approval' && !st.approved) return { mode: 'det', pct: 100 }; // downloaded: waits for a person
   if (st.stale || st.state === 'requested' || st.state === 'permission') return { mode: 'idle', pct: 0 };
   if (st.state === 'downloading' && Number.isFinite(st.pct)) return { mode: 'det', pct: Math.max(0, Math.min(100, st.pct)) };
   return { mode: 'ind', pct: 0 };
@@ -89,6 +102,10 @@ export function statusKey(d) {
       return Number.isFinite(st.pct) ? ['devices.upd.downloadingPct', { pct: st.pct }] : ['devices.upd.downloading', {}];
     case 'verifying':
       return ['devices.upd.verifying', {}];
+    case 'awaiting-approval':
+      return st.approved ? ['devices.upd.approvedGo', {}] : ['devices.upd.approval', {}];
+    case 'cancelled':
+      return ['devices.upd.cancelled', {}];
     case 'awaiting-confirm':
       return ['devices.upd.confirm', {}];
     case 'installing':
@@ -106,14 +123,39 @@ export function statusKey(d) {
 export const histKey = (h) =>
   h?.result === 'installed'
     ? ['devices.upd.histOk', { v: String(h.target || '?') }]
-    : ['devices.upd.histFail', { v: String(h?.target || '?'), detail: String(h?.detail || '?') }];
+    : h?.result === 'cancelled'
+      ? ['devices.upd.histCancel', { v: String(h.target || '?') }]
+      : ['devices.upd.histFail', { v: String(h?.target || '?'), detail: String(h?.detail || '?') }];
 
 /** Update all line -> [i18n key, params]; null when no batch */
 export function batchKey(b) {
   if (!b || !b.total) return null;
-  const done = b.installed + b.failed;
+  const done = b.installed + b.failed + (b.cancelled || 0);
   if (b.active + b.stale > 0) return ['devices.upd.batchRun', { n: done, m: b.total, failed: b.failed }];
   return b.failed ? ['devices.upd.batchFail', { ok: b.installed, m: b.total, failed: b.failed }] : ['devices.upd.batchOk', { m: b.total }];
+}
+
+// 1.1-dev7: per-TV control, always visible in Settings > Devices (one TV at a time, independent of Update all).
+
+/** the TV waits for Approve install in Zapp (approval on, not approved yet, the TV still answers or not) */
+export const needsApproval = (d, mode = 'on') =>
+  mode !== 'off' && active(d?.status) && d.status.state === 'awaiting-approval' && !d.status.approved;
+
+/** devices waiting for Approve */
+export const approvalCount = (list, mode = 'on') => (Array.isArray(list) ? list.filter((d) => needsApproval(d, mode)).length : 0);
+
+/** the row's own control: {kind, v}
+ *  run      an update is under way (progress + Cancel; Approve when it waits)
+ *  update   a newer APK is stored: "Update to v"
+ *  uptodate stored APK is not newer: greyed "Up to date"
+ *  unknown  the TV never reported its app version (older than dev68 or not seen yet)
+ *  nostore  no APK stored on the server: hint to check GitHub or upload */
+export function rowCtl(d, stored) {
+  if (pending(d)) return { kind: 'run', v: d.status?.target || d.available || '' };
+  if (d?.available) return { kind: 'update', v: String(d.available) };
+  if (!stored) return { kind: 'nostore', v: '' };
+  if (!d?.app) return { kind: 'unknown', v: String(stored) };
+  return { kind: 'uptodate', v: String(stored) };
 }
 
 /** Upload error JSON / status -> [i18n key, params]; the server's own text wins when it sent one */
@@ -127,6 +169,7 @@ export function uploadErr(status, body) {
 
 // 1.1-dev5: TV app from GitHub Releases (Settings > TV app "Get new versions"), server side in tvfetch.py.
 export const AUTO_MODES = ['off', 'fetch', 'update'];
+export const APPROVE_MODES = ['on', 'off']; // 1.1-dev7 Settings tvAppApprove
 export const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/;
 
 /** owner/name of a github.com repo (same rule as the server) */

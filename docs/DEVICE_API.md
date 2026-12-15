@@ -81,10 +81,10 @@ for Zapp TV). The TV decides when (e.g. idle); the server never blocks playback.
 
 | Method | Path | Auth | Answer |
 |---|---|---|---|
-| GET | `/api/device/app-update` | device token | **204** when nothing stored is newer than the caller's `X-Zapp-App` version (else the last stored one); else `{version, code, sha256, size, url:"/api/device/app-apk", requested}` |
+| GET | `/api/device/app-update` | device token | **204** when nothing stored is newer than the caller's `X-Zapp-App` version (else the last stored one); else `{version, code, sha256, size, url:"/api/device/app-apk", requested, approved, run}` |
 | GET/HEAD | `/api/device/app-apk` | device token | the newest APK, `Content-Type: application/vnd.android.package-archive`, `ETag: "<sha256>"`, `Accept-Ranges: bytes` (`Range` gives 206, resume a cut download with `Range: bytes=<n>-` + `If-Range: "<sha256>"`); never gzip; 404 when none stored |
-| POST | `/api/device/app-update/status` `{state, detail?, pct?}` | device token | 204. `state`: `downloading` / `verifying` / `awaiting-confirm` / `installed` / `failed` (1.1-dev6 also takes the optional `waiting` = waits for idle and `installing`; TV 1.1 does not send them); `detail` string (cut to 120 chars, control chars removed); `pct` int (clamped 0-100). 400 on a bad body |
-| GET | `/api/device/me` | device token | adds `app_update: {version, code, sha256, size, requested}` only when a newer APK is stored |
+| POST | `/api/device/app-update/status` `{state, detail?, pct?}` | device token | 204. `state`: `downloading` / `verifying` / `awaiting-confirm` / `installed` / `failed` (1.1-dev6 also takes the optional `waiting` = waits for idle and `installing`; 1.1-dev7 `awaiting-approval`; TV 1.1 sends none of them); `detail` string (cut to 120 chars, control chars removed); `pct` int (clamped 0-100). 400 on a bad body |
+| GET | `/api/device/me` | device token | adds `app_update: {version, code, sha256, size, requested, approved, run}` only when a newer APK is stored |
 
 - `requested` = an admin pressed Update (one TV or Update all) and that run has not ended. It clears on `installed`,
   on `failed` (1.1-dev6: a failure ends the request, the admin presses Retry), or when the TV reports the stored
@@ -92,6 +92,18 @@ for Zapp TV). The TV decides when (e.g. idle); the server never blocks playback.
   `failed` with detail `install permission needed` is not final (the TV waits for the user to allow installs).
 - 1.1-dev6: the run (step times, result) and the last 5 results per TV are kept in the server DB (restart-safe).
   Fetching the offer with `requested: true` (this route or `/me`) marks the run "TV waits for idle".
+- 1.1-dev7 approval (TV 1.1.1+): after the download is verified the TV POSTs `{state:"awaiting-approval"}` and does
+  not start the install session until `approved` is true. While it waits it polls `/me` about every 5 s (each poll
+  also counts as "heard": no "no response" while it polls; no report for 30 min = no response). `approved` is true
+  when an admin pressed Approve install for this run, or Settings `tvAppApprove` is `"off"`. The TV may also go on
+  locally (its own Install now): it just reports `awaiting-confirm` / `installing` / `installed`; any of these
+  counts as approved, the server is never asked. `requested` false while waiting (admin Cancel) = drop the
+  download and stop. Reports of other states that arrive within 2 min after a Cancel are ignored.
+- `run` (1.1-dev7) = id of the device's current / last update run, +1 per Update / Retry (also when Update restarts a
+  silent run, or a TV starts a run itself); 0 = never had one. A new `run` after a failure = a fresh request
+  (the TV may drop its failure pause).
+- TV 1.1 ignores `approved` and `run` and never sends `awaiting-approval`: it installs as before (nothing is held
+  back, the APK route needs no approval).
 - Check `sha256` and `size` of the download before installing; the TV also checks the signing certificate
   (the server only checks the zip magic and size, it does not verify signatures).
 - Web, no device token: these routes answer 401.
@@ -100,17 +112,23 @@ Admin (web session, Dispatcharr admin; a device token or kid profile gets 403):
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/devices/updates` | 1.1-dev6: update progress only (fast poll): `{now, stored, active, stale, batch, devices: [{id, app, available, requested, status, hist}]}`; `status` = run `{state, detail, pct, target, from, requested_at, started, at, heard, finished, result, via, last, stale}` |
+| GET | `/api/devices/updates` | 1.1-dev6: update progress only (fast poll): `{now, stored, active, stale, batch, approve, devices: [{id, app, available, requested, status, hist}]}`; `status` = run `{state, detail, pct, target, from, requested_at, started, at, heard, finished, result, via, last, stale, run, approved}` (`result` `installed` / `failed` / `cancelled`; dev7 `approve` = Settings `tvAppApprove`) |
 | GET | `/api/tvapp` | `{current: {versionName, versionCode, size, sha256, uploaded} \| null, previous: {...} \| null}` |
 | POST | `/api/tvapp` multipart `versionName`, `versionCode`, `file` | same shape; 400 bad version (`1.1`, `1.1.1`, up to 4 parts) / code / not a zip / missing file; 409 versionCode lower than stored, or another upload running; 413 over 80 MB |
 | DELETE | `/api/tvapp` | `{current: null, previous: null}` (all stored APKs removed) |
 | POST | `/api/tvapp/check[?force=1]` | 1.1-dev5: fetch the latest GitHub release now; same shape as GET plus `result: {at, ok, version, error, stored}`; 409 while a check runs |
 | POST | `/api/devices/<id>/update` | `{device}`; 404 unknown; 409 `no newer app` |
 | POST | `/api/devices/update-all` | `{requested: n}` (devices whose app is older than the stored version) |
+| POST | `/api/devices/<id>/approve` | 1.1-dev7: `{device}`; approves the current run (idempotent); 404 unknown; 409 `not waiting for approval` (no active run, or not in `awaiting-approval`) |
+| POST | `/api/devices/<id>/cancel` | 1.1-dev7: `{device}`; ends the run (result `cancelled`, via `admin`), clears `requested` + `approved`; 404 unknown; 409 `no update to cancel` |
+| POST | `/api/devices/approve-all` | 1.1-dev7: `{approved: n}` (every device in `awaiting-approval`, not yet approved) |
 
 `GET /api/devices` rows add `available` (stored version when newer than the device's app, else null), `requested`
 and `status` (`{state, detail, pct, at}` or null); the answer adds `stored` (versionName or null). `old` is true
 when the app is older than `tv_app` or than the stored APK.
+
+Settings `tvAppApprove` (1.1-dev7): `"on"` (default) | `"off"`, admin-only PUT like every setting. `GET /api/devices`
+also returns `approve` (same value) and `GET /api/tvapp` `auto.approve`.
 
 1.1-dev5: `GET /api/tvapp` also returns `auto: {mode, repo, last, running}` (`mode` = Settings `tvAppAuto`: `off` |
 `fetch` | `update`; `repo` = `tvAppRepo`; `last` = last check or null) and `latest_remote: {version, code} | null`.

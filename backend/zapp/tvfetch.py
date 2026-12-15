@@ -153,7 +153,9 @@ class Fetcher:
 
     def view(self) -> dict:
         mode, repo = self.cfg()
-        return {"auto": {"mode": mode, "repo": repo, "last": self.last, "running": self.lock.locked()},
+        ap = self.settings.get()["settings"].get("tvAppApprove", "on") if self.settings is not None else "on"
+        return {"auto": {"mode": mode, "repo": repo, "last": self.last, "running": self.lock.locked(),
+                         "approve": ap if ap in ("on", "off") else "on"},  # 1.1-dev7 Settings tvAppApprove
                 "latest_remote": self.remote}
 
     # ---------- HTTP ----------

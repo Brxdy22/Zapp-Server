@@ -55,14 +55,20 @@ NAME_MAX = 40
 # needed" and then waits for the user: not final) -> downloading (pct) -> verifying -> awaiting-confirm
 # (-> installing, future TV builds) -> installed | failed. installed is also set when the device later reports
 # X-Zapp-App >= the target (TV 1.1 is killed by the install and reports only after it restarts).
+# 1.1-dev7: TV 1.1.1+ may stop after verifying in awaiting-approval until the run is approved (POST
+# /api/devices/<id>/approve, approve-all, Settings tvAppApprove "off", or the TV's own Install now button, seen as
+# any later state). Cancel ends the run (result "cancelled") and clears the request. Each new run gets a run id
+# (r["run"], +1 per Update / Retry) the TV sees in its offer, so it can tell a fresh request from an old one.
 # A failure ends the request (upd cleared): Retry asks again. No report for STALE[state] s = "no response"
 # (a flag for the UI, never a failure). State + last HIST_MAX results per device live in table meta (key UPD_KEY,
 # one small JSON value, written off the loop on step changes only, never on pct ticks): no schema change.
 UPD_KEY = "tvapp.updates"
 HIST_MAX = 5
-ACTIVE = ("requested", "waiting", "permission", "downloading", "verifying", "awaiting-confirm", "installing")
+ACTIVE = ("requested", "waiting", "permission", "downloading", "verifying", "awaiting-approval", "awaiting-confirm",
+          "installing")
 STALE = {"requested": 600, "waiting": 900, "permission": 1800, "downloading": 300, "verifying": 300,
-         "awaiting-confirm": 1800, "installing": 600}
+         "awaiting-approval": 1800, "awaiting-confirm": 1800, "installing": 600}
+IMPLICIT = ("installing", "awaiting-confirm", "installed")  # 1.1-dev7: the TV went on: approved (TV button or admin)
 PERM_DETAIL = "install permission needed"  # TV 1.1 SelfUpdate.kt: reported as failed, the flow goes on after it
 BATCH_KEEP = 86400  # s an Update all summary stays visible
 SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
@@ -179,6 +185,7 @@ class Devices:
         self.ustat = {}  # id -> current / last update run (1.1-dev6: see _new_run); persisted in meta UPD_KEY
         self.uhist = {}  # id -> [finished results, newest first, <= HIST_MAX]
         self.batch = None  # last Update all: {"at", "ids"}
+        self.settings = None  # 1.1-dev7 settings.Settings (main.py): tvAppApprove; None = "on"
         self._ublob = None  # newest serialised update state, written off the loop
         self._ulock = threading.Lock()
         self._load_upd()
@@ -349,9 +356,11 @@ class Devices:
     # ---------- 1.1-dev6 update runs ----------
     def _new_run(self, did, now, target, requested_at=None):
         m = self.meta.get(did) or {}
+        old = self.ustat.get(did) or {}
+        n = old.get("run") if type(old.get("run")) is int else 0
         r = {"state": "requested", "detail": None, "pct": None, "target": target, "from": m.get("app"),
              "requested_at": requested_at, "started": None, "at": now, "heard": now, "finished": None,
-             "result": None, "via": None, "last": None}
+             "result": None, "via": None, "last": None, "run": n + 1, "approved": False}
         self.ustat[did] = r
         return r
 
@@ -380,8 +389,9 @@ class Devices:
         now = now or time.time()
         r = self.ustat.get(did)
         self.upd[did] = True
-        if not (self._active(r) and r.get("target") == av):
-            self._new_run(did, now, av, requested_at=now)
+        v = self.view_run(did, now)
+        if not (self._active(r) and r.get("target") == av) or v["stale"]:
+            self._new_run(did, now, av, requested_at=now)  # dev7: a silent (stale) run is asked afresh too
         elif r.get("requested_at") is None:
             r["requested_at"] = now  # the TV had started on its own: now it is asked too
         self._persist()
@@ -404,13 +414,13 @@ class Devices:
         b, now = self.batch, now or time.time()
         if not b or now - b["at"] > BATCH_KEEP:
             return None
-        out = {"at": b["at"], "total": 0, "active": 0, "installed": 0, "failed": 0, "stale": 0}
+        out = {"at": b["at"], "total": 0, "active": 0, "installed": 0, "failed": 0, "cancelled": 0, "stale": 0}
         for did in b["ids"]:
             r = self.view_run(did, now)
             if r is None or did not in self.meta:
                 continue
             out["total"] += 1
-            if r["result"] in ("installed", "failed"):
+            if r["result"] in ("installed", "failed", "cancelled"):
                 out[r["result"]] += 1
             elif r["stale"]:
                 out["stale"] += 1
@@ -418,16 +428,64 @@ class Devices:
                 out["active"] += 1
         return out if out["total"] else None
 
-    def acked(self, did, now=None):
-        """The TV fetched its offer with requested = true (GET app-update or /me): it knows; it waits for idle."""
+    def acked(self, did, req=True, now=None):
+        """The TV fetched its offer (GET app-update or /me): heard (dev7: also the 5 s awaiting-approval poll);
+        with requested = true it knows it was asked: it waits for idle."""
         r = self.ustat.get(did)
         if not self._active(r):
             return
         now = now or time.time()
         r["heard"] = now
-        if r["state"] == "requested":
+        if req and r["state"] == "requested":
             r["state"], r["at"] = "waiting", now
             self._persist()
+
+    # ---------- 1.1-dev7 approval ----------
+    def approval_on(self) -> bool:
+        """Settings tvAppApprove: True ("on", the default) = a TV that sends awaiting-approval waits for Approve."""
+        s = self.settings
+        return s is None or s.value("tvAppApprove") != "off"
+
+    def run_id(self, did) -> int:
+        r = self.ustat.get(did)
+        return r.get("run") if r and type(r.get("run")) is int else 0
+
+    def approved(self, did) -> bool:
+        """The offer's approved flag: the current run was approved (admin or implicitly) or approval is off."""
+        r = self.ustat.get(did)
+        return bool(self._active(r) and r.get("approved")) or not self.approval_on()
+
+    def approve_update(self, did, now=None):
+        """Admin Approve install: True, False (unknown device), None (no run waiting for approval)."""
+        if did not in self.meta:
+            return False
+        r = self.ustat.get(did)
+        if not self._active(r) or r["state"] != "awaiting-approval":
+            return None
+        if not r.get("approved"):
+            r["approved"] = True
+            r["approved_at"] = now or time.time()
+            self._persist()
+        return True
+
+    def approve_all(self, now=None) -> int:
+        return sum(1 for did in list(self.meta) if self.approve_update(did, now))
+
+    def cancel_update(self, did, now=None):
+        """Admin Cancel: ends the run (result "cancelled") and clears requested + approved. True, False (unknown
+        device), None (nothing to cancel). The TV sees requested = false on its next /me and drops its download."""
+        if did not in self.meta:
+            return False
+        r = self.ustat.get(did)
+        if not self._active(r):
+            if self.upd.pop(did, None):
+                self._persist()
+                return True
+            return None
+        r["last"] = r["state"]
+        r["approved"] = False
+        self._finish(did, r, "cancelled", now or time.time(), None, "admin")
+        return True
 
     def set_status(self, did, state, detail=None, pct=None, now=None):
         """A report from the TV (POST /api/device/app-update/status)."""
@@ -438,6 +496,9 @@ class Devices:
         if state == "failed" and detail == PERM_DETAIL:
             state = "permission"  # TV 1.1: not final, it goes on once the user allows installs
         if not self._active(r):
+            if (r and r.get("result") == "cancelled" and state not in IMPLICIT
+                    and now - (r["finished"] or 0) < 120):
+                return  # dev7: a report that crossed the admin's Cancel (the TV drops it on its next /me)
             if state == "installed" and r and r.get("result") == "installed" and now - (r["finished"] or 0) < 86400:
                 r["detail"] = r["detail"] or detail
                 return  # already finished from the version report: the late 'installed' is a duplicate
@@ -445,6 +506,8 @@ class Devices:
         prev = r["state"]
         r["heard"] = r["at"] = now
         r["started"] = r["started"] or now
+        if state in IMPLICIT and not r.get("approved"):
+            r["approved"] = True  # dev7: the TV went on (its own Install now, TV 1.1, or approval off)
         if state in ("installed", "failed"):
             r["last"] = prev  # the step it ended in (UI: where it failed)
             self._finish(did, r, state, now, detail, "report")
@@ -538,7 +601,7 @@ class Devices:
             devs.append({"id": i, "app": m.get("app"), "available": self.available(i, v),
                          "requested": bool(self.upd.get(i)), "status": st, "hist": self.uhist.get(i, [])})
         return {"now": now, "stored": v, "active": active, "stale": stale, "batch": self.batch_view(now),
-                "devices": devs}
+                "approve": "on" if self.approval_on() else "off", "devices": devs}
 
     def apps(self, now=None):
         """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES). dev92: devices not seen for
@@ -774,8 +837,8 @@ async def devices_list(request):
     d = request.app.state.devices
     if request.method == "DELETE":
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
-    return JSONResponse({"devices": d.list(), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view()},
-                        headers=_NS)
+    return JSONResponse({"devices": d.list(), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view(),
+                         "approve": "on" if d.approval_on() else "off"}, headers=_NS)
 
 
 async def device_update(request):
@@ -788,6 +851,39 @@ async def device_update(request):
     if r is None:
         return _err("no newer app", 409)
     return JSONResponse({"device": next(x for x in d.list() if x["id"] == did)}, headers=_NS)
+
+
+def _one(d, did):
+    return JSONResponse({"device": next(x for x in d.list() if x["id"] == did)}, headers=_NS)
+
+
+async def device_approve(request):
+    """POST /api/devices/<id>/approve (1.1-dev7, admin web only): the TV waiting in awaiting-approval may install."""
+    d = request.app.state.devices
+    did = request.path_params["did"]
+    r = d.approve_update(did)
+    if r is False:
+        return _err("no such device", 404)
+    if r is None:
+        return _err("not waiting for approval", 409)
+    return _one(d, did)
+
+
+async def device_cancel(request):
+    """POST /api/devices/<id>/cancel (1.1-dev7, admin web only): end the update run, clear requested + approved."""
+    d = request.app.state.devices
+    did = request.path_params["did"]
+    r = d.cancel_update(did)
+    if r is False:
+        return _err("no such device", 404)
+    if r is None:
+        return _err("no update to cancel", 409)
+    return _one(d, did)
+
+
+async def devices_approve_all(request):
+    """POST /api/devices/approve-all (1.1-dev7): approve every TV waiting in awaiting-approval."""
+    return JSONResponse({"approved": request.app.state.devices.approve_all()}, headers=_NS)
 
 
 async def devices_updates(request):
@@ -835,7 +931,7 @@ async def device_me(request):
     from .tvapp import offer  # 1.1-dev4: newer TV app stored -> app_update (additive)
     o = offer(d, did, app_raw(request.scope))
     if o is not None:
-        out["app_update"] = {k: o[k] for k in ("version", "code", "sha256", "size", "requested")}
+        out["app_update"] = {k: o[k] for k in ("version", "code", "sha256", "size", "requested", "approved", "run")}
     return JSONResponse(out, headers=_NS)
 
 
@@ -844,5 +940,8 @@ ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/p
           ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]),
           ("/api/devices/{did:int}/update", device_update, ["POST"]),
           ("/api/devices/update-all", devices_update_all, ["POST"]),
-          ("/api/devices/updates", devices_updates, ["GET"]))
+          ("/api/devices/updates", devices_updates, ["GET"]),
+          ("/api/devices/{did:int}/approve", device_approve, ["POST"]),  # 1.1-dev7
+          ("/api/devices/{did:int}/cancel", device_cancel, ["POST"]),
+          ("/api/devices/approve-all", devices_approve_all, ["POST"]))
 OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no login session needed

@@ -361,7 +361,8 @@ class Api(unittest.TestCase):
 
     def test_check_and_get(self):
         j = self.web.get("/api/tvapp").json()
-        self.assertEqual(j["auto"], {"mode": "off", "repo": REPO, "last": None, "running": False})
+        self.assertEqual(j["auto"], {"mode": "off", "repo": REPO, "last": None, "running": False,
+                                     "approve": "on"})
         self.assertIsNone(j["latest_remote"])
         r = self.web.post("/api/tvapp/check")
         self.assertEqual(r.status_code, 200)

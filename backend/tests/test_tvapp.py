@@ -176,9 +176,10 @@ class Api(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         o = r.json()
         self.assertEqual(o, {"version": "1.1", "code": 31, "sha256": hashlib.sha256(APK).hexdigest(),
-                             "size": len(APK), "url": "/api/device/app-apk", "requested": False})
+                             "size": len(APK), "url": "/api/device/app-apk", "requested": False,
+                             "approved": False, "run": 0})  # 1.1-dev7: approval on, no run yet
         me = self.tv.get("/api/device/me", headers=h).json()
-        self.assertEqual(me["app_update"], {k: o[k] for k in ("version", "code", "sha256", "size", "requested")})
+        self.assertEqual(me["app_update"], {k: o[k] for k in ("version", "code", "sha256", "size", "requested", "approved", "run")})
         # same or newer than stored: 204
         for v in ("1.1", "1.1.0", "1.2"):
             r = self.tv.get("/api/device/app-update", headers={**h, "X-Zapp-App": f"ZappTV/{v}"})

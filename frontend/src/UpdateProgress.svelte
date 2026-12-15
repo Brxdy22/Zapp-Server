@@ -3,6 +3,8 @@
   // history). Steps, a progress bar (determinate only when the TV sends a pct; TV 1.1 sends 0/25/50/75), the
   // result with icon + text (never colour only), the failure reason, the last result with time, Retry.
   // Pure display: no timers here (Devices.svelte polls), the indeterminate bar is a CSS transform animation.
+  // 1.1-dev7: Approve step (awaiting-approval: full bar, waits for a person; the Approve button lives in the row)
+  // and cancelled runs (neither ok nor failed).
   import { t } from './i18n.svelte.js';
   import { STEPS, stepOf, barOf, statusKey, histKey, active } from './tvapp.js';
 
@@ -61,8 +63,8 @@
     <summary>{t('devices.upd.histTitle')}: {t(...histKey(older[0]))} · {fmt(older[0].finished)}</summary>
     <ul>
       {#each older as h, i (i)}
-        <li class:bad={h.result !== 'installed'}>
-          <span aria-hidden="true">{h.result === 'installed' ? '✓' : '✕'}</span>
+        <li class:bad={h.result === 'failed'}>
+          <span aria-hidden="true">{h.result === 'installed' ? '✓' : h.result === 'cancelled' ? '–' : '✕'}</span>
           {t(...histKey(h))} · {fmt(h.finished)}
         </li>
       {/each}

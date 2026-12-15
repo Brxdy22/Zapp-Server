@@ -37,7 +37,8 @@ CODE_MAX = 2100000000  # Android's versionCode ceiling
 MAGIC = b"PK\x03\x04"
 APK_TYPE = "application/vnd.android.package-archive"
 STATES = ("downloading", "verifying", "awaiting-confirm", "installed", "failed",
-          "waiting", "installing")  # 1.1-dev6: optional extra steps a later TV build may send (1.1 does not)
+          "waiting", "installing",  # 1.1-dev6: optional extra steps a later TV build may send (1.1 does not)
+          "awaiting-approval")  # 1.1-dev7 (TV 1.1.1+): downloaded + verified, waits for Approve (admin or TV button)
 DETAIL_MAX = 120
 STATUS_BODY = 2048  # longer detail is cut to DETAIL_MAX
 FLUSH = 1024 * 1024
@@ -344,7 +345,9 @@ def _no():
 
 
 def offer(d, did, raw=None) -> dict | None:
-    """{version, code, sha256, size, url, requested} when the stored APK is newer than the device's app."""
+    """{version, code, sha256, size, url, requested, approved, run} when the stored APK is newer than the device's
+    app. 1.1-dev7: approved = Approve pressed for this run or Settings tvAppApprove off; run = run id (new per
+    Update / Retry). TV 1.1 ignores both."""
     st = getattr(d, "tvapp", None)
     cur = st.current if st is not None else None
     if cur is None:
@@ -353,10 +356,12 @@ def offer(d, did, raw=None) -> dict | None:
     if not zdev.older(app, cur["versionName"]):
         return None
     req = bool(d.upd.get(did))
-    if req and hasattr(d, "acked"):
-        d.acked(did)  # 1.1-dev6: the TV now knows it was asked (stage "waiting for idle")
+    if hasattr(d, "acked"):
+        d.acked(did, req)  # 1.1-dev6: the TV now knows it was asked (stage "waiting for idle"); dev7: heartbeat
+    ok = d.approved(did) if hasattr(d, "approved") else True
+    run = d.run_id(did) if hasattr(d, "run_id") else 0
     return {"version": cur["versionName"], "code": cur["versionCode"], "sha256": cur["sha256"], "size": cur["size"],
-            "url": "/api/device/app-apk", "requested": req}
+            "url": "/api/device/app-apk", "requested": req, "approved": ok, "run": run}
 
 
 async def app_update(request):

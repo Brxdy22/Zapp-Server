@@ -42,8 +42,8 @@ test('active / pending: permission and installing are still under way; finished 
 });
 
 test('steps: every server state maps to a step; failed shows where it stopped', () => {
-  assert.deepEqual(STEPS, ['requested', 'waiting', 'downloading', 'verifying', 'confirm', 'installing', 'installed']);
-  const m = { requested: 0, waiting: 1, permission: 1, downloading: 2, verifying: 3, 'awaiting-confirm': 4, installing: 5, installed: 6 };
+  assert.deepEqual(STEPS, ['requested', 'waiting', 'downloading', 'verifying', 'approval', 'confirm', 'installing', 'installed']);
+  const m = { requested: 0, waiting: 1, permission: 1, downloading: 2, verifying: 3, 'awaiting-approval': 4, 'awaiting-confirm': 5, installing: 6, installed: 7 };
   for (const [s, i] of Object.entries(m)) assert.equal(stepOf({ state: s }), i, s);
   assert.equal(stepOf({ state: 'failed', last: 'verifying' }), 3);
   assert.equal(stepOf({ state: 'failed', last: null }), -1);

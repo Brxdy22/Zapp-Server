@@ -2,8 +2,27 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev6)
+## Unreleased (1.1-dev7)
 
+### 1.1-dev7: approve TV app installs from Zapp, one TV at a time
+
+#### Features
+- Install approval (Settings > TV app, on by default): a TV with TV app 1.1.1 or newer downloads and checks the new app, then waits. Settings > Devices shows "Ready to install on <TV>" with Approve install and Cancel; Approve all appears when several TVs wait.
+- You can still confirm on the TV itself (its own Install now button). Some TVs also show Android's own install screen.
+- Every TV row now always shows its own control: Update to <version> when a newer app is stored, a greyed Up to date when not, or "No APK stored. Check GitHub or upload." Each row shows the installed TV app version. Updating one TV stays separate from Update all.
+- Cancel on any running update ends it and clears the request; the TV drops a waiting download.
+- New progress step Approve between Verifying and Confirm on TV.
+
+#### Improvements
+- Each Update or Retry starts a new numbered run the TV can see, so a TV can tell a fresh request from an old one (TV 1.1.1 uses it to end its pause after a failure).
+- Update on a TV that stopped answering starts a fresh run instead of waiting on the silent one.
+- Reports from the TV that arrive right after a Cancel are ignored.
+
+#### Notes and limits
+- TV app 1.1 does not know about approval: it installs as before, whatever the setting.
+- With Install approval off, TVs install as soon as the download is checked.
+
+### 1.1-dev6: live progress for TV app updates
 ### 1.1-dev6: live progress for TV app updates
 
 #### Features
