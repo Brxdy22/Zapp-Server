@@ -22,7 +22,8 @@ from test_tvapp import form
 
 REPO = tvfetch.DEFAULT_REPO
 DL = "https://github.com/" + REPO + "/releases/download/{t}/{n}"
-REAL = "/home/brxdy/zapp-tools/tv-test/zapp-tv-1.2.1.apk"
+BUILD = Path(__file__).resolve().parents[3]  # folder holding zapp, zapp-androidtv, zapp-tools
+REAL = str(BUILD / "zapp-tools/tv-test/zapp-tv-1.2.1.apk")
 
 
 def release(v, code, tag=None, pre=False, draft=False, sha=True, apk=True, meta=False, data=None, pub="2026-12-16"):

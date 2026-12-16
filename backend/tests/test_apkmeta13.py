@@ -10,8 +10,9 @@ from zapp import apkmeta
 
 import apkfix
 
-REAL = (("/home/brxdy/zapp-androidtv/dist/zapp-tv-1.2.apk", "1.2", 34),
-        ("/home/brxdy/zapp-tools/tv-test/zapp-tv-1.2.1.apk", "1.2.1", 35))
+BUILD = Path(__file__).resolve().parents[3]  # folder holding zapp, zapp-androidtv, zapp-tools
+REAL = ((str(BUILD / "zapp-androidtv/dist/zapp-tv-1.2.apk"), "1.2", 34),
+        (str(BUILD / "zapp-tools/tv-test/zapp-tv-1.2.1.apk"), "1.2.1", 35))
 
 
 class Parse(unittest.TestCase):
