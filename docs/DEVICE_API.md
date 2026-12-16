@@ -166,14 +166,14 @@ after 10 bad tokens a minute from one IP: **429** (`Retry-After: 60`).
 
 | Method | Path | Answer |
 |---|---|---|
-| GET | `/api/helper/jobs` | 204 no jobs; 304 on a matching `If-None-Match`; else `{jobs:[{id, device_id, device_name, target:{version, code, sha256, size}, deadline, state, cancel}], poll:15}` + `ETag`. A job stays listed until the helper reports a final state; `cancel: true` = stop now (admin cancel, TV revoked, deadline passed, or the TV already reported the target) |
+| GET | `/api/helper/jobs` | 204 no jobs and keepalive off; 304 on a matching `If-None-Match`; else `{jobs:[{id, device_id, device_name, target:{version, code, sha256, size}, deadline, state, cancel}], poll:15, config?}` + `ETag` (over the whole body). 1.1-dev12 `config` (only while Settings `helperKeepalive.enabled`): `{keepalive:{enabled:true, interval_min:5\|10\|15\|30\|60, quiet:null\|{from,to} "HH:MM" server time, utc_offset_min}, busy:[device ids that fetched a stream in the last 120 s]}`; no `config` / 204 = off. A job stays listed until the helper reports a final state; `cancel: true` = stop now (admin cancel, TV revoked, deadline passed, or the TV already reported the target) |
 | GET/HEAD | `/api/helper/apk?job=<id>` | the stored APK (Range, `ETag: "<sha256>"`, no-store). 404 unknown or closed job, 410 cancelled, **409** when the stored APK changed since the job was made |
 | POST | `/api/helper/jobs/<id>/status` `{state, detail?, pct?}` | 204. `state`: `queued` / `waking` / `waiting-for-tv` / `installing` / `installed` / `failed` / `cancelled`; `detail` cut to 120 chars; only these keys (400 else). A final state cannot change (409); sending the same final state again = 204 |
-| POST | `/api/helper/hello` `{version, tvs:[{device_id, reachable, last_adb_ok, kind?}]}` | 204. Heartbeat (~30 s). Strict allow-list: any other key (host, IP, MAC, port, ...) = 400. `kind`: `android` / `fire`. Unknown device ids are dropped |
+| POST | `/api/helper/hello` `{version, tvs:[{device_id, reachable, last_adb_ok, kind?, last_probe?, detail?, skip?}]}` | 204. Heartbeat (~30 s). Strict allow-list: any other key (host, IP, MAC, port, ...) = 400. `kind`: `android` / `fire`; `detail` (1.1-dev12): `ok` / `adb refused` / `no route/timeout` / `unauthorized` / `offline`; `skip`: `quiet` / `playing` / `in use` / `job`; `last_probe` a timestamp. Unknown device ids are dropped. The last values are kept in meta `helper.tvs` |
 
 Admin web only (Dispatcharr admin while the login is on; device token 403; kid profile refused):
 `GET /api/helper` (token exists / created / last used, helper last seen / connected (< 60 s) / version, per-TV
-reachable + last adb ok, deadline hours, jobs), `POST|DELETE /api/helper/token`,
+reachable + last adb ok (+ last_probe, detail, skip), deadline hours, `keepalive` setting, `busy` ids, jobs), `POST|DELETE /api/helper/token`,
 `POST /api/devices/<id>/helper-update` (409: no newer APK, no token, an update already running, or the helper's TV
 list lacks this TV), `POST /api/devices/<id>/helper-cancel`. The existing `POST /api/devices/<id>/cancel` also
 cancels an open helper job. `GET /api/devices` and `/api/devices/updates` add `helper {token, connected, last_seen,

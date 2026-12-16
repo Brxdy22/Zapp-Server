@@ -6,10 +6,13 @@
   // helper status + its TV list, the job deadline (Settings helperDeadlineHours, debounced save), setup steps.
   // GET /api/helper once on mount, then every 10 s ONLY while the card is on screen and the tab is shown
   // (IntersectionObserver + visibilitychange); stops when scrolled away, hidden or unmounted.
+  // 1.1-dev12: "Keep checking TV connections" (Settings helperKeepalive, Save button) + per-TV last checked / skip note;
+  // no extra polling: the same GET /api/helper carries keepalive + busy.
   import { tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { agoKey } from './tvapp.js';
   import { okHours, cardPollMs, connKey, tvLine, tokState, debounce, MIN_H, MAX_H, SAVE_MS } from './helper.js';
+  import { INTERVALS, kaForm, kaBody, kaSame, tvProbe, kaOld } from './helper.js';
 
   let data = $state(null); // GET /api/helper answer (null while loading)
   let err = $state('');
@@ -22,6 +25,13 @@
   let hours = $state('');
   let hbad = $state(false);
   let hmsg = $state('');
+  let ka = $state(kaForm(null)); // keepalive form
+  let kaSaved = $state(null); // server value (null until loaded)
+  let kaMsg = $state('');
+  let kaBad = $state(false);
+  let kaBusy = $state(false);
+  const kaNew = $derived(kaBody(ka));
+  const kaDirty = $derived(kaSaved != null && !kaSame(kaNew, kaSaved));
   let devs = $state(null); // paired TVs {id, name} for the setup steps, fetched once when the steps are opened
   let secEl;
   let secretEl = $state(null); // inside {#if}: bound elements come and go
@@ -49,6 +59,10 @@
       data = j;
       err = '';
       if (first || !save.pending()) hours = String(j.deadline_hours ?? 24);
+      if (j.keepalive && (first || !kaDirty)) {
+        kaSaved = kaBody(kaForm(j.keepalive));
+        ka = kaForm(j.keepalive);
+      }
     } catch (e) {
       err = t('common.failed', { error: e.message || e });
     }
@@ -192,6 +206,28 @@
     else save.cancel();
   }
 
+  async function saveKa() {
+    const v = kaNew;
+    if (!v || kaBusy) return;
+    kaBusy = true;
+    try {
+      const r = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ helperKeepalive: v }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      kaSaved = v;
+      if (data) data.keepalive = v;
+      kaBad = false;
+      kaMsg = t('helper.ka.saved');
+    } catch (e) {
+      kaBad = true;
+      kaMsg = t('common.failed', { error: e.message || e });
+    }
+    kaBusy = false;
+  }
+
   // paired TVs with their ids (for tvs.json): one GET when the steps are first opened
   async function steps(e) {
     if (!e.currentTarget.open || devs) return;
@@ -220,10 +256,13 @@
         <ul class="tvs" aria-label={t('helper.tv.list')}>
           {#each data.helper.tvs as tv (tv.device_id)}
             {@const l = tvLine(tv, now)}
+            {@const p = tvProbe(tv, now, data.busy)}
             <li>
               <span class="n">{tv.name || `#${tv.device_id}`}</span>
               <small class:bad={!tv.reachable}>{t(l.reach)}</small>
               <small>{t('helper.tv.adb', { when: t(...l.adb) })}</small>
+              {#if p.checked}<small>{t('helper.tv.checked', { when: t(...p.checked) })}</small>{/if}
+              {#if p.note}<small class="note">{t(p.note)}</small>{/if}
               {#if tv.kind === 'fire'}<small>{t('helper.tv.fire')}</small>{/if}
             </li>
           {/each}
@@ -277,6 +316,40 @@
       </div>
       <small id="helper-dl-hint">{t('helper.dl.hint')}</small>
       <p class="msg" class:bad={hbad} role="status">{hmsg}</p>
+    </div>
+    <div class="row" role="group" aria-labelledby="helper-ka-t">
+      <b id="helper-ka-t">{t('helper.ka.title')}</b>
+      <label class="chk">
+        <input type="checkbox" bind:checked={ka.enabled} aria-describedby="helper-ka-hint" />
+        {t('helper.ka.on')}
+      </label>
+      <small id="helper-ka-hint">{t('helper.ka.onHint')}</small>
+      <div class="line">
+        <label for="helper-ka-every">{t('helper.ka.every')}</label>
+        <select id="helper-ka-every" bind:value={ka.interval} disabled={!ka.enabled}>
+          {#each INTERVALS as n (n)}<option value={n}>{t('helper.ka.min', { n })}</option>{/each}
+        </select>
+      </div>
+      <label class="chk">
+        <input type="checkbox" bind:checked={ka.useQuiet} disabled={!ka.enabled} />
+        {t('helper.ka.quiet')}
+      </label>
+      {#if ka.useQuiet}
+        <div class="line">
+          <label for="helper-ka-from">{t('helper.ka.from')}</label>
+          <input id="helper-ka-from" type="time" bind:value={ka.from} disabled={!ka.enabled} aria-invalid={!kaNew} />
+          <label for="helper-ka-to">{t('helper.ka.to')}</label>
+          <input id="helper-ka-to" type="time" bind:value={ka.to} disabled={!ka.enabled} aria-invalid={!kaNew} />
+          <small>{t('helper.ka.tz')}</small>
+        </div>
+      {/if}
+      <div class="line">
+        <button class="btn pri" disabled={!kaDirty || !kaNew || kaBusy} onclick={saveKa}>{t('helper.ka.save')}</button>
+        {#if ka.enabled && kaOld(data.helper?.version)}<small class="warn">{t('helper.ka.old')}</small>{/if}
+      </div>
+      {#if !kaNew}<small class="bad" role="alert">{t('helper.ka.bad')}</small>{/if}
+      <small>{t('helper.ka.limits')}</small>
+      <p class="msg" class:bad={kaBad} role="status">{kaMsg}</p>
     </div>
     <div class="row">
       <details ontoggle={steps}>
@@ -386,6 +459,31 @@
   #helper-secret {
     width: 26em;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .chk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+  }
+  .chk input {
+    padding: 0;
+    margin: 0;
+  }
+  select {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--block);
+    color: var(--text);
+  }
+  .line label {
+    font-size: 0.85rem;
+  }
+  small.note {
+    font-style: italic;
   }
   input.num {
     width: 6em;

@@ -2726,6 +2726,8 @@ async def app(scope, receive, send):  # noqa: F811
             if devices.denied(path):
                 return await devices.reject(send, scope_err=True)  # settings, login, pairing, devices: web only
             dv.seen(did, raw=devices.app_raw(scope))
+            if devices.streaming(path):
+                dv.stream_seen(did)  # 1.1-dev12: helper keepalive never probes a TV that plays through Zapp
             st = scope.setdefault("state", {})
             st["device"] = did
             st["profile"] = dv.profile_of(did)  # the token's profile wins

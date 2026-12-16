@@ -12,6 +12,9 @@ helper reports a final state; cancel = true tells it to stop (admin cancel, devi
 run closed some other way, e.g. the TV reported the target version). The matching update run lives in devices.py
 (state mapping there, via helper_start / helper_report).
 Heartbeat: POST /api/helper/hello every ~30 s with a strict allow-list schema (no host / IP / MAC ever accepted).
+1.1-dev12 keepalive: setting helperKeepalive goes to the helper as "config" on the jobs poll (with "busy": device ids
+playing through Zapp right now; the helper never probes those). Its per-TV results (last_probe, detail, skip) come
+back in the heartbeat and are kept in meta TVS_KEY, so the Settings card survives a Zapp restart.
 """
 import hashlib
 import hmac
@@ -29,6 +32,10 @@ log = logging.getLogger("zapp.helper")
 
 TOKEN_KEY = "helper.token"
 JOBS_KEY = "helper.jobs"
+TVS_KEY = "helper.tvs"  # 1.1-dev12: last per-TV heartbeat values
+DETAILS = ("ok", "adb refused", "no route/timeout", "unauthorized", "offline")
+SKIPS = ("quiet", "playing", "in use", "job")
+TV_KEYS = frozenset({"device_id", "reachable", "last_adb_ok", "kind", "last_probe", "detail", "skip"})
 STATES = ("queued", "waking", "waiting-for-tv", "installing", "installed", "failed", "cancelled")
 FINAL = ("installed", "failed", "cancelled")
 DETAIL_MAX = 120
@@ -76,6 +83,7 @@ class Helper:
         self.next_id = 1
         self.bad = {}  # ip -> deque of bad-token times
         self._saved = 0.0
+        self._tvs_saved = 0.0
         # one writer at a time on the shared connection: the devices update-state lock when there is one
         self._lock = devices._ulock if devices is not None else threading.Lock()
         self._blob = {}
@@ -93,6 +101,13 @@ class Helper:
                 self.th = t["hash"]
                 self.created, self.last_used, self.last_seen = (t.get(k) if _num(t.get(k)) else None
                                                                 for k in ("created", "last_used", "last_seen"))
+            row = self.conn.execute("SELECT value FROM meta WHERE key=?", (TVS_KEY,)).fetchone()
+            tv = json.loads(row[0]) if row and row[0] else {}
+            known = self.devices.meta if self.devices is not None else None
+            for k, x in (tv if isinstance(tv, dict) else {}).items():
+                c = _tv_ok(dict(x, device_id=int(k)), time.time()) if isinstance(x, dict) and k.isdigit() else None
+                if c is not None and (known is None or int(k) in known):
+                    self.tvs[int(k)] = c
             row = self.conn.execute("SELECT value FROM meta WHERE key=?", (JOBS_KEY,)).fetchone()
             j = json.loads(row[0]) if row and row[0] else {}
             self.next_id = int(j.get("next") or 1)
@@ -120,6 +135,15 @@ class Helper:
         self._prune(time.time())
         self._blob[JOBS_KEY] = json.dumps({"next": self.next_id, "jobs": self.jobs}, separators=(",", ":"))
         self._bg(self._write, JOBS_KEY)
+
+    def _save_tvs(self, now, force):
+        """1.1-dev12: keep the last heartbeat values; on a change of reachable / detail / skip at once, else every
+        SAVE_EVERY s (last_probe moves every few minutes)."""
+        if not force and now - self._tvs_saved < SAVE_EVERY:
+            return
+        self._tvs_saved = now
+        self._blob[TVS_KEY] = json.dumps({str(k): x for k, x in self.tvs.items()}, separators=(",", ":"))
+        self._bg(self._write, TVS_KEY)
 
     def _write(self, key):
         with self._lock:
@@ -192,7 +216,8 @@ class Helper:
 
     # ---------- heartbeat ----------
     def hello(self, body, now=None) -> bool:
-        """Strict schema: {"version": str, "tvs": [{device_id, reachable, last_adb_ok, kind?}]}; unknown keys = False."""
+        """Strict schema: {"version": str, "tvs": [{device_id, reachable, last_adb_ok, kind?, last_probe?, detail?,
+        skip?}]}; unknown keys = False."""
         if not isinstance(body, dict) or set(body) - {"version", "tvs"}:
             return False
         v, tvs = body.get("version"), body.get("tvs", [])
@@ -203,22 +228,34 @@ class Helper:
         now = now or time.time()
         out = {}
         for t in tvs:
-            if not isinstance(t, dict) or set(t) - {"device_id", "reachable", "last_adb_ok", "kind"}:
+            c = _tv_ok(t, now)
+            if c is None:
                 return False
-            did, re_, ok, kind = t.get("device_id"), t.get("reachable"), t.get("last_adb_ok"), t.get("kind")
-            if type(did) is not int or type(re_) is not bool:
-                return False
-            if ok is not None and not (_num(ok) and 0 <= ok <= now + 86400):
-                return False
-            if kind is not None and kind not in ("android", "fire"):
-                return False
-            out[did] = {"reachable": re_, "last_adb_ok": ok, "kind": kind}
+            out[t["device_id"]] = c
         known = self.devices.meta if self.devices is not None else {}
-        self.tvs = {k: x for k, x in out.items() if k in known}
+        new = {k: x for k, x in out.items() if k in known}
+        key = ("reachable", "detail", "skip")
+        flip = {k: tuple(x.get(f) for f in key) for k, x in new.items()} != {
+            k: tuple(x.get(f) for f in key) for k, x in self.tvs.items()}
+        changed = new != self.tvs
+        self.tvs = new
         self.tvs_known = True
         self.version = v
         self.used(now)
+        if changed:
+            self._save_tvs(now, flip)
         return True
+
+    def config(self, now=None):
+        """1.1-dev12 jobs-poll "config" for the helper, or None when keepalive is off (old helpers ignore it)."""
+        s = self.settings
+        ka = s.value("helperKeepalive") if s is not None else None
+        if not isinstance(ka, dict) or ka.get("enabled") is not True:
+            return None
+        now = now or time.time()
+        busy = self.devices.busy(now) if self.devices is not None else []
+        return {"keepalive": {"enabled": True, "interval_min": ka.get("intervalMin", 15), "quiet": ka.get("quiet"),
+                              "utc_offset_min": utc_offset_min(now)}, "busy": busy}
 
     def tv(self, did):
         x = self.tvs.get(did)
@@ -336,15 +373,46 @@ class Helper:
     def view(self, now=None) -> dict:
         now = now or time.time()
         d = self.devices
+        s = self.settings
+        ka = s.value("helperKeepalive") if s is not None else None
         names = {i: m["name"] for i, m in d.meta.items()} if d is not None else {}
         return {"now": now,
                 "token": {"exists": self.th is not None, "created": self.created, "last_used": self.last_used},
                 "helper": {"last_seen": self.last_seen, "connected": self.connected(now), "version": self.version,
                            "tvs": [{"device_id": k, "name": names.get(k), **x} for k, x in sorted(self.tvs.items())]},
                 "deadline_hours": self.deadline_hours(),
+                "keepalive": ka if isinstance(ka, dict) else {"enabled": False, "intervalMin": 15, "quiet": None},
+                "busy": d.busy(now) if d is not None and isinstance(ka, dict) and ka.get("enabled") else [],
                 "jobs": [{k: j.get(k) for k in ("id", "device_id", "device_name", "state", "detail", "deadline",
                                                  "created", "final", "cancel")}
                          for j in sorted(self.jobs.values(), key=lambda j: -j["id"])]}
+
+
+def _tv_ok(t, now):
+    """One heartbeat TV entry -> the stored dict, or None when anything is off (unknown key, bad type / value)."""
+    if not isinstance(t, dict) or set(t) - TV_KEYS:
+        return None
+    did, re_, ok, kind = t.get("device_id"), t.get("reachable"), t.get("last_adb_ok"), t.get("kind")
+    lp, det, sk = t.get("last_probe"), t.get("detail"), t.get("skip")
+    if type(did) is not int or type(re_) is not bool:
+        return None
+    for ts in (ok, lp):
+        if ts is not None and not (_num(ts) and 0 <= ts <= now + 86400):
+            return None
+    if kind is not None and kind not in ("android", "fire"):
+        return None
+    if (det is not None and det not in DETAILS) or (sk is not None and sk not in SKIPS):
+        return None
+    return {"reachable": re_, "last_adb_ok": ok, "kind": kind, "last_probe": lp, "detail": det, "skip": sk}
+
+
+def utc_offset_min(now) -> int:
+    """Server local time offset from UTC in minutes (TZ like the scheduled update, tvsched.local_tz)."""
+    from datetime import datetime
+    from .tvsched import local_tz
+    tz = local_tz()
+    off = (datetime.fromtimestamp(now, tz) if tz is not None else datetime.fromtimestamp(now).astimezone()).utcoffset()
+    return int(off.total_seconds() // 60) if off is not None else 0
 
 
 # ---------- HTTP ----------
@@ -376,14 +444,19 @@ async def _body(request, limit):
 
 
 async def jobs(request):
-    """Helper: GET -> 204 (none) | 304 (If-None-Match) | {"jobs": [...], "poll": 15} + ETag."""
+    """Helper: GET -> 204 (no jobs, keepalive off) | 304 (If-None-Match) | {"jobs": [...], "poll": 15, "config"?}
+    + ETag (over the whole body: a changed config or busy list busts it)."""
     hp = _hp(request)
     if hp is None or not _is_helper(request):
         return _forbid()
     js = hp.listed()
-    if not js:
+    cfg = hp.config()
+    if not js and cfg is None:
         return Response(status_code=204, headers=_NS)
-    body = json.dumps({"jobs": js, "poll": POLL}, separators=(",", ":")).encode()
+    out = {"jobs": js, "poll": POLL}
+    if cfg is not None:
+        out["config"] = cfg
+    body = json.dumps(out, separators=(",", ":")).encode()
     tag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
     if request.headers.get("if-none-match") == tag:
         return Response(status_code=304, headers={**_NS, "ETag": tag})
@@ -437,7 +510,8 @@ async def job_status(request):
 
 
 async def hello(request):
-    """Helper heartbeat: POST {version, tvs:[{device_id, reachable, last_adb_ok, kind?}]} -> 204; 400 on any other key."""
+    """Helper heartbeat: POST {version, tvs:[{device_id, reachable, last_adb_ok, kind?, last_probe?, detail?, skip?}]}
+    -> 204; 400 on any other key."""
     hp = _hp(request)
     if hp is None or not _is_helper(request):
         return _forbid()

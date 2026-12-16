@@ -52,3 +52,55 @@ export function debounce(fn, ms) {
   call.pending = () => !!id;
   return call;
 }
+
+// ---- 1.1-dev12 keep checking TV connections (setting helperKeepalive; the helper probes connect-only) ----
+export const INTERVALS = [5, 10, 15, 30, 60];
+export const KA_DEFAULT = { enabled: false, intervalMin: 15, quiet: null };
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** "HH:MM" 24 h -> true */
+export const okTime = (v) => typeof v === 'string' && HHMM.test(v);
+
+/** server value -> form state {enabled, interval, useQuiet, from, to} (defaults for anything missing / odd) */
+export function kaForm(v) {
+  const k = v && typeof v === 'object' ? v : KA_DEFAULT;
+  const q = k.quiet && okTime(k.quiet.from) && okTime(k.quiet.to) ? k.quiet : null;
+  return {
+    enabled: k.enabled === true,
+    interval: INTERVALS.includes(k.intervalMin) ? k.intervalMin : 15,
+    useQuiet: !!q,
+    from: q ? q.from : '23:00',
+    to: q ? q.to : '07:00',
+  };
+}
+
+/** form state -> PUT value, or null when the quiet hours are bad (bad time, or start = end) */
+export function kaBody(f) {
+  const interval = Number(f?.interval);
+  if (!INTERVALS.includes(interval)) return null;
+  let quiet = null;
+  if (f.useQuiet) {
+    if (!okTime(f.from) || !okTime(f.to) || f.from === f.to) return null;
+    quiet = { from: f.from, to: f.to };
+  }
+  return { enabled: !!f.enabled, intervalMin: interval, quiet };
+}
+
+/** same value (no Save needed) */
+export const kaSame = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+const DETAIL = { 'adb refused': 'refused', 'no route/timeout': 'noRoute', unauthorized: 'unauth', offline: 'offline' };
+const SKIP = { quiet: 'quiet', playing: 'playing', 'in use': 'inUse', job: 'job' };
+
+/** one TV's probe info -> {checked: [key, params] | null, note: i18n key | ''} (checked = last probe time) */
+export function tvProbe(tv, now, busy) {
+  const checked = tv?.last_probe ? agoKey(tv.last_probe, now) : null;
+  let note = '';
+  if (tv?.skip && SKIP[tv.skip]) note = 'helper.tv.skip.' + SKIP[tv.skip];
+  else if (Array.isArray(busy) && busy.includes(tv?.device_id)) note = 'helper.tv.skip.playing';
+  else if (tv?.detail && DETAIL[tv.detail]) note = 'helper.tv.why.' + DETAIL[tv.detail];
+  return { checked, note };
+}
+
+/** helper too old for keepalive (it ignores the config): 1.1-dev9 .. dev11 */
+export const kaOld = (v) => typeof v === 'string' && /^1\.1-dev(9|10|11)$/.test(v);

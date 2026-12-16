@@ -56,6 +56,9 @@ DEFAULTS = {
     # 1.1-dev11 scheduled TV app update (tvsched.py): {mode off|daily|weekly, time "HH:MM" server local time, days
     # [0-6] (weekly, 0 = Monday), via auto|app|helper, approve bool}. Admin-only like every PUT.
     "tvAppSchedule": {"mode": "off", "time": "03:00", "days": [], "via": "auto", "approve": True},
+    # 1.1-dev12: ADB helper keeps checking TV connections (connect-only probe, helper.py config()): {enabled bool,
+    # intervalMin 5|10|15|30|60, quiet null | {from, to} "HH:MM" server local time (may wrap midnight)}. Admin-only PUT.
+    "helperKeepalive": {"enabled": False, "intervalMin": 15, "quiet": None},
 }
 DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
@@ -123,6 +126,34 @@ def _sched_fix(v) -> dict:
     return fix(v)
 
 
+KA_INTERVALS = (5, 10, 15, 30, 60)
+_HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d\Z")
+
+
+def ka_ok(v) -> bool:
+    """1.1-dev12 helperKeepalive: known keys only, each valid (missing = default); quiet from != to."""
+    if not isinstance(v, dict) or not set(v) <= {"enabled", "intervalMin", "quiet"}:
+        return False
+    if "enabled" in v and type(v["enabled"]) is not bool:
+        return False
+    if "intervalMin" in v and not (type(v["intervalMin"]) is int and v["intervalMin"] in KA_INTERVALS):
+        return False
+    q = v.get("quiet")
+    if q is not None:
+        if not isinstance(q, dict) or set(q) != {"from", "to"}:
+            return False
+        if not all(type(q[k]) is str and _HHMM.fullmatch(q[k]) for k in ("from", "to")) or q["from"] == q["to"]:
+            return False
+    return True
+
+
+def ka_fix(v) -> dict:
+    d = DEFAULTS["helperKeepalive"]
+    q = v.get("quiet")
+    return {"enabled": v.get("enabled", d["enabled"]), "intervalMin": v.get("intervalMin", d["intervalMin"]),
+            "quiet": {"from": q["from"], "to": q["to"]} if q else None}
+
+
 def _repo_ok(v) -> bool:
     from .tvfetch import ok_repo  # 1.1-dev5
     return ok_repo(v)
@@ -155,9 +186,10 @@ _OK = {
     "tvAppApprove": lambda v: v in ("on", "off"),
     "helperDeadlineHours": lambda v: type(v) is int and 1 <= v <= 72,
     "tvAppSchedule": _sched_ok,
+    "helperKeepalive": ka_ok,
 }
 _FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb,
-        "tvAppSchedule": _sched_fix}  # applied after the check (clean, stored)
+        "tvAppSchedule": _sched_fix, "helperKeepalive": ka_fix}  # applied after the check (clean, stored)
 MAX_BODY = 4096
 
 
@@ -212,6 +244,8 @@ class Settings:
         out = {**DEFAULTS, **s}
         if "tvAppSchedule" not in s:
             out["tvAppSchedule"] = {**DEFAULTS["tvAppSchedule"], "days": []}  # a copy: callers may change it
+        if "helperKeepalive" not in s:
+            out["helperKeepalive"] = {**DEFAULTS["helperKeepalive"]}
         return {"settings": out, "saved": sorted(s)}
 
     def put(self, patch: dict) -> dict:

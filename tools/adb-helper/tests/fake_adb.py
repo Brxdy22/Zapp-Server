@@ -46,6 +46,18 @@ def main():
             out = "connected to %s\n" % target
         elif v == "refused":
             out = "failed to connect to '%s': Connection refused\n" % target
+        elif v == "auth":
+            out = "failed to authenticate to %s\n" % target
+        elif v == "already":
+            out = "already connected to %s\n" % target
+        elif v == "hang":  # log first: the helper kills us on its timeout
+            import time
+            with open(state_path, "w") as f:
+                json.dump(counts, f)
+            with open(os.environ["FAKE_ADB_LOG"], "a") as f:
+                f.write(json.dumps(entry) + "\n")
+            time.sleep(float(sc.get("hang_s", 5)))
+            sys.exit(1)
         elif v == "noroute":
             out = "failed to connect to '%s': No route to host\n" % target
         else:

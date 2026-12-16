@@ -15,6 +15,7 @@ import ipaddress
 import json
 import os
 import queue
+import random
 import re
 import signal
 import socket
@@ -27,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1-dev9"
+VERSION = "1.1-dev12"
 PACKAGE = "com.brxdy22.zapp"
 USER_AGENT = "zapp-adb-helper/" + VERSION
 
@@ -45,6 +46,16 @@ LOCK_WAIT = 30           # s to wait for a busy per-TV lock before backing off
 MAX_APK = 512 * 1024 * 1024
 DEFAULT_TOKEN_FILE = "/run/secrets/zapp_helper_token"
 DEFAULT_TVS_FILE = "/config/tvs.json"
+
+KA_FLOOR = 300           # s, never probe one TV more often than this
+KA_MAX = 3600            # s, backoff cap
+KA_GAP = 60              # s, min spacing between two TVs' due times
+KA_JITTER = 0.2          # next = delay * (1 + rand * KA_JITTER)
+KA_INTERVALS = (5, 10, 15, 30, 60)   # minutes the server may send
+PROBE_BUDGET = 6         # s for connect + get-state
+PROBE_CLEANUP = 5        # s each for disconnect / kill-server
+PROBE_DETAILS = ("ok", "adb refused", "no route/timeout", "unauthorized", "offline")
+SKIP_REASONS = ("quiet", "playing", "in use", "job")
 
 NET_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException, ValueError)
 
@@ -153,15 +164,16 @@ _MAC_RE = re.compile(r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}
 
 
 class Tv:
-    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast")
+    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive")
 
-    def __init__(self, device_id, host, port=5555, mac=None, kind="android", broadcast=None):
+    def __init__(self, device_id, host, port=5555, mac=None, kind="android", broadcast=None, keepalive=True):
         self.device_id = device_id
         self.host = host
         self.port = port
         self.mac = mac
         self.kind = kind
         self.broadcast = broadcast
+        self.keepalive = keepalive
 
     @property
     def serial(self):
@@ -190,7 +202,7 @@ def parse_tvs(data):
         if not isinstance(entry, dict):
             warnings.append(label + ": must be an object")
             continue
-        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast"}
+        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive"}
         if unknown:
             warnings.append(label + ": unknown keys ignored: " + ", ".join(sorted(k[:20] for k in unknown)))
         host = entry.get("host")
@@ -216,12 +228,68 @@ def parse_tvs(data):
             except (ValueError, TypeError):
                 warnings.append(label + ": invalid broadcast (using 255.255.255.255)")
                 broadcast = None
-        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast)
+        keepalive = entry.get("keepalive", True)
+        if not isinstance(keepalive, bool):
+            warnings.append(label + ": keepalive must be true or false (using true)")
+            keepalive = True
+        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive)
     return tvs, warnings
 
 
 def lock_name(host):
     return re.sub(r"[^A-Za-z0-9._-]", "_", host) + ".lock"
+
+
+def _hhmm(v):
+    m = re.fullmatch(r"([01]?[0-9]|2[0-3]):([0-5][0-9])", v) if isinstance(v, str) else None
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def _isint(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def parse_keepalive(config):
+    """Validate the server's poll "config". Returns None (disabled) or
+    {"interval": s, "quiet": (from_min, to_min)|None, "offset": min, "busy": frozenset}."""
+    if not isinstance(config, dict):
+        return None
+    ka = config.get("keepalive")
+    if not isinstance(ka, dict) or ka.get("enabled") is not True:
+        return None
+    iv = ka.get("interval_min")
+    if isinstance(iv, bool) or not isinstance(iv, (int, float)) or iv != iv:
+        iv = 15
+    elif iv < 5:
+        iv = 5
+    elif iv not in KA_INTERVALS:
+        iv = 15
+    quiet = None
+    q = ka.get("quiet")
+    if isinstance(q, dict):
+        f, t = _hhmm(q.get("from")), _hhmm(q.get("to"))
+        if f is not None and t is not None and f != t:
+            quiet = (f, t)
+    off = ka.get("utc_offset_min")
+    if not _isint(off) or not -1440 < off < 1440:
+        off = 0
+    busy = config.get("busy")
+    busy = frozenset(b for b in busy[:200] if _isint(b)) if isinstance(busy, list) else frozenset()
+    return {"interval": max(KA_FLOOR, int(iv) * 60), "quiet": quiet, "offset": off, "busy": busy}
+
+
+def in_quiet(ka, now):
+    """True if `now` (UTC epoch s) falls in the quiet window, in the server's local time."""
+    q = ka and ka.get("quiet")
+    if not q or q[0] == q[1]:
+        return False
+    m = (int(now // 60) % 1440 + ka["offset"]) % 1440
+    f, t = q
+    return f <= m < t if f < t else (m >= f or m < t)
+
+
+def _ts(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < 1e11 else None
 
 
 # --------------------------------------------------------------------------- media / wol
@@ -386,6 +454,7 @@ class Job:
         self.deadline = float(data["deadline"])
         self.cancel = bool(data.get("cancel"))
         self.stop = threading.Event()
+        self.wake = threading.Event()   # keepalive saw the TV come back: retry now
         self.stop_reason = None
 
     def request_stop(self, reason):
@@ -407,7 +476,7 @@ class RealClock:
 
 class Helper:
     def __init__(self, client, tvs_path, adb, data_dir, lock_dir=None, clock=None,
-                 wol=send_wol, log=None, dry_run=False):
+                 wol=send_wol, log=None, dry_run=False, rand=None):
         self.client = client
         self.tvs_path = tvs_path
         self.adb = adb
@@ -430,6 +499,18 @@ class Helper:
         self.done = {}       # job id -> {"state", "detail", "confirmed"}
         self.workers = {}    # device_id -> (thread, queue)
         self.dry_seen = set()
+        self.rand = rand or random.random
+        self.keepalive = None    # parse_keepalive() result, None = off
+        self._ka_due = {}        # device_id -> next due time
+        self._ka_fails = {}      # device_id -> consecutive failed probes
+        self._ka_interval = None
+        self._ka_sig = None
+        self._active = {}        # device_id -> running job attempts
+        self._probe_gate = threading.Lock()
+        self._hello_soon = False
+        self._state_blob = None
+        self.state_path = os.path.join(data_dir, "state.json")
+        self._load_state()
 
     # ---- helpers
     def jlog(self, job, msg):
@@ -469,12 +550,62 @@ class Helper:
         except OSError:
             self.log.limited("heartbeat", "cannot write heartbeat file")
 
-    def _set_tv(self, tv, reachable, ok_time=None):
+    def _set_tv(self, tv, reachable, ok_time=None, detail=None):
+        kv = {"reachable": bool(reachable)}
+        if ok_time is not None:
+            kv["last_adb_ok"] = float(ok_time)
+        if detail is not None:
+            kv["detail"] = detail
+        return self._update_tv(tv.device_id, **kv)
+
+    def _update_tv(self, did, **kv):
+        """Change tv_state[did]; persist if anything changed. Returns the old state."""
         with self._state_lock:
-            st = self.tv_state.setdefault(tv.device_id, {"reachable": False, "last_adb_ok": None})
-            st["reachable"] = bool(reachable)
-            if ok_time is not None:
-                st["last_adb_ok"] = float(ok_time)
+            st = self.tv_state.setdefault(did, {"reachable": False, "last_adb_ok": None})
+            old = dict(st)
+            st.update(kv)
+            if st != old:
+                self._save_state_locked()
+            return old
+
+    def _save_state_locked(self):
+        data = {str(d): {k: v for k, v in st.items()
+                         if k in ("reachable", "last_adb_ok", "last_probe", "detail", "skip") and v is not None}
+                for d, st in self.tv_state.items()}
+        blob = json.dumps(data, sort_keys=True, separators=(",", ":"))
+        if blob == self._state_blob:
+            return
+        tmp = self.state_path + ".tmp"
+        try:
+            os.makedirs(self.data_dir, exist_ok=True)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                os.fchmod(f.fileno(), 0o600)
+                f.write(blob)
+            os.replace(tmp, self.state_path)
+            self._state_blob = blob
+        except OSError as e:
+            self.log.limited("state", "cannot write state file (%s)" % (e.strerror or type(e).__name__))
+
+    def _load_state(self):
+        try:
+            with open(self.state_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        if not isinstance(data, dict):
+            return
+        for key, v in data.items():
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", key) or not isinstance(v, dict):
+                continue
+            st = {"reachable": v.get("reachable") is True, "last_adb_ok": _ts(v.get("last_adb_ok"))}
+            if _ts(v.get("last_probe")) is not None:
+                st["last_probe"] = _ts(v["last_probe"])
+            if v.get("detail") in PROBE_DETAILS:
+                st["detail"] = v["detail"]
+            if v.get("skip") in SKIP_REASONS:
+                st["skip"] = v["skip"]
+            self.tv_state[int(key)] = st
 
     # ---- server calls
     def report(self, job, state, detail=None):
@@ -525,12 +656,16 @@ class Helper:
         with self._state_lock:
             for did in sorted(self.tvs)[:50]:
                 st = self.tv_state.get(did) or {}
-                tvs.append({
+                item = {
                     "device_id": int(did),
                     "reachable": bool(st.get("reachable", False)),
                     "last_adb_ok": st.get("last_adb_ok"),
                     "kind": self.tvs[did].kind,
-                })
+                }
+                for k in ("last_probe", "detail", "skip"):
+                    if st.get(k) is not None:
+                        item[k] = st[k]
+                tvs.append(item)
         body = {"version": VERSION, "tvs": tvs}
         try:
             resp = self.client.request("POST", "/api/helper/hello", body)
@@ -565,6 +700,7 @@ class Helper:
         if resp.status == 204:
             self.log.clear("poll")
             self.etag = None
+            self.keepalive = None
             self._sync_jobs([])
             return
         if resp.status == 200:
@@ -583,6 +719,7 @@ class Helper:
             except (TypeError, ValueError):
                 pass
             self.etag = resp.headers.get("ETag")
+            self.keepalive = parse_keepalive(data.get("config"))
             self._sync_jobs(jobs)
             return
         if resp.status in (401, 403):
@@ -695,6 +832,9 @@ class Helper:
     def wait(self, job, seconds):
         end = self.clock.time() + seconds
         while not job.stop.is_set():
+            if job.wake.is_set():
+                job.wake.clear()
+                return
             rem = end - self.clock.time()
             if rem <= 0:
                 return
@@ -773,6 +913,22 @@ class Helper:
         ("done", None) final state already reported; ("unreachable", detail); ("busy", "TV busy")."""
         if self.dry_run:
             return "done", None
+        did = tv.device_id
+        with self._probe_gate:   # waits for a running keepalive probe (<= ~16 s)
+            with self._state_lock:
+                self._active[did] = self._active.get(did, 0) + 1
+        job.wake.clear()
+        try:
+            return self._attempt(job, tv)
+        finally:
+            with self._state_lock:
+                n = self._active.get(did, 0) - 1
+                if n > 0:
+                    self._active[did] = n
+                else:
+                    self._active.pop(did, None)
+
+    def _attempt(self, job, tv):
         fd = self._acquire_lock(job, tv)
         if fd is None:
             return "unreachable", "TV in use by another adb host"
@@ -782,18 +938,18 @@ class Helper:
             _, out = self.adb.run("connect", serial, timeout=30)
             low = out.lower()
             if "connected to" not in low and "authenticate" not in low:
-                self._set_tv(tv, False)
+                self._set_tv(tv, False, detail=classify_connect(out))
                 return "unreachable", classify_connect(out)
             rc, out = self.adb.run("-s", serial, "get-state", timeout=20)
             text = out.strip().lower()
             if "unauthorized" in text or "authenticate" in text:
-                self._set_tv(tv, True)
+                self._set_tv(tv, True, detail="unauthorized")
                 self.final(job, "failed", "adb not authorized")
                 return "done", None
             if rc != 0 or text.splitlines()[-1:] != ["device"]:
-                self._set_tv(tv, False)
+                self._set_tv(tv, False, detail="offline")
                 return "unreachable", "adb offline"
-            self._set_tv(tv, True, self.clock.time())
+            self._set_tv(tv, True, self.clock.time(), "ok")
             rc, out = self.adb.run("-s", serial, "shell", "dumpsys", "media_session", timeout=30)
             if rc != 0 or media_busy(out):
                 return "busy", "TV busy"
@@ -889,6 +1045,160 @@ class Helper:
             raise FinalFail("not an APK")
         return path
 
+    # ---- keepalive (reachability probe)
+    def probe(self, tv):
+        """connect + get-state, then always disconnect (fire: kill-server). Nothing else.
+        Returns a PROBE_DETAILS value, or None if the per-TV lock is held by anyone."""
+        try:
+            os.makedirs(self.lock_dir, exist_ok=True)
+            fd = os.open(os.path.join(self.lock_dir, lock_name(tv.host)), os.O_RDWR | os.O_CREAT, 0o644)
+        except OSError as e:
+            self.log.limited("ka-lock", "keepalive: lock dir not writable (%s)" % (e.strerror or type(e).__name__))
+            return None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return None
+        serial = tv.serial
+        end = time.monotonic() + PROBE_BUDGET
+        try:
+            _, out = self.adb.run("connect", serial, timeout=PROBE_BUDGET)
+            low = out.lower()
+            if "authenticate" in low or "unauthorized" in low:
+                return "unauthorized"
+            if "connected to" not in low:
+                return classify_connect(out)
+            rc, out = self.adb.run("-s", serial, "get-state", timeout=max(1.0, end - time.monotonic()))
+            text = out.strip().lower()
+            if "unauthorized" in text or "authenticate" in text:
+                return "unauthorized"
+            return "ok" if rc == 0 and text.splitlines()[-1:] == ["device"] else "offline"
+        finally:
+            try:
+                self.adb.run("disconnect", serial, timeout=PROBE_CLEANUP)
+                if tv.kind == "fire":
+                    self.adb.run("kill-server", timeout=PROBE_CLEANUP)
+            finally:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                os.close(fd)
+
+    def _probe_conflict(self, tv):
+        """A job attempt would be hurt (or would hurt us): same TV, or kill-server on either side."""
+        with self._state_lock:
+            if self._active.get(tv.device_id):
+                return True
+            if not self._active:
+                return False
+            if tv.kind == "fire":
+                return True
+            return any(getattr(self.tvs.get(d), "kind", "") == "fire" for d in self._active)
+
+    def _ka_place(self, did, due, now):
+        lp = (self.tv_state.get(did) or {}).get("last_probe")
+        if lp is not None and lp <= now:
+            due = max(due, lp + KA_FLOOR)
+        for other in sorted(v for d, v in self._ka_due.items() if d != did):
+            if abs(other - due) < KA_GAP:
+                due = other + KA_GAP
+        self._ka_due[did] = due
+
+    def _ka_next(self, did, ka, now, fail):
+        """fail: None = skipped, False = reachable, True = not reachable (backoff)."""
+        iv = ka["interval"]
+        if fail:
+            n = self._ka_fails[did] = self._ka_fails.get(did, 0) + 1
+            delay = min(iv * 2 ** min(n, 12), KA_MAX)
+        else:
+            if fail is False:
+                self._ka_fails.pop(did, None)
+            delay = iv
+        self._ka_place(did, now + delay * (1 + self.rand() * KA_JITTER), now)
+
+    def keepalive_tick(self):
+        """Probe every due TV once. Called from the main loop; cheap when nothing is due."""
+        ka = self.keepalive
+        eligible = sorted(d for d, tv in self.tvs.items() if tv.keepalive)
+        sig = None if ka is None else (ka["interval"], len(eligible))
+        if sig != self._ka_sig:
+            if ka is None:
+                if self._ka_sig is not None:
+                    self.log("keepalive off")
+                    for d in list(self.tv_state):
+                        self._update_tv(d, skip=None)
+            elif self.dry_run:
+                self.log("dry-run: keepalive on, would check %d TV(s) every %d min" % (len(eligible), ka["interval"] // 60))
+            else:
+                self.log("keepalive on: %d TV(s) every %d min" % (len(eligible), ka["interval"] // 60))
+            self._ka_sig = sig
+        if ka is None or self.dry_run:
+            self._ka_due.clear()
+            self._ka_interval = None
+            return
+        if ka["interval"] != self._ka_interval:
+            self._ka_interval = ka["interval"]
+            self._ka_due.clear()
+        now = self.clock.time()
+        for d in list(self._ka_due):
+            if d not in eligible:
+                self._ka_due.pop(d, None)
+                self._ka_fails.pop(d, None)
+        missing = [d for d in eligible if d not in self._ka_due]
+        for j, d in enumerate(missing):
+            self._ka_place(d, now + ka["interval"] * j / len(missing), now)
+        quiet = in_quiet(ka, now)
+        for d in sorted((d for d in eligible if self._ka_due[d] <= now), key=self._ka_due.get):
+            if self.stopping.is_set():
+                return
+            self._ka_one(self.tvs[d], ka, quiet)
+
+    def _ka_one(self, tv, ka, quiet):
+        did, now = tv.device_id, self.clock.time()
+        lp = (self.tv_state.get(did) or {}).get("last_probe")
+        if lp is not None and 0 <= now - lp < KA_FLOOR:
+            self._ka_place(did, lp + KA_FLOOR, now)
+            return
+        skip = "quiet" if quiet else "playing" if did in ka["busy"] else None
+        detail = None
+        if skip is None:
+            with self._probe_gate:
+                if self._probe_conflict(tv):
+                    skip = "job"
+                else:
+                    try:
+                        detail = self.probe(tv)
+                    except Exception as e:
+                        self.log.limited("ka-err", "keepalive tv=%d error: %s" % (did, type(e).__name__))
+                        self._ka_next(did, ka, self.clock.time(), None)
+                        return
+                    if detail is None:
+                        skip = "in use"
+        now = self.clock.time()
+        if skip:
+            old = self._update_tv(did, skip=skip)
+            self._hello_soon = self._hello_soon or old.get("skip") != skip
+            self._ka_next(did, ka, now, None)
+            return
+        reachable = detail in ("ok", "unauthorized")
+        kv = {"reachable": reachable, "last_probe": now, "detail": detail, "skip": None}
+        if detail == "ok":
+            kv["last_adb_ok"] = now
+        old = self._update_tv(did, **kv)
+        if old.get("detail") != detail:
+            self.log.limited("ka-%d" % did, "keepalive tv=%d %s" % (did, detail))
+        if old.get("reachable") != reachable or old.get("detail") != detail or old.get("skip"):
+            self._hello_soon = True
+        if detail == "ok" and not (old.get("reachable") and old.get("detail") in (None, "ok")):
+            with self._state_lock:
+                mid = bool(self._active.get(did))
+            for job in list(self.jobs.values()):
+                if job.device_id == did and not mid and not job.stop.is_set():
+                    job.wake.set()
+        self._ka_next(did, ka, now, not reachable)
+
     # ---- main loop
     def run(self, max_iterations=None):
         mode = " (dry-run: no adb, no WoL, no download, no status posts)" if self.dry_run else ""
@@ -902,14 +1212,19 @@ class Helper:
                 self.poll()
                 next_poll = self.clock.time() + self.poll_every + self.poll_extra
                 self.poll_extra = 0
-            if now >= next_hello:
+            if now >= next_hello or self._hello_soon:
+                self._hello_soon = False
                 self.hello()
                 next_hello = self.clock.time() + HELLO_EVERY
+            try:
+                self.keepalive_tick()
+            except Exception as e:  # never let the probe loop die silently
+                self.log.limited("ka-err", "keepalive error: %s" % type(e).__name__)
             self.heartbeat()
             i += 1
             if max_iterations is not None and i >= max_iterations:
                 break
-            gap = min(next_poll, next_hello) - self.clock.time()
+            gap = min([next_poll, next_hello] + list(self._ka_due.values())) - self.clock.time()
             self.clock.sleep(min(SLICE, max(0.5, gap)))
 
     def shutdown(self, timeout=60):

@@ -25,7 +25,13 @@ TOKEN = "test-helper-token-abcdef0123456789"
 TV_HOST = "192.0.2.10"
 TV_MAC = "00:00:00:00:00:00"
 APK = b"PK\x03\x04" + b"fake-apk-body" * 100
-NOW = 1_800_000_000.0
+NOW = 1_800_000_000.0   # 08:00 UTC
+HELLO_KEYS = {"device_id", "reachable", "last_adb_ok", "kind", "last_probe", "detail", "skip"}
+
+
+def ka_cfg(interval=5, quiet=None, offset=0, busy=None, enabled=True):
+    return {"keepalive": {"enabled": enabled, "interval_min": interval, "quiet": quiet,
+                          "utc_offset_min": offset}, "busy": busy or []}
 
 
 def target_for(data, version="1.1-dev9"):
@@ -149,7 +155,7 @@ class Base(unittest.TestCase):
         self.wols = []
         self.logbuf = io.StringIO()
 
-    def make(self, scenario=None, tvs=None, dry_run=False, clock=None):
+    def make(self, scenario=None, tvs=None, dry_run=False, clock=None, rand=None):
         tvs = tvs if tvs is not None else {"1": {"host": TV_HOST, "port": 5555, "kind": "android"}}
         tvs_path = os.path.join(self.tmp, "tvs.json")
         with open(tvs_path, "w") as f:
@@ -169,7 +175,7 @@ class Base(unittest.TestCase):
         h = helper.Helper(helper.ZappClient(base, TOKEN, timeout=5), tvs_path, helper.Adb(wrapper, env=env),
                           os.path.join(self.tmp, "data"), lock_dir=os.path.join(self.tmp, "locks"),
                           clock=self.clock, wol=lambda mac, bc: self.wols.append((self.clock.t, bc)),
-                          log=helper.Logger(self.logbuf), dry_run=dry_run)
+                          log=helper.Logger(self.logbuf), dry_run=dry_run, rand=rand)
         h.reload_tvs()
         return h
 
@@ -512,7 +518,7 @@ class TestLoop(Base):
             self.assertEqual(set(body), {"version", "tvs"})
             self.assertEqual(body["version"], helper.VERSION)
             for tv in body["tvs"]:
-                self.assertEqual(set(tv), {"device_id", "reachable", "last_adb_ok", "kind"})
+                self.assertTrue({"device_id", "reachable", "last_adb_ok", "kind"} <= set(tv) <= HELLO_KEYS, tv)
                 self.assertIsInstance(tv["device_id"], int)
                 self.assertIsInstance(tv["reachable"], bool)
                 self.assertTrue(tv["last_adb_ok"] is None or isinstance(tv["last_adb_ok"], float))
@@ -633,6 +639,402 @@ class TestLock(Base):
         self.assertEqual(w[0]["detail"], "TV in use by another adb host")
         self.assertEqual(self.cmds(), [])
         self.assertEqual(self.last()["state"], "failed")
+
+
+class TestKeepalive(Base):
+    def ka(self, h, **kw):
+        h.keepalive = helper.parse_keepalive(ka_cfg(**kw))
+        return h.keepalive
+
+    def st(self, h, did=1):
+        return h.tv_state.get(did, {})
+
+    def test_probe_is_connect_getstate_disconnect_only(self):
+        h = self.make(rand=lambda: 0)
+        self.ka(h)
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect"])
+        for c in self.adb_calls():
+            self.assertNotIn(c["args"][0], ("shell", "install", "kill-server"))
+        st = self.st(h)
+        self.assertEqual((st["reachable"], st["detail"], st["last_probe"], st["last_adb_ok"]), (True, "ok", NOW, NOW))
+        self.assertIsNone(st.get("skip"))
+        self.assertIn("keepalive tv=1 ok", self.logbuf.getvalue())
+        self.assertEqual(self.wols, [])
+
+    def test_fire_kill_server(self):
+        h = self.make(tvs={"1": {"host": TV_HOST, "kind": "fire", "mac": TV_MAC}}, rand=lambda: 0)
+        self.ka(h)
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect", "kill-server"])
+        self.assertEqual(self.wols, [])
+
+    def test_disconnect_on_timeout_and_exception(self):
+        old = helper.PROBE_BUDGET
+        helper.PROBE_BUDGET = 1
+        self.addCleanup(setattr, helper, "PROBE_BUDGET", old)
+        h = self.make({"connect": "hang", "hang_s": 5}, tvs={"1": {"host": TV_HOST, "kind": "fire"}})
+        self.ka(h)
+        t0 = time.monotonic()
+        h.keepalive_tick()
+        self.assertLess(time.monotonic() - t0, 4)
+        self.assertEqual(self.cmds(), ["connect", "disconnect", "kill-server"])
+        self.assertEqual((self.st(h)["reachable"], self.st(h)["detail"]), (False, "no route/timeout"))
+        # exception mid-probe: disconnect still runs, lock released, loop survives
+        os.unlink(os.path.join(self.tmp, "data", "state.json"))   # else the 5 min floor holds
+        h2 = self.make()
+        open(self.adb_log, "w").close()
+        orig = h2.adb.run
+
+        def run(*args, **kw):
+            if "get-state" in args:
+                raise RuntimeError("adb crashed")
+            return orig(*args, **kw)
+        h2.adb.run = run
+        self.ka(h2)
+        h2.keepalive_tick()
+        self.assertEqual(self.cmds(), ["connect", "disconnect"])
+        self.assertIn("keepalive tv=1 error: RuntimeError", self.logbuf.getvalue())
+        self.assertNotIn("Traceback", self.logbuf.getvalue())
+        self.assertIn(1, h2._ka_due)
+        h2.adb.run = orig
+        self.assertEqual(h2.probe(h2.tvs[1]), "ok")   # lock was released
+
+    def test_classify(self):
+        cases = [({"connect": "refused"}, "adb refused", False), ({"connect": "noroute"}, "no route/timeout", False),
+                 ({"connect": "timeout"}, "no route/timeout", False), ({"connect": "auth"}, "unauthorized", True),
+                 ({"connect": "already"}, "ok", True), ({"get_state": "unauthorized"}, "unauthorized", True),
+                 ({"get_state": "offline"}, "offline", False)]
+        for sc, detail, reach in cases:
+            h = self.make(sc)
+            self.ka(h)
+            h.keepalive_tick()
+            self.assertEqual((self.st(h)["detail"], self.st(h)["reachable"]), (detail, reach), sc)
+            self.assertEqual(self.cmds()[-1], "disconnect")
+            os.unlink(self.adb_log)
+            os.unlink(os.path.join(self.tmp, "data", "state.json"))
+
+    def test_lock_held_skips(self):
+        import fcntl
+        h = self.make()
+        self.ka(h)
+        os.makedirs(os.path.join(self.tmp, "locks"))
+        fd = os.open(os.path.join(self.tmp, "locks", helper.lock_name(TV_HOST)), os.O_RDWR | os.O_CREAT)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            h.keepalive_tick()
+        finally:
+            os.close(fd)
+        self.assertEqual(self.cmds(), [])
+        self.assertEqual(self.st(h)["skip"], "in use")
+        self.assertIsNone(self.st(h).get("last_probe"))
+
+    def test_job_attempt_running_skips(self):
+        h = self.make(rand=lambda: 0)
+        self.ka(h)
+        orig = h.adb.run
+        seen = []
+
+        def run(*args, **kw):
+            if args[0] == "connect" and not seen:
+                seen.append(1)
+                h.keepalive_tick()   # probe is due right now, but the job holds the TV
+            return orig(*args, **kw)
+        h.adb.run = run
+        self.run_job(h, job_json())
+        self.assertEqual(self.states()[-1], "installed")
+        self.assertEqual(self.cmds().count("connect"), 1)
+        self.assertEqual(self.st(h)["skip"], "job")
+        self.assertEqual(h._active, {})
+        # fire probe while any attempt runs; android probe while a fire attempt runs
+        tvs = {"1": {"host": TV_HOST}, "2": {"host": "192.0.2.11", "kind": "fire"}}
+        h = self.make(tvs=tvs)
+        ka = self.ka(h)
+        open(self.adb_log, "w").close()
+        h._active[1] = 1
+        h._ka_one(h.tvs[2], ka, False)
+        self.assertEqual(self.st(h, 2)["skip"], "job")
+        h._active = {2: 1}
+        h._ka_one(h.tvs[1], ka, False)
+        self.assertEqual(self.st(h, 1)["skip"], "job")
+        self.assertEqual(self.cmds(), [])
+
+    def test_busy_skips(self):
+        h = self.make(rand=lambda: 0)
+        self.ka(h, busy=[1, "x"])
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), [])
+        self.assertEqual(self.st(h)["skip"], "playing")
+        self.assertEqual(h._ka_due[1], NOW + 300)
+
+    def test_quiet_hours(self):
+        q = helper.parse_keepalive
+        self.assertTrue(helper.in_quiet(q(ka_cfg(quiet={"from": "22:00", "to": "06:00"}, offset=-300)), NOW))  # 03:00
+        self.assertFalse(helper.in_quiet(q(ka_cfg(quiet={"from": "22:00", "to": "06:00"})), NOW))  # 08:00
+        self.assertTrue(helper.in_quiet(q(ka_cfg(quiet={"from": "07:59", "to": "08:01"})), NOW))
+        self.assertFalse(helper.in_quiet(q(ka_cfg(quiet={"from": "08:01", "to": "09:00"})), NOW))
+        self.assertTrue(helper.in_quiet(q(ka_cfg(quiet={"from": "23:00", "to": "01:00"}, offset=900)), NOW))  # 23:00
+        self.assertFalse(helper.in_quiet(q(ka_cfg(quiet={"from": "23:00", "to": "01:00"}, offset=1020)), NOW))  # 01:00
+        self.assertTrue(helper.in_quiet(q(ka_cfg(quiet={"from": "23:00", "to": "01:00"}, offset=-480)), NOW))  # 00:00
+        self.assertFalse(helper.in_quiet(q(ka_cfg(quiet={"from": "08:00", "to": "08:00"})), NOW))
+        self.assertFalse(helper.in_quiet(None, NOW))
+        h = self.make(rand=lambda: 0)
+        self.ka(h, quiet={"from": "22:00", "to": "06:00"}, offset=-300)
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), [])
+        self.assertEqual(self.st(h)["skip"], "quiet")
+        self.assertEqual(h._ka_due[1], NOW + 300)
+        self.ka(h, quiet={"from": "22:00", "to": "06:00"}, offset=0)
+        self.clock.t = NOW + 300
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect"])
+        self.assertIsNone(self.st(h).get("skip"))
+
+    def test_five_minute_floor(self):
+        import random as _r
+        for iv in (1, 5):
+            h = self.make({"connect": "refused"} if iv == 1 else None, rand=_r.Random(iv).random,
+                          clock=FakeClock())
+            self.ka(h, interval=iv)
+            times = []
+            orig = h.adb.run
+            h.adb.run = lambda *a, **k: (times.append(self.clock.t) if a[0] == "connect" else None, orig(*a, **k))[1]
+            for _ in range(360):
+                h.keepalive_tick()
+                self.clock.t += 10
+            self.assertGreaterEqual(len(times), 2)
+            self.assertLessEqual(len(times), 12)
+            self.assertTrue(all(b - a >= 300 for a, b in zip(times, times[1:])), times)
+        # persisted recent probe is honoured after a restart
+        h = self.make(rand=lambda: 0)
+        h._update_tv(1, last_probe=NOW - 100)
+        self.ka(h)
+        open(self.adb_log, "w").close()
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), [])
+        self.assertEqual(h._ka_due[1], NOW + 200)
+
+    def test_backoff_and_reset(self):
+        h = self.make({"connect": "timeout"}, rand=lambda: 0)
+        self.ka(h)
+        delays = []
+        for _ in range(6):
+            self.clock.t = h._ka_due.get(1, NOW)
+            h.keepalive_tick()
+            delays.append(h._ka_due[1] - self.clock.t)
+        self.assertEqual(delays, [600, 1200, 2400, 3600, 3600, 3600])
+        with open(self.sc_path, "w") as f:
+            json.dump({"connect": "auth"}, f)   # unauthorized = reachable: no backoff
+        self.clock.t = h._ka_due[1]
+        h.keepalive_tick()
+        self.assertEqual(h._ka_due[1] - self.clock.t, 300)
+        self.assertEqual(h._ka_fails, {})
+
+    def test_jitter_bounds(self):
+        h = self.make()
+        ka = self.ka(h)
+        for r in (0.0, 0.25, 0.5, 0.999):
+            h.rand = lambda r=r: r
+            h._ka_due.clear()
+            h._ka_next(1, ka, NOW, False)
+            d = h._ka_due[1] - NOW
+            self.assertAlmostEqual(d, 300 * (1 + 0.2 * r), places=5)
+            self.assertTrue(300 <= d <= 360)
+            h._ka_fails = {1: 5}
+            h._ka_next(1, ka, NOW, True)
+            self.assertTrue(3600 <= h._ka_due[1] - NOW <= 4320)
+            h._ka_fails = {}
+
+    def test_stagger(self):
+        import random as _r
+        tvs = {str(i): {"host": "192.0.2.%d" % (10 + i)} for i in range(1, 5)}
+        h = self.make({"connect": ["refused", "ok", "timeout", "ok", "refused"]}, tvs=tvs, rand=_r.Random(7).random)
+        self.ka(h)
+        h.keepalive_tick()
+        self.assertEqual(self.cmds().count("connect"), 1)   # only the first TV is due at once
+        self.assertEqual([h._ka_due[d] - NOW for d in (2, 3, 4)], [75, 150, 225])   # spread over the interval
+        for _ in range(500):
+            self.clock.t += 7
+            h.keepalive_tick()
+            v = sorted(h._ka_due.values())
+            self.assertTrue(all(b - a >= 59.999 for a, b in zip(v, v[1:])), v)
+        self.assertGreater(self.cmds().count("connect"), 8)
+
+    def test_state_persisted_and_reloaded(self):
+        tvs = {"1": {"host": TV_HOST, "mac": TV_MAC}, "2": {"host": "192.0.2.11"}}
+        h = self.make(tvs=tvs, rand=lambda: 0)
+        self.ka(h, busy=[2])
+        h.keepalive_tick()
+        self.clock.t = NOW + 150
+        h.keepalive_tick()
+        self.clock.t = NOW
+        path = os.path.join(self.tmp, "data", "state.json")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            raw = f.read()
+        for bad in (TV_HOST, "192.0.2.11", TV_MAC, "5555", "host", "mac"):
+            self.assertNotIn(bad, raw)
+        self.assertFalse(os.path.exists(path + ".tmp"))
+        data = json.loads(raw)
+        data["9"] = {"reachable": "yes", "detail": "weird", "skip": "x", "last_probe": "now"}
+        data["abc"] = {"reachable": True}
+        data["3"] = [1]
+        with open(path, "w") as f:
+            json.dump(data, f)
+        h2 = self.make(tvs=tvs)
+        self.assertEqual(h2.tv_state[1], {"reachable": True, "last_adb_ok": NOW, "last_probe": NOW, "detail": "ok"})
+        self.assertEqual(h2.tv_state[2], {"reachable": False, "last_adb_ok": None, "skip": "playing"})
+        self.assertEqual(h2.tv_state[9], {"reachable": False, "last_adb_ok": None})
+        self.assertEqual(sorted(h2.tv_state), [1, 2, 9])
+        self.assertTrue(h2.hello())
+        tv1, tv2 = self.state.hellos[-1]["tvs"]
+        self.assertEqual(tv1, {"device_id": 1, "reachable": True, "last_adb_ok": NOW, "kind": "android",
+                               "last_probe": NOW, "detail": "ok"})
+        self.assertEqual(tv2, {"device_id": 2, "reachable": False, "last_adb_ok": None, "kind": "android",
+                               "skip": "playing"})
+        # job results persist too
+        os.unlink(path)
+        self.clock.t = NOW + 1000
+        self.run_job(h2, job_json())
+        with open(path) as f:
+            self.assertEqual(json.load(f)["1"]["last_adb_ok"], NOW + 1000)
+
+    def test_comeback_wakes_waiting_job(self):
+        h = self.make({"connect": ["timeout", "ok"]}, rand=lambda: 0)
+        self.ka(h)
+        h._ka_due[1] = NOW + 10       # first probe while the job waits (backoff 30 s)
+        h._ka_interval = h.keepalive["interval"]
+        h._ka_sig = (h.keepalive["interval"], 1)
+        fired = []
+
+        def hook(t):
+            if t >= NOW + 10 and not fired:
+                fired.append(t)
+                h.keepalive_tick()
+        self.clock.hooks.append(hook)
+        self.run_job(h, job_json())
+        self.assertEqual(self.states()[-1], "installed")
+        self.assertLess(self.clock.t - NOW, 20)   # not the 30 s backoff
+        self.assertEqual(self.cmds().count("install"), 1)
+        self.assertEqual(self.cmds()[:6], ["connect", "disconnect", "connect", "get-state", "disconnect", "connect"])
+
+    def test_disabled_means_zero_probes(self):
+        tvs = {"1": {"host": TV_HOST}}
+        for reply in ((204, None, None), (200, {"jobs": []}, '"a"'), (200, {"jobs": [], "config": {}}, '"b"'),
+                      (200, {"jobs": [], "config": ka_cfg(enabled=False)}, '"c"'),
+                      (200, {"jobs": [], "config": {"keepalive": "on"}}, '"d"')):
+            h = self.make(tvs=tvs)
+            self.state.jobs_reply = reply
+            h.run(max_iterations=60)
+            self.assertIsNone(h.keepalive)
+            self.assertEqual(self.adb_calls(), [], reply)
+        # positive control: enabled config from the server probes
+        h = self.make(tvs=tvs)
+        self.state.jobs_reply = (200, {"jobs": [], "config": ka_cfg()}, '"e"')
+        h.run(max_iterations=3)
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect"])
+        self.assertIn("keepalive on: 1 TV(s) every 5 min", self.logbuf.getvalue())
+        # hello right after the state change carries the probe result
+        self.assertEqual(self.state.hellos[-1]["tvs"][0]["detail"], "ok")
+
+    def test_per_tv_keepalive_false(self):
+        tvs = {"1": {"host": TV_HOST, "keepalive": False}, "2": {"host": "192.0.2.11", "keepalive": "no"}}
+        h = self.make(tvs=tvs, rand=lambda: 0)
+        self.assertFalse(h.tvs[1].keepalive)
+        self.assertTrue(h.tvs[2].keepalive)
+        self.assertIn("keepalive must be true or false", self.logbuf.getvalue())
+        self.ka(h)
+        for _ in range(100):
+            h.keepalive_tick()
+            self.clock.t += 60
+        self.assertTrue(self.adb_calls())
+        self.assertTrue(all(c["args"][1] == "192.0.2.11:5555" for c in self.adb_calls() if c["args"][0] == "connect"))
+        self.assertNotIn(1, h._ka_due)
+
+    def test_parse_keepalive(self):
+        p = helper.parse_keepalive
+        for bad in (None, [], {}, {"keepalive": None}, {"keepalive": {"enabled": "true"}}, ka_cfg(enabled=False)):
+            self.assertIsNone(p(bad))
+        self.assertEqual(p(ka_cfg(interval=1))["interval"], 300)
+        self.assertEqual(p(ka_cfg(interval=7))["interval"], 900)
+        self.assertEqual(p(ka_cfg(interval="x"))["interval"], 900)
+        self.assertEqual(p(ka_cfg(interval=True))["interval"], 900)
+        self.assertEqual(p(ka_cfg(interval=60))["interval"], 3600)
+        self.assertEqual(p({"keepalive": {"enabled": True}}),
+                         {"interval": 900, "quiet": None, "offset": 0, "busy": frozenset()})
+        self.assertIsNone(p(ka_cfg(quiet={"from": "25:00", "to": "06:00"}))["quiet"])
+        self.assertIsNone(p(ka_cfg(quiet="22:00-06:00"))["quiet"])
+        self.assertIsNone(p(ka_cfg(quiet={"from": "06:00", "to": "06:00"}))["quiet"])
+        self.assertEqual(p(ka_cfg(quiet={"from": "22:30", "to": "6:05"}))["quiet"], (1350, 365))
+        self.assertEqual(p(ka_cfg(offset="x"))["offset"], 0)
+        self.assertEqual(p(ka_cfg(offset=99999))["offset"], 0)
+        self.assertEqual(p(ka_cfg(offset=-300))["offset"], -300)
+        self.assertEqual(p(ka_cfg(busy=[1, "2", True, 3.0, 4]))["busy"], frozenset({1, 4}))
+        self.assertEqual(p({"keepalive": {"enabled": True}, "busy": "1"})["busy"], frozenset())
+
+    def test_config_from_poll(self):
+        h = self.make(dry_run=True)
+        self.state.jobs_reply = (200, {"jobs": [], "config": ka_cfg(interval=10, busy=[3])}, '"k1"')
+        h.poll()
+        self.assertEqual(h.keepalive["interval"], 600)
+        self.assertEqual(h.keepalive["busy"], frozenset({3}))
+        h.poll()   # 304 keeps the last config
+        gets = [r for r in self.state.requests if r[1] == "/api/helper/jobs"]
+        self.assertEqual(gets[-1][2].get("If-None-Match"), '"k1"')
+        self.assertEqual(h.keepalive["interval"], 600)
+        self.state.jobs_reply = (200, {"jobs": []}, '"k2"')
+        h.poll()
+        self.assertIsNone(h.keepalive)
+        self.state.jobs_reply = (200, {"jobs": [], "config": ka_cfg()}, '"k3"')
+        h.poll()
+        self.assertIsNotNone(h.keepalive)
+        self.state.jobs_reply = (204, None, None)
+        h.poll()
+        self.assertIsNone(h.keepalive)
+
+    def test_hello_optional_keys(self):
+        tvs = {"1": {"host": TV_HOST, "mac": TV_MAC, "kind": "fire"}, "2": {"host": "192.0.2.11"},
+               "3": {"host": "192.0.2.12"}}
+        h = self.make({"connect": ["ok", "refused"]}, tvs=tvs, rand=lambda: 0)
+        self.ka(h, busy=[3])
+        for _ in range(25):   # each TV due once (0, 100, 200 s)
+            h.keepalive_tick()
+            self.clock.t += 10
+        h.hello()
+        tvs_out = {t["device_id"]: t for t in self.state.hellos[-1]["tvs"]}
+        self.assertEqual(tvs_out[1]["detail"], "ok")
+        self.assertEqual(tvs_out[2]["detail"], "adb refused")
+        self.assertEqual(tvs_out[3]["skip"], "playing")
+        self.assertNotIn("detail", tvs_out[3])
+        self.assertNotIn("last_probe", tvs_out[3])
+        for t in tvs_out.values():
+            self.assertTrue(set(t) <= HELLO_KEYS)
+            self.assertIn(t.get("detail", "ok"), helper.PROBE_DETAILS)
+            self.assertIn(t.get("skip", "job"), helper.SKIP_REASONS)
+            self.assertTrue(t.get("last_probe") is None or isinstance(t["last_probe"], float))
+        raw = json.dumps(self.state.hellos) + self.logbuf.getvalue()
+        for bad in (TV_HOST, "192.0.2.11", "192.0.2.12", TV_MAC, "5555"):
+            self.assertNotIn(bad, raw)
+
+    def test_dry_run_zero_adb(self):
+        h = self.make(dry_run=True, tvs={"1": {"host": TV_HOST}, "2": {"host": "192.0.2.11", "keepalive": False}})
+        self.state.jobs_reply = (200, {"jobs": [], "config": ka_cfg(interval=10)}, '"d"')
+        h.run(max_iterations=50)
+        self.assertEqual(self.adb_calls(), [])
+        out = self.logbuf.getvalue()
+        self.assertEqual(out.count("dry-run: keepalive on, would check 1 TV(s) every 10 min"), 1)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "data", "state.json")))
+
+    def test_disable_clears_skip(self):
+        h = self.make(rand=lambda: 0)
+        self.ka(h, busy=[1])
+        h.keepalive_tick()
+        self.assertEqual(self.st(h)["skip"], "playing")
+        h.keepalive = None
+        h.keepalive_tick()
+        self.assertIsNone(self.st(h).get("skip"))
+        self.assertEqual(h._ka_due, {})
+        self.assertIn("keepalive off", self.logbuf.getvalue())
 
 
 if __name__ == "__main__":

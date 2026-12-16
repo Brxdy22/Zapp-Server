@@ -135,6 +135,17 @@ def is_media(path: str) -> bool:
     return path.startswith(MEDIA) or (path.startswith(MEDIA_VOD) and ("/play" in path or "/hls/" in path))
 
 
+BUSY_FOR = 120  # s: a device that fetched a stream piece this recently counts as playing (1.1-dev12 helper keepalive)
+
+
+def streaming(path: str) -> bool:
+    """1.1-dev12: a playlist / segment / progress request = the device is playing through Zapp (never logos/posters)."""
+    if path.startswith("/api/live/"):
+        return path.endswith((".m3u8", ".ts"))
+    return (path.startswith("/api/vod/src/") or path == "/api/playback"
+            or (path.startswith(MEDIA_VOD) and ("/play" in path or "/hls/" in path)))
+
+
 def _h(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
@@ -175,6 +186,7 @@ class Devices:
         self.by_hash = {}  # sha256 hex -> device id (the hot-path set)
         self.meta = {}  # id -> {"name", "created", "last_seen", "profile"}
         self.saved = {}  # id -> last_seen value in the DB
+        self.streamed = {}  # 1.1-dev12: id -> time of its last stream request (memory only; helper keepalive busy list)
         self.raw = {}  # id -> last raw X-Zapp-App / User-Agent bytes (skip the parse while unchanged)
         for i, name, h, created, seen, pid, app in conn.execute(
                 "SELECT id, name, hash, created, last_seen, profile_id, app FROM devices"):
@@ -249,6 +261,18 @@ class Devices:
             return
         self.saved[did] = now
         self._bg(self._write_seen, did, now)
+
+    def stream_seen(self, did, now=None):
+        """1.1-dev12: device did fetched a stream piece (one dict write per request)."""
+        if did in self.meta:
+            self.streamed[did] = now or time.time()
+
+    def busy(self, now=None) -> list:
+        """1.1-dev12: device ids that played through Zapp in the last BUSY_FOR s (the helper never probes them)."""
+        now = now or time.time()
+        for k in [k for k, t in self.streamed.items() if now - t >= BUSY_FOR or k not in self.meta]:
+            self.streamed.pop(k, None)
+        return sorted(self.streamed)
 
     @staticmethod
     def _bg(fn, *a):

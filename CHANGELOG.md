@@ -2,7 +2,28 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev11)
+## Unreleased (1.1-dev12)
+
+### 1.1-dev12: keep checking TV connections (ADB helper)
+
+#### Features
+- Settings > TVs and updates > ADB helper: new "Keep checking TV connections" (off by default). When on, the helper checks each TV every 5, 10, 15, 30 or 60 minutes, so "Reachable" and "last adb OK" stay fresh instead of only changing while a job runs.
+- A waiting "Update via helper" job starts as soon as a check finds its TV reachable again, instead of waiting for its next retry.
+- Optional quiet hours (server time, may cross midnight): no checks at all in that window.
+- The TV list in the pane now also shows "last checked" and a note when a check was skipped (quiet hours, playing through Zapp, another adb tool was using the TV, an update job was working on it) or why the TV did not answer (adb refused, no answer, adb not allowed yet, adb offline).
+
+#### Improvements
+- The setting reaches the helper on its normal job poll: no helper restart and no compose change. Saving changes it within about 15 seconds.
+- The helper keeps its last check results in its data folder and Zapp keeps the last values it heard, so the pane is filled after a restart of either.
+- Per TV `"keepalive": false` in the helper's tvs.json leaves that TV out of the checks.
+
+#### Notes and limits
+- A check only connects, reads the adb state and disconnects at once (Fire TV: also stops the helper's adb server). No commands, no key presses, no screen wake, no connection kept open. Each check is cut off after 6 seconds.
+- TVs that play through Zapp (live, movies, episodes, recordings in the last 2 minutes) are never checked. Zapp cannot see other apps on the TV: use quiet hours for the times you watch those.
+- Never more than one check per TV every 5 minutes; checks are spread out with random jitter, and a TV that does not answer is checked less often (2x, 4x, up to once an hour) until it answers again.
+- A TV that is in use by another adb tool (shared lock folder) or by a running helper job is skipped, never fought over.
+- A sleeping TV on Wi-Fi may still show "Not reachable"; that is normal.
+- Needs helper 1.1-dev12; older helpers ignore the setting. No database schema change; the TV app device API is unchanged.
 
 ### 1.1-dev11: TVs and updates in one place, scheduled TV update
 

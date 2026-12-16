@@ -4,7 +4,7 @@ Small container that installs Zapp TV app updates over network ADB, so you do no
 have to stand at the TV. It is **pull-based**: it publishes no ports. It polls your
 Zapp server over HTTPS for jobs and talks to the TVs on your LAN.
 
-Version: `1.1-dev9` (stdlib Python + `android-tools`).
+Version: `1.1-dev12` (stdlib Python + `android-tools`).
 
 ## What it does
 
@@ -54,8 +54,9 @@ sudo chown 1000:1000 adb-keys data          # container runs as uid 1000
 2. **TV list.** `cp tvs.example.json config/tvs.json` and edit. Keys are Zapp
    device ids (Zapp > Settings > Devices). Per TV: `host`, `port` (default 5555),
    `kind` (`android` or `fire`), optional `mac` and `broadcast` (directed broadcast
-   of the TV subnet, e.g. `192.0.2.255`; default `255.255.255.255`). The file is
-   re-read when it changes.
+   of the TV subnet, e.g. `192.0.2.255`; default `255.255.255.255`), optional
+   `keepalive` (`false` = never probe this TV, see below; default `true`). The
+   file is re-read when it changes.
 3. **ZAPP_URL** must be `https://...` (the helper exits otherwise). Redirects are
    never followed.
 4. **Network.** Plain bridge network with LAN reach to the TVs. Not a VPN/gluetun
@@ -70,10 +71,55 @@ sudo chown 1000:1000 adb-keys data          # container runs as uid 1000
    It polls, sends hello and logs what it would do. No adb, no WoL, no download, no
    status posts. Check `docker compose logs -f`. Then remove `--dry-run`.
 
+## Keep checking TV connections
+
+Optional. Turn it on in Zapp **Settings > TVs and updates > ADB helper** (interval
+5, 10, 15, 30 or 60 min, optional quiet hours). Zapp sends the setting with the
+job poll; old Zapp servers never send it, and then the helper never probes.
+
+What one check does, and nothing else: `adb connect`, `adb get-state`, then always
+`adb disconnect` (Fire TV: also `adb kill-server`). Hard limit 6 s. No shell, no
+key events, no install, no Wake-on-LAN, never wakes the screen, no connection is
+kept between checks. A check never counts as a job and posts no job status.
+
+A due check is **skipped** (and retried one interval later) when:
+- `quiet`: inside the quiet hours (Zapp server local time; may wrap midnight),
+- `playing`: the TV is playing through Zapp right now,
+- `in use`: the per-TV lock is held (a job or another adb host, e.g. an AerioTV
+  updater); the helper never waits for it,
+- `job`: a job is working on this TV right now (for Fire TV: any job, because
+  `kill-server` would cut it).
+
+Timing: never more than once per 5 min per TV, small random jitter (+0..20 %),
+TVs spread over the interval and at least 60 s apart. After a failed check
+(no route, refused, offline) the gap doubles (2x, 4x, ..., max 60 min) and resets
+on the next good check. `unauthorized` counts as reachable (no backoff).
+
+When a check finds a TV back online while an update job for it is waiting, the
+job tries at once instead of waiting out its backoff.
+
+Per TV opt-out: `"keepalive": false` in `tvs.json`.
+
+Honest limits:
+- Zapp only knows about playback through Zapp. TVs playing through other apps
+  (Netflix, AerioTV, ...) are invisible to it: set quiet hours for those times.
+  A check is only connect + get-state, but Fire TV allows one adb client at a time,
+  which is why the lock and `kill-server` exist.
+- A sleeping TV on Wi-Fi may still show "not reachable" until it wakes up.
+
+State: `/data/state.json` (0600, rewritten atomically) keeps per TV `reachable`,
+`last_adb_ok`, `last_probe`, `detail`, `skip` across restarts. Never hosts, IPs
+or MACs. Hello sends the same fields per TV (`last_probe`, `detail`, `skip` only
+when set). `detail` is one of `ok`, `adb refused`, `no route/timeout`,
+`unauthorized`, `offline`. Log: `keepalive tv=<id> <detail>`, only on changes.
+Dry run logs `dry-run: keepalive on, would check N TV(s) every X min` and makes no
+adb calls.
+
 ## Fire TV notes
 
 Fire OS accepts only one adb client at a time. The helper connects only while it
-works on a job, then runs `adb disconnect` and `adb kill-server`.
+works on a job or runs a connection check, then runs `adb disconnect` and
+`adb kill-server`.
 
 Per-TV lock: before touching a TV the helper takes an exclusive `flock` on
 `/data/locks/<host>.lock` (host with non `[A-Za-z0-9._-]` chars replaced by `_`;
@@ -99,8 +145,8 @@ HEALTHCHECK marks the container unhealthy if it is older than 90 s.
   Settings at any time. The `Authorization` header is only sent to the ZAPP_URL
   origin; every redirect is refused.
 - The APK must match the size and SHA-256 Zapp announced; anything else is deleted.
-- Hello reports only device id, reachable, last OK time and kind; never host, IP,
-  port or MAC.
+- Hello reports only device id, reachable, last OK time, kind and (if set) last
+  check time, check result and skip reason; never host, IP, port or MAC.
 - `./adb-keys` holds a private key that every authorized TV trusts. Keep it
   `0700`, back it up privately, never commit it (see `.gitignore`).
 
@@ -111,7 +157,7 @@ HEALTHCHECK marks the container unhealthy if it is older than 90 s.
 | `ZAPP_URL` | (required) | `https://` only |
 | `ZAPP_HELPER_TOKEN_FILE` | `/run/secrets/zapp_helper_token` | token file |
 | `TVS_FILE` | `/config/tvs.json` | TV list |
-| `DATA_DIR` | `/data` | heartbeat, tmp APKs |
+| `DATA_DIR` | `/data` | heartbeat, tmp APKs, state.json |
 | `LOCK_DIR` | `/data/locks` | per-TV locks |
 | `ADB` | `adb` | adb binary |
 

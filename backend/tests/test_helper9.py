@@ -407,7 +407,7 @@ class Jobs(Base):
     def test_admin_view(self):
         self.queue(self.did)
         v = self.web.get("/api/helper").json()
-        self.assertEqual(set(v), {"now", "token", "helper", "deadline_hours", "jobs"})
+        self.assertEqual(set(v), {"now", "token", "helper", "deadline_hours", "jobs", "keepalive", "busy"})
         self.assertEqual(v["deadline_hours"], 24)
         self.assertEqual(v["jobs"][0]["device_id"], self.did)
         self.assertEqual(self.web.get("/api/devices").json()["helper"]["token"], True)
