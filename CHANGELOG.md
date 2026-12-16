@@ -2,7 +2,15 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev13)
+## Unreleased (1.1-dev13 server, helper 1.1-dev14)
+
+### ADB helper 1.1-dev14: launch once after install
+
+#### Features
+- ADB helper: after a successful install, version check and check-in nudge, the helper starts the TV app once (clears Android's "stopped" state so the app can check in on its own), waits 2.5 s, then sends the TV back to Home. Only when the TV was idle at job start and is still idle; never on connection checks. A launch or Home failure is only logged; the job stays `installed`. Per TV opt-out in tvs.json: `"launch": false` (default on).
+
+#### Notes
+- Helper-only change; the Zapp server stays 1.1-dev13. Launch on real TVs is untested so far.
 
 ### 1.1-dev13: APK-only upload, GitHub release picker, helper check-in nudge
 

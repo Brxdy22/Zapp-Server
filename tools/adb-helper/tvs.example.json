@@ -1,6 +1,6 @@
 {
-  "_comment": "Keys are Zapp device ids (Settings > Devices). host/port = the TV's network ADB address. mac + broadcast are optional (best-effort Wake-on-LAN). keepalive: false = never run connection checks on this TV. nudge: false = no check-in broadcast after install (default true).",
+  "_comment": "Keys are Zapp device ids (Settings > Devices). host/port = the TV's network ADB address. mac + broadcast are optional (best-effort Wake-on-LAN). keepalive: false = never run connection checks on this TV. nudge: false = no check-in broadcast after install (default true). launch: false = no app launch + Home after install (default true).",
   "1": {"host": "192.0.2.10", "port": 5555, "kind": "android", "mac": "00:00:00:00:00:00", "broadcast": "192.0.2.255"},
   "2": {"host": "192.0.2.11", "port": 5555, "kind": "fire"},
-  "3": {"host": "192.0.2.12", "kind": "android", "keepalive": false, "nudge": true}
+  "3": {"host": "192.0.2.12", "kind": "android", "keepalive": false, "nudge": true, "launch": false}
 }

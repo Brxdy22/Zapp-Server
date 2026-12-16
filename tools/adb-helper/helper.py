@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1-dev13"
+VERSION = "1.1-dev14"
 PACKAGE = "com.brxdy22.zapp"
 USER_AGENT = "zapp-adb-helper/" + VERSION
 
@@ -63,6 +63,14 @@ NUDGE_COMPONENT = PACKAGE + "/.UpdatedReceiver"
 NUDGE_ACTIONS = ("android.intent.action.MY_PACKAGE_REPLACED", "android.intent.action.BOOT_COMPLETED")
 NUDGE_BUDGET = 5.0       # s total for both tries
 NUDGE_DENIED = ("permission denial", "not allowed", "securityexception", "security exception")
+
+# one launch after a verified install (clears Android's "stopped" state), then back to Home.
+# Explicit exported launcher activity: same command on Android TV 10, Google TV 14 and Fire OS 6.
+LAUNCH_COMPONENT = PACKAGE + "/.MainActivity"
+LAUNCH_BUDGET = 8.0      # s for `am start`
+LAUNCH_SETTLE = 2.5      # s between launch and HOME
+HOME_BUDGET = 5.0        # s for `input keyevent KEYCODE_HOME`
+LAUNCH_ERRORS = ("error", "exception", "permission denial", "not allowed")
 
 NET_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException, ValueError)
 
@@ -171,10 +179,10 @@ _MAC_RE = re.compile(r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}
 
 
 class Tv:
-    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive", "nudge")
+    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive", "nudge", "launch")
 
     def __init__(self, device_id, host, port=5555, mac=None, kind="android", broadcast=None, keepalive=True,
-                 nudge=True):
+                 nudge=True, launch=True):
         self.device_id = device_id
         self.host = host
         self.port = port
@@ -183,6 +191,7 @@ class Tv:
         self.broadcast = broadcast
         self.keepalive = keepalive
         self.nudge = nudge
+        self.launch = launch
 
     @property
     def serial(self):
@@ -211,7 +220,7 @@ def parse_tvs(data):
         if not isinstance(entry, dict):
             warnings.append(label + ": must be an object")
             continue
-        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive", "nudge"}
+        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive", "nudge", "launch"}
         if unknown:
             warnings.append(label + ": unknown keys ignored: " + ", ".join(sorted(k[:20] for k in unknown)))
         host = entry.get("host")
@@ -245,7 +254,11 @@ def parse_tvs(data):
         if not isinstance(nudge, bool):
             warnings.append(label + ": nudge must be true or false (using true)")
             nudge = True
-        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive, nudge)
+        launch = entry.get("launch", True)
+        if not isinstance(launch, bool):
+            warnings.append(label + ": launch must be true or false (using true)")
+            launch = True
+        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive, nudge, launch)
     return tvs, warnings
 
 
@@ -985,6 +998,7 @@ class Helper:
                 return "done", None
             self.final(job, "installed", name)
             self.nudge(job, tv)
+            self.launch(job, tv)
             return "done", None
         except FinalFail as e:
             self.final(job, "failed", e.detail)
@@ -1062,7 +1076,7 @@ class Helper:
     def nudge(self, job, tv):
         """Best-effort check-in nudge: `am broadcast` to the app's UpdatedReceiver (explicit component).
         MY_PACKAGE_REPLACED first; on denial/failure one try with BOOT_COMPLETED. Never starts an
-        activity, never sends keys. Never raises, never changes the job result. One log line."""
+        activity, never sends keys (that is launch()). Never raises, never changes the job result."""
         try:
             if not tv.nudge or self.dry_run:
                 return
@@ -1094,6 +1108,41 @@ class Helper:
                 pass
 
     # ---- keepalive (reachability probe)
+    def launch(self, job, tv):
+        """Best-effort: start the app once (clears the "stopped" state a fresh install leaves), wait
+        LAUNCH_SETTLE, then KEYCODE_HOME. Only runs from _attempt after installed + versionName verify,
+        so the TV was idle at job start; re-checks media_session first and skips if something plays now.
+        Never raises, never changes the job result. One log line."""
+        try:
+            if not tv.launch or self.dry_run:
+                return
+            serial = tv.serial
+            rc, out = self.adb.run("-s", serial, "shell", "dumpsys", "media_session", timeout=15)
+            if rc != 0 or media_busy(out):
+                self.jlog(job, "launch skipped (TV busy)")
+                return
+            rc, out = self.adb.run("-s", serial, "shell", "am", "start", "-n", LAUNCH_COMPONENT,
+                                   "-a", "android.intent.action.MAIN",
+                                   "-c", "android.intent.category.LAUNCHER", timeout=LAUNCH_BUDGET)
+            low = (out or "").lower()
+            if rc == 124 and low.strip() == "timeout":
+                result = "timeout"
+            elif rc != 0 or any(e in low for e in LAUNCH_ERRORS):
+                self.jlog(job, "launch failed")
+                return
+            else:
+                result = "ok"
+            self.clock.sleep(LAUNCH_SETTLE)
+            rc, out = self.adb.run("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME",
+                                   timeout=HOME_BUDGET)
+            home = "ok" if rc == 0 and not any(e in (out or "").lower() for e in LAUNCH_ERRORS) else "failed"
+            self.jlog(job, "launch %s home %s" % (result, home))
+        except Exception as e:  # noqa: BLE001 - launch must never hurt the job
+            try:
+                self.jlog(job, "launch failed (%s)" % type(e).__name__)
+            except Exception:  # noqa: BLE001
+                pass
+
     def probe(self, tv):
         """connect + get-state, then always disconnect (fire: kill-server). Nothing else.
         Returns a PROBE_DETAILS value, or None if the per-TV lock is held by anyone."""

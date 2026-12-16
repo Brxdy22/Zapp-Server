@@ -4,7 +4,7 @@ Small container that installs Zapp TV app updates over network ADB, so you do no
 have to stand at the TV. It is **pull-based**: it publishes no ports. It polls your
 Zapp server over HTTPS for jobs and talks to the TVs on your LAN.
 
-Version: `1.1-dev13` (stdlib Python + `android-tools`).
+Version: `1.1-dev14` (stdlib Python + `android-tools`).
 
 ## What it does
 
@@ -21,13 +21,15 @@ Version: `1.1-dev13` (stdlib Python + `android-tools`).
    the job: `adb not authorized`).
 6. **Idle gate:** if any media session is playing (`dumpsys media_session`), the
    TV counts as busy. The helper waits and re-checks (`waiting-for-tv`, detail
-   `TV busy`). It never sends key events and never wakes the screen.
+   `TV busy`). It never wakes the screen; the only key event is the post-install
+   `KEYCODE_HOME` (step 8).
 7. Downloads the APK from Zapp to `/data/tmp`, checks size, SHA-256 and ZIP magic
    (any mismatch: file deleted, job failed).
 8. `adb install -r` (keeps app data), then checks the installed `versionName`
    equals the target. Reports `installed` or `failed`.
-   After `installed` only: one best-effort check-in nudge (see below).
-9. Always (also if the nudge hangs or errors): temp APK deleted, `adb disconnect`; on Fire TV also `adb kill-server`.
+   After `installed` only: one best-effort check-in nudge, then one app launch +
+   Home (see below).
+9. Always (also if the nudge or launch hangs or errors): temp APK deleted, `adb disconnect`; on Fire TV also `adb kill-server`.
 
 If the deadline passes: `failed` with `TV never came online` (or `TV busy until
 deadline`). A cancel in Zapp stops the job within ~5 s.
@@ -57,7 +59,8 @@ sudo chown 1000:1000 adb-keys data          # container runs as uid 1000
    `kind` (`android` or `fire`), optional `mac` and `broadcast` (directed broadcast
    of the TV subnet, e.g. `192.0.2.255`; default `255.255.255.255`), optional
    `keepalive` (`false` = never probe this TV, see below; default `true`),
-   optional `nudge` (`false` = no check-in nudge after install; default `true`). The
+   optional `nudge` (`false` = no check-in nudge after install; default `true`),
+   optional `launch` (`false` = no app launch + Home after install; default `true`). The
    file is re-read when it changes.
 3. **ZAPP_URL** must be `https://...` (the helper exits otherwise). Redirects are
    never followed.
@@ -138,6 +141,28 @@ Both actions are protected broadcasts, so Android may refuse them from the adb
 shell user. It is best effort, **untested on Sony**, and may simply not work. It
 never changes the job result. Log: `job=<id> tv=<id> nudge <ok|denied|failed|timeout>
 action=<MY_PACKAGE_REPLACED|BOOT_COMPLETED>`. Per TV opt-out: `"nudge": false`.
+
+## Launch after install (best effort)
+
+A fresh `adb install` leaves the app in Android's "stopped" state: no receivers,
+no background check-in until a person opens it. So after a **successful install
+and versionName check** (and after the nudge) the helper starts the app once and
+returns the TV to Home, still before the disconnect:
+
+```
+adb -s <serial> shell dumpsys media_session          # idle re-check; busy now = skip
+adb -s <serial> shell am start -n com.brxdy22.zapp/.MainActivity -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+# wait 2.5 s
+adb -s <serial> shell input keyevent KEYCODE_HOME
+```
+
+Explicit exported launcher activity, so the same command works on Android TV,
+Google TV and Fire OS (no `monkey`). Only runs when the TV was idle at job start
+(the idle gate) and is still idle; never after a failed install/check, never on
+connection checks, never in dry run. If `am start` errors, no Home is sent. Any
+failure is only logged and never changes the job result (`installed` stays).
+Log: `job=<id> tv=<id> launch <ok|timeout> home <ok|failed>`, `launch failed`,
+or `launch skipped (TV busy)`. Per TV opt-out: `"launch": false`.
 
 ## Fire TV notes
 

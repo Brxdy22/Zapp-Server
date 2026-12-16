@@ -100,6 +100,19 @@ def main():
             sys.exit(1)
         else:
             err, rc = "error: closed\n", 1
+    elif cmd == "shell" and args[1:3] == ["am", "start"]:
+        v = nxt("start", "ok")
+        if v == "ok":
+            out = "Starting: Intent { act=android.intent.action.MAIN cmp=%s }\n" % args[4]
+        elif v == "missing":
+            out = "Starting: Intent { cmp=%s }\n" % args[4]
+            err = "Error type 3\nError: Activity class {%s} does not exist.\n" % args[4]
+        else:
+            err, rc = "error: closed\n", 1
+    elif cmd == "shell" and args[1:3] == ["input", "keyevent"]:
+        v = nxt("key", "ok")
+        if v != "ok":
+            err, rc = "error: closed\n", 1
     elif cmd == "shell":
         out = ""
     elif cmd == "install":

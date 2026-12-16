@@ -283,10 +283,12 @@ class TestJobs(Base):
         self.assertEqual(self.tmp_apks(), [])
         self.assertTrue(h.tv_state[1]["reachable"])
         self.assertIsInstance(h.tv_state[1]["last_adb_ok"], float)
-        # never key events / wake
+        # never wake keys; the only key event is the post-launch HOME
+        keys = [c["args"] for c in calls if "keyevent" in c["args"]]
+        self.assertEqual(keys, [HOME_ARGV])
         for c in calls:
-            self.assertNotIn("input", c["args"])
-            self.assertNotIn("keyevent", " ".join(c["args"]))
+            for bad in ("WAKEUP", "POWER", "monkey"):
+                self.assertNotIn(bad, " ".join(c["args"]))
         # auth header only to the Zapp host, UA set
         for _, _, hdrs, _ in self.state.requests:
             self.assertEqual(hdrs.get("Authorization"), "Bearer " + TOKEN)
@@ -1042,6 +1044,11 @@ MPR = "android.intent.action.MY_PACKAGE_REPLACED"
 BOOT = "android.intent.action.BOOT_COMPLETED"
 
 
+HOME_ARGV = ["shell", "input", "keyevent", "KEYCODE_HOME"]
+START_ARGV = ["shell", "am", "start", "-n", "com.brxdy22.zapp/.MainActivity", "-a", "android.intent.action.MAIN",
+              "-c", "android.intent.category.LAUNCHER"]
+
+
 def bc_argv(action):
     return ["shell", "am", "broadcast", "-n", "com.brxdy22.zapp/.UpdatedReceiver", "-a", action]
 
@@ -1051,7 +1058,7 @@ class TestNudge(Base):
         return [c for c in self.adb_calls() if c["args"][:3] == ["shell", "am", "broadcast"]]
 
     def test_ok_after_verify_before_disconnect(self):
-        h = self.make()
+        h = self.make(tvs={"1": {"host": TV_HOST, "launch": False}})
         self.run_job(h, job_json())
         self.assertEqual(self.states(), ["queued", "installing", "installed"])
         calls = self.adb_calls()
@@ -1166,6 +1173,129 @@ class TestNudge(Base):
         h = self.make(dry_run=True)
         self.run_job(h, job_json())
         h.nudge(helper.Job(job_json(jid=9)), h.tvs[1])
+        self.assertEqual(self.adb_calls(), [])
+
+
+class TestLaunch(Base):
+    def argv(self):
+        return [c["args"] for c in self.adb_calls()]
+
+    def starts(self):
+        return [a for a in self.argv() if a[:3] == ["shell", "am", "start"]]
+
+    def keys(self):
+        return [a for a in self.argv() if a[:3] == ["shell", "input", "keyevent"]]
+
+    def test_launch_after_verify_and_nudge_then_home(self):
+        h = self.make()
+        t0 = self.clock.t
+        self.run_job(h, job_json())
+        self.assertEqual(self.states(), ["queued", "installing", "installed"])
+        args = self.argv()
+        i_pkg = max(i for i, a in enumerate(args) if a[1:3] == ["dumpsys", "package"])
+        i_bc = max(i for i, a in enumerate(args) if a[:3] == ["shell", "am", "broadcast"])
+        i_st = args.index(START_ARGV)
+        i_home = args.index(HOME_ARGV)
+        i_dc = args.index(["disconnect", SERIAL])
+        self.assertTrue(i_pkg < i_bc < i_st < i_home < i_dc)
+        self.assertEqual(args[i_st - 1], ["shell", "dumpsys", "media_session"])   # idle re-check
+        self.assertEqual(len(self.starts()), 1)
+        self.assertEqual(len(self.keys()), 1)
+        self.assertGreaterEqual(self.clock.t - t0, helper.LAUNCH_SETTLE)
+        self.assertEqual(self.adb_calls()[i_st]["serial"], SERIAL)
+        self.assertIn("launch ok home ok", self.logbuf.getvalue())
+        self.assertEqual(self.cmds()[-1], "disconnect")
+
+    def test_launch_error_does_not_fail_job_no_home(self):
+        tvs = {"1": {"host": TV_HOST, "kind": "fire"}}
+        h = self.make({"start": "missing"}, tvs=tvs)
+        self.run_job(h, job_json())
+        self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+        self.assertEqual(self.states().count("installed"), 1)
+        self.assertEqual(len(self.starts()), 1)
+        self.assertEqual(self.keys(), [])
+        self.assertIn("launch failed", self.logbuf.getvalue())
+        self.assertEqual(self.cmds()[-2:], ["disconnect", "kill-server"])
+
+    def test_launch_rc_error_and_home_error_still_installed(self):
+        h = self.make({"start": "closed"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertEqual(self.keys(), [])
+        h2 = self.make({"key": "closed"})
+        self.run_job(h2, job_json(jid=2))
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertIn("launch ok home failed", self.logbuf.getvalue())
+
+    def test_launch_raise_still_disconnects(self):
+        tvs = {"1": {"host": TV_HOST, "kind": "fire"}}
+        h = self.make(tvs=tvs)
+        orig = h.adb.run
+
+        def run(*args, **kw):
+            if args[2:5] == ("shell", "am", "start"):
+                raise RuntimeError("adb crashed")
+            return orig(*args, **kw)
+        h.adb.run = run
+        self.run_job(h, job_json())
+        self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+        self.assertEqual(self.cmds()[-2:], ["disconnect", "kill-server"])
+        self.assertIn("launch failed (RuntimeError)", self.logbuf.getvalue())
+
+    def test_skipped_if_tv_busy_now(self):
+        h = self.make({"media": ["idle", "playing"]})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertEqual(self.starts(), [])
+        self.assertEqual(self.keys(), [])
+        self.assertIn("launch skipped (TV busy)", self.logbuf.getvalue())
+
+    def test_opt_out(self):
+        h = self.make(tvs={"1": {"host": TV_HOST, "launch": False}})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertEqual(self.starts(), [])
+        self.assertEqual(self.keys(), [])
+        self.assertNotIn("launch", self.logbuf.getvalue())
+        self.assertEqual(len([a for a in self.argv() if a[1:3] == ["dumpsys", "media_session"]]), 1)
+
+    def test_parse_flag(self):
+        tvs, warns = helper.parse_tvs({"1": {"host": TV_HOST}, "2": {"host": TV_HOST, "launch": False},
+                                       "3": {"host": TV_HOST, "launch": 0}})
+        self.assertEqual((tvs[1].launch, tvs[2].launch, tvs[3].launch), (True, False, True))
+        self.assertEqual(len(warns), 1)
+        self.assertIn("launch", warns[0])
+
+    def test_not_after_failed_install(self):
+        h = self.make({"install": "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "failed")
+        self.assertEqual((self.starts(), self.keys()), ([], []))
+
+    def test_not_after_failed_verify(self):
+        h = self.make({"version_name": "1.0"})
+        self.run_job(h, job_json())
+        self.assertEqual((self.starts(), self.keys()), ([], []))
+
+    def test_not_when_busy_at_job_start(self):
+        h = self.make({"media": "playing"})
+        job = helper.Job(job_json())
+        h.jobs[job.id] = job
+        self.assertEqual(h.attempt(job, h.tvs[1]), ("busy", "TV busy"))
+        self.assertEqual((self.starts(), self.keys()), ([], []))
+        self.assertNotIn("install", self.cmds())
+
+    def test_never_on_probe(self):
+        h = self.make(rand=lambda: 0)
+        h.keepalive = helper.parse_keepalive(ka_cfg())
+        h.keepalive_tick()
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect"])
+        self.assertEqual((self.starts(), self.keys()), ([], []))
+
+    def test_dry_run_zero_adb(self):
+        h = self.make(dry_run=True)
+        self.run_job(h, job_json())
+        h.launch(helper.Job(job_json(jid=9)), h.tvs[1])
         self.assertEqual(self.adb_calls(), [])
 
 
