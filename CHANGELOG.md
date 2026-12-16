@@ -2,7 +2,19 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev9)
+## Unreleased (1.1-dev10)
+
+### 1.1-dev10: easier TV app upload form
+
+#### Improvements
+- Settings > TV app > Upload APK: the version name and version code boxes now have visible labels with examples (e.g. 1.2, e.g. 34) instead of placeholders only.
+- Picking `zapp-tv-<version>.apk` fills the version name from the file name (a `v` prefix is fine). Other file names leave the box as it is.
+- New optional "Version file" picker for the release's `zapp-tv-<version>.json`: it fills both boxes and says "Filled from zapp-tv-1.2.json". The APK picker also takes both files at once. The file is read in the browser (2 KB max) and never uploaded; a broken or wrong file is ignored with a clear message. If its version differs from the APK file name, a warning says so.
+- Errors now name the wrong box and mark it (red border, screen readers told): "Version name looks like 1.2 or 1.2.1", "Version code is a whole number like 34". Spaces and a leading `v` are cleaned up before the check (v1.2 becomes 1.2).
+- When the boxes look swapped (a plain number as the name, a dotted version as the code), a "Swap" button fixes it in one click.
+
+#### Notes and limits
+- Server checks are unchanged and still strict. No database or API change.
 
 ### 1.1-dev9: ADB helper (install TV app updates over adb from a small LAN container)
 

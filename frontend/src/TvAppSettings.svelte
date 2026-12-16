@@ -7,7 +7,9 @@
   // (POST /api/tvapp/check, one request, no polling) and the last check line; manual upload stays as fallback.
   import { t } from './i18n.svelte.js';
   // 1.1-dev7: Install approval (Settings tvAppApprove on/off): TVs 1.1.1+ wait for Approve install in Devices.
-  import { okVersion, okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, APPROVE_MODES, okRepo, lastKey } from './tvapp.js';
+  import { okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, APPROVE_MODES, okRepo, lastKey } from './tvapp.js';
+  // 1.1-dev10: labelled boxes, prefill from zapp-tv-<ver>.apk / .json, per-field errors, Swap hint (tvupload.js)
+  import { normVer, normCode, verFromName, splitPick, readMeta, fieldErrs, swapped, short } from './tvupload.js';
 
   let cur = $state(undefined); // undefined while loading, null when none stored
   let prev = $state(null);
@@ -19,6 +21,12 @@
   let bad = $state(false);
   let arm = $state(false); // Remove confirm
   let fileEl;
+  let metaEl;
+  let vnEl;
+  let vcEl;
+  let err = $state({ ver: '', code: '' }); // per-field i18n keys ('' = fine)
+  let metaSeq = 0; // only the newest version file read may fill the boxes
+  let apkVer = ''; // version from the picked APK's file name
   let xhr = null;
   let auto = $state(null); // {mode, repo, last, running} from GET /api/tvapp
   let repo = $state('');
@@ -129,16 +137,61 @@
     msg = t(k, p);
   };
 
+  const note = (k, p, b = false) => {
+    msg = t(k, p); // "Filled from ..." / version file problems share the form's status line
+    bad = b;
+  };
+
+  // APK picker (also takes the .json when both are picked together)
+  function pickApk(e) {
+    const { apk, meta } = splitPick(e.currentTarget.files);
+    file = apk;
+    apkVer = apk ? verFromName(apk.name) : '';
+    msg = '';
+    bad = false;
+    if (meta) return loadMeta(meta);
+    if (apkVer) {
+      ver = apkVer;
+      err.ver = '';
+      note('tvapp.filledName', { f: short(apk.name) });
+    }
+  }
+
+  // version file (zapp-tv-<ver>.json): read here only, never uploaded
+  async function loadMeta(f) {
+    const my = ++metaSeq;
+    if (!f) return;
+    const r = await readMeta(f);
+    if (my !== metaSeq) return;
+    if (!r.ok) return note(r.key, { f: short(f.name) }, true);
+    ver = r.name;
+    code = String(r.code);
+    err = { ver: '', code: '' };
+    if (apkVer && apkVer !== r.name) note('tvapp.mismatch', { a: r.name, b: apkVer }, true);
+    else note('tvapp.filled', { f: short(f.name) });
+  }
+
+  function swap() {
+    [ver, code] = [normVer(code), normCode(ver)];
+    err = { ver: '', code: '' };
+  }
+
   function upload(e) {
     e.preventDefault();
     if (pct >= 0) return;
-    const n = okCode(code);
     if (!okApk(file)) return fail(file && file.size > MAX_APK ? 'tvapp.errBig' : 'tvapp.errFile');
-    if (!okVersion(ver)) return fail('tvapp.errVer');
-    if (n == null) return fail('tvapp.errCode');
+    ver = normVer(ver);
+    code = normCode(code);
+    err = fieldErrs(ver, code);
+    if (err.ver || err.code) {
+      msg = '';
+      (err.ver ? vnEl : vcEl)?.focus();
+      return;
+    }
+    const n = okCode(code);
     if (cur && n < cur.versionCode) return fail('tvapp.errOlder');
     const fd = new FormData();
-    fd.append('versionName', ver.trim());
+    fd.append('versionName', ver);
     fd.append('versionCode', String(n));
     fd.append('file', file);
     msg = '';
@@ -156,10 +209,12 @@
       } catch {}
       if (x.status === 200) {
         set(j);
-        msg = t('tvapp.uploaded', { v: j?.current?.versionName || ver.trim() });
-        ver = code = '';
+        msg = t('tvapp.uploaded', { v: j?.current?.versionName || ver });
+        ver = code = apkVer = '';
         file = null;
+        metaSeq++;
         if (fileEl) fileEl.value = '';
+        if (metaEl) metaEl.value = '';
         changed();
       } else fail(...uploadErr(x.status, j));
     };
@@ -187,6 +242,7 @@
   }
 
   const lk = $derived(lastKey(auto?.last));
+  const swp = $derived(swapped(ver, code));
   const when = (s) => (s ? new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 </script>
 
@@ -248,17 +304,31 @@
   {/if}
   <div class="row col">
     <b>{t('tvapp.upload')}</b>
-    <form onsubmit={upload}>
-      <input bind:this={fileEl} type="file" accept=".apk,application/vnd.android.package-archive" aria-label={t('tvapp.file')}
-        disabled={pct >= 0} onchange={(e) => (file = e.currentTarget.files?.[0] || null)} />
-      <input class="vn" aria-label={t('tvapp.versionName')} placeholder={t('tvapp.versionName')} maxlength="19" autocomplete="off"
-        spellcheck="false" bind:value={ver} disabled={pct >= 0} />
-      <input class="vc" type="number" min="1" step="1" inputmode="numeric" aria-label={t('tvapp.versionCode')}
-        placeholder={t('tvapp.versionCode')} bind:value={code} disabled={pct >= 0} />
+    <form onsubmit={upload} novalidate>
+      <label class="fld wide"><span>{t('tvapp.file')}</span>
+        <input bind:this={fileEl} type="file" accept=".apk,application/vnd.android.package-archive,.json" multiple
+          disabled={pct >= 0} onchange={pickApk} /></label>
+      <label class="fld wide"><span>{t('tvapp.metaFile')}</span>
+        <input bind:this={metaEl} type="file" accept=".json,application/json" disabled={pct >= 0} aria-describedby="tvapp-meta-hint"
+          onchange={(e) => loadMeta(e.currentTarget.files?.[0])} /></label>
+      <small id="tvapp-meta-hint" class="wide">{t('tvapp.metaHint')}</small>
+      <label class="fld"><span>{t('tvapp.versionName')}</span>
+        <input bind:this={vnEl} class="vn" placeholder={t('tvapp.verPh')} maxlength="19" autocomplete="off" spellcheck="false"
+          bind:value={ver} disabled={pct >= 0} aria-invalid={!!err.ver} aria-describedby={err.ver ? 'tvapp-vn-err' : undefined}
+          oninput={() => (err.ver = '')} /></label>
+      <label class="fld"><span>{t('tvapp.versionCode')}</span>
+        <input bind:this={vcEl} class="vc" inputmode="numeric" placeholder={t('tvapp.codePh')} maxlength="19" autocomplete="off"
+          spellcheck="false" bind:value={code} disabled={pct >= 0} aria-invalid={!!err.code}
+          aria-describedby={err.code ? 'tvapp-vc-err' : undefined} oninput={() => (err.code = '')} /></label>
       <button class="btn pri" type="submit" disabled={pct >= 0 || !file}>
         {pct >= 0 ? t('tvapp.uploading', { pct }) : t('tvapp.uploadBtn')}
       </button>
     </form>
+    {#if err.ver}<small id="tvapp-vn-err" class="bad">{t(err.ver)}</small>{/if}
+    {#if err.code}<small id="tvapp-vc-err" class="bad">{t(err.code)}</small>{/if}
+    {#if swp && pct < 0}
+      <div class="line"><small>{t('tvapp.swapHint')}</small><button class="btn" type="button" onclick={swap}>{t('tvapp.swap')}</button></div>
+    {/if}
     {#if pct >= 0}<progress max="100" value={pct}></progress>{/if}
     <small>{t('tvapp.note')}</small>
     <p class="msg" class:bad role="status">{msg}</p>
@@ -344,6 +414,22 @@
   input.vc {
     width: 9em;
   }
+  input[aria-invalid='true'] {
+    border-color: #ff8a80;
+  }
+  .fld {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .wide {
+    width: 100%;
+  }
+  form .btn.pri {
+    align-self: flex-end;
+  }
   .line {
     display: flex;
     flex-wrap: wrap;
@@ -424,5 +510,8 @@
   :global(html.light) .msg.bad,
   :global(html.light) small.bad {
     color: #bf2727;
+  }
+  :global(html.light) input[aria-invalid='true'] {
+    border-color: #bf2727;
   }
 </style>

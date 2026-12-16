@@ -106,3 +106,26 @@ test('1.1-dev5 GitHub fetch helpers: repo rule, modes, last check line', async (
   const card = readFileSync(new URL('./TvAppSettings.svelte', import.meta.url), 'utf8');
   assert.match(card, /fetch\('\/api\/tvapp\/check', \{ method: 'POST' \}\)/);
 });
+
+test('1.1-dev10 upload form: labelled boxes, per-field errors, version file read locally, never uploaded', () => {
+  const card = readFileSync(new URL('./TvAppSettings.svelte', import.meta.url), 'utf8');
+  assert.match(card, /from '\.\/tvupload\.js'/);
+  // visible labels (not just placeholders); code box is text so "1.2" / "v34" reach the checks instead of vanishing
+  assert.match(card, /<label class="fld"><span>\{t\('tvapp\.versionName'\)\}<\/span>/);
+  assert.match(card, /<label class="fld"><span>\{t\('tvapp\.versionCode'\)\}<\/span>/);
+  assert.ok(!/type="number"/.test(card), 'code box is not type=number');
+  assert.match(card, /aria-invalid=\{!!err\.ver\} aria-describedby=\{err\.ver \? 'tvapp-vn-err'/);
+  assert.match(card, /aria-invalid=\{!!err\.code\}/);
+  assert.match(card, /id="tvapp-vn-err"/);
+  assert.match(card, /id="tvapp-vc-err"/);
+  assert.match(card, /input\[aria-invalid='true'\]/);
+  // normalised before checks, FormData only carries name, code and the APK
+  assert.match(card, /ver = normVer\(ver\);\s*code = normCode\(code\);\s*err = fieldErrs\(ver, code\);/);
+  const fd = [...card.matchAll(/fd\.append\('(\w+)'/g)].map((m) => m[1]);
+  assert.deepEqual(fd, ['versionName', 'versionCode', 'file']);
+  assert.match(card, /accept="\.json,application\/json"/);
+  assert.match(card, /onclick=\{swap\}>\{t\('tvapp\.swap'\)\}/);
+  // the shared tvapp.js (also in Devices) does not carry the form helpers
+  const lib = readFileSync(new URL('./tvapp.js', import.meta.url), 'utf8');
+  assert.ok(!/parseMeta|verFromName/.test(lib));
+});
