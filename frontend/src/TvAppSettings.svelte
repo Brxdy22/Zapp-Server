@@ -10,6 +10,8 @@
   import { okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, APPROVE_MODES, okRepo, lastKey } from './tvapp.js';
   // 1.1-dev10: labelled boxes, prefill from zapp-tv-<ver>.apk / .json, per-field errors, Swap hint (tvupload.js)
   import { normVer, normCode, verFromName, splitPick, readMeta, fieldErrs, swapped, short } from './tvupload.js';
+  // 1.1-dev11: pane "App updates" of Settings > TVs and updates (no card / heading of its own) + scheduled update
+  import TvSchedule from './TvSchedule.svelte';
 
   let cur = $state(undefined); // undefined while loading, null when none stored
   let prev = $state(null);
@@ -33,6 +35,7 @@
   let checking = $state(false);
   let amsg = $state('');
   let abad = $state(false);
+  let sched = $state(null); // 1.1-dev11 {schedule, next_run, last_run} from GET /api/tvapp (null: old server)
 
   const set = (j) => {
     cur = j?.current || null;
@@ -41,6 +44,7 @@
       auto = j.auto;
       repo = j.auto.repo || '';
     }
+    if (j && 'schedule' in j) sched = { schedule: j.schedule, next_run: j.next_run ?? null, last_run: j.last_run ?? null };
   };
   const afail = (k, p) => {
     abad = true;
@@ -122,7 +126,9 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       set(j);
+      return j;
     } catch (e) {
+      if (cur !== undefined) throw e; // a reload (schedule save): the caller reports it
       cur = null;
       bad = true;
       msg = t('common.failed', { error: e.message || e });
@@ -251,8 +257,7 @@
   <small>{t('tvapp.info', { size: fmtSize(a.size), sha: shortSha(a.sha256), date: when(a.uploaded) })}</small>
 {/snippet}
 
-<section aria-labelledby="tvapp-h">
-  <h2 id="tvapp-h">{t('tvapp.title')}</h2>
+<div class="emb">
   <div class="row col">
     <small>{t('tvapp.hint')}</small>
     {#if cur === undefined}
@@ -302,6 +307,7 @@
       <p class="msg" class:bad={abad} role="status">{amsg}</p>
     </div>
   {/if}
+  {#if sched}<TvSchedule data={sched} reload={load} />{/if}
   <div class="row col">
     <b>{t('tvapp.upload')}</b>
     <form onsubmit={upload} novalidate>
@@ -344,24 +350,10 @@
       {/if}
     </div>
   {/if}
-</section>
+</div>
 
 <style>
-  /* same look as Devices.svelte / Settings.svelte (scoped styles) */
-  section {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 4px 16px;
-    margin-bottom: 18px;
-  }
-  h2 {
-    margin: 12px 0 4px;
-    font-size: 0.8rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
+  /* 1.1-dev11: a pane of Settings > TVs and updates (TvsSection.svelte draws the card and the tab heading) */
   small {
     color: var(--muted);
     font-size: 0.8rem;

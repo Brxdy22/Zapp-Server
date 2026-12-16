@@ -2,7 +2,25 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev10)
+## Unreleased (1.1-dev11)
+
+### 1.1-dev11: TVs and updates in one place, scheduled TV update
+
+#### Features
+- Scheduled TV update (Settings > TVs and updates > App updates): off, every day or on chosen days at a set time (server time, shown next to the box). At that time every TV with an older app than the stored one is asked to update. "How": best way for each TV (a TV that was on in the last 15 minutes is asked through its app, otherwise the ADB helper installs it if it is connected and knows the TV, otherwise the TV updates the next time Zapp TV opens), always through the TV app, or always through the ADB helper.
+- "Approve automatically" (on by default) lets scheduled updates install without waiting for Approve install. Sony and Fire TV may still show Android's own confirm screen. Updates started by hand keep the Install approval setting.
+- "Run now" picks the same TVs right away. The pane shows the next run and what the last run did (how many TVs were asked, by which way, and why others were skipped).
+
+#### Improvements
+- New Settings section "TVs and updates" between Accounts and services and Profiles and access. It holds everything about TVs in one card with three tabs: TVs (paired TVs with versions, last seen, per-TV Update / Update via helper / Approve / Cancel, progress, Update all, and a "Pair a TV" button that opens the pair form in place), App updates (stored app, GitHub, install approval, schedule, upload) and ADB helper. A line above the tabs sums it up: how many TVs, how many up to date, helper state and the next scheduled update.
+- Tabs work with the keyboard (arrow keys, Home, End), remember the last one in this browser tab, and each tab loads only when first opened.
+- The section is for admins on the web only; TVs, kid profiles and other users do not see it (as before for the TV app and helper cards).
+
+#### Notes and limits
+- A scheduled slot runs once, also across restarts. If Zapp was down at that time it runs once on start when the time passed less than 6 hours ago; older missed slots are skipped. Saving a schedule never fires for a time that already passed today.
+- TVs whose last update failed less than an hour ago and TVs that are already updating are left alone. Nothing new polls: the server checks the clock every 45 seconds.
+- Zapp still never reaches a TV: a TV that is off only updates when it opens Zapp TV or when the ADB helper reaches it.
+- No database schema change (state in the existing meta table). The TV app device API is unchanged.
 
 ### 1.1-dev10: easier TV app upload form
 

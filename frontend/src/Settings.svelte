@@ -188,15 +188,17 @@
     };
   });
   // ---------- section index ----------
-  const GROUPS = ['play', 'content', 'look', 'services', 'people', 'system'];
-  // only `services` can be empty (non-admin, TV, kid): no index button and no group then, so jump() never lands on
-  // an empty group. Same conditions as the cards in it (Trakt, online subtitles, providers, EPG offset, channel profile)
+  const GROUPS = ['play', 'content', 'look', 'services', 'tvs', 'people', 'system'];
+  // only `services` and `tvs` can be empty (non-admin, TV, kid): no index button and no group then, so jump() never
+  // lands on an empty group. Same conditions as the cards in it (Trakt, online subtitles, providers, EPG offset, channel profile)
   const svcOn = $derived(
     (!PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))) ||
       shows(who, 'providers') ||
       (!TV && (shows(who, 'osubs') || shows(who, 'epgoff') || shows(who, 'chprof'))),
   );
-  const groups = $derived(svcOn ? GROUPS : GROUPS.filter((g) => g !== 'services'));
+  // 1.1-dev11 TVs and updates (Devices, TV app, ADB helper in one tabbed card): admins, web only, never kids
+  const tvsOn = $derived(!TV && !PR.k.kids[PR.active] && shows(who, 'devices'));
+  const groups = $derived(GROUPS.filter((g) => (g !== 'services' || svcOn) && (g !== 'tvs' || tvsOn)));
   let setEl = $state(null);
   // a jump: one scroll, no scroll listener. TV: focus the group's first control (D-pad goes on from there)
   function jump(g) {
@@ -249,7 +251,7 @@
   </div>
 {/snippet}
 
-<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js). Sections in 6 groups (id set-<g>); an index jumps to a
+<!-- data-nav-lines: TV D-pad Up/Down line by line (tvnav.js). Sections in 7 groups (id set-<g>); an index jumps to a
      group (left column on wide web screens, a sticky row of pills on narrow web, a row on TV); web: 1 or 2 balanced
      columns per group by the room there is (CSS multicol, no JS) -->
 <div class="set" data-nav-lines data-nav-list bind:this={setEl}>
@@ -440,16 +442,32 @@
       </div>
     </div>
     {/if}
+    {#if tvsOn}
+    <div class="grp" data-grp="tvs" id="set-tvs">
+      <h2 class="gh" tabindex="-1">{t('settings.groups.tvs')}</h2>
+      <div class="cols">
+      <!-- 1.1-dev11: one tabbed card (TvsSection, lazy chunk). Each tab's pane is a snippet here (gates unchanged);
+           a pane's chunk loads only when its tab is first opened -->
+      {#snippet tvsDev()}
+      {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
+      {/snippet}
+      {#snippet tvsApp()}
+      <!-- 1.1-dev4: the TV APK this server offers to paired TVs (admins, web only, never kids; lazy chunk) -->
+      {#if shows(who, 'tvapp') && !TV && !PR.k.kids[PR.active]}{#await lazy(import('./TvAppSettings.svelte'), 'tvapp') then M}<M.default />{/await}{/if}
+      {/snippet}
+      {#snippet tvsHelper()}
+      <!-- 1.1-dev9: ADB helper token / status / deadline (admins, web only, never kids; lazy chunk) -->
+      {#if shows(who, 'helper') && !TV && !PR.k.kids[PR.active]}{#await lazy(import('./HelperSettings.svelte'), 'helper', 'devices') then M}<M.default />{/await}{/if}
+      {/snippet}
+      {#await import('./TvsSection.svelte') then M}<M.default dev={tvsDev} app={tvsApp} helper={tvsHelper} />{/await}
+      </div>
+    </div>
+    {/if}
     <div class="grp" data-grp="people" id="set-people">
       <h2 class="gh" tabindex="-1">{t('settings.groups.people')}</h2>
       <div class="cols">
       {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
       <AuthSettings />
-      {#if shows(who, 'devices')}{#await import('./Devices.svelte') then M}<M.default />{/await}{/if}
-      <!-- 1.1-dev4: the TV APK this server offers to paired TVs (admins, web only, never kids; lazy chunk) -->
-      {#if shows(who, 'tvapp') && !TV && !PR.k.kids[PR.active]}{#await lazy(import('./TvAppSettings.svelte'), 'tvapp') then M}<M.default />{/await}{/if}
-      <!-- 1.1-dev9: ADB helper token / status / deadline (admins, web only, never kids; lazy chunk) -->
-      {#if shows(who, 'helper') && !TV && !PR.k.kids[PR.active]}{#await lazy(import('./HelperSettings.svelte'), 'helper', 'devices') then M}<M.default />{/await}{/if}
       </div>
     </div>
     <div class="grp" data-grp="system" id="set-system">

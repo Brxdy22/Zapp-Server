@@ -18,6 +18,10 @@
   // 1.1-dev9 ADB helper: "Update via helper" per row (only with a helper token; off with a reason when the helper is
   // offline, the TV is not in its list or nothing newer is stored; tvapp.js helperBtn). Same poll: 10 s while a
   // helper run is queued / waits for the TV, 2 s while it installs / waits for the check-in (tvapp.js pollMs).
+  // 1.1-dev11: Settings mode is the "TVs" pane of Settings > TVs and updates (TvsSection.svelte): no card / heading of
+  // its own; "Pair a TV" opens the same pair form inline. Each load / poll sends a 'zapp:devices' window event (the
+  // data it already has, no extra request) so the section's status line stays current.
+  import { tick as nextTick } from 'svelte';
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
   import { pending, allCounts, srvCounts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates, helperBtn } from './tvapp.js';
@@ -56,6 +60,10 @@
   const TVM = typeof document !== 'undefined' && document.documentElement.classList.contains('tv'); // never on TV
   let nameEl;
   let prof = $state(P.active); // profile the new TV signs in as (select shown with 2+ profiles)
+  let pairOpen = $state(false); // 1.1-dev11: Settings mode, pair form shown inline after "Pair a TV"
+  let pairBtn = $state(null);
+  let codeEl = $state(null);
+  const emit = (j) => window.dispatchEvent(new CustomEvent('zapp:devices', { detail: j }));
   const multi = $derived(P.list.length > 1);
   const pname = (id) => P.list.find((p) => p.id === id)?.name || '';
 
@@ -106,6 +114,7 @@
         srv = null;
         stamp(j.now);
         need();
+        emit({ devices: list, helper, ...('schedule' in j ? { schedule: j.schedule } : {}) });
       }
     } catch {}
     schedule();
@@ -127,6 +136,7 @@
         if (j.approve) approveMode = j.approve;
         srv = srvCounts(j, list);
         need();
+        emit({ devices: list, helper });
       } else srv = { active: 0, stale: 0 }; // 403 / error: stop
     } catch {
       srv = { active: 0, stale: 1 }; // network blip: slow retry only
@@ -227,7 +237,10 @@
         bad = false;
         msg = t('devices.paired', { name: d.device.name }) + (multi ? ' ' + t('profiles.deviceAs', { name: pname(d.device.profile) }) : '');
         code = name = '';
-        if (!page) list = [d.device, ...(list || [])];
+        if (!page) {
+          list = [d.device, ...(list || [])];
+          emit({ devices: list, helper });
+        }
       } else {
         bad = true;
         if (r.status === 429) countdown(d.wait || 5);
@@ -247,7 +260,10 @@
 
   async function revoke(id) {
     const r = await fetch(id == null ? '/api/devices' : `/api/devices/${id}`, { method: 'DELETE' }).catch(() => null);
-    if (r && (r.ok || r.status === 404)) list = id == null ? [] : list.filter((x) => x.id !== id);
+    if (r && (r.ok || r.status === 404)) {
+      list = id == null ? [] : list.filter((x) => x.id !== id);
+      emit({ devices: list, helper });
+    }
     confirmAll = false;
   }
 
@@ -266,7 +282,7 @@
 
 {#snippet form()}
   <form onsubmit={approve}>
-    <input class="code" aria-label={t('devices.codeAria')} placeholder={t('devices.codePlaceholder')} autocomplete="off" autocapitalize="characters"
+    <input bind:this={codeEl} class="code" aria-label={t('devices.codeAria')} placeholder={t('devices.codePlaceholder')} autocomplete="off" autocapitalize="characters"
       spellcheck="false" maxlength="7" bind:value={code} oninput={() => (code = clean(code))} />
     <input bind:this={nameEl} aria-label={t('devices.nameAria')} placeholder={t('devices.namePlaceholder')} maxlength="40" bind:value={name} />
     {#if multi}
@@ -291,13 +307,18 @@
     </section>
   </div>
 {:else}
-  <section>
-    <h2>{t('devices.title')}</h2>
+  <div class="emb">
     <div class="row">
       <div class="lbl">
         <b>{t('devices.pairTv')}</b><small>{t('devices.pairHint')}</small>
       </div>
-      {@render form()}
+      {#if pairOpen}
+        {@render form()}
+        <button class="btn" type="button" onclick={() => ((pairOpen = false), nextTick().then(() => pairBtn?.focus()))}>{t('common.cancel')}</button>
+      {:else}
+        <button class="btn pri" type="button" bind:this={pairBtn} aria-expanded="false"
+          onclick={() => ((pairOpen = true), nextTick().then(() => codeEl?.focus()))}>{t('devices.pairTv')}</button>
+      {/if}
     </div>
     <div class="row col">
       <div class="lbl"><b>{t('devices.list')}</b><small>{t('devices.listHint')}</small><small>{t('devices.reportHint')}</small></div>
@@ -391,7 +412,7 @@
         </div>
       {/if}
     </div>
-  </section>
+  </div>
 {/if}
 
 <style>
@@ -416,13 +437,6 @@
   h1 {
     margin: 12px 0 6px;
     font-size: 1.5rem;
-  }
-  h2 {
-    margin: 12px 0 4px;
-    font-size: 0.8rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
   }
   .hint,
   small {

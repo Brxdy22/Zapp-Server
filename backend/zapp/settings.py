@@ -53,6 +53,9 @@ DEFAULTS = {
     "tvAppApprove": "on",
     # 1.1-dev9: hours an ADB helper job may wait for its TV (reachable + idle) before it fails. Admin-only like every PUT.
     "helperDeadlineHours": 24,
+    # 1.1-dev11 scheduled TV app update (tvsched.py): {mode off|daily|weekly, time "HH:MM" server local time, days
+    # [0-6] (weekly, 0 = Monday), via auto|app|helper, approve bool}. Admin-only like every PUT.
+    "tvAppSchedule": {"mode": "off", "time": "03:00", "days": [], "via": "auto", "approve": True},
 }
 DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
@@ -110,6 +113,16 @@ def fix_slots(v) -> dict:
     return out
 
 
+def _sched_ok(v) -> bool:
+    from .tvsched import ok  # 1.1-dev11
+    return ok(v)
+
+
+def _sched_fix(v) -> dict:
+    from .tvsched import fix
+    return fix(v)
+
+
 def _repo_ok(v) -> bool:
     from .tvfetch import ok_repo  # 1.1-dev5
     return ok_repo(v)
@@ -141,8 +154,10 @@ _OK = {
     "tvAppRepo": lambda v: _repo_ok(v),
     "tvAppApprove": lambda v: v in ("on", "off"),
     "helperDeadlineHours": lambda v: type(v) is int and 1 <= v <= 72,
+    "tvAppSchedule": _sched_ok,
 }
-_FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb}  # applied after the check (clean, stored)
+_FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb,
+        "tvAppSchedule": _sched_fix}  # applied after the check (clean, stored)
 MAX_BODY = 4096
 
 
@@ -186,12 +201,18 @@ class Settings:
             v = json.loads(row[0]) if row else None
         except ValueError:
             v = None
-        return v if row and key in _OK and _OK[key](v) else DEFAULTS.get(key)
+        if row and key in _OK and _OK[key](v):
+            return _FIX[key](v) if key in _FIX else v
+        d = DEFAULTS.get(key)
+        return {**d} if isinstance(d, dict) else d
 
     def get(self) -> dict:
         """{"settings": all keys with defaults filled, "saved": keys stored on the server}."""
         s = self.stored()
-        return {"settings": {**DEFAULTS, **s}, "saved": sorted(s)}
+        out = {**DEFAULTS, **s}
+        if "tvAppSchedule" not in s:
+            out["tvAppSchedule"] = {**DEFAULTS["tvAppSchedule"], "days": []}  # a copy: callers may change it
+        return {"settings": out, "saved": sorted(s)}
 
     def put(self, patch: dict) -> dict:
         self.conn.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",

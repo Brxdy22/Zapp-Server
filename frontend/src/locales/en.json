@@ -21,6 +21,7 @@
       "content": "Home and content",
       "look": "Look and layout",
       "services": "Accounts and services",
+      "tvs": "TVs and updates",
       "people": "Profiles and access",
       "system": "System and data"
     },
@@ -215,6 +216,29 @@
       "remap_series": "Series: {moved} moved in the last build, {pending} waiting for a match, {total} moved so far",
       "remapAt": "last build {time}",
       "remapNone": "No VOD titles moved to new ids so far."
+    },
+    "tvs": {
+      "aria": "TVs and updates",
+      "tabsAria": "TVs and updates sections",
+      "tab": {
+        "tvs": "TVs",
+        "app": "App updates",
+        "helper": "ADB helper"
+      },
+      "st": {
+        "tvs": {
+          "one": "{count} TV",
+          "other": "{count} TVs"
+        },
+        "ok": "{m} up to date",
+        "helper": {
+          "on": "helper connected",
+          "off": "helper offline",
+          "none": "helper not set up"
+        },
+        "next": "next scheduled update {when}",
+        "noNext": "no scheduled update"
+      }
     }
   },
   "login": {
@@ -441,6 +465,67 @@
       "onHint": "TVs download the new app, then wait until you press Approve install in Devices (or Install now on the TV).",
       "offHint": "TVs install as soon as the download is checked.",
       "hint": "Only TV app 1.1.1 and newer wait for approval. Older TV apps install as before."
+    },
+    "sched": {
+      "title": "Scheduled update",
+      "hint": "Update every TV that runs an older app than the stored one at a set time. TVs already updating, and TVs whose update failed in the last hour, are left alone.",
+      "mode": "Schedule",
+      "modes": {
+        "off": "Off",
+        "daily": "Every day",
+        "weekly": "On chosen days"
+      },
+      "time": "Time",
+      "tz": "Server time ({tz}).",
+      "days": "Days",
+      "via": "How",
+      "vias": {
+        "auto": "Best way for each TV",
+        "app": "Ask the TV app",
+        "helper": "Use the ADB helper"
+      },
+      "viaHint": {
+        "auto": "A TV that was on in the last 15 minutes is asked through its app. Otherwise the ADB helper installs it if it is connected and knows the TV. If neither, the TV is asked and updates the next time Zapp TV opens.",
+        "app": "Each TV is asked through Zapp TV. It updates when the app is open and idle.",
+        "helper": "The ADB helper installs the update when the TV is reachable and idle. TVs the helper does not know are skipped."
+      },
+      "approve": "Approve automatically",
+      "approveHint": "Scheduled updates install without waiting for Approve install here. Some TVs (Sony, Fire TV) may still show Android's own confirm screen. Updates you start by hand keep the Install approval setting.",
+      "save": "Save schedule",
+      "saved": "Schedule saved.",
+      "runNow": "Run now",
+      "runNowHint": "Run now picks the same TVs right away, whatever the schedule.",
+      "ranN": "Asked {n} TV(s) to update.",
+      "ran0": "Nothing to update.",
+      "next": "Next run: {when}",
+      "noNext": "No run scheduled.",
+      "in": {
+        "min": "in {n} min",
+        "h": "in {n} h",
+        "d": "in {n} days"
+      },
+      "last": "Last scheduled run {date}:",
+      "lastManual": "Last run (Run now) {date}:",
+      "skipped": "Skipped:",
+      "errTime": "Enter a time as HH:MM.",
+      "errDays": "Pick at least one day.",
+      "errMode": "Pick a schedule.",
+      "errVia": "Pick how to update.",
+      "errBad": "the server refused these values",
+      "why": {
+        "unknown": "app version unknown",
+        "running": "update already running",
+        "failed": "failed less than 1 h ago",
+        "noHelper": "ADB helper not set up",
+        "offline": "ADB helper offline",
+        "noPath": "no way to reach the TV now, waits until Zapp TV opens",
+        "noReq": "could not ask the TV"
+      },
+      "res": {
+        "noApk": "No TV app stored, nothing to do.",
+        "nothing": "Nothing to update.",
+        "asked": "{n} TV(s) asked: {app} by app, {helper} by ADB helper, {queued} waiting for Zapp TV to open."
+      }
     }
   },
   "helper": {
@@ -1284,8 +1369,8 @@
       "other": "{n} TV apps older than server ({v})"
     },
     "tvStale": {
-      "one": "{n} device not seen for {days} days is hidden. Remove it in Settings > Devices.",
-      "other": "{n} devices not seen for {days} days are hidden. Remove them in Settings > Devices."
+      "one": "{n} device not seen for {days} days is hidden. Remove it in Settings > TVs and updates.",
+      "other": "{n} devices not seen for {days} days are hidden. Remove them in Settings > TVs and updates."
     },
     "kUptime": "uptime",
     "started": "Started {date}",

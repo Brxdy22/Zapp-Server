@@ -330,7 +330,9 @@ async def tvapp(request):
             return JSONResponse({"error": "an upload is running"}, status_code=409, headers=_NS)
         await asyncio.to_thread(st.clear)
     f = getattr(request.app.state, "tvfetch", None)  # 1.1-dev5: GitHub auto/manual fetch state (additive)
-    return JSONResponse({**st.view(), **f.view()} if f is not None else st.view(), headers=_NS)
+    sc = getattr(request.app.state, "tvsched", None)  # 1.1-dev11: schedule, next_run, last_run (additive)
+    return JSONResponse({**st.view(), **(f.view() if f is not None else {}), **(sc.view() if sc is not None else {})},
+                        headers=_NS)
 
 
 # ---------- device side ----------

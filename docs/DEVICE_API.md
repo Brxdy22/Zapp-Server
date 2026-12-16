@@ -8,7 +8,7 @@ Zapp keeps that on the server. A TV gets its own revocable token by pairing.
 1. TV: `POST /api/device/pair/start` (no auth). Show `code` big on screen and a QR code of `approve_url`.
 2. TV: poll `GET /api/device/pair/poll?poll_id=<poll_id>` every `interval` seconds (3).
 3. User: scans the QR with a phone (opens `<zapp>/#/pair?code=XXXXXX`, code prefilled) or types the code in
-   Zapp web > Settings > Devices, names the TV, picks the **profile** the TV watches as, presses **Pair device**.
+   Zapp web > Settings > TVs and updates > TVs, names the TV, picks the **profile** the TV watches as, presses **Pair device**.
    The browser must be signed in (Dispatcharr account): the sign-in page shows first, then the pair page.
 4. TV: the next poll answers `approved` with `token`. The token is sent **once**, then the server forgets it.
    Store it safely (e.g. EncryptedSharedPreferences).
@@ -69,13 +69,13 @@ the public name.
 
 Send `X-Zapp-App: ZappTV/<versionName>` (e.g. `ZappTV/0.6.0`) on native requests; a WebView app may also end
 its user agent with `ZappTV/<versionName>` (the header wins). The server stores the last version per device
-(`devices.app`) and shows it in Settings > Devices and on the Server tab, with a "TV app older than server" hint
+(`devices.app`) and shows it in Settings > TVs and updates > TVs and on the Server tab, with a "TV app older than server" hint
 when it is below the app version built with that server (`zapp.TV_APP`, 0.9.3 since 0.6-dev126). `GET /api/devices`
 gives `{"devices": [{..., "app": "0.9.3" | null, "old": bool}], "tv_app": "0.9.3"}`.
 
 ## TV app update (1.1-dev4)
 
-Pull only: the server never reaches into a TV. An admin uploads a signed APK in Settings > TV app; the TV asks,
+Pull only: the server never reaches into a TV. An admin uploads a signed APK in Settings > TVs and updates > App updates; the TV asks,
 downloads, checks and installs it (Android asks the user to confirm; "Install unknown apps" must be allowed once
 for Zapp TV). The TV decides when (e.g. idle); the server never blocks playback.
 
@@ -122,10 +122,22 @@ Admin (web session, Dispatcharr admin; a device token or kid profile gets 403):
 | POST | `/api/devices/<id>/approve` | 1.1-dev7: `{device}`; approves the current run (idempotent); 404 unknown; 409 `not waiting for approval` (no active run, or not in `awaiting-approval`) |
 | POST | `/api/devices/<id>/cancel` | 1.1-dev7: `{device}`; ends the run (result `cancelled`, via `admin`), clears `requested` + `approved`; 404 unknown; 409 `no update to cancel` |
 | POST | `/api/devices/approve-all` | 1.1-dev7: `{approved: n}` (every device in `awaiting-approval`, not yet approved) |
+| POST | `/api/tvapp/schedule/run` | 1.1-dev11: run the scheduled-update selection now: `{result: {at, trigger, requested, via: {app, helper, queued}, skipped: {reason: n}, note}, schedule, next_run, last_run}` |
 
 `GET /api/devices` rows add `available` (stored version when newer than the device's app, else null), `requested`
 and `status` (`{state, detail, pct, at}` or null); the answer adds `stored` (versionName or null). `old` is true
 when the app is older than `tv_app` or than the stored APK.
+
+Settings `tvAppSchedule` (1.1-dev11): `{mode: "off" | "daily" | "weekly", time: "HH:MM" (server local time), days: [0-6]
+(weekly only, 0 = Monday, at least one), via: "auto" | "app" | "helper", approve: bool}`, defaults off / 03:00 / [] / auto /
+true; unknown keys or bad values = 400. `GET /api/tvapp` adds `schedule`, `next_run: {at (ISO with offset), ts, tz} | null`
+and `last_run` (same shape as `result` above, or null); `GET /api/devices` adds `schedule: {mode, next_run}`. A slot runs
+once (kept in table `meta` key `tvapp.schedule`), a slot missed while the server was down runs on start if it passed
+less than 6 h ago, and saving the schedule never fires a time that already passed. Per TV older than the stored APK
+(skipped: an open run or helper job, a failed run younger than 1 h): `auto` = app request when the TV was seen in the
+last 15 min, else a helper job when the helper is connected and lists the TV, else an app request that waits for the
+TV (`queued`); `app` / `helper` force that path. `approve: true` marks the new runs approved (the TV's offer says
+`approved: true`); manual updates keep following `tvAppApprove`. The device API is unchanged.
 
 Settings `tvAppApprove` (1.1-dev7): `"on"` (default) | `"off"`, admin-only PUT like every setting. `GET /api/devices`
 also returns `approve` (same value) and `GET /api/tvapp` `auto.approve`.
@@ -146,7 +158,7 @@ Optional. A small pull-based container on the LAN (`tools/adb-helper/`) installs
 the TV is reachable and idle before its deadline (Settings `helperDeadlineHours`, 1-72, default 24). Wake-on-LAN is
 best effort only (Wi-Fi TVs often ignore it). The TV device API above is unchanged.
 
-**Helper token.** One token, made in web Settings > ADB helper (POST `/api/helper/token`, shown once; POST again =
+**Helper token.** One token, made in web Settings > TVs and updates > ADB helper (POST `/api/helper/token`, shown once; POST again =
 rotate, the old one stops at once; DELETE = revoke). Stored only as sha256 (table `meta`). Sent as
 `Authorization: Bearer <token>`. It is valid **only** on the four helper paths below; on every other path it gets
 **403**. A device token or a web session on those four paths gets 401/403. Unknown tokens on helper paths: 401, and
@@ -167,7 +179,7 @@ list lacks this TV), `POST /api/devices/<id>/helper-cancel`. The existing `POST 
 cancels an open helper job. `GET /api/devices` and `/api/devices/updates` add `helper {token, connected, last_seen,
 version}` and per row `helper_tv {reachable, last_adb_ok, kind}` or null.
 
-**Run mapping** (Settings > Devices): queued = `requested` ("queued for helper"), waking / waiting-for-tv =
+**Run mapping** (Settings > TVs and updates > TVs): queued = `requested` ("queued for helper"), waking / waiting-for-tv =
 `waiting`, installing = `installing`, helper installed = `helper-installed` (still open: "installed by helper,
 waiting for the TV to check in"). It closes as `installed` when the TV reports `X-Zapp-App` >= target (TV 1.1.2+
 checks in after an install), or after 10 min without a check-in as `installed` via `helper-verified` (flagged).
@@ -197,7 +209,7 @@ Zapp has profiles (who is watching). Favourites, watch later, liked, resume poin
 search, settings and the web login are shared.
 
 - A device token is tied to **one profile**, chosen at approve time (`profile`, default 1 = Default). It can be
-  changed later in Settings > Devices (`PUT /api/devices/<id>`) without pairing again: the next request already
+  changed later in Settings > TVs and updates > TVs (`PUT /api/devices/<id>`) without pairing again: the next request already
   uses the new profile.
 - **The token's profile always wins.** `X-Zapp-Profile` and the `zapp_p` cookie are ignored for device tokens.
   Since 0.6-dev50 `GET /api/profiles` lists every profile (`"device": true`, plus `kids`, `pin`, `slock`, `lock`)

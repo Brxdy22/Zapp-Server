@@ -241,7 +241,7 @@ class Helper:
         if d is None or did not in d.meta:
             return None, (404, "no such device")
         if self.th is None:
-            return None, (409, "no helper token: create one in Settings > ADB helper")
+            return None, (409, "no helper token: create one in Settings > TVs and updates > ADB helper")
         st = d.tvapp
         cur = st.current if st is not None else None
         if cur is None or d.available(did) is None:

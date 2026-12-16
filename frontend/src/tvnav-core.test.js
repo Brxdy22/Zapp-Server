@@ -329,11 +329,11 @@ test('chip / tab rows carry data-nav-row (D-pad enters on the last / selected / 
   has('./tvnav.js', /go\(on \|\| rowEntry\(els\[i\], t, dir\)\)/);
 });
 
-test('Settings: every section sits in one of the 6 index groups, in order', () => {
+test('Settings: every section sits in one of the 7 index groups, in order', () => {
   const src = readFileSync(new URL('./Settings.svelte', import.meta.url), 'utf8');
   const groups = [...src.matchAll(/data-grp="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(groups, ['play', 'content', 'look', 'services', 'people', 'system']);
-  assert.match(src, /const GROUPS = \['play', 'content', 'look', 'services', 'people', 'system'\];/);
+  assert.deepEqual(groups, ['play', 'content', 'look', 'services', 'tvs', 'people', 'system']);
+  assert.match(src, /const GROUPS = \['play', 'content', 'look', 'services', 'tvs', 'people', 'system'\];/);
   for (const g of groups) assert.ok(src.includes(`data-grp="${g}" id="set-${g}"`), `anchor set-${g}`);
   const markup = src.slice(src.indexOf('<div class="gbody">'), src.indexOf('<style>'));
   // each card in its group (the markup between this group's data-grp and the next one)
@@ -344,12 +344,18 @@ test('Settings: every section sits in one of the 6 index groups, in order', () =
     content: ['TvRowsSettings', 'HiddenSettings', 'ChanCollSettings', 'SmartSettings', 'SportsSettings'],
     look: ["settings.layout.title", '<C3Settings />'],
     services: ['TraktSettings', 'OSubsKey', 'ProviderOrder', 'EpgOffset', 'ChanProfile'],
-    people: ['ProfilesSettings', '<AuthSettings />', 'Devices', 'TvAppSettings'],
+    tvs: ['TvsSection', 'Devices', 'TvAppSettings', 'HelperSettings'],
+    people: ['ProfilesSettings', '<AuthSettings />'],
     system: ['Reports.svelte', "settings.dsync.title", "settings.data.title", '<StateIO />'],
   };
   for (const [g, list] of Object.entries(IN)) for (const c of list) assert.ok(part(g).includes(c), `${c} in ${g}`);
-  // only services may be empty: it hides with its index button (jump() never targets an empty group)
+  // only services and tvs may be empty: they hide with their index button (jump() never targets an empty group)
   assert.match(markup, /\{#if svcOn\}\s*<div class="grp" data-grp="services"/);
+  assert.match(markup, /\{#if tvsOn\}\s*<div class="grp" data-grp="tvs"/);
+  assert.match(src, /const tvsOn = \$derived\(!TV && !PR\.k\.kids\[PR\.active\] && shows\(who, 'devices'\)\);/);
+  assert.match(src, /const groups = \$derived\(GROUPS\.filter\(\(g\) => \(g !== 'services' \|\| svcOn\) && \(g !== 'tvs' \|\| tvsOn\)\)\);/);
+  // the TV cards left people for good
+  for (const c of ['Devices', 'TvAppSettings', 'HelperSettings']) assert.ok(!part('people').includes(c), `${c} not in people`);
   assert.match(src, /\{#each groups as g \(g\)\}<button/);
 });
 
@@ -371,7 +377,7 @@ test('Settings: every index group has its label in en.json (settings.groups.<g>)
   const src = readFileSync(new URL('./Settings.svelte', import.meta.url), 'utf8');
   const en = JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url), 'utf8'));
   const groups = [...src.matchAll(/data-grp="(\w+)"/g)].map((m) => m[1]);
-  assert.ok(groups.length === 6);
+  assert.ok(groups.length === 7);
   for (const g of groups) assert.ok(typeof en.settings.groups[g] === 'string' && en.settings.groups[g], g);
   assert.ok(en.settings.groups.aria);
 });

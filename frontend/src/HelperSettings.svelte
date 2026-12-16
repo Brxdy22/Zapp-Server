@@ -204,8 +204,7 @@
   }
 </script>
 
-<section bind:this={secEl} aria-labelledby="helper-h">
-  <h2 id="helper-h">{t('helper.title')}</h2>
+<div class="emb" bind:this={secEl}>
   <div class="row">
     <small>{t('helper.hint')}</small>
   </div>
@@ -302,24 +301,10 @@
       </details>
     </div>
   {/if}
-</section>
+</div>
 
 <style>
-  /* same look as TvAppSettings.svelte / Devices.svelte (scoped styles) */
-  section {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 4px 16px;
-    margin-bottom: 18px;
-  }
-  h2 {
-    margin: 12px 0 4px;
-    font-size: 0.8rem;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
+  /* 1.1-dev11: a pane of Settings > TVs and updates (TvsSection.svelte draws the card and the tab heading) */
   small {
     color: var(--muted);
     font-size: 0.8rem;

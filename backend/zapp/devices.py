@@ -517,6 +517,19 @@ class Devices:
             self._persist()
         return True
 
+    def pre_approve(self, did, now=None) -> bool:
+        """1.1-dev11 scheduled update with approve = true: the run just started counts as approved (same flag as
+        Approve install), so the TV installs as soon as it gets there. Only an open run; True when marked."""
+        r = self.ustat.get(did)
+        if did not in self.meta or not self._active(r):
+            return False
+        if not r.get("approved"):
+            r["approved"] = True
+            r["approved_at"] = now or time.time()
+            r["approved_by"] = "schedule"
+            self._persist()
+        return True
+
     def approve_all(self, now=None) -> int:
         return sum(1 for did in list(self.meta) if self.approve_update(did, now))
 
@@ -986,8 +999,17 @@ async def devices_list(request):
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
     now = time.time()
     return JSONResponse({"devices": d.list(now), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view(now),
-                         "approve": "on" if d.approval_on() else "off", "helper": d.helper_summary(now), "now": now},
-                        headers=_NS)
+                         "approve": "on" if d.approval_on() else "off", "helper": d.helper_summary(now), "now": now,
+                         **_sched(request, now)}, headers=_NS)
+
+
+def _sched(request, now):
+    """1.1-dev11: {"schedule": {mode, next_run}} for the Settings > TVs and updates status line (additive)."""
+    sc = getattr(request.app.state, "tvsched", None)
+    if sc is None:
+        return {}
+    v = sc.view(now)
+    return {"schedule": {"mode": v["schedule"]["mode"], "next_run": v["next_run"]}}
 
 
 async def device_update(request):

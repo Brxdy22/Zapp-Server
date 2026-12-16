@@ -19,6 +19,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
 from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows
+from . import tvsched
 from . import helper as zhelper
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
@@ -2308,6 +2309,10 @@ async def lifespan(app):
     app.state.helper = zhelper.Helper(app.state.db, app.state.devices, app.state.settings)  # 1.1-dev9 ADB helper
     app.state.tvfetch = tvfetch.Fetcher(app.state.tvapp, app.state.devices, app.state.settings)
     app.state.tvfetch.start()
+    # 1.1-dev11 scheduled TV app update (Settings tvAppSchedule): one cheap check every 45 s, once per slot
+    app.state.tvsched = tvsched.Scheduler(app.state.db, app.state.devices, app.state.settings, app.state.helper,
+                                          tvsched.local_tz())
+    app.state.tvsched.start()
     app.state.kids = app.state.hidden.kids = app.state.channels.kids = kids.Kids(app.state.db)
     app.state.kids.prune(set(app.state.auth.meta))
     app.state.certs = Certs(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
@@ -2344,6 +2349,7 @@ async def lifespan(app):
         dbkeep.cancel()
         logo_boot.cancel()
         await app.state.tvfetch.close()
+        await app.state.tvsched.close()
         await app.state.logos.close()
         await app.state.dvrguard.close()
         await app.state.dwatch.close()
@@ -2431,6 +2437,8 @@ async def settings_get_put(request):
             _apply_profile(request.app.state, out["settings"]["channelProfile"])
         if ("tvAppAuto" in patch or "tvAppRepo" in patch) and getattr(request.app.state, "tvfetch", None) is not None:
             request.app.state.tvfetch.kick()  # 1.1-dev5: re-read the mode now
+        if "tvAppSchedule" in patch and getattr(request.app.state, "tvsched", None) is not None:
+            request.app.state.tvsched.changed()  # 1.1-dev11: new schedule; a slot already past never fires
         return JSONResponse(out, headers=h)
     return JSONResponse(s.get(), headers=h)
 
@@ -2531,6 +2539,7 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in tvapp.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in tvfetch.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in tvsched.ROUTES),  # 1.1-dev11 POST /api/tvapp/schedule/run
         *(Route(p, f, methods=m) for p, f, m in zhelper.ROUTES),  # 1.1-dev9 ADB helper  # 1.1-dev5 POST /api/tvapp/check
         *(Route(p, f, methods=m) for p, f, m in tvrows.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),

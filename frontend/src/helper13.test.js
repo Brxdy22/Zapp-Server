@@ -205,15 +205,15 @@ test('helper secret is never persisted: local state only, cleared on Done and un
   assert.match(s, /tools\/adb-helper\/README\.md/);
 });
 
-test('helper card is lazy, admin only, web only, never kids, after TV app in the people group', () => {
+test('helper card is lazy, admin only, web only, never kids, after TV app in the tvs group (1.1-dev11)', () => {
   const s = read('./Settings.svelte');
   assert.match(s, /\{#if shows\(who, 'helper'\) && !TV && !PR\.k\.kids\[PR\.active\]\}\{#await lazy\(import\('\.\/HelperSettings\.svelte'\), 'helper', 'devices'\)/);
   assert.ok(!/^\s*import .*HelperSettings/m.test(s), 'no static import');
+  const tvs = s.indexOf('data-grp="tvs"');
   const people = s.indexOf('data-grp="people"');
-  const sys = s.indexOf('data-grp="system"');
   const tv = s.indexOf("import('./TvAppSettings.svelte')");
   const hp = s.indexOf("import('./HelperSettings.svelte')");
-  assert.ok(people < tv && tv < hp && hp < sys);
+  assert.ok(tvs > 0 && tvs < tv && tv < hp && hp < people);
   assert.ok(ADMIN_SECTIONS.includes('helper'));
   for (const k of ['title', 'hint', 'st.on', 'st.off', 'st.never', 'tok.create', 'tok.rotate', 'tok.revoke', 'tok.once', 'tok.copy', 'tok.done', 'dl.err', 'setup.s1', 'setup.s5'])
     assert.equal(typeof get(`helper.${k}`), 'string', k);
