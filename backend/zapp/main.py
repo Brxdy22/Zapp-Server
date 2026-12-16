@@ -54,6 +54,7 @@ from .sync import FavSync
 from .dwatch import DWatch
 from .backstop import Backstop, is404
 from .tmdb import IMG_CC, Tmdb
+from . import vod as zvodmod
 from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, SourceMoved, UpstreamDown, Vod, ok_viewer
 
 _log = logging.getLogger("zapp")
@@ -1490,10 +1491,21 @@ async def vod_info(request):
         o = os_.info_of(mid, _pid(request), k is not None and k.is_kid(_pid(request)))
         if o is not None:
             info = {**info, "osubs": o}
-    n = znative.answer(info, request.query_params.get("cap"))
+    tm = await _tm_for(request.app.state.vod, info, mid)
+    n = znative.answer(info, request.query_params.get("cap"), tm)
     if n is not None:  # dev118: native player plan for a valid ?cap= (none / bad cap = no field)
         info = {**info, "native": n}
+    else:
+        w = znative.web_hdr(info, tm)
+        if w is not None:  # 1.1.2: web players (no cap) get the HDR transcode note too (Toolbox)
+            info = {**info, "hdr_tx": w}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
+
+
+async def _tm_for(vod, info, mid) -> bool:
+    """1.1.2: True when a transcode of this title is tone-mapped (HDR source, OpenCL ok). SDR titles: no wait."""
+    f = getattr(vod, "tonemap", None)
+    return bool(f and await f(info, mid))
 
 
 def _quiet_rest(state) -> bool:
@@ -2005,7 +2017,7 @@ async def vod_play(request):
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
     # dev118: native plan for a valid ?cap= (none / bad cap = None: every answer below byte for byte as before)
-    n = znative.answer(info, request.query_params.get("cap"))
+    n = znative.answer(info, request.query_params.get("cap"), await _tm_for(vod, info, mid))
     if mode == "auto":
         # dev119: the TV app's native player sends cap: auto = its plan (direct / remux / transcode) when ok
         mode = n["mode"] if n is not None and n.get("ok") and n.get("mode") in MODES else info["auto"]
@@ -2274,6 +2286,8 @@ async def lifespan(app):
     # ffmpeg jobs of both count toward one VOD_MAX_JOBS, segments share the VOD tmpfs
     app.state.recvod = dvrplay.RecVod(app.state.dc, app.state.db, vod_tmp / "rec", cfg.port, app.state.dvr.get)
     app.state.recvod.peers, app.state.vod.peers = [app.state.vod], [app.state.recvod]
+    # 1.1.2: OpenCL tone-map probe in the background now (~0.3-1 s once), not at the first HDR play
+    app.state.tm_warm = asyncio.create_task(zvodmod.tonemap_ok())
     app.state.reclive = dvrplay.RecLive(app.state.dc)
     app.state.tmdb = Tmdb(app.state.dc, app.state.db, cfg.data_dir)
     app.state.catalog = app.state.tmdb.catalog = Catalog(app.state.dc, app.state.db, app.state.tmdb, app.state.vod.busy)

@@ -130,7 +130,8 @@
     const lv = h?.levels?.[h.currentLevel] ?? h?.levels?.[0];
     const e = vod ? vod.eng?.() : f?.eng;
     fxNa = f?.mode?.fx === 'na';
-    const hd = f ? hdrText(f.mode, vod?.info?.native, t) : null;
+    // 1.1.2: web player: the server's HDR transcode note (hdr_tx: tone-mapped / pale / DV colours) as the SDR it plays
+    const hd = f ? hdrText(f.mode, vod?.info?.native, t) : vod?.info?.hdr_tx ? hdrText({ hout: 'sdr' }, vod.info.hdr_tx, t) : null;
     hdrWarn = hd?.warn || '';
     elog = e?.log?.slice(-4) || [];
     rows = infoRows({

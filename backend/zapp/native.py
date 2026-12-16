@@ -24,7 +24,8 @@ pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy
          decodes the source AAC / AC-3 / E-AC-3: kept as is, surround + passthrough survive) | eac3 (DTS / TrueHD /
          other multichannel -> E-AC-3 5.1 when the device passes or decodes E-AC-3) | aac (stereo AAC, as before).
          VOD_NATIVE_AUDIO=aac turns copy / eac3 off (old behaviour). Web players never send cap: always aac.
-  hdr_warn ''; washed (HDR10 / HLG / DV base transcoded: the server does NOT tone-map -> pale picture) | dvcolors
+  hdr_warn ''; tonemapped (1.1.2: HDR10 / HLG / DV base transcoded and tone-mapped to SDR on the server GPU) |
+           washed (same, but no tone-map: OpenCL missing or VOD_TONEMAP=off -> pale picture) | dvcolors
            (DV without a usable base transcoded: green / purple). Only on transcode.
 Rules (real device facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, dev124):
   DV decoder for the profile + `dv` in `h` -> DV. Else a compatible base layer (compat id 1, 2, 4, 6): profiles
@@ -198,6 +199,52 @@ def _hdr(v: dict) -> str:
     return "sdr"
 
 
+def tonemap_src(v: dict) -> str:
+    """1.1.2: what the server transcode can tone-map to SDR BT.709 (vod.py tonemap_opencl): 'hdr10' | 'hlg' | ''.
+    HDR10 / HLG by the probe's own transfer tag (the decoded frames carry it: tonemap_opencl needs it); DV only
+    with an HDR10 / HLG base layer (profile 8.1 / 8.4 / 7 / 4: ffmpeg decodes the base, ignores the RPU). No base
+    (profile 5, 10.0) or an SDR base: '' (DV5 colours need libplacebo / Vulkan: not done)."""
+    v = v if isinstance(v, dict) else {}
+    hdr = _hdr(v)
+    if hdr == "sdr":
+        return ""
+    if v.get("dovi"):
+        p, c = v.get("dv_profile"), v.get("dv_compat")
+        if c is None:
+            c = {5: 0, 7: 6, 8: 1}.get(p)
+        if p is not None and (c not in DV_COMPAT or DV_BASE_HDR.get(c) == "sdr"):
+            return ""
+    return hdr
+
+
+def web_hdr(info: dict, tm: bool) -> dict | None:
+    """1.1.2: HDR note for a web player (no cap: it plays info['auto']): None unless the server transcodes a non-SDR
+    title. {hdr_src, hdr_out: 'sdr', hdr_warn: tonemapped | washed | dvcolors} (same values as the native plan)."""
+    info = info if isinstance(info, dict) else {}
+    if info.get("auto") != "transcode":
+        return None
+    v = info.get("video") or {}
+    dovi = bool(v.get("dovi"))
+    src = (f"dv{v['dv_profile']}" if type(v.get("dv_profile")) is int else "dv") if dovi else _hdr(v)
+    if src == "sdr":
+        return None
+    return {"hdr_src": src, "hdr_out": "sdr", "hdr_warn": _warn(v, tm)}
+
+
+def _warn(v: dict, tm: bool) -> str:
+    """Transcode of a non-SDR source: tonemapped (server GPU tone-map runs) | dvcolors (DV without a usable base)
+    | washed (no tone-map: pale)."""
+    if tm and tonemap_src(v):
+        return "tonemapped"
+    if v.get("dovi"):
+        p, c = v.get("dv_profile"), v.get("dv_compat")
+        if c is None:
+            c = {5: 0, 7: 6, 8: 1}.get(p)
+        if p is not None and c not in DV_COMPAT:
+            return "dvcolors"
+    return "washed"
+
+
 def _dv(v: dict, cap: dict):
     """DV stream -> (kind, reason, base hdr). kind: dv (DV decoder + DV display) | dvbase (base layer in the
     player) | dvremux (base layer only via the HLS remux: profile 7) | dvdec (DV decoder, no DV display, no base:
@@ -232,8 +279,9 @@ def _out(kind: str, h: set) -> str:
     return kind if any(x in h for x in ok) else "tonemap"
 
 
-def pick_native(info: dict, cap: dict) -> dict:
-    """Probe info + parsed cap -> native plan (see module doc). Pure."""
+def pick_native(info: dict, cap: dict, tm: bool = False) -> dict:
+    """Probe info + parsed cap -> native plan (see module doc). Pure. tm (1.1.2): the server tone-maps HDR on
+    transcode (vod.tonemap probe ok, VOD_TONEMAP not off) -> hdr_warn 'tonemapped' instead of 'washed'."""
     info = info if isinstance(info, dict) else {}
     v = info.get("video") or {}
     a = info.get("audio") or {}
@@ -260,8 +308,9 @@ def pick_native(info: dict, cap: dict) -> dict:
         if mode == "transcode":
             out["hdr"], out["heavy"] = "sdr", False  # H.264 8-bit, at most 1080p
             render = "sdr"
-            if src != "sdr":  # vod.py transcode = scale + format=yuv420p: no tone-map, no DV reshaping
-                out["hdr_warn"] = "dvcolors" if dovi and not dvb and src != "dv" else "washed"
+            if src != "sdr":  # 1.1.2: tone-mapped on the GPU when tm (HDR10 / HLG / DV base); never DV reshaping
+                out["hdr_warn"] = ("tonemapped" if tm and tonemap_src(v) else
+                                   "dvcolors" if dovi and not dvb and src != "dv" else "washed")
         miss = [x for x, need in (("no_h264", mode == "transcode" and "h264" not in cap["v"]),
                                   ("no_aac", bool(a) and ac == "aac" and "aac" not in cap["a"])) if need]
         if miss:
@@ -299,10 +348,10 @@ def pick_native(info: dict, cap: dict) -> dict:
     return server("remux", reason)
 
 
-def answer(info: dict, raw) -> dict | None:
+def answer(info: dict, raw, tm: bool = False) -> dict | None:
     """The `native` block for /info (None = no / bad cap: the answer stays as before)."""
     cap = parse_cap(raw)
-    return None if cap is None else pick_native(info, cap)
+    return None if cap is None else pick_native(info, cap, tm)
 
 
 def header(n: dict) -> str:

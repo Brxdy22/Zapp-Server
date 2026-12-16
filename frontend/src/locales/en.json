@@ -681,6 +681,7 @@
         "sdr": "SDR",
         "tonemap": "tone-mapped (TV lacks this HDR)"
       },
+      "tm": "tone-mapped to SDR on the server GPU",
       "warn": {
         "washed": "Server converts this HDR video to SDR without tone mapping: colours look pale.",
         "dvcolors": "This Dolby Vision video has no fallback layer: converted it shows wrong (green / purple) colours.",

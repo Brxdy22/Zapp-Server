@@ -4,7 +4,7 @@ Zapp is a self-hosted web player for [Dispatcharr](https://github.com/Dispatchar
 
 It runs as one small container. The backend is Python (Starlette) with SQLite and starts ffmpeg when it needs it. The frontend is Svelte 5 with hls.js. Zapp only talks to your Dispatcharr server and, if you turn them on, a few metadata services (see [Network](#network)).
 
-Version 1.1.1. Author: Brxdy22. Licence: MIT.
+Version 1.1.2-dev1. Author: Brxdy22. Licence: MIT.
 
 ## Screenshots
 
@@ -159,6 +159,7 @@ All settings come from environment variables. Keep secrets (`DISPATCHARR_PASS`, 
 |---|---|---|
 | `VOD_TMP` | next to `LIVE_TMP` (`.../tmp/vod`) | Movie and episode HLS segments. |
 | `VOD_GPU` | `auto` | `auto` uses NVENC when a GPU works. `off` always uses libx264. |
+| `VOD_TONEMAP` | `gpu` | HDR10, HLG and Dolby Vision with an HDR10 / HLG base are tone-mapped to SDR (BT.709) on the GPU (OpenCL) when a title is transcoded. `auto` is the same as `gpu` (no CPU fallback). `off`: no tone-map (pale picture). No working OpenCL: plain transcode, pale picture, with a note in the player Toolbox. Dolby Vision profile 5 / 10.0 is never tone-mapped (wrong colours when transcoded). |
 | `VOD_MAXRATE` | `8M` | Maximum video bitrate of transcodes. |
 | `VOD_MAX_JOBS` | `6` | ffmpeg VOD jobs at once across all viewers. |
 | `VOD_MAX_TRANSCODE` | `0` (auto) | Transcodes at once. Auto: 4 with NVENC, 2 with libx264. |

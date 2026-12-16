@@ -12,7 +12,7 @@ RUN find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -nam
 # Stage 2: runtime
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg libegl1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1000 --create-home zapp \
     && mkdir -p /data && chown zapp /data

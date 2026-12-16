@@ -33,7 +33,7 @@ export function infoRows({ el = {}, hls = null, live = null, vod = null, src = '
     add('npa', [np.audio, np.acodec, np.adec].filter(Boolean).join(' · '));
     add('afr', afr);
     add('hdr', hdr);
-  }
+  } else add('hdr', hdr); // 1.1.2: web player: HDR title transcoded (hdr_tx from /info)
   add('st', st);
   add('src', src || live?.m3u_profile_name || '');
   add('stream', live?.stream_name);
@@ -89,9 +89,10 @@ export function hdrText(np, nat, t) {
   const name = m ? t('tools.hdr.dvp', { p: m[1] }) : t(`tools.hdr.src.${src}`);
   const out = tv ? t(`tools.hdr.out.${tv}`) + (act ? '' : ` ${t('tools.hdr.exp')}`) : '';
   let warn = '';
+  const tm = nat?.hdr_warn === 'tonemapped' ? ` · ${t('tools.hdr.tm')}` : ''; // 1.1.2: server GPU tone-map
   if (nat?.hdr_warn === 'washed' || nat?.hdr_warn === 'dvcolors') warn = t(`tools.hdr.warn.${nat.hdr_warn}`);
   else if (act && exp && act !== exp) warn = t('tools.hdr.warn.diff', { a: t(`tools.hdr.out.${act}`), e: t(`tools.hdr.out.${exp}`) });
-  return { text: out ? `${name} → ${out}` : name, warn };
+  return { text: (out ? `${name} → ${out}` : name) + tm, warn };
 }
 
 /** dev120: engine line {n, why, arg} -> "Native player · direct" / "Web player · night mode" (t = i18n). */

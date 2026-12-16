@@ -2,6 +2,23 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## Unreleased (1.1.2-dev1 server, helper 1.1.2-dev1)
+
+### 1.1.2-dev1: HDR tone-map on transcode
+
+#### Improvements
+- HDR movies, episodes and finished recordings that the server transcodes (every HEVC / 10-bit title in a web browser; on TVs only what the TV cannot decode) are now tone-mapped from HDR10, HLG or Dolby Vision with an HDR10 / HLG base layer (profiles 8.1, 8.4, 7, 4) to SDR BT.709 on the GPU (`tonemap_opencl`, hable). Before, they played pale. 4K is scaled to 1080p first, then tone-mapped. Live TV and recordings still in progress copy the video and are unchanged.
+- OpenCL is checked once in the background at start (like the NVENC check). No OpenCL, or a tone-map failure on a title: plain transcode as before (pale), never a failed play; a title that failed once plays plain until restart.
+- New env `VOD_TONEMAP` = `gpu` (default) | `auto` (same, no CPU fallback by choice) | `off`.
+- Player Toolbox HDR row: "tone-mapped to SDR on the server GPU" when it runs; the web player now shows the HDR row and its notes too ("pale" without tone-map, "wrong colours" for Dolby Vision 5 / 10.0).
+- Image now includes `libegl1` so Vulkan / libplacebo can initialise on an NVIDIA GPU (needed later for Dolby Vision 5; not used yet).
+
+#### Fixes
+- Every transcode now writes BT.709 colour tags. Before, the 8-bit SDR output kept the source's BT.2020 / PQ tags (pale or banded on some players). SD sources (BT.601) keep their own tags.
+
+#### Notes
+- Dolby Vision profile 5 / 10.0 (no base layer) is still not reshaped: on TVs without a DV decoder for it (onn, Fire) it still transcodes with wrong (green / purple) colours, with the note. Fixing it needs libplacebo (Vulkan), a later step.
+
 ## 1.1.1 (2026-12-16)
 
 ADB helper fix. Server code unchanged apart from the version (1.1.1). ADB helper 1.1.1.

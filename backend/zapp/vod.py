@@ -42,7 +42,7 @@ import httpx
 from .dispatcharr import ajson
 from . import skipmarks
 from .quality import video_extra
-from .native import probe_extra
+from .native import probe_extra, tonemap_src
 
 log = logging.getLogger("zapp.vod")
 
@@ -139,6 +139,57 @@ MODES = ("direct", "remux", "transcode")
 VIDEO_TYPES = {"mp4": "video/mp4", "m4v": "video/mp4", "mkv": "video/x-matroska", "webm": "video/webm"}
 TRANSCODE_MAXRATE = os.environ.get("VOD_MAXRATE", "8M")
 VOD_GPU = os.environ.get("VOD_GPU", "auto")  # auto | off
+# 1.1.2: HDR (HDR10 / HLG / DV with an HDR base) -> SDR BT.709 tone-map on transcode, on the GPU (tonemap_opencl).
+# gpu (default) | auto (same: no CPU fallback, by choice: a CPU tone-map costs ~4-5 cores per stream) | off.
+# OpenCL missing / probe failed -> plain transcode (pale picture, hdr_warn washed), as before 1.1.2.
+VOD_TONEMAP = (os.environ.get("VOD_TONEMAP", "gpu").strip().lower() or "gpu")
+if VOD_TONEMAP not in ("gpu", "auto", "off"):
+    VOD_TONEMAP = "gpu"
+# scale first (4K -> 1080 on the CPU is cheap, a 4K tone-map is not: 1.2x vs 3.3x realtime), then the GPU:
+# p010 up, tone-map (hable: closest to the SDR reference on a synthetic PQ clip, see wiki), nv12 down; nv12 goes to
+# NVENC / libx264 as is (an extra format=yuv420p here cost ~2.5 CPU cores per stream: measured)
+TM_FILTER = ("format=p010,hwupload,tonemap_opencl=tonemap=hable:desat=0:t=bt709:m=bt709:p=bt709:r=tv:format=nv12,"
+             "hwdownload,format=nv12")
+TM_DEV = ["-init_hw_device", "opencl=ocl", "-filter_hw_device", "ocl"]
+# BT.709 tags: on the frames (setparams; ffmpeg 7 encoders take the frames' tags) AND as output options. Both
+# together are needed: output options alone make ffmpeg 7.1 insert a real BT.2020 -> BT.709 matrix conversion on
+# the CPU (~3 cores) and still leave PQ / BT.2020 tags; setparams alone keeps the source tags on some paths.
+BT709 = ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+BT709_OPTS = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
+SD_PRIMARIES = {"bt470bg", "smpte170m", "bt470m"}  # SD sources keep their own (BT.601) tags
+_TM = {"ok": None, "task": None}  # OpenCL tone-map probe: once per process, shared by every Vod pipeline
+
+
+async def _tm_probe() -> bool:
+    ok = False
+    try:
+        p = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", *TM_DEV, "-f", "lavfi", "-i", "color=s=256x144:d=0.1",
+            "-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,"
+            + TM_FILTER, "-f", "null", "-",
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        ok = await asyncio.wait_for(p.wait(), 20) == 0
+    except Exception:
+        ok = False
+    _TM["ok"] = ok
+    log.info("HDR tone-map (OpenCL): %s", "on" if ok else "not available (HDR transcodes stay pale)")
+    return ok
+
+
+async def tonemap_ok() -> bool:
+    """True when HDR transcodes are tone-mapped (VOD_TONEMAP not off and the OpenCL probe passed; probed once)."""
+    if VOD_TONEMAP == "off":
+        return False
+    if _TM["ok"] is not None:
+        return _TM["ok"]
+    if _TM["task"] is None or _TM["task"].done():
+        _TM["task"] = asyncio.ensure_future(_tm_probe())
+    return await asyncio.shield(_TM["task"])
+
+
+def tonemap_known():
+    """Probe result without waiting: True / False, None = not probed yet."""
+    return False if VOD_TONEMAP == "off" else _TM["ok"]
 TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 MAX_SUBS = 8  # text subtitle tracks written as WebVTT sidecars per job
 MAX_AUDIO = 31  # highest audio index a client may ask for (?a=)
@@ -364,6 +415,24 @@ class HlsJob:
         self.stopping = False
         self.retried = False  # dev78: already restarted once for a missing first segment
         self.next = None  # dev78: the job that replaced this one on that restart
+        self.tm = ""  # 1.1.2: hdr10 | hlg = tone-mapped on the GPU (set by run)
+
+    def _vf(self) -> tuple[list, str]:
+        """1.1.2: transcode video filter -> (device args before -i, -vf). Scale to 1080 first, then the tone-map."""
+        h = (self.info.get("video") or {}).get("height") or 0
+        vf = "scale=-2:1080," if h > 1080 else ""
+        if self.tm:
+            return TM_DEV, vf + TM_FILTER + self._tags()
+        return [], vf + "format=yuv420p" + self._tags()
+
+    def _tags(self) -> str:
+        """1.1.2: output colour tags. H.264 8-bit SDR out: BT.709 (the old command copied the source's BT.2020 /
+        PQ tags onto 8-bit SDR). An SD source (BT.601 primaries, not HDR) keeps its own tags (no matrix change)."""
+        v = self.info.get("video") or {}
+        hdr = v.get("dovi") or str(v.get("transfer") or "").lower() in ("smpte2084", "arib-std-b67")
+        if not hdr and str(v.get("primaries") or "").lower() in SD_PRIMARIES:
+            return ""
+        return BT709
 
     def _cmd(self, enc: str) -> list[str]:
         url = f"http://127.0.0.1:{self.vod.port}/api/vod/src/{self.mid}?k={self.vod.key}"
@@ -373,6 +442,8 @@ class HlsJob:
                "-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "4"]
         if enc == "h264_nvenc":
             cmd += ["-hwaccel", "cuda"]  # GPU decode too (frames come back to RAM; falls back to CPU)
+        dev, vf = self._vf() if self.mode == "transcode" else ([], "")
+        cmd += dev  # 1.1.2: OpenCL device only for a tone-map job
         if self.start:
             # remux: snap to the keyframe before (copy cannot cut elsewhere);
             # transcode: exact start, so keyframes land on segment edges
@@ -385,9 +456,8 @@ class HlsJob:
         if self.mode == "remux":
             cmd += ["-c:v", "copy"]
         else:
-            h = (self.info.get("video") or {}).get("height") or 0
-            vf = "scale=-2:1080," if h > 1080 else ""
-            cmd += ["-vf", vf + "format=yuv420p", "-force_key_frames", f"expr:gte(t,n_forced*{SEG})"]  # t counts from the output start
+            cmd += ["-vf", vf, "-force_key_frames", f"expr:gte(t,n_forced*{SEG})"]  # t counts from the output start
+            cmd += BT709_OPTS if vf.endswith(BT709) else []
             if enc == "h264_nvenc":
                 cmd += ["-c:v", "h264_nvenc", "-preset", "p4", "-forced-idr", "1", "-rc", "vbr", "-cq", "23",
                         "-maxrate", TRANSCODE_MAXRATE, "-bufsize", "16M", "-profile:v", "high"]
@@ -428,10 +498,13 @@ class HlsJob:
         self.dir.mkdir(parents=True)
         enc = await self.vod.encoder() if self.mode == "transcode" else "copy"
         self.enc = enc
+        if self.mode == "transcode":
+            self.tm = await self.vod.tonemap(self.info, self.mid)
         self.proc = await asyncio.create_subprocess_exec(
             *self._cmd(enc), stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        log.info("%s: %s from seg %d (%s), audio %s", self.src.name, self.mode, self.start, enc, self._audio_desc())
+        log.info("%s: %s from seg %d (%s%s), audio %s", self.src.name, self.mode, self.start, enc,
+                 f", tone-map {self.tm}" if self.tm else "", self._audio_desc())
         self.task = asyncio.create_task(self._watch())
 
     async def _watch(self):
@@ -445,6 +518,8 @@ class HlsJob:
                 self.err = (await asyncio.wait_for(err, 1))[-600:]
             except Exception:
                 err.cancel()
+            if self.tm and self.proc.returncode and not self.stopping and b"opencl" in self.err.lower():
+                self.vod.tm_failed(self.mid)  # 1.1.2: the next job of this title runs the plain chain
             if self.proc.returncode and not self.stopping:
                 log.warning("%s: ffmpeg exit %s: %s", self.src.name, self.proc.returncode,
                             self.err.decode(errors="replace").replace(self.vod.key, "***").strip()[-300:])
@@ -563,6 +638,7 @@ class Vod:
         self.gen: dict = {}  # key -> bumped per source change: an older probe is not shared and does not fall back
         self.procs: dict = {}  # key -> running ffprobe (killed on a source change)
         self._enc = None
+        self.tm_bad: set = set()  # 1.1.2: titles whose OpenCL tone-map failed once (plain transcode after)
         self.peers: list = []  # dev99: other Vod pipelines (recordings): their ffmpeg jobs count toward MAX_JOBS too
         # dev136 pre-warm: {mid, task, claimed} of the one title page probe running now (None: none). claimed = a
         # play of that title joined it (the play owns the session from then on: never cancelled, never dropped).
@@ -1313,6 +1389,19 @@ class Vod:
                     self._enc = "h264_nvenc"
             log.info("transcode encoder: %s", self._enc)
         return self._enc
+
+    async def tonemap(self, info: dict, mid=None) -> str:
+        """1.1.2: tone-map for a transcode of this probe info: 'hdr10' | 'hlg' | '' (SDR, DV without an HDR base,
+        VOD_TONEMAP=off, OpenCL missing, or an OpenCL failure on this title before)."""
+        src = tonemap_src((info or {}).get("video"))
+        if not src or mid in self.tm_bad or not await tonemap_ok():
+            return ""
+        return src
+
+    def tm_failed(self, mid):
+        if mid not in self.tm_bad:
+            log.warning("%s: tone-map failed (OpenCL): plain transcode from now on for this title", mid)
+            self.tm_bad.add(mid)
 
     # ---------- HLS ----------
     @staticmethod

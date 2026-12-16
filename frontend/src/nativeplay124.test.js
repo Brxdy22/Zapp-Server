@@ -59,11 +59,13 @@ test('infoRows: hdr row only with the native player, after Frame rate', () => {
   const rows = infoRows({ np: M, afr: 'x', hdr: 'HDR10 → HDR10 on TV' });
   const k = rows.map((r) => r[0]);
   assert.ok(k.indexOf('hdr') === k.indexOf('afr') + 1);
-  assert.equal(infoRows({ hdr: 'HDR10' }).some((r) => r[0] === 'hdr'), false);
+  // 1.1.2: the web player shows it too (hdr_tx: HDR title transcoded), see tonemap112.test.js
+  assert.equal(infoRows({ hdr: 'HDR10' }).some((r) => r[0] === 'hdr'), true);
+  assert.equal(infoRows({ hdr: '' }).some((r) => r[0] === 'hdr'), false);
   assert.equal(t('tools.row.hdr'), 'HDR');
 });
 
-test('web engine untouched: Toolbox shows the HDR row only from the native mode', () => {
+test('Toolbox HDR row: native mode, or (1.1.2) the web player from hdr_tx', () => {
   const s = src('./Toolbox.svelte');
-  assert.match(s, /const hd = f \? hdrText\(f\.mode, vod\?\.info\?\.native, t\) : null;/);
+  assert.match(s, /const hd = f \? hdrText\(f\.mode, vod\?\.info\?\.native, t\) : vod\?\.info\?\.hdr_tx \? hdrText\(\{ hout: 'sdr' \}, vod\.info\.hdr_tx, t\) : null;/);
 });
