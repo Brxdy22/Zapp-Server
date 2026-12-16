@@ -439,10 +439,15 @@
         "latest": "latest",
         "pre": "pre-release",
         "stored": "stored",
-        "older": "older"
+        "older": "older",
+        "olderThan": "older than stored {v}",
+        "same": "same as stored {v}"
       },
       "whyStored": "This version is stored already.",
+      "whySame": "Same as stored {v}: already in Zapp.",
       "whyOlder": "Older than the stored version: TVs cannot install a lower version code",
+      "whyOlderThan": "Older than stored {v}: TVs cannot install a lower version code.",
+      "noBack": "Zapp never goes backwards: only newer versions can be fetched.",
       "noApk": "no APK asset",
       "noSha": "no .sha256 asset",
       "errRate": "GitHub rate limit reached; try later.",

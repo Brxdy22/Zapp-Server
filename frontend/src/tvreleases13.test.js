@@ -40,9 +40,9 @@ test('relOpt: marks, disabled rules and reasons', () => {
   const a = relOpt(it({ version: '1.3', latest: true }), '1.2');
   assert.deepEqual([a.value, a.date, a.marks, a.disabled, a.why], ['v1.2', '2026-12-16', ['latest'], false, null]);
   const s = relOpt(it({ stored: true }), '1.2');
-  assert.deepEqual([s.marks, s.disabled, s.why], [['stored'], true, { key: 'tvapp.gh.whyStored' }]);
+  assert.deepEqual([s.marks, s.disabled, s.why], [['stored'], true, { key: 'tvapp.gh.whySame', vars: { v: '1.2' } }]);
   const o = relOpt(it({ tag: 'v1.1', version: '1.1', prerelease: true }), '1.2');
-  assert.deepEqual([o.marks, o.disabled, o.why], [['pre', 'older'], true, { key: 'tvapp.gh.whyOlder' }]);
+  assert.deepEqual([o.marks, o.disabled, o.why], [['pre', 'older'], true, { key: 'tvapp.gh.whyOlderThan', vars: { v: '1.2' } }]);
   const n = relOpt(it({ version: '1.3', has_apk: false, note: 'no APK asset' }), '1.2');
   assert.deepEqual([n.disabled, n.why], [true, { text: 'no APK asset' }]);
   assert.deepEqual(relOpt(it({ version: '1.3', has_sha: false }), '1.2').why, { key: 'tvapp.gh.noSha' });
@@ -57,7 +57,7 @@ test('relLabel / whyText: readable option text from en.json', () => {
   assert.equal(relLabel(relOpt(it({ stored: true, latest: true }), '1.2'), tr), 'v1.2 (2026-12-16) — latest, stored');
   assert.equal(relLabel(relOpt(it({ tag: 'x', version: null, published: null, has_sha: false, note: 'no .sha256 asset' }), '1.2'), tr), 'x — no .sha256 asset');
   const old = relOpt(it({ version: '1.0' }), '1.2');
-  assert.equal(whyText(old, tr), 'Older than the stored version: TVs cannot install a lower version code');
+  assert.equal(whyText(old, tr), 'Older than stored 1.2: TVs cannot install a lower version code.');
   assert.equal(whyText(relOpt(it({ version: '1.3' }), '1.2'), tr), '');
 });
 
@@ -92,7 +92,7 @@ test('storedKey: upload.* or result.*, "Stored 1.2 (34), read from the APK."', (
 
 test('every tvapp.gh key used is in en.json; removed upload-form strings are gone', () => {
   for (const k of ['title', 'openToLoad', 'loading', 'load', 'refresh', 'pick', 'empty', 'fetch', 'fetching', 'fetchAria', 'hint', 'listed',
-    'throttled', 'whyStored', 'whyOlder', 'noApk', 'noSha', 'errRate', 'errGh', 'errReady', 'errMissing', 'errBusy', 'mark.latest', 'mark.pre',
+    'throttled', 'whyStored', 'whySame', 'whyOlder', 'whyOlderThan', 'noBack', 'mark.olderThan', 'mark.same', 'noApk', 'noSha', 'errRate', 'errGh', 'errReady', 'errMissing', 'errBusy', 'mark.latest', 'mark.pre',
     'mark.stored', 'mark.older'])
     assert.equal(typeof get(`tvapp.gh.${k}`), 'string', k);
   for (const k of ['storedApk', 'fileHint']) assert.equal(typeof get(`tvapp.${k}`), 'string', k);

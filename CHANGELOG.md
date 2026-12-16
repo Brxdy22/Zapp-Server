@@ -2,7 +2,17 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev13 server, helper 1.1-dev14)
+## Unreleased (1.1-dev14 server, helper 1.1-dev14)
+
+### 1.1-dev14: GitHub releases list says why a row is grayed
+
+#### Improvements
+- Settings > TVs and updates > App updates > GitHub releases: a grayed row now says why, with the stored version: "older than stored 1.2.1" or "same as stored 1.2" in the row text, and a longer reason as the row tooltip where the browser shows one.
+- Under the list, when a row is grayed as stored or older: "Zapp never goes backwards: only newer versions can be fetched."
+
+#### Notes
+- No downgrade option, on purpose: an older or same APK is still refused (409) on upload and on Fetch selected; unknown fields such as `allow_older` / `force` are ignored. A TV whose app is at or above the stored version is never offered or asked to update (single Update, Update all, GitHub update mode, schedule, ADB helper); new tests cover this existing behaviour.
+- Server version string is now 1.1-dev14, matching the helper.
 
 ### ADB helper 1.1-dev14: launch once after install
 
@@ -10,7 +20,7 @@ Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-Androi
 - ADB helper: after a successful install, version check and check-in nudge, the helper starts the TV app once (clears Android's "stopped" state so the app can check in on its own), waits 2.5 s, then sends the TV back to Home. Only when the TV was idle at job start and is still idle; never on connection checks. A launch or Home failure is only logged; the job stays `installed`. Per TV opt-out in tvs.json: `"launch": false` (default on).
 
 #### Notes
-- Helper-only change; the Zapp server stays 1.1-dev13. Launch on real TVs is untested so far.
+- Helper change, shipped with server 1.1-dev14. Launch on real TVs is untested so far.
 
 ### 1.1-dev13: APK-only upload, GitHub release picker, helper check-in nudge
 

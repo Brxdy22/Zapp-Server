@@ -11,7 +11,7 @@
   // 1.1-dev13: the upload form is just the APK picker (the server reads versionName / versionCode from the APK
   // manifest), plus a GitHub releases picker: list loaded on first open (GET /api/tvapp/releases), Fetch selected
   // (POST /api/tvapp/fetch). No request on page load, nothing polls (tvreleases.js).
-  import { relOpts, relLabel, whyText, pickFirst, markStored, relErr, storedKey } from './tvreleases.js';
+  import { relOpts, relLabel, whyText, anyBack, pickFirst, markStored, relErr, storedKey } from './tvreleases.js';
   // 1.1-dev11: pane "App updates" of Settings > TVs and updates (no card / heading of its own) + scheduled update
   import TvSchedule from './TvSchedule.svelte';
 
@@ -254,7 +254,7 @@
   }
 
   const opts = $derived(relOpts(rel?.items, cur?.versionName));
-  const anyOlder = $derived(opts.some((o) => o.marks.includes('older')));
+  const noBack = $derived(anyBack(opts)); // 1.1-dev14: a row is grayed as stored / older
   const lk = $derived(lastKey(auto?.last));
   const when = (s) => (s ? new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 </script>
@@ -358,7 +358,7 @@
     </div>
     {#if relBusy === 'fetch'}<progress aria-label={t('tvapp.gh.fetching')}></progress>{/if}
     <small id="tvapp-rel-hint">{t('tvapp.gh.hint')}</small>
-    {#if anyOlder}<small>{t('tvapp.gh.mark.older')}: {t('tvapp.gh.whyOlder')}</small>{/if}
+    {#if noBack}<small>{t('tvapp.gh.noBack')}</small>{/if}
     {#if rel?.at}<small>{t('tvapp.gh.listed', { n: rel.items.length, repo: String(rel.repo || ''), date: when(rel.at) })}</small>{/if}
     <p class="msg" class:bad={rbad} role="status">{rmsg}</p>
   </div>

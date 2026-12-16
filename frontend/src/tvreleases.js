@@ -28,38 +28,49 @@ export function isOlder(it, curVer) {
 /** ISO date -> YYYY-MM-DD ('' when missing / odd) */
 export const day = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(String(iso ?? '')) ? String(iso).slice(0, 10) : '');
 
-/** one release item -> option {value, tag, date, marks (i18n keys under tvapp.gh.mark.), disabled, why} where
- *  why = {key} (i18n) | {text} (the server's short English note) | null */
+/** one release item -> option {value, tag, date, marks (i18n keys under tvapp.gh.mark.), disabled, why, cur} where
+ *  why = {key, vars?} (i18n) | {text} (the server's short English note) | null. 1.1-dev14: stored / older rows say
+ *  why with the stored version ("Same as stored 1.2.1", "Older than stored 1.2.1"); Zapp never goes backwards. */
 export function relOpt(it, curVer) {
   const tag = String(it?.tag ?? '');
   const marks = [];
   if (it?.latest) marks.push('latest');
   if (it?.prerelease) marks.push('pre');
   let why = null;
+  const cur = okVersion(norm(curVer)) ? norm(curVer) : '';
   if (it?.stored) {
     marks.push('stored');
-    why = { key: 'tvapp.gh.whyStored' };
+    why = cur ? { key: 'tvapp.gh.whySame', vars: { v: cur } } : { key: 'tvapp.gh.whyStored' };
   } else if (isOlder(it, curVer)) {
     marks.push('older');
-    why = { key: 'tvapp.gh.whyOlder' };
+    // same version string but not the stored build (1.2 vs 1.2.0): still "same as stored"
+    why = !cur ? { key: 'tvapp.gh.whyOlder' }
+      : cmpVer(it?.version, cur) === 0 ? { key: 'tvapp.gh.whySame', vars: { v: cur } }
+        : { key: 'tvapp.gh.whyOlderThan', vars: { v: cur } };
   }
   if (!why && (!it?.has_apk || !it?.has_sha))
     why = it?.note ? { text: String(it.note) } : { key: it?.has_apk ? 'tvapp.gh.noSha' : 'tvapp.gh.noApk' };
-  return { value: tag, tag, date: day(it?.published), marks, disabled: !!why || !tag, why };
+  return { value: tag, tag, date: day(it?.published), marks, disabled: !!why || !tag, why, cur };
 }
 
 /** all items -> options (server order: newest first) */
 export const relOpts = (items, curVer) => (Array.isArray(items) ? items.map((it) => relOpt(it, curVer)) : []);
 
-/** option label: "v1.2 (2026-12-16) — latest, stored"; tr = i18n t; a server note is added for asset problems */
+/** option label: "v1.2 (2026-12-16) — latest, stored"; tr = i18n t; a server note is added for asset problems.
+ *  1.1-dev14: an older row reads "older than stored 1.2.1" (option tooltips do not show on every browser / TV) */
 export function relLabel(o, tr) {
-  const extra = o.marks.map((m) => tr(`tvapp.gh.mark.${m}`));
+  const extra = o.marks.map((m) =>
+    m === 'older' && o.cur ? tr(o.why?.key === 'tvapp.gh.whySame' ? 'tvapp.gh.mark.same' : 'tvapp.gh.mark.olderThan', { v: o.cur })
+      : tr(`tvapp.gh.mark.${m}`));
   if (o.why?.text) extra.push(o.why.text);
   return `${o.tag}${o.date ? ` (${o.date})` : ''}${extra.length ? ` — ${extra.join(', ')}` : ''}`;
 }
 
 /** reason text of a disabled option ('' when enabled) */
-export const whyText = (o, tr) => (!o?.why ? '' : o.why.text || tr(o.why.key));
+export const whyText = (o, tr) => (!o?.why ? '' : o.why.text || tr(o.why.key, o.why.vars));
+
+/** 1.1-dev14: the list has a row grayed out because it is the stored version or older (the "never backwards" line) */
+export const anyBack = (opts) => (Array.isArray(opts) ? opts : []).some((o) => o.marks.includes('older') || o.marks.includes('stored'));
 
 /** first option that can be fetched ('' when none) */
 export const pickFirst = (opts) => opts.find((o) => !o.disabled)?.value || '';
