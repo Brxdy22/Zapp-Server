@@ -2,7 +2,29 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev12)
+## Unreleased (1.1-dev13)
+
+### 1.1-dev13: APK-only upload, GitHub release picker, helper check-in nudge
+
+#### Features
+- Settings > TVs and updates > App updates: the upload form is just the APK picker. Zapp reads the version name, version code and package from the APK's own manifest and shows "Stored 1.2.1 (35), read from the APK". The version boxes, the optional version (.json) file, the file name prefill and the Swap hint are gone.
+- New **GitHub releases** list under the upload form: shows the TV app's releases (latest, pre-release, stored and older marked), loaded only when you open it, with **Refresh list** and **Fetch selected**. A chosen release is downloaded through the same checked path as the automatic fetch and stored like an upload.
+- ADB helper: after a successful install and version check, the helper sends the TV app one "app updated" broadcast so the TV can report its new version without being opened (best effort, see notes).
+
+#### Improvements
+- GitHub releases no longer need the `zapp-tv-<version>.json` asset or a `versionCode: N` notes line: the version comes from the APK after the sha256 check. Either one is still read as a hint; if it disagrees with the APK the fetch fails with a clear message.
+- API callers may still send `versionName` / `versionCode` with an upload, but they must match the APK (the manifest wins; a mismatch is a 400).
+
+#### Fixes
+- Settings > TVs: after a confirmed update a TV showed "Installed: TV app 1.2.1" and, right under it, "Installed 1.2.1" with the green check. Now only the green result shows; the status line stays for running, failed and cancelled updates.
+
+#### Notes and limits
+- Uploads and fetches are refused unless the APK is the Zapp TV app (`com.brxdy22.zapp`) with a version name like 1.2 or 1.2.1. A version at or below the stored one is refused ("Older than the stored version: TVs cannot install a lower version code"); there is no force option.
+- The release list uses GitHub without a login (60 requests an hour): it is cached for 10 minutes and a refresh is allowed every 30 seconds.
+- The manifest reader is small and built in (no new dependency): it only opens AndroidManifest.xml inside the APK, with size limits, and never runs anything.
+- Helper nudge: Android may refuse this broadcast from adb (protected system broadcast); then nothing changes and the TV reports its version the next time the app runs. Untested on a real TV (Sony included). Per TV `"nudge": false` in tvs.json turns it off. It never opens an app, wakes the screen or sends keys, and never fails the job.
+
+## 1.1-dev12
 
 ### 1.1-dev12: keep checking TV connections (ADB helper)
 

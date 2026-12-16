@@ -24,7 +24,7 @@
   import { tick as nextTick } from 'svelte';
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
-  import { pending, allCounts, srvCounts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates, helperBtn } from './tvapp.js';
+  import { pending, allCounts, srvCounts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates, helperBtn, showAppLine } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -338,12 +338,15 @@
             {@const c = rowCtl(d, stored)}
             {@const ask = !TVM && needsApproval(d, approveMode)}
             {@const unc = !TVM && unconfirmed(d, nowS)}
+            {@const upShown = !!UP && !TVM && !!(d.status || d.requested || d.hist?.length)}
             <li class:ask>
               <div class="dn">
                 <b>{d.name}</b><small>{t('devices.added', { added: fmt(d.created) })} · <span title={fmt(d.last_seen)}>{t('devices.lastSeen', { seen: t(...agoKey(d.last_seen, nowS)) })}</span></small>
-                <small class:old={d.old && !d.available}>
-                  {d.app ? t('devices.upd.installedApp', { v: d.app }) : t('devices.upd.unknownApp')}{#if d.old && !d.available && !stored} · {t('devices.appOld', { v: tvApp })}{/if}
-                </small>
+                {#if showAppLine(d, upShown)}
+                  <small class:old={d.old && !d.available}>
+                    {d.app ? t('devices.upd.installedApp', { v: d.app }) : t('devices.upd.unknownApp')}{#if d.old && !d.available && !stored} · {t('devices.appOld', { v: tvApp })}{/if}
+                  </small>
+                {/if}
                 {#if unc}<small class="unc">{t('devices.unconfirmed')}</small>{/if}
                 {#if ask}
                   <div class="appr" aria-live="polite">
@@ -357,7 +360,7 @@
                     <small>{t('devices.upd.alsoTv')}</small>
                   </div>
                 {/if}
-                {#if UP && !TVM && (d.status || d.requested || d.hist?.length)}<UP {d} now={nowS} busy={!!updBusy} onretry={() => update(d.id, d.status?.helper ? 'helper-update' : 'update')} />{/if}
+                {#if upShown}<UP {d} now={nowS} busy={!!updBusy} onretry={() => update(d.id, d.status?.helper ? 'helper-update' : 'update')} />{/if}
               </div>
               {#if !TVM}
                 {@const hb = helperBtn(d, helper)}

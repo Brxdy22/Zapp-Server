@@ -11,7 +11,7 @@
   // check-in, Installed), never "No response" (status.stale is false for them), Fire TV idle hint, Retry asks the
   // helper again (Devices.svelte onretry), no 6 h TV pause hint.
   import { t } from './i18n.svelte.js';
-  import { STEPS, HSTEPS, stepOf, barOf, statusKey, histKey, active, isHelper, fireHint } from './tvapp.js';
+  import { STEPS, HSTEPS, stepOf, barOf, statusKey, histKey, active, isHelper, fireHint, doneOk } from './tvapp.js';
 
   let { d, busy = false, onretry, now } = $props();
 
@@ -22,7 +22,7 @@
   const cur = $derived(stepOf(st));
   const bar = $derived(barOf(st));
   const run = $derived(active(st) || (d.requested && !st));
-  const ok = $derived(st?.state === 'installed');
+  const ok = $derived(doneOk(st));
   const bad = $derived(st?.state === 'failed');
   const line = $derived.by(() => {
     const k = statusKey(d, now);

@@ -13,10 +13,23 @@ from zapp import auth, db, devices, kids, main, tvapp
 from zapp.dispatcharr import LoginError
 from zapp.settings import Settings
 
-APK = b"PK\x03\x04" + bytes(range(256)) * 40  # fake zip, 10244 bytes
+import apkfix
+
+APK = apkfix.apk(code=31, name="1.1")  # 1.1-dev13: a tiny real zip with a binary manifest (1.1 / 31)
+_DEF = object()
 
 
-def form(name="1.1", code="31", data=APK, filename="zapp-tv.apk", extra=None):
+def apk_for(name, code):
+    """A fixture APK whose manifest says name / code (fallback: APK)."""
+    try:
+        return APK if (name, str(code)) == ("1.1", "31") else apkfix.apk(code=int(code), name=str(name))
+    except Exception:  # bad values on purpose (validation tests): any zip
+        return APK
+
+
+def form(name="1.1", code="31", data=_DEF, filename="zapp-tv.apk", extra=None):
+    if data is _DEF:
+        data = apk_for(name, code)
     files = {"file": (filename, data, "application/vnd.android.package-archive")} if data is not None else None
     f = {"versionName": name, "versionCode": code, **(extra or {})}
     return {"data": {k: v for k, v in f.items() if v is not None}, "files": files}
@@ -120,7 +133,7 @@ class Api(unittest.TestCase):
         for kw, code in (({"name": "1"}, 400), ({"name": "../1.1"}, 400), ({"name": "1.1/.."}, 400),
                          ({"code": "x"}, 400), ({"code": "0"}, 400), ({"code": "-3"}, 400),
                          ({"code": "99999999999"}, 400), ({"data": b"MZ not a zip" * 10}, 400),
-                         ({"data": None}, 400), ({"data": b""}, 400), ({"name": None}, 400)):
+                         ({"data": None}, 400), ({"data": b""}, 400)):
             r = self.up(**kw)
             self.assertEqual(r.status_code, code, (kw, r.text))
         self.assertEqual(self.web.post("/api/tvapp", json={"versionName": "1.1"}).status_code, 400)
@@ -145,7 +158,7 @@ class Api(unittest.TestCase):
         old = tvapp.MAX_APK
         tvapp.MAX_APK = 4096
         try:
-            r = self.up()
+            r = self.up(data=apkfix.apk(pad=os.urandom(5000)))
             self.assertEqual(r.status_code, 413)
             r = self.web.post("/api/tvapp", content=b"x", headers={
                 "content-type": "multipart/form-data; boundary=x", "content-length": str(4096 + tvapp.SLACK + 1)})
@@ -156,7 +169,7 @@ class Api(unittest.TestCase):
         self.assertFalse(self.s.busy)
 
     def test_big_streamed_upload(self):
-        data = b"PK\x03\x04" + os.urandom(3 * 1024 * 1024 + 17)  # crosses the 1 MB flush and chunk edges
+        data = apkfix.apk(pad=os.urandom(3 * 1024 * 1024 + 17))  # crosses the 1 MB flush and chunk edges
         r = self.up(data=data)
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["current"]["sha256"], hashlib.sha256(data).hexdigest())

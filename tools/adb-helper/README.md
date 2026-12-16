@@ -26,7 +26,8 @@ Version: `1.1-dev12` (stdlib Python + `android-tools`).
    (any mismatch: file deleted, job failed).
 8. `adb install -r` (keeps app data), then checks the installed `versionName`
    equals the target. Reports `installed` or `failed`.
-9. Always: temp APK deleted, `adb disconnect`; on Fire TV also `adb kill-server`.
+   After `installed` only: one best-effort check-in nudge (see below).
+9. Always (also if the nudge hangs or errors): temp APK deleted, `adb disconnect`; on Fire TV also `adb kill-server`.
 
 If the deadline passes: `failed` with `TV never came online` (or `TV busy until
 deadline`). A cancel in Zapp stops the job within ~5 s.
@@ -55,7 +56,8 @@ sudo chown 1000:1000 adb-keys data          # container runs as uid 1000
    device ids (Zapp > Settings > Devices). Per TV: `host`, `port` (default 5555),
    `kind` (`android` or `fire`), optional `mac` and `broadcast` (directed broadcast
    of the TV subnet, e.g. `192.0.2.255`; default `255.255.255.255`), optional
-   `keepalive` (`false` = never probe this TV, see below; default `true`). The
+   `keepalive` (`false` = never probe this TV, see below; default `true`),
+   optional `nudge` (`false` = no check-in nudge after install; default `true`). The
    file is re-read when it changes.
 3. **ZAPP_URL** must be `https://...` (the helper exits otherwise). Redirects are
    never followed.
@@ -114,6 +116,28 @@ when set). `detail` is one of `ok`, `adb refused`, `no route/timeout`,
 `unauthorized`, `offline`. Log: `keepalive tv=<id> <detail>`, only on changes.
 Dry run logs `dry-run: keepalive on, would check N TV(s) every X min` and makes no
 adb calls.
+
+## Check-in nudge (best effort)
+
+Some TVs (seen on Sony) do not report the new version after an adb install: the
+app never checks in. So after a **successful install and versionName check**
+(never after a failed install/check, never on connection checks, never in dry
+run) the helper sends one explicit broadcast to the app's own receiver, before
+the disconnect:
+
+```
+adb -s <serial> shell am broadcast -n com.brxdy22.zapp/.UpdatedReceiver -a android.intent.action.MY_PACKAGE_REPLACED
+```
+
+If that is refused (`Permission Denial` / `not allowed` / `SecurityException`) or
+fails, one more try with `-a android.intent.action.BOOT_COMPLETED`. Budget 5 s
+for both. The receiver only does a background `GET /api/device/me` check-in: no
+activity, no screen wake, no keys, no playback change.
+
+Both actions are protected broadcasts, so Android may refuse them from the adb
+shell user. It is best effort, **untested on Sony**, and may simply not work. It
+never changes the job result. Log: `job=<id> tv=<id> nudge <ok|denied|failed|timeout>
+action=<MY_PACKAGE_REPLACED|BOOT_COMPLETED>`. Per TV opt-out: `"nudge": false`.
 
 ## Fire TV notes
 

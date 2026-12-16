@@ -9,7 +9,8 @@ Store: DATA_DIR/tvapp/ holds zapp-tv-<versionName>.apk + .sha256 and meta.json (
 "previous"). Newest + previous only; files not named in meta.json are removed after each change. File names come
 from the validated versionName only (the uploaded file name is never used).
 
-Upload: multipart/form-data (versionName, versionCode, file), parsed by a small streaming parser (no extra
+Upload: multipart/form-data (file; versionName / versionCode optional overrides that must equal the APK manifest,
+1.1-dev13: apkmeta reads them; package must be apkmeta.APP_ID), parsed by a small streaming parser (no extra
 dependency): the file part goes straight to a temp file in the store dir, hashed on the way, cut at MAX_APK.
 """
 import asyncio
@@ -24,6 +25,7 @@ from pathlib import Path
 
 from starlette.responses import FileResponse, JSONResponse, Response
 
+from . import apkmeta
 from . import devices as zdev
 
 log = logging.getLogger("zapp.tvapp")
@@ -290,25 +292,50 @@ async def _upload(request, st: Store):
     ok = False
     try:
         f = await _parse(request, up)
+        # 1.1-dev13: versionName / versionCode are optional overrides; the APK manifest is authoritative
         name, code = f.get("versionName", ""), f.get("versionCode", "")
-        if not VERSION.fullmatch(name):
+        if name and not VERSION.fullmatch(name):
             raise Bad("bad versionName (like 1.1 or 1.1.1)")
-        if not re.fullmatch(r"\d{1,10}", code) or not 0 < int(code) <= CODE_MAX:
+        if code and (not re.fullmatch(r"\d{1,10}", code) or not 0 < int(code) <= CODE_MAX):
             raise Bad("bad versionCode")
-        code = int(code)
         if up.tmp is None or up.size == 0:
             raise Bad("APK file missing")
         if up.head != MAGIC:
             raise Bad("not an APK (zip) file")
+        up.close(False)
+        m = await asyncio.to_thread(manifest, up.tmp)
+        if name and name != m["versionName"]:
+            raise Bad(f"versionName {name} does not match the APK ({m['versionName']}); the APK is authoritative: "
+                      "leave the field empty")
+        if code and int(code) != m["versionCode"]:
+            raise Bad(f"versionCode {code} does not match the APK ({m['versionCode']}); the APK is authoritative: "
+                      "leave the field empty")
+        name, code = m["versionName"], m["versionCode"]
         cur = st.current
         if cur is not None and code < cur["versionCode"]:
             raise Bad(f"older than the stored app (code {cur['versionCode']})", 409)
-        up.close(False)
         await asyncio.to_thread(st.commit, up.tmp, name, code, up.size, up.h.hexdigest())
         ok = True
+        return m
     finally:
         up.close(not ok)
         st.busy = False
+
+
+def manifest(path) -> dict:
+    """1.1-dev13: package / versionCode / versionName from the APK manifest; Bad(400) unless it is the Zapp TV app
+    with a store-safe versionName."""
+    try:
+        m = apkmeta.read(path)
+    except apkmeta.ApkError as e:
+        raise Bad(str(e))
+    if m["package"] != apkmeta.APP_ID:
+        raise Bad(f"APK package is {m['package'][:80]}, expected {apkmeta.APP_ID}")
+    if not VERSION.fullmatch(m["versionName"]):
+        raise Bad(f"APK versionName {_CTRL.sub('', m['versionName'])[:40]!r} is not like 1.1 or 1.1.1")
+    if m["versionCode"] > CODE_MAX:
+        raise Bad("APK versionCode too big")
+    return m
 
 
 def _store(request) -> Store | None:
@@ -320,9 +347,10 @@ async def tvapp(request):
     st = _store(request)
     if st is None:
         return JSONResponse({"error": "not ready"}, status_code=503, headers=_NS)
+    extra = {}
     if request.method == "POST":
         try:
-            await _upload(request, st)
+            extra["upload"] = await _upload(request, st)  # 1.1-dev13: what the APK manifest said
         except Bad as e:
             return JSONResponse({"error": e.msg}, status_code=e.status, headers=_NS)
     elif request.method == "DELETE":
@@ -331,7 +359,8 @@ async def tvapp(request):
         await asyncio.to_thread(st.clear)
     f = getattr(request.app.state, "tvfetch", None)  # 1.1-dev5: GitHub auto/manual fetch state (additive)
     sc = getattr(request.app.state, "tvsched", None)  # 1.1-dev11: schedule, next_run, last_run (additive)
-    return JSONResponse({**st.view(), **(f.view() if f is not None else {}), **(sc.view() if sc is not None else {})},
+    return JSONResponse({**st.view(), **(f.view() if f is not None else {}), **(sc.view() if sc is not None else {}),
+                         **extra},
                         headers=_NS)
 
 

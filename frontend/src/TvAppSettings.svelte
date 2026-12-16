@@ -7,28 +7,22 @@
   // (POST /api/tvapp/check, one request, no polling) and the last check line; manual upload stays as fallback.
   import { t } from './i18n.svelte.js';
   // 1.1-dev7: Install approval (Settings tvAppApprove on/off): TVs 1.1.1+ wait for Approve install in Devices.
-  import { okCode, okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, APPROVE_MODES, okRepo, lastKey } from './tvapp.js';
-  // 1.1-dev10: labelled boxes, prefill from zapp-tv-<ver>.apk / .json, per-field errors, Swap hint (tvupload.js)
-  import { normVer, normCode, verFromName, splitPick, readMeta, fieldErrs, swapped, short } from './tvupload.js';
+  import { okApk, fmtSize, shortSha, uploadErr, MAX_APK, AUTO_MODES, APPROVE_MODES, okRepo, lastKey } from './tvapp.js';
+  // 1.1-dev13: the upload form is just the APK picker (the server reads versionName / versionCode from the APK
+  // manifest), plus a GitHub releases picker: list loaded on first open (GET /api/tvapp/releases), Fetch selected
+  // (POST /api/tvapp/fetch). No request on page load, nothing polls (tvreleases.js).
+  import { relOpts, relLabel, whyText, pickFirst, markStored, relErr, storedKey } from './tvreleases.js';
   // 1.1-dev11: pane "App updates" of Settings > TVs and updates (no card / heading of its own) + scheduled update
   import TvSchedule from './TvSchedule.svelte';
 
   let cur = $state(undefined); // undefined while loading, null when none stored
   let prev = $state(null);
-  let ver = $state('');
-  let code = $state('');
   let file = $state(null);
   let pct = $state(-1); // upload progress, -1 = idle
   let msg = $state('');
   let bad = $state(false);
   let arm = $state(false); // Remove confirm
   let fileEl;
-  let metaEl;
-  let vnEl;
-  let vcEl;
-  let err = $state({ ver: '', code: '' }); // per-field i18n keys ('' = fine)
-  let metaSeq = 0; // only the newest version file read may fill the boxes
-  let apkVer = ''; // version from the picked APK's file name
   let xhr = null;
   let auto = $state(null); // {mode, repo, last, running} from GET /api/tvapp
   let repo = $state('');
@@ -36,6 +30,11 @@
   let amsg = $state('');
   let abad = $state(false);
   let sched = $state(null); // 1.1-dev11 {schedule, next_run, last_run} from GET /api/tvapp (null: old server)
+  let rel = $state(null); // 1.1-dev13 GET /api/tvapp/releases answer {repo, at, cached, throttled, items}; null = not loaded
+  let relBusy = $state(''); // '' | 'list' | 'fetch'
+  let relSel = $state('');
+  let rmsg = $state('');
+  let rbad = $state(false);
 
   const set = (j) => {
     cur = j?.current || null;
@@ -143,62 +142,17 @@
     msg = t(k, p);
   };
 
-  const note = (k, p, b = false) => {
-    msg = t(k, p); // "Filled from ..." / version file problems share the form's status line
-    bad = b;
-  };
-
-  // APK picker (also takes the .json when both are picked together)
   function pickApk(e) {
-    const { apk, meta } = splitPick(e.currentTarget.files);
-    file = apk;
-    apkVer = apk ? verFromName(apk.name) : '';
+    file = e.currentTarget.files?.[0] || null;
     msg = '';
     bad = false;
-    if (meta) return loadMeta(meta);
-    if (apkVer) {
-      ver = apkVer;
-      err.ver = '';
-      note('tvapp.filledName', { f: short(apk.name) });
-    }
-  }
-
-  // version file (zapp-tv-<ver>.json): read here only, never uploaded
-  async function loadMeta(f) {
-    const my = ++metaSeq;
-    if (!f) return;
-    const r = await readMeta(f);
-    if (my !== metaSeq) return;
-    if (!r.ok) return note(r.key, { f: short(f.name) }, true);
-    ver = r.name;
-    code = String(r.code);
-    err = { ver: '', code: '' };
-    if (apkVer && apkVer !== r.name) note('tvapp.mismatch', { a: r.name, b: apkVer }, true);
-    else note('tvapp.filled', { f: short(f.name) });
-  }
-
-  function swap() {
-    [ver, code] = [normVer(code), normCode(ver)];
-    err = { ver: '', code: '' };
   }
 
   function upload(e) {
     e.preventDefault();
-    if (pct >= 0) return;
+    if (pct >= 0 || relBusy === 'fetch') return;
     if (!okApk(file)) return fail(file && file.size > MAX_APK ? 'tvapp.errBig' : 'tvapp.errFile');
-    ver = normVer(ver);
-    code = normCode(code);
-    err = fieldErrs(ver, code);
-    if (err.ver || err.code) {
-      msg = '';
-      (err.ver ? vnEl : vcEl)?.focus();
-      return;
-    }
-    const n = okCode(code);
-    if (cur && n < cur.versionCode) return fail('tvapp.errOlder');
-    const fd = new FormData();
-    fd.append('versionName', ver);
-    fd.append('versionCode', String(n));
+    const fd = new FormData(); // only the APK: the server reads the version from its manifest
     fd.append('file', file);
     msg = '';
     bad = false;
@@ -215,12 +169,11 @@
       } catch {}
       if (x.status === 200) {
         set(j);
-        msg = t('tvapp.uploaded', { v: j?.current?.versionName || ver });
-        ver = code = apkVer = '';
+        const k = storedKey(j);
+        msg = k ? t(k[0], k[1]) : '';
         file = null;
-        metaSeq++;
         if (fileEl) fileEl.value = '';
-        if (metaEl) metaEl.value = '';
+        if (rel) rel.items = markStored(rel.items, '', cur?.versionName);
         changed();
       } else fail(...uploadErr(x.status, j));
     };
@@ -247,8 +200,62 @@
     }
   }
 
+  // GitHub releases picker: first focus / press of the select (or Load) loads the list once; Refresh asks GitHub again
+  async function loadRel(refresh = false) {
+    if (relBusy || (rel && !refresh)) return;
+    relBusy = 'list';
+    rmsg = '';
+    try {
+      const r = await fetch(`/api/tvapp/releases${refresh ? '?refresh=1' : ''}`, { cache: 'no-store' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        rbad = true;
+        rmsg = t(...relErr(r.status, j));
+        return;
+      }
+      rel = { ...j, items: Array.isArray(j.items) ? j.items : [] };
+      rbad = false;
+      if (j.throttled) rmsg = t('tvapp.gh.throttled');
+      if (!opts.some((o) => o.value === relSel && !o.disabled)) relSel = pickFirst(opts);
+    } catch {
+      rbad = true;
+      rmsg = t('common.unreachable');
+    } finally {
+      relBusy = '';
+    }
+  }
+
+  async function fetchRel() {
+    const tag = relSel;
+    if (!tag || relBusy || pct >= 0 || !opts.find((o) => o.value === tag && !o.disabled)) return;
+    relBusy = 'fetch';
+    rmsg = '';
+    try {
+      const r = await fetch('/api/tvapp/fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tag }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        rbad = true;
+        rmsg = t(...relErr(r.status, j));
+        return;
+      }
+      set(j);
+      rel.items = markStored(rel.items, tag);
+      relSel = pickFirst(opts);
+      const k = storedKey(j);
+      rbad = false;
+      rmsg = k ? t(k[0], k[1]) : '';
+      changed();
+    } catch {
+      rbad = true;
+      rmsg = t('common.unreachable');
+    } finally {
+      relBusy = '';
+    }
+  }
+
+  const opts = $derived(relOpts(rel?.items, cur?.versionName));
+  const anyOlder = $derived(opts.some((o) => o.marks.includes('older')));
   const lk = $derived(lastKey(auto?.last));
-  const swp = $derived(swapped(ver, code));
   const when = (s) => (s ? new Date(s * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
 </script>
 
@@ -312,32 +319,48 @@
     <b>{t('tvapp.upload')}</b>
     <form onsubmit={upload} novalidate>
       <label class="fld wide"><span>{t('tvapp.file')}</span>
-        <input bind:this={fileEl} type="file" accept=".apk,application/vnd.android.package-archive,.json" multiple
-          disabled={pct >= 0} onchange={pickApk} /></label>
-      <label class="fld wide"><span>{t('tvapp.metaFile')}</span>
-        <input bind:this={metaEl} type="file" accept=".json,application/json" disabled={pct >= 0} aria-describedby="tvapp-meta-hint"
-          onchange={(e) => loadMeta(e.currentTarget.files?.[0])} /></label>
-      <small id="tvapp-meta-hint" class="wide">{t('tvapp.metaHint')}</small>
-      <label class="fld"><span>{t('tvapp.versionName')}</span>
-        <input bind:this={vnEl} class="vn" placeholder={t('tvapp.verPh')} maxlength="19" autocomplete="off" spellcheck="false"
-          bind:value={ver} disabled={pct >= 0} aria-invalid={!!err.ver} aria-describedby={err.ver ? 'tvapp-vn-err' : undefined}
-          oninput={() => (err.ver = '')} /></label>
-      <label class="fld"><span>{t('tvapp.versionCode')}</span>
-        <input bind:this={vcEl} class="vc" inputmode="numeric" placeholder={t('tvapp.codePh')} maxlength="19" autocomplete="off"
-          spellcheck="false" bind:value={code} disabled={pct >= 0} aria-invalid={!!err.code}
-          aria-describedby={err.code ? 'tvapp-vc-err' : undefined} oninput={() => (err.code = '')} /></label>
-      <button class="btn pri" type="submit" disabled={pct >= 0 || !file}>
+        <input bind:this={fileEl} type="file" accept=".apk,application/vnd.android.package-archive"
+          disabled={pct >= 0 || relBusy === 'fetch'} aria-describedby="tvapp-file-hint" onchange={pickApk} /></label>
+      <small id="tvapp-file-hint" class="wide">{t('tvapp.fileHint')}</small>
+      <button class="btn pri" type="submit" disabled={pct >= 0 || !file || relBusy === 'fetch'}>
         {pct >= 0 ? t('tvapp.uploading', { pct }) : t('tvapp.uploadBtn')}
       </button>
     </form>
-    {#if err.ver}<small id="tvapp-vn-err" class="bad">{t(err.ver)}</small>{/if}
-    {#if err.code}<small id="tvapp-vc-err" class="bad">{t(err.code)}</small>{/if}
-    {#if swp && pct < 0}
-      <div class="line"><small>{t('tvapp.swapHint')}</small><button class="btn" type="button" onclick={swap}>{t('tvapp.swap')}</button></div>
-    {/if}
     {#if pct >= 0}<progress max="100" value={pct}></progress>{/if}
     <small>{t('tvapp.note')}</small>
     <p class="msg" class:bad role="status">{msg}</p>
+  </div>
+  <div class="row col">
+    <div class="line">
+      <label for="tvapp-rel"><b>{t('tvapp.gh.title')}</b></label>
+      <select id="tvapp-rel" class="rel" bind:value={relSel} disabled={relBusy === 'fetch'} aria-describedby="tvapp-rel-hint"
+        onfocus={() => loadRel()} onpointerdown={() => loadRel()}>
+        {#if !rel}
+          <option value="">{relBusy === 'list' ? t('tvapp.gh.loading') : t('tvapp.gh.openToLoad')}</option>
+        {:else if !opts.length}
+          <option value="">{t('tvapp.gh.empty')}</option>
+        {:else}
+          <option value="" disabled>{t('tvapp.gh.pick')}</option>
+          {#each opts as o (o.value)}
+            <option value={o.value} disabled={o.disabled} title={whyText(o, t) || undefined}>{relLabel(o, t)}</option>
+          {/each}
+        {/if}
+      </select>
+    </div>
+    <div class="line">
+      <button class="btn" type="button" disabled={!!relBusy} onclick={() => loadRel(!!rel)}>
+        {relBusy === 'list' ? t('tvapp.gh.loading') : rel ? t('tvapp.gh.refresh') : t('tvapp.gh.load')}
+      </button>
+      <button class="btn pri" type="button" disabled={!!relBusy || pct >= 0 || !relSel} onclick={fetchRel}
+        aria-label={relSel ? t('tvapp.gh.fetchAria', { tag: relSel }) : undefined}>
+        {relBusy === 'fetch' ? t('tvapp.gh.fetching') : t('tvapp.gh.fetch')}
+      </button>
+    </div>
+    {#if relBusy === 'fetch'}<progress aria-label={t('tvapp.gh.fetching')}></progress>{/if}
+    <small id="tvapp-rel-hint">{t('tvapp.gh.hint')}</small>
+    {#if anyOlder}<small>{t('tvapp.gh.mark.older')}: {t('tvapp.gh.whyOlder')}</small>{/if}
+    {#if rel?.at}<small>{t('tvapp.gh.listed', { n: rel.items.length, repo: String(rel.repo || ''), date: when(rel.at) })}</small>{/if}
+    <p class="msg" class:bad={rbad} role="status">{rmsg}</p>
   </div>
   {#if cur || prev}
     <div class="act">
@@ -346,7 +369,7 @@
         <button class="btn danger" onclick={remove}>{t('tvapp.yesRemove')}</button>
         <button class="btn" onclick={() => (arm = false)}>{t('common.cancel')}</button>
       {:else}
-        <button class="btn danger" disabled={pct >= 0} onclick={() => (arm = true)}>{t('tvapp.remove')}</button>
+        <button class="btn danger" disabled={pct >= 0 || relBusy === 'fetch'} onclick={() => (arm = true)}>{t('tvapp.remove')}</button>
       {/if}
     </div>
   {/if}
@@ -400,15 +423,6 @@
   input[type='file'] {
     width: 100%;
   }
-  input.vn {
-    width: 9em;
-  }
-  input.vc {
-    width: 9em;
-  }
-  input[aria-invalid='true'] {
-    border-color: #ff8a80;
-  }
   .fld {
     display: flex;
     flex-direction: column;
@@ -440,6 +454,9 @@
   }
   input.repo {
     width: 22em;
+  }
+  select.rel {
+    width: 24em;
   }
   details summary {
     cursor: pointer;
@@ -502,8 +519,5 @@
   :global(html.light) .msg.bad,
   :global(html.light) small.bad {
     color: #bf2727;
-  }
-  :global(html.light) input[aria-invalid='true'] {
-    border-color: #bf2727;
   }
 </style>

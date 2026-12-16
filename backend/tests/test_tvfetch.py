@@ -16,12 +16,19 @@ from zapp import auth, db, devices, kids, main, settings, tvapp, tvfetch
 from zapp.dispatcharr import LoginError
 from zapp.settings import Settings
 
-APK = b"PK\x03\x04" + bytes(range(256)) * 40
+import apkfix
+
+APK = apkfix.apk(code=31, name="1.1")  # 1.1-dev13: real tiny zip + binary manifest (1.1 / 31)
+
+
+def apk_for(v, code):
+    return APK if (v, code) == ("1.1", 31) else apkfix.apk(code=code, name=v)
 REPO = tvfetch.DEFAULT_REPO
 DL = "https://github.com/" + REPO + "/releases/download/v{v}/{n}"
 
 
-def rel(v="1.1", code=31, data=APK, sha=True, meta=True, body="", tag=None, extra=None, size=None, **kw):
+def rel(v="1.1", code=31, data=None, sha=True, meta=True, body="", tag=None, extra=None, size=None, **kw):
+    data = apk_for(v, code) if data is None else data
     a = [{"name": f"zapp-tv-{v}.apk", "browser_download_url": DL.format(v=v, n=f"zapp-tv-{v}.apk"),
           "size": len(data) if size is None else size}]
     if sha:
@@ -64,7 +71,8 @@ class Fake:
         return httpx.Response(200, content=self.files[n])
 
 
-def files(v="1.1", code=31, data=APK, sha=None):
+def files(v="1.1", code=31, data=None, sha=None):
+    data = apk_for(v, code) if data is None else data
     return {f"zapp-tv-{v}.apk": data,
             f"zapp-tv-{v}.apk.sha256": f"{sha or hashlib.sha256(data).hexdigest()}  zapp-tv-{v}.apk\n".encode(),
             f"zapp-tv-{v}.json": json.dumps({"versionName": v, "versionCode": code}).encode()}
@@ -93,7 +101,7 @@ class Base(unittest.TestCase):
 class Parse(unittest.TestCase):
     def test_release(self):
         r = tvfetch.parse_release(rel("1.2.3"))
-        self.assertEqual((r["version"], r["apk"]["size"]), ("1.2.3", len(APK)))
+        self.assertEqual((r["version"], r["apk"]["size"]), ("1.2.3", len(apk_for("1.2.3", 31))))
         self.assertTrue(r["sha"].endswith("zapp-tv-1.2.3.apk.sha256"))
         for bad in (rel(draft=True), rel(prerelease=True), [], None, {"tag_name": "v1.1", "assets": []}):
             with self.assertRaises(tvfetch.Fail):
@@ -169,18 +177,43 @@ class Fetch(Base):
         self.assertEqual(fake.calls[n:], ["https://api.github.com/repos/" + REPO + "/releases/latest"])
 
     def test_code_from_notes(self):
-        fs = files()
+        fs = files("1.1", 40)
         del fs["zapp-tv-1.1.json"]
-        r = self.go(self.fetcher(Fake(rel(meta=False, body="TV app\n\nversionCode: 40\n"), fs)))
+        r = self.go(self.fetcher(Fake(rel("1.1", 40, meta=False, body="TV app\n\nversionCode: 40\n"), fs)))
         self.assertTrue(r["ok"], r)
         self.assertEqual(self.st.current["versionCode"], 40)
 
-    def test_missing_code_fails_clearly(self):
-        r = self.go(self.fetcher(Fake(rel(meta=False), files())))
+    def test_code_from_apk_only(self):  # 1.1-dev13: no .json asset, no notes line: the APK manifest is enough
+        fs = files("1.1", 41)
+        del fs["zapp-tv-1.1.json"]
+        r = self.go(self.fetcher(Fake(rel("1.1", 41, meta=False), fs)))
+        self.assertEqual((r["ok"], r["stored"]), (True, True), r)
+        self.assertEqual((self.st.current["versionName"], self.st.current["versionCode"]), ("1.1", 41))
+
+    def test_hint_disagrees_with_apk(self):  # 1.1-dev13: .json / notes hint differs from the manifest -> fail
+        fs = files("1.1", 41)
+        fs["zapp-tv-1.1.json"] = json.dumps({"versionName": "1.1", "versionCode": 40}).encode()
+        r = self.go(self.fetcher(Fake(rel("1.1", 41), fs)))
         self.assertFalse(r["ok"])
-        self.assertIn("versionCode", r["error"])
-        self.assertIn("zapp-tv-1.1.json", r["error"])
+        self.assertIn("versionCode 40", r["error"])
+        self.assertIn("APK has 41", r["error"])
         self.assertIsNone(self.st.current)
+        self.assertFalse(list(self.st.root.glob(".up-*")))
+        fs = files("1.1", 41)
+        del fs["zapp-tv-1.1.json"]
+        r = self.go(self.fetcher(Fake(rel("1.1", 41, meta=False, body="versionCode: 39"), fs)))
+        self.assertIn("APK has 41", r["error"])
+
+    def test_apk_manifest_checked(self):  # 1.1-dev13: wrong package / version name / no manifest -> not stored
+        for data, want in ((apkfix.apk(package="com.example.other", code=31, name="1.1"), "expected com.brxdy22.zapp"),
+                           (apkfix.apk(code=31, name="1.9"), "differs from the release version 1.1"),
+                           (b"PK\x03\x04" + bytes(300), "cannot read the APK")):
+            r = self.go(self.fetcher(Fake(rel(data=data), files(data=data))))
+            self.assertFalse(r["ok"])
+            self.assertIn(want, r["error"])
+            self.assertIsNone(self.st.current)
+            self.assertFalse(list(self.st.root.glob(".up-*")))
+            self.assertFalse(self.st.busy)
 
     def test_sha_mismatch_aborts(self):
         r = self.go(self.fetcher(Fake(rel(), files(sha="0" * 64))))
@@ -219,9 +252,9 @@ class Fetch(Base):
         self.assertFalse(r["ok"])
         self.assertIn("bigger", r["error"])
         old = tvapp.MAX_APK
-        tvapp.MAX_APK = 1000
+        tvapp.MAX_APK = 300
         try:
-            r = self.go(self.fetcher(Fake(rel(size=900), files())))
+            r = self.go(self.fetcher(Fake(rel(size=290), files())))
             self.assertFalse(r["ok"])
             self.assertIn("80 MB", r["error"])
         finally:
@@ -283,7 +316,7 @@ class Fetch(Base):
         self.st.busy = True  # a manual upload runs: the fetch refuses, store untouched
         self.st.clear()
         r = self.go(self.fetcher(Fake(rel("1.3", 33), files("1.3", 33))))
-        self.assertEqual((r["ok"], r["error"]), (False, "an upload is running; try again"))
+        self.assertEqual((r["ok"], r["error"]), (False, "a fetch or upload is running; try again"))
         self.assertIsNone(self.st.current)
 
     def test_modes(self):

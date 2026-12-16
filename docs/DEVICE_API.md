@@ -114,9 +114,11 @@ Admin (web session, Dispatcharr admin; a device token or kid profile gets 403):
 |---|---|---|
 | GET | `/api/devices/updates` | 1.1-dev6: update progress only (fast poll): `{now, stored, active, stale, batch, approve, devices: [{id, app, available, requested, status, hist}]}`; `status` = run `{state, detail, pct, target, from, requested_at, started, at, heard, finished, result, via, last, stale, run, approved}` (`result` `installed` / `failed` / `cancelled`; dev7 `approve` = Settings `tvAppApprove`) |
 | GET | `/api/tvapp` | `{current: {versionName, versionCode, size, sha256, uploaded} \| null, previous: {...} \| null}` |
-| POST | `/api/tvapp` multipart `versionName`, `versionCode`, `file` | same shape; 400 bad version (`1.1`, `1.1.1`, up to 4 parts) / code / not a zip / missing file; 409 versionCode lower than stored, or another upload running; 413 over 80 MB |
+| POST | `/api/tvapp` multipart `file` (+ optional `versionName`, `versionCode`) | 1.1-dev13: version name / code / package read from the APK's binary AndroidManifest.xml; same shape plus `upload: {package, versionCode, versionName}`; 400 package not `com.brxdy22.zapp`, manifest missing / unreadable, versionName not like `1.1` (up to 4 parts), an optional field given and different from the manifest (the manifest is authoritative), not a zip / missing file; 409 versionCode lower than stored, or another upload running; 413 over 80 MB |
 | DELETE | `/api/tvapp` | `{current: null, previous: null}` (all stored APKs removed) |
 | POST | `/api/tvapp/check[?force=1]` | 1.1-dev5: fetch the latest GitHub release now; same shape as GET plus `result: {at, ok, version, error, stored}`; 409 while a check runs |
+| GET | `/api/tvapp/releases[?refresh=1]` | 1.1-dev13: up to 30 releases of the configured repo, newest first, drafts skipped: `{repo, at, cached, throttled, items: [{tag, name, version, published, prerelease, latest, size, has_apk, has_sha, stored, newer, note}]}`. Cached 10 min in memory (ETag); `refresh=1` at most every 30 s (else served from cache, `throttled: true`); 429 GitHub rate limit, 502 GitHub error / unreachable |
+| POST | `/api/tvapp/fetch` JSON `{tag}` | 1.1-dev13: store exactly that release (tag `v?N.N[.N[.N]]`, max 20 chars) through the same verified path as the auto fetch; same shape as GET plus `result: {version, code, stored}`; 400 bad tag / missing APK or .sha256 asset / bad manifest or package; 404 no such release (or draft); 409 `Older than the stored version: TVs cannot install a lower version code` (version name or code at or below the stored one; no force), or a fetch / upload running; 502 GitHub error, sha256 mismatch, download left github.com |
 | POST | `/api/devices/<id>/update` | `{device}`; 404 unknown; 409 `no newer app` |
 | POST | `/api/devices/update-all` | `{requested: n}` (devices whose app is older than the stored version) |
 | POST | `/api/devices/<id>/approve` | 1.1-dev7: `{device}`; approves the current run (idempotent); 404 unknown; 409 `not waiting for approval` (no active run, or not in `awaiting-approval`) |
@@ -145,8 +147,10 @@ also returns `approve` (same value) and `GET /api/tvapp` `auto.approve`.
 1.1-dev5: `GET /api/tvapp` also returns `auto: {mode, repo, last, running}` (`mode` = Settings `tvAppAuto`: `off` |
 `fetch` | `update`; `repo` = `tvAppRepo`; `last` = last check or null) and `latest_remote: {version, code} | null`.
 The GitHub fetch (server side, `tvfetch.py`) reads `https://api.github.com/repos/<repo>/releases/latest` and needs the
-assets `zapp-tv-<ver>.apk`, `zapp-tv-<ver>.apk.sha256` and `zapp-tv-<ver>.json` (`{"versionName", "versionCode"}`, or a
-`versionCode: N` line in the notes). Device routes are unchanged.
+assets `zapp-tv-<ver>.apk` and `zapp-tv-<ver>.apk.sha256` (required); `zapp-tv-<ver>.json` (`{"versionName", "versionCode"}`) or a
+`versionCode: N` line in the notes is optional since 1.1-dev13: the versionCode / versionName / package are read from the
+downloaded APK's manifest after the sha256 check (a hint that disagrees fails the fetch; the APK versionName must equal the
+release version). Device routes are unchanged.
 
 Store: `DATA_DIR/tvapp/` holds `zapp-tv-<versionName>.apk`, `.sha256` (sha256sum format) and `meta.json`; newest
 and previous only. File names come from the validated versionName, never the uploaded name.

@@ -107,7 +107,8 @@ test('component: progressbar a11y, icon + text, Retry, no timers, lazy, never on
   assert.ok(!/^\s*import .*UpdateProgress/m.test(dev), 'lazy chunk, not a static import');
   assert.match(dev, /fetch\('\/api\/devices\/updates', \{ cache: 'no-store' \}\)/);
   assert.match(dev, /classList\.contains\('tv'\)/);
-  assert.match(dev, /\{#if UP && !TVM/);
+  assert.match(dev, /upShown = !!UP && !TVM/); // 1.1-dev13: one flag for UpdateProgress + the app line
+  assert.match(dev, /\{#if upShown\}<UP /);
   assert.match(dev, /document\.hidden \? clearTimeout\(pollT\) : \(stamp\(\), schedule\(true\)\)/);
   assert.ok(!/setInterval\((load|poll)/.test(dev));
 });

@@ -7,14 +7,6 @@ export const MAX_APK = 80 * 1024 * 1024; // server limit (413 above it)
 /** versionName like 1.1 or 1.1.1 (the TV compares it with its own). */
 export const okVersion = (v) => VER_RE.test(String(v ?? '').trim());
 
-/** versionCode: a positive whole number (Android int). Returns the number or null. */
-export function okCode(v) {
-  const s = String(v ?? '').trim();
-  if (!/^\d{1,10}$/.test(s)) return null;
-  const n = Number(s);
-  return n >= 1 && n <= 2147483647 ? n : null;
-}
-
 /** A picked file looks like an APK (name + size); the server checks the bytes. */
 export const okApk = (f) => !!f && /\.apk$/i.test(f.name || '') && f.size > 0 && f.size <= MAX_APK;
 
@@ -165,6 +157,14 @@ export function helperBtn(d, h) {
 
 /** Fire TV hint: a helper run is queued or under way on a Fire TV */
 export const fireHint = (d) => d?.helper_tv?.kind === 'fire' && isHelper(d.status) && active(d.status);
+
+/** 1.1-dev13: final success of a run (state installed: by the TV, helper-verified or seen via the version the TV
+ *  reports). UpdateProgress draws the green-check result for it. */
+export const doneOk = (st) => !!st && st.state === 'installed';
+
+/** 1.1-dev13: Devices row "Installed: TV app v" line. Hidden only while the row's UpdateProgress (upShown = drawn)
+ *  shows the green result, so the version is not said twice; running / failed / cancelled runs keep it. */
+export const showAppLine = (d, upShown) => !(upShown && doneOk(d?.status));
 
 /** current status line -> [i18n key, params]; null when nothing to show */
 export function statusKey(d, now) {

@@ -117,7 +117,8 @@ class Scope(Base):
                      ("POST", "/api/helper/token"), ("DELETE", "/api/helper/token"), ("GET", "/api/auth/status"),
                      ("POST", f"/api/devices/{did}/helper-update"), ("GET", "/api/channels"),
                      ("GET", "/api/live/1/index.m3u8"), ("GET", "/api/helper/jobs/1"),
-                     ("GET", "/api/helper/jobsx")):
+                     ("GET", "/api/helper/jobsx"),
+                     ("GET", "/api/tvapp/releases"), ("POST", "/api/tvapp/fetch")):  # 1.1-dev13
             r = self.cli.request(m, p, headers=hh, json={})
             self.assertEqual(r.status_code, 403, (m, p))
         self.assertTrue(self.web.get("/api/helper").json()["token"]["exists"])  # nothing changed
@@ -300,7 +301,7 @@ class Jobs(Base):
     def test_apk_pin_409(self):
         self.queue(self.did)
         j = self.jobs(self.hh)[0]
-        self.assertEqual(self.web.post("/api/tvapp", **form("1.1.1", "32", APK + b"x")).status_code, 200)
+        self.assertEqual(self.web.post("/api/tvapp", **form("1.1.1", "32")).status_code, 200)
         self.assertEqual(self.cli.get(f"/api/helper/apk?job={j['id']}", headers=self.hh).status_code, 409)
         self.assertEqual(self.cli.get("/api/helper/apk?job=999", headers=self.hh).status_code, 404)
         self.assertEqual(self.cli.get("/api/helper/apk?job=x", headers=self.hh).status_code, 400)

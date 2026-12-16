@@ -57,6 +57,13 @@ PROBE_CLEANUP = 5        # s each for disconnect / kill-server
 PROBE_DETAILS = ("ok", "adb refused", "no route/timeout", "unauthorized", "offline")
 SKIP_REASONS = ("quiet", "playing", "in use", "job")
 
+# check-in nudge after a verified install: explicit broadcast to the TV app's receiver.
+# Both actions are protected broadcasts, so Android may refuse the shell uid: best effort only.
+NUDGE_COMPONENT = PACKAGE + "/.UpdatedReceiver"
+NUDGE_ACTIONS = ("android.intent.action.MY_PACKAGE_REPLACED", "android.intent.action.BOOT_COMPLETED")
+NUDGE_BUDGET = 5.0       # s total for both tries
+NUDGE_DENIED = ("permission denial", "not allowed", "securityexception", "security exception")
+
 NET_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException, ValueError)
 
 
@@ -164,9 +171,10 @@ _MAC_RE = re.compile(r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}
 
 
 class Tv:
-    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive")
+    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive", "nudge")
 
-    def __init__(self, device_id, host, port=5555, mac=None, kind="android", broadcast=None, keepalive=True):
+    def __init__(self, device_id, host, port=5555, mac=None, kind="android", broadcast=None, keepalive=True,
+                 nudge=True):
         self.device_id = device_id
         self.host = host
         self.port = port
@@ -174,6 +182,7 @@ class Tv:
         self.kind = kind
         self.broadcast = broadcast
         self.keepalive = keepalive
+        self.nudge = nudge
 
     @property
     def serial(self):
@@ -202,7 +211,7 @@ def parse_tvs(data):
         if not isinstance(entry, dict):
             warnings.append(label + ": must be an object")
             continue
-        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive"}
+        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive", "nudge"}
         if unknown:
             warnings.append(label + ": unknown keys ignored: " + ", ".join(sorted(k[:20] for k in unknown)))
         host = entry.get("host")
@@ -232,7 +241,11 @@ def parse_tvs(data):
         if not isinstance(keepalive, bool):
             warnings.append(label + ": keepalive must be true or false (using true)")
             keepalive = True
-        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive)
+        nudge = entry.get("nudge", True)
+        if not isinstance(nudge, bool):
+            warnings.append(label + ": nudge must be true or false (using true)")
+            nudge = True
+        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive, nudge)
     return tvs, warnings
 
 
@@ -971,6 +984,7 @@ class Helper:
                 self.final(job, "failed", "version mismatch after install")
                 return "done", None
             self.final(job, "installed", name)
+            self.nudge(job, tv)
             return "done", None
         except FinalFail as e:
             self.final(job, "failed", e.detail)
@@ -1044,6 +1058,40 @@ class Helper:
             _unlink(path)
             raise FinalFail("not an APK")
         return path
+
+    def nudge(self, job, tv):
+        """Best-effort check-in nudge: `am broadcast` to the app's UpdatedReceiver (explicit component).
+        MY_PACKAGE_REPLACED first; on denial/failure one try with BOOT_COMPLETED. Never starts an
+        activity, never sends keys. Never raises, never changes the job result. One log line."""
+        try:
+            if not tv.nudge or self.dry_run:
+                return
+            end = time.monotonic() + NUDGE_BUDGET
+            result, action = "failed", NUDGE_ACTIONS[0]
+            for action in NUDGE_ACTIONS:
+                left = end - time.monotonic()
+                if left < 0.5:
+                    result = "timeout"
+                    break
+                rc, out = self.adb.run("-s", tv.serial, "shell", "am", "broadcast",
+                                       "-n", NUDGE_COMPONENT, "-a", action, timeout=left)
+                low = (out or "").lower()
+                if rc == 124 and low.strip() == "timeout":
+                    result = "timeout"
+                    break
+                if any(d in low for d in NUDGE_DENIED):
+                    result = "denied"
+                    continue
+                if rc == 0 and "broadcast completed" in low:
+                    result = "ok"
+                    break
+                result = "failed"
+            self.jlog(job, "nudge %s action=%s" % (result, action.rsplit(".", 1)[-1]))
+        except Exception as e:  # noqa: BLE001 - nudge must never hurt the job
+            try:
+                self.jlog(job, "nudge failed (%s)" % type(e).__name__)
+            except Exception:  # noqa: BLE001
+                pass
 
     # ---- keepalive (reachability probe)
     def probe(self, tv):

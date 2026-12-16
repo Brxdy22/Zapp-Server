@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { okVersion, okCode, okApk, fmtSize, shortSha, pending, anyPending, statusKey, uploadErr, MAX_APK } from './tvapp.js';
+import { okVersion, okApk, fmtSize, shortSha, pending, anyPending, statusKey, uploadErr, MAX_APK } from './tvapp.js';
 
 const en = JSON.parse(readFileSync(new URL('./locales/en.json', import.meta.url), 'utf8'));
 const get = (k) => k.split('.').reduce((o, p) => o?.[p], en);
@@ -10,14 +10,6 @@ const get = (k) => k.split('.').reduce((o, p) => o?.[p], en);
 test('versionName: 2 to 4 parts of 1-4 digits', () => {
   for (const v of ['1.1', '1.1.1', '10.20.30.40', ' 1.2 ', '1.0']) assert.equal(okVersion(v), true, v);
   for (const v of ['1', '1.', '.1', '1.1.1.1.1', '12345.1', '1.a', 'v1.1', '', null, undefined, '1..1']) assert.equal(okVersion(v), false, String(v));
-});
-
-test('versionCode: positive Android int', () => {
-  assert.equal(okCode('12'), 12);
-  assert.equal(okCode(7), 7);
-  assert.equal(okCode(' 3 '), 3);
-  assert.equal(okCode('2147483647'), 2147483647);
-  for (const v of ['0', '-1', '1.5', 'abc', '', null, undefined, '2147483648', '1e3']) assert.equal(okCode(v), null, String(v));
 });
 
 test('APK pick: .apk name, not empty, 80 MB max', () => {
@@ -107,25 +99,3 @@ test('1.1-dev5 GitHub fetch helpers: repo rule, modes, last check line', async (
   assert.match(card, /fetch\('\/api\/tvapp\/check', \{ method: 'POST' \}\)/);
 });
 
-test('1.1-dev10 upload form: labelled boxes, per-field errors, version file read locally, never uploaded', () => {
-  const card = readFileSync(new URL('./TvAppSettings.svelte', import.meta.url), 'utf8');
-  assert.match(card, /from '\.\/tvupload\.js'/);
-  // visible labels (not just placeholders); code box is text so "1.2" / "v34" reach the checks instead of vanishing
-  assert.match(card, /<label class="fld"><span>\{t\('tvapp\.versionName'\)\}<\/span>/);
-  assert.match(card, /<label class="fld"><span>\{t\('tvapp\.versionCode'\)\}<\/span>/);
-  assert.ok(!/type="number"/.test(card), 'code box is not type=number');
-  assert.match(card, /aria-invalid=\{!!err\.ver\} aria-describedby=\{err\.ver \? 'tvapp-vn-err'/);
-  assert.match(card, /aria-invalid=\{!!err\.code\}/);
-  assert.match(card, /id="tvapp-vn-err"/);
-  assert.match(card, /id="tvapp-vc-err"/);
-  assert.match(card, /input\[aria-invalid='true'\]/);
-  // normalised before checks, FormData only carries name, code and the APK
-  assert.match(card, /ver = normVer\(ver\);\s*code = normCode\(code\);\s*err = fieldErrs\(ver, code\);/);
-  const fd = [...card.matchAll(/fd\.append\('(\w+)'/g)].map((m) => m[1]);
-  assert.deepEqual(fd, ['versionName', 'versionCode', 'file']);
-  assert.match(card, /accept="\.json,application\/json"/);
-  assert.match(card, /onclick=\{swap\}>\{t\('tvapp\.swap'\)\}/);
-  // the shared tvapp.js (also in Devices) does not carry the form helpers
-  const lib = readFileSync(new URL('./tvapp.js', import.meta.url), 'utf8');
-  assert.ok(!/parseMeta|verFromName/.test(lib));
-});

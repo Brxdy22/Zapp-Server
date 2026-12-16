@@ -1037,5 +1037,137 @@ class TestKeepalive(Base):
         self.assertIn("keepalive off", self.logbuf.getvalue())
 
 
+SERIAL = TV_HOST + ":5555"
+MPR = "android.intent.action.MY_PACKAGE_REPLACED"
+BOOT = "android.intent.action.BOOT_COMPLETED"
+
+
+def bc_argv(action):
+    return ["shell", "am", "broadcast", "-n", "com.brxdy22.zapp/.UpdatedReceiver", "-a", action]
+
+
+class TestNudge(Base):
+    def bcasts(self):
+        return [c for c in self.adb_calls() if c["args"][:3] == ["shell", "am", "broadcast"]]
+
+    def test_ok_after_verify_before_disconnect(self):
+        h = self.make()
+        self.run_job(h, job_json())
+        self.assertEqual(self.states(), ["queued", "installing", "installed"])
+        calls = self.adb_calls()
+        args = [c["args"] for c in calls]
+        i_pkg = max(i for i, a in enumerate(args) if a[1:3] == ["dumpsys", "package"])
+        i_bc = [i for i, a in enumerate(args) if a[:3] == ["shell", "am", "broadcast"]]
+        i_dc = args.index(["disconnect", SERIAL])
+        self.assertEqual(len(i_bc), 1)
+        self.assertTrue(i_pkg < i_bc[0] < i_dc)
+        self.assertEqual(calls[i_bc[0]]["serial"], SERIAL)
+        self.assertEqual(args[i_bc[0]], bc_argv(MPR))
+        self.assertEqual(self.cmds()[-1], "disconnect")
+        for a in args:   # never an activity, keys, monkey
+            joined = " ".join(a)
+            for bad in ("am start", "input", "keyevent", "monkey", "start-activity"):
+                self.assertNotIn(bad, joined)
+        self.assertIn("nudge ok action=MY_PACKAGE_REPLACED", self.logbuf.getvalue())
+
+    def test_denied_then_boot_completed(self):
+        h = self.make({"broadcast": ["denied", "completed"]})
+        self.run_job(h, job_json())
+        self.assertEqual([c["args"] for c in self.bcasts()], [bc_argv(MPR), bc_argv(BOOT)])
+        self.assertIn("nudge ok action=BOOT_COMPLETED", self.logbuf.getvalue())
+        self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+
+    def test_both_denied_job_still_installed(self):
+        tvs = {"1": {"host": TV_HOST, "kind": "fire"}}
+        h = self.make({"broadcast": "denied"}, tvs=tvs)
+        self.run_job(h, job_json())
+        self.assertEqual(len(self.bcasts()), 2)
+        self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+        self.assertEqual(self.states().count("installed"), 1)
+        self.assertIn("nudge denied action=BOOT_COMPLETED", self.logbuf.getvalue())
+        self.assertEqual(self.cmds()[-2:], ["disconnect", "kill-server"])
+
+    def test_failed_output_retries_once(self):
+        h = self.make({"broadcast": "error"})
+        self.run_job(h, job_json())
+        self.assertEqual(len(self.bcasts()), 2)
+        self.assertIn("nudge failed action=BOOT_COMPLETED", self.logbuf.getvalue())
+        self.assertEqual(self.last()["state"], "installed")
+
+    def test_timeout_respected(self):
+        self.patch_budget(1.5)
+        h = self.make({"broadcast": "hang", "hang_s": 20})
+        t0 = time.monotonic()
+        self.run_job(h, job_json())
+        took = time.monotonic() - t0
+        self.assertLess(took, 8)
+        self.assertEqual(len(self.bcasts()), 1)   # whole budget used by the first try
+        self.assertIn("nudge timeout action=MY_PACKAGE_REPLACED", self.logbuf.getvalue())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertEqual(self.cmds()[-1], "disconnect")
+
+    def test_default_budget_is_5s(self):
+        self.assertEqual(helper.NUDGE_BUDGET, 5.0)
+
+    def patch_budget(self, v):
+        old = helper.NUDGE_BUDGET
+        helper.NUDGE_BUDGET = v
+        self.addCleanup(setattr, helper, "NUDGE_BUDGET", old)
+
+    def test_raise_still_disconnects(self):
+        tvs = {"1": {"host": TV_HOST, "kind": "fire"}}
+        h = self.make(tvs=tvs)
+        orig = h.adb.run
+
+        def run(*args, **kw):
+            if args[2:5] == ("shell", "am", "broadcast"):
+                raise RuntimeError("adb crashed")
+            return orig(*args, **kw)
+        h.adb.run = run
+        self.run_job(h, job_json())
+        self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+        self.assertEqual(self.cmds()[-2:], ["disconnect", "kill-server"])
+        self.assertIn("nudge failed (RuntimeError)", self.logbuf.getvalue())
+
+    def test_opt_out(self):
+        h = self.make(tvs={"1": {"host": TV_HOST, "nudge": False}})
+        self.run_job(h, job_json())
+        self.assertEqual(self.bcasts(), [])
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertNotIn("nudge", self.logbuf.getvalue())
+
+    def test_parse_flag(self):
+        tvs, warns = helper.parse_tvs({"1": {"host": TV_HOST}, "2": {"host": TV_HOST, "nudge": False},
+                                       "3": {"host": TV_HOST, "nudge": "no"}})
+        self.assertEqual((tvs[1].nudge, tvs[2].nudge, tvs[3].nudge), (True, False, True))
+        self.assertEqual(len(warns), 1)
+        self.assertIn("nudge", warns[0])
+
+    def test_not_after_failed_install(self):
+        h = self.make({"install": "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.bcasts(), [])
+        self.assertEqual(self.cmds()[-1], "disconnect")
+
+    def test_not_after_failed_verify(self):
+        h = self.make({"version_name": "1.0"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.bcasts(), [])
+        self.assertEqual(self.cmds()[-1], "disconnect")
+
+    def test_never_on_probe(self):
+        h = self.make(rand=lambda: 0)
+        h.keepalive = helper.parse_keepalive(ka_cfg())
+        h.keepalive_tick()
+        self.assertEqual(self.bcasts(), [])
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect"])
+
+    def test_dry_run_zero_adb(self):
+        h = self.make(dry_run=True)
+        self.run_job(h, job_json())
+        h.nudge(helper.Job(job_json(jid=9)), h.tvs[1])
+        self.assertEqual(self.adb_calls(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

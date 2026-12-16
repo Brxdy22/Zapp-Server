@@ -82,6 +82,24 @@ def main():
             out = "  Sessions Stack:\n    state=PlaybackState {state=2, position=0, speed=0.0}\n"
     elif cmd == "shell" and args[1:3] == ["dumpsys", "package"]:
         out = "Packages:\n    versionCode=110 minSdk=21\n    versionName=%s\n" % sc.get("version_name", "1.1-dev9")
+    elif cmd == "shell" and args[1:3] == ["am", "broadcast"]:
+        v = nxt("broadcast", "completed")
+        if v == "completed":
+            out = "Broadcasting: Intent { flg=0x400000 }\nBroadcast completed: result=0\n"
+        elif v == "denied":
+            out = "Broadcasting: Intent { flg=0x400000 }\n"
+            err, rc = ("Security exception: Permission Denial: not allowed to send broadcast "
+                       "%s from pid=1, uid=2000\n" % args[-1]), 255
+        elif v == "hang":  # log first: the helper kills us on its timeout
+            import time
+            with open(state_path, "w") as f:
+                json.dump(counts, f)
+            with open(os.environ["FAKE_ADB_LOG"], "a") as f:
+                f.write(json.dumps(entry) + "\n")
+            time.sleep(float(sc.get("hang_s", 5)))
+            sys.exit(1)
+        else:
+            err, rc = "error: closed\n", 1
     elif cmd == "shell":
         out = ""
     elif cmd == "install":
