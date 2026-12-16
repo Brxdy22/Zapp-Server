@@ -16,7 +16,7 @@
   import { TV, zoom, NOPOSTER } from './tv.js';
   import { vodBuf } from './tvbuf.js';
   import { keepsLevel } from './tvvol.js';
-  import { openActs } from './watch.svelte.js';
+  import { openActs, muted } from './watch.svelte.js';
   import { P, save, exit as exitLive } from './player.svelte.js';
   import { V, FS, SRC, seed, play as expandTo, playHash, setLastEp } from './vod.svelte.js';
   import { S, UI, setSetting } from './settings.svelte.js';
@@ -144,6 +144,9 @@
   let lastEv = '';
   function report(beacon = false, end = false, stop = false) {
     if (!video || !startMs) return; // nothing played yet (or a resume seek still pending)
+    // 1.1.2: taken out of Continue watching while open here: no reports (a newer one would put it back) until a
+    // new play starts (watch.svelte.js MUTE)
+    if (!rec && muted(rkind === 'movie' ? `movie:${+id}` : info?.series ? `series:${+info.series}` : `episode:${+id}`)) return;
     const d = total();
     const p = end ? d : video.currentTime;
     const ev = end || stop ? 'stop' : video.paused ? 'pause' : 'play';

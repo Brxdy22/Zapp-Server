@@ -220,6 +220,8 @@ class Playback:
         self.art: dict[tuple, dict] = {}  # (kind, id) -> artwork/meta, from local tables
         self.art_task = None
         self.body: dict = {}  # (scope, profile) -> (at, (without, with popular))
+        self.gen = 0  # 1.1.2: bumped on every change (_changed): a Continue watching build that saw a change land
+        # meanwhile (a hide, a report) is redone, so stats._kick never stores the list from before it
         self.backfilled = False
         self.chans: tuple[float, dict] = (-1.0, {})
         self.warm_task = None
@@ -458,6 +460,7 @@ class Playback:
             self.st.conn.commit()
 
     def _changed(self):
+        self.gen += 1
         for k in [k for k in self.st.pieces if k.startswith("res:")]:
             self.st.pieces.pop(k, None)
         self.body = {}
@@ -686,6 +689,14 @@ class Playback:
         return None
 
     def _res(self, pid=DEFAULT):
+        """Continue watching cards of pid. 1.1.2: a change during the build (gen moved) -> built once more."""
+        g = self.gen
+        out = self._res_once(pid)
+        if self.gen != g:
+            out = self._res_once(pid)
+        return out
+
+    def _res_once(self, pid=DEFAULT):
         now = time.time()
         with self.st.dblock:
             q = self._q

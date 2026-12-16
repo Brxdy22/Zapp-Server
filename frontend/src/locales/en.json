@@ -1949,6 +1949,8 @@
     "externalFail": "Cannot open this title in an external player",
     "viewAll": "View all",
     "hide": "Remove from Continue watching",
+    "hidden": "Removed from Continue watching",
+    "hideFail": "Could not remove it from Continue watching. Try again.",
     "markWatched": "Mark as watched",
     "markUnwatched": "Mark as unwatched",
     "markEp": "Mark {ep} as watched",

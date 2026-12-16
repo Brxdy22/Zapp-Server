@@ -14,6 +14,7 @@ Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-Androi
 - Image now includes `libegl1` so Vulkan / libplacebo can initialise on an NVIDIA GPU (needed later for Dolby Vision 5; not used yet).
 
 #### Fixes
+- "Remove from Continue watching" on a title page did nothing visible: the item stayed and so did the card, because the menu showed it by the resume spot (kept on purpose when hiding) instead of the Continue watching list. The item now follows the list (also for a series shown as next up, and while the title plays in the mini player), the card leaves every list at once, a status line says "Removed from Continue watching", and a failed request puts it back with a message. The server no longer serves the old list for up to 15 s when a hide lands during a list build, and a player still open on the hidden title stops reporting its position (which put it back) until it is played again.
 - Every transcode now writes BT.709 colour tags. Before, the 8-bit SDR output kept the source's BT.2020 / PQ tags (pale or banded on some players). SD sources (BT.601) keep their own tags.
 
 #### Notes

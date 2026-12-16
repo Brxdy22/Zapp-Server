@@ -4,7 +4,7 @@
 // kept, back once played again). The played marks (PL) change at once (optimistic), then reload.
 // AM: the one open action menu (ActMenu.svelte, lazy, mounted by App): anchor element + items.
 import { untrack } from 'svelte';
-import { PL, loadPlayed, VG } from './vod.svelte.js';
+import { PL, loadPlayed, VG, V } from './vod.svelte.js';
 
 export const CW = $state({ n: 0 }); // bumps on a change: Continue watching lists reload
 // dev76: an index build finished or moved ids (VG): mounted Continue watching lists reload (stale cards go)
@@ -14,6 +14,23 @@ $effect.root(() => {
     const x = VG.n + VG.mv * 1e6;
     if (x !== g) untrack(() => CW.n++);
     g = x;
+  });
+});
+// 1.1.2: titles just taken out of Continue watching ('<kind>:<id>' -> when): every list leaves them out at once
+// (optimistic), even a list answer built before the hide. MUTE: hidden while the player has a title open: that
+// player's later position reports would put it back (a newer report beats a hide), so it stops reporting until a
+// new play starts.
+export const GONE = new Map();
+const MUTE = new Set();
+const GONE_MS = 60000;
+export const isGone = (kind, id) => Date.now() - (GONE.get(`${kind}:${+id}`) || 0) < GONE_MS;
+export const muted = (key) => MUTE.has(key);
+$effect.root(() => {
+  let v = V.id;
+  $effect(() => {
+    const x = V.id;
+    if (x != null && x !== v) untrack(() => (MUTE.clear(), GONE.clear())); // played (again): back in the lists
+    v = x;
   });
 });
 export const AM = $state({ anchor: null, back: null, items: [], n: 0 });
@@ -46,10 +63,18 @@ export function markWatched(items, watched) {
     .finally(after);
 }
 
-/** Out of Continue watching: a movie, a whole series (sid), or an episode with no series */
+/** Out of Continue watching: a movie, a whole series (sid), or an episode with no series. Optimistic: gone from
+ *  every list at once; a failed request puts it back. -> Promise<boolean> (true = the server took it). */
 export function hideCont(kind, id) {
+  const k = `${kind}:${+id}`;
+  GONE.set(k, Date.now());
+  if (V.id != null) MUTE.add(k);
+  CW.n++;
   return post('/api/vod/continue/hide', { kind, id })
-    .catch(() => {})
+    .then(
+      () => true,
+      () => (GONE.delete(k), MUTE.delete(k), false),
+    )
     .finally(after);
 }
 

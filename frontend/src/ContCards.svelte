@@ -12,7 +12,7 @@
   import { TV } from './tv.js';
   import { contProg } from './catrows.js';
   import { extItem } from './extplayer.js';
-  import { CW, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
+  import { CW, contKey, hideCont, markWatched, openActs, isGone } from './watch.svelte.js';
 
   let { kind } = $props(); // 'movie' | 'episode'
   const MAX = TV ? 6 : 8; // the rest: View all (My Zapp > Continue watching)
@@ -21,6 +21,8 @@
   let items = $state.raw(last[kind]?.items || []);
   // svelte-ignore state_referenced_locally
   let more1 = $state(!!last[kind]?.more); // more than MAX: View all link
+  // 1.1.2: a card just hidden goes at once (CW.n bumps before the request; a failed one bumps it back)
+  const vis = $derived((CW.n, items.filter((c) => !isGone(...contKey(c)))));
 
   $effect(() => {
     CW.n;
@@ -88,12 +90,12 @@
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 </script>
 
-{#if items.length}
+{#if vis.length}
   <section class="cw" aria-label={t('watch.continue')}>
     <h2>{t('watch.continue')}{#if more1}<a class="all" data-nav-skip href={ALL}>{t('watch.viewAll')}</a>{/if}</h2>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions (arrow keys between the cards) -->
     <div class="row" role="group" onkeydown={key}>
-      {#each items as c, i (c.kind + c.id)}
+      {#each vis as c, i (c.kind + c.id)}
         <div class="cc" class:big={i === 0}>
           <a class="card" href={hrefOf(c)} data-hold={TV ? '' : undefined} ontvhold={(e) => hold(e, c)} oncontextmenu={(e) => ctx(e, c)} aria-label={[c.name, c.sub, left(c)].filter(Boolean).join(', ')}>
             <div class="art">

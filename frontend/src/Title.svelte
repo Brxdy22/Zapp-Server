@@ -165,7 +165,15 @@
     if (target) play(target.kind, target.id, fromStart);
   }
   // More: watched / unwatched (movie, or every episode of the series), out of Continue watching
-  function more(e) {
+  // 1.1.2: the Continue watching item follows the server list (contset.js), not the resume spot: a hidden title
+  // keeps its spot (so `at` stayed and the item never went), a series shown as next up has no spot at all.
+  // Offline (list unknown): a movie with a resume spot counts as in it.
+  const cwKind = $derived(series ? 'series' : 'movie');
+  const warmCw = () => import('./contset.js').then((M) => M.contSet()).catch(() => {});
+  async function more(e) {
+    const el = e.currentTarget;
+    const inCw = await import('./contset.js').then((M) => M.contHas(cwKind, id)).catch(() => null);
+    if (!el.isConnected) return;
     const acts = [];
     if (!series) {
       const w = isWatched('movie', id);
@@ -175,13 +183,20 @@
       acts.push({ label: t('watch.seriesWatched'), run: () => markWatched(all, true) });
       acts.push({ label: t('watch.seriesUnwatched'), run: () => markWatched(all, false) });
     }
-    if (at) acts.push({ label: t('watch.hide'), run: () => hideCont(series ? 'series' : 'movie', id) });
+    if (inCw ?? (!series && resumeAt('movie', id) > 0)) acts.push({ label: t('watch.hide'), run: () => hideCw() });
     if (series) acts.push({ label: t('title.refreshEps'), run: refreshEps });
-    if (acts.length) openActs(e.currentTarget, acts);
+    if (acts.length) openActs(el, acts);
+  }
+  async function hideCw() {
+    rf = (await hideCont(cwKind, id)) ? t('watch.hidden') : t('watch.hideFail');
   }
   // Series: "Refresh episodes" = Dispatcharr asks the provider now (new episodes of a show airing this week);
   // the answer is the new details. Server limits it (one per series a minute): 429 says how long to wait.
   let rf = $state('');
+  $effect(() => {
+    id; // another title on the same page: its own status line
+    rf = '';
+  });
   async function refreshEps() {
     rf = t('title.refreshing');
     try {
@@ -445,7 +460,7 @@
           </button>
         {/if}
         {#if !series || eps.length || d}
-          <button class="play ghost more" onclick={more} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
+          <button class="play ghost more" onclick={more} onpointerenter={warmCw} onfocus={warmCw} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
           </button>
         {/if}
