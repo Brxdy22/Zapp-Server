@@ -4,7 +4,7 @@ Small container that installs Zapp TV app updates over network ADB, so you do no
 have to stand at the TV. It is **pull-based**: it publishes no ports. It polls your
 Zapp server over HTTPS for jobs and talks to the TVs on your LAN.
 
-Version: `1.1.2-dev1` (stdlib Python + `android-tools`).
+Version: `1.1.2` (stdlib Python + `android-tools`).
 
 ## What it does
 
