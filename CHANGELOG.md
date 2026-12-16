@@ -2,6 +2,22 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.1 (2026-12-16)
+
+ADB helper fix. Server code unchanged apart from the version (1.1.1). ADB helper 1.1.1.
+
+### Fixes
+- ADB helper: after an install, a TV whose screen was asleep stayed on "Waiting for check-in", because an app launched on a sleeping screen never comes to the foreground. The helper now checks the screen state (`dumpsys power`) right before the launch; if it is asleep or dozing it sends one `KEYCODE_WAKEUP`, waits briefly for the screen, launches, goes Home, then sends `KEYCODE_SLEEP` so the TV ends as it was found. A TV found awake is never put to sleep. Only after a verified install, only when the TV is still idle (re-checked right before), never during playback, never on connection checks.
+- ADB helper: the launch now uses `am start -W` and logs the real result: `launch ok (waited N ms)` or `launch failed (...)`, plus `woke screen`, `slept screen`, `home ok`, `launch skipped (TV busy)`.
+- ADB helper: wait between launch and Home raised from 2.5 s to 6 s.
+
+### New per-TV options (tvs.json)
+- `"wake": false` keeps the launch but never wakes or sleeps the screen (default true). `"launch": false` still turns off launch, Home and wake/sleep together.
+- `"launch_settle_s"`: seconds between launch and Home, 1 to 30 (default 6; out of range is clamped with a warning).
+
+### Notes
+- A launch, wake or sleep failure is only logged; the job stays `installed`.
+
 ## 1.1 (2026-12-16)
 
 Since 1.0. The development builds were tagged 1.1-dev1 to 1.1-dev14; their detailed notes follow below. Server and ADB helper are both version 1.1.

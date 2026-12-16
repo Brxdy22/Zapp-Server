@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1"
+VERSION = "1.1.1"
 PACKAGE = "com.brxdy22.zapp"
 USER_AGENT = "zapp-adb-helper/" + VERSION
 
@@ -67,8 +67,14 @@ NUDGE_DENIED = ("permission denial", "not allowed", "securityexception", "securi
 # one launch after a verified install (clears Android's "stopped" state), then back to Home.
 # Explicit exported launcher activity: same command on Android TV 10, Google TV 14 and Fire OS 6.
 LAUNCH_COMPONENT = PACKAGE + "/.MainActivity"
-LAUNCH_BUDGET = 8.0      # s for `am start`
-LAUNCH_SETTLE = 2.5      # s between launch and HOME
+LAUNCH_BUDGET = 15.0     # s for `am start -W` (waits until the activity is drawn)
+LAUNCH_SETTLE = 6.0      # s between launch and HOME (per TV: "launch_settle_s", 1..30)
+LAUNCH_SETTLE_MIN, LAUNCH_SETTLE_MAX = 1.0, 30.0
+# screen wake around the launch: an asleep screen never lets the app reach onResume (no check-in).
+POWER_BUDGET = 10.0      # s for `dumpsys power`
+WAKE_WAIT = 4.0          # s max to wait for Awake after KEYCODE_WAKEUP
+WAKE_POLL = 0.5          # s between wakefulness checks
+ASLEEP_STATES = ("asleep", "dozing")
 HOME_BUDGET = 5.0        # s for `input keyevent KEYCODE_HOME`
 LAUNCH_ERRORS = ("error", "exception", "permission denial", "not allowed")
 
@@ -179,10 +185,11 @@ _MAC_RE = re.compile(r"[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}
 
 
 class Tv:
-    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive", "nudge", "launch")
+    __slots__ = ("device_id", "host", "port", "mac", "kind", "broadcast", "keepalive", "nudge", "launch",
+                 "wake", "launch_settle")
 
     def __init__(self, device_id, host, port=5555, mac=None, kind="android", broadcast=None, keepalive=True,
-                 nudge=True, launch=True):
+                 nudge=True, launch=True, wake=True, launch_settle=LAUNCH_SETTLE):
         self.device_id = device_id
         self.host = host
         self.port = port
@@ -192,6 +199,8 @@ class Tv:
         self.keepalive = keepalive
         self.nudge = nudge
         self.launch = launch
+        self.wake = wake
+        self.launch_settle = launch_settle
 
     @property
     def serial(self):
@@ -220,7 +229,8 @@ def parse_tvs(data):
         if not isinstance(entry, dict):
             warnings.append(label + ": must be an object")
             continue
-        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive", "nudge", "launch"}
+        unknown = set(entry) - {"host", "port", "mac", "kind", "broadcast", "keepalive", "nudge", "launch",
+                                 "wake", "launch_settle_s"}
         if unknown:
             warnings.append(label + ": unknown keys ignored: " + ", ".join(sorted(k[:20] for k in unknown)))
         host = entry.get("host")
@@ -258,7 +268,19 @@ def parse_tvs(data):
         if not isinstance(launch, bool):
             warnings.append(label + ": launch must be true or false (using true)")
             launch = True
-        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive, nudge, launch)
+        wake = entry.get("wake", True)
+        if not isinstance(wake, bool):
+            warnings.append(label + ": wake must be true or false (using true)")
+            wake = True
+        settle = entry.get("launch_settle_s", LAUNCH_SETTLE)
+        if isinstance(settle, bool) or not isinstance(settle, (int, float)) or settle != settle:
+            warnings.append(label + ": launch_settle_s must be a number of seconds (using %g)" % LAUNCH_SETTLE)
+            settle = LAUNCH_SETTLE
+        elif not LAUNCH_SETTLE_MIN <= settle <= LAUNCH_SETTLE_MAX:
+            settle = min(max(float(settle), LAUNCH_SETTLE_MIN), LAUNCH_SETTLE_MAX)
+            warnings.append(label + ": launch_settle_s out of range 1..30 (using %g)" % settle)
+        tvs[device_id] = Tv(device_id, host, port, mac, kind, broadcast, keepalive, nudge, launch,
+                            wake, float(settle))
     return tvs, warnings
 
 
@@ -326,6 +348,32 @@ _PLAYING_RE = re.compile(r"state\s*=\s*(?:PLAYING|BUFFERING|3|6)(?![0-9A-Za-z_])
 def media_busy(dump):
     """True if any media session is playing (or buffering)."""
     return bool(_PLAYING_RE.search(dump or ""))
+
+
+_WAKEFULNESS_RE = re.compile(r"mWakefulness=(\w+)")
+_AM_STATUS_RE = re.compile(r"^\s*Status:\s*(\S+)", re.M)
+_AM_TIME_RE = re.compile(r"^\s*(TotalTime|WaitTime):\s*(\d+)", re.M)
+
+
+def wakefulness(dump):
+    """'awake' / 'asleep' / 'dozing' / 'dreaming' from `dumpsys power`, or None if unknown."""
+    m = _WAKEFULNESS_RE.search(dump or "")
+    return m.group(1).lower() if m else None
+
+
+def parse_am_start_w(rc, out):
+    """Parse `am start -W` output. Returns (ok, detail): detail is ms waited (int or None) when ok,
+    else a short reason ("timeout", "error", "status <x>"). Never holds device data."""
+    low = (out or "").lower()
+    if rc == 124 and low.strip() == "timeout":
+        return False, "timeout"
+    if rc != 0 or any(e in low for e in LAUNCH_ERRORS):
+        return False, "error"
+    m = _AM_STATUS_RE.search(out or "")
+    if m and m.group(1).lower() != "ok":
+        return False, "status " + re.sub(r"[^a-z_]", "", m.group(1).lower())[:20]
+    times = dict((k, int(v)) for k, v in _AM_TIME_RE.findall(out or ""))
+    return True, times.get("TotalTime", times.get("WaitTime"))
 
 
 def magic_packet(mac):
@@ -1109,39 +1157,72 @@ class Helper:
 
     # ---- keepalive (reachability probe)
     def launch(self, job, tv):
-        """Best-effort: start the app once (clears the "stopped" state a fresh install leaves), wait
-        LAUNCH_SETTLE, then KEYCODE_HOME. Only runs from _attempt after installed + versionName verify,
-        so the TV was idle at job start; re-checks media_session first and skips if something plays now.
-        Never raises, never changes the job result. One log line."""
+        """Best-effort: start the app once (clears the "stopped" state a fresh install leaves), wait the
+        TV's settle time, then KEYCODE_HOME. Only runs from _attempt after installed + versionName verify,
+        so the TV was idle at job start; re-checks media_session right before wake/launch and skips if
+        something plays now. If the screen is asleep/dozing (and "wake" is on) it sends one
+        KEYCODE_WAKEUP first and KEYCODE_SLEEP at the end, so the TV ends as it was found. A TV found
+        awake is never put to sleep. Never raises, never changes the job result."""
+        woke = False
+        serial = tv.serial
         try:
             if not tv.launch or self.dry_run:
                 return
-            serial = tv.serial
             rc, out = self.adb.run("-s", serial, "shell", "dumpsys", "media_session", timeout=15)
             if rc != 0 or media_busy(out):
                 self.jlog(job, "launch skipped (TV busy)")
                 return
-            rc, out = self.adb.run("-s", serial, "shell", "am", "start", "-n", LAUNCH_COMPONENT,
+            if tv.wake:
+                rc, out = self.adb.run("-s", serial, "shell", "dumpsys", "power", timeout=POWER_BUDGET)
+                if rc == 0 and wakefulness(out) in ASLEEP_STATES:
+                    rc, out = self.adb.run("-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP",
+                                           timeout=HOME_BUDGET)
+                    if rc == 0 and not any(e in (out or "").lower() for e in LAUNCH_ERRORS):
+                        woke = True
+                        self.jlog(job, "woke screen")
+                        waited = 0.0
+                        while waited < WAKE_WAIT:
+                            self.clock.sleep(WAKE_POLL)
+                            waited += WAKE_POLL
+                            rc, out = self.adb.run("-s", serial, "shell", "dumpsys", "power",
+                                                   timeout=POWER_BUDGET)
+                            if rc == 0 and wakefulness(out) == "awake":
+                                break
+                    else:
+                        self.jlog(job, "wake failed")
+            rc, out = self.adb.run("-s", serial, "shell", "am", "start", "-W", "-n", LAUNCH_COMPONENT,
                                    "-a", "android.intent.action.MAIN",
                                    "-c", "android.intent.category.LAUNCHER", timeout=LAUNCH_BUDGET)
-            low = (out or "").lower()
-            if rc == 124 and low.strip() == "timeout":
-                result = "timeout"
-            elif rc != 0 or any(e in low for e in LAUNCH_ERRORS):
-                self.jlog(job, "launch failed")
-                return
+            ok, detail = parse_am_start_w(rc, out)
+            if ok:
+                self.jlog(job, "launch ok (waited %s ms)" % (detail if detail is not None else "?"))
             else:
-                result = "ok"
-            self.clock.sleep(LAUNCH_SETTLE)
-            rc, out = self.adb.run("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME",
-                                   timeout=HOME_BUDGET)
-            home = "ok" if rc == 0 and not any(e in (out or "").lower() for e in LAUNCH_ERRORS) else "failed"
-            self.jlog(job, "launch %s home %s" % (result, home))
+                self.jlog(job, "launch failed (%s)" % detail)
+            # an error means nothing started: no Home. A timeout (adb or am status) may still have
+            # started it: go Home.
+            if ok or detail != "error":
+                self.clock.sleep(tv.launch_settle)
+                rc, out = self.adb.run("-s", serial, "shell", "input", "keyevent", "KEYCODE_HOME",
+                                       timeout=HOME_BUDGET)
+                home = "ok" if rc == 0 and not any(e in (out or "").lower() for e in LAUNCH_ERRORS) else "failed"
+                self.jlog(job, "home %s" % home)
         except Exception as e:  # noqa: BLE001 - launch must never hurt the job
             try:
                 self.jlog(job, "launch failed (%s)" % type(e).__name__)
             except Exception:  # noqa: BLE001
                 pass
+        finally:
+            if woke:  # only a screen the helper woke goes back to sleep
+                try:
+                    rc, out = self.adb.run("-s", serial, "shell", "input", "keyevent", "KEYCODE_SLEEP",
+                                           timeout=HOME_BUDGET)
+                    ok = rc == 0 and not any(e in (out or "").lower() for e in LAUNCH_ERRORS)
+                    self.jlog(job, "slept screen" if ok else "sleep failed")
+                except Exception as e:  # noqa: BLE001
+                    try:
+                        self.jlog(job, "sleep failed (%s)" % type(e).__name__)
+                    except Exception:  # noqa: BLE001
+                        pass
 
     def probe(self, tv):
         """connect + get-state, then always disconnect (fire: kill-server). Nothing else.

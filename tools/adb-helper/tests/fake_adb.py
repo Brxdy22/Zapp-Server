@@ -102,15 +102,33 @@ def main():
             err, rc = "error: closed\n", 1
     elif cmd == "shell" and args[1:3] == ["am", "start"]:
         v = nxt("start", "ok")
+        comp = args[args.index("-n") + 1] if "-n" in args else "?"
         if v == "ok":
-            out = "Starting: Intent { act=android.intent.action.MAIN cmp=%s }\n" % args[4]
+            out = ("Starting: Intent { act=android.intent.action.MAIN cmp=%s }\nStatus: ok\nLaunchState: COLD\n"
+                   "Activity: %s\nTotalTime: 1234\nWaitTime: 1240\nComplete\n" % (comp, comp))
+        elif v == "ok_waitonly":
+            out = "Starting: Intent { cmp=%s }\nStatus: ok\nWaitTime: 77\nComplete\n" % comp
+        elif v == "ok_bare":
+            out = "Starting: Intent { cmp=%s }\n" % comp
+        elif v == "status_timeout":
+            out = "Starting: Intent { cmp=%s }\nStatus: timeout\nComplete\n" % comp
+        elif v == "hang":
+            out, rc = "timeout", 124  # never really: the helper's run() maps its own timeout like this
         elif v == "missing":
-            out = "Starting: Intent { cmp=%s }\n" % args[4]
-            err = "Error type 3\nError: Activity class {%s} does not exist.\n" % args[4]
+            out = "Starting: Intent { cmp=%s }\n" % comp
+            err = "Error type 3\nError: Activity class {%s} does not exist.\n" % comp
         else:
             err, rc = "error: closed\n", 1
+    elif cmd == "shell" and args[1:3] == ["dumpsys", "power"]:
+        v = nxt("power", "Awake")
+        if v == "fail":
+            err, rc = "cmd failed\n", 1
+        elif v == "none":
+            out = "POWER MANAGER (dumpsys power)\n"
+        else:
+            out = "POWER MANAGER (dumpsys power)\n  mWakefulness=%s\n  mWakefulnessChanging=false\n" % v
     elif cmd == "shell" and args[1:3] == ["input", "keyevent"]:
-        v = nxt("key", "ok")
+        v = nxt("key_" + args[3].replace("KEYCODE_", "").lower(), nxt("key", "ok"))
         if v != "ok":
             err, rc = "error: closed\n", 1
     elif cmd == "shell":

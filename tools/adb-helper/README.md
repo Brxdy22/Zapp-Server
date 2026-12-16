@@ -4,7 +4,7 @@ Small container that installs Zapp TV app updates over network ADB, so you do no
 have to stand at the TV. It is **pull-based**: it publishes no ports. It polls your
 Zapp server over HTTPS for jobs and talks to the TVs on your LAN.
 
-Version: `1.1` (stdlib Python + `android-tools`).
+Version: `1.1.1` (stdlib Python + `android-tools`).
 
 ## What it does
 
@@ -21,8 +21,9 @@ Version: `1.1` (stdlib Python + `android-tools`).
    the job: `adb not authorized`).
 6. **Idle gate:** if any media session is playing (`dumpsys media_session`), the
    TV counts as busy. The helper waits and re-checks (`waiting-for-tv`, detail
-   `TV busy`). It never wakes the screen; the only key event is the post-install
-   `KEYCODE_HOME` (step 8).
+   `TV busy`). It never wakes the screen while waiting; the only key events are
+   the post-install launch steps of step 8 (`KEYCODE_WAKEUP` only if the screen
+   is asleep, `KEYCODE_HOME`, and `KEYCODE_SLEEP` only if the helper woke it).
 7. Downloads the APK from Zapp to `/data/tmp`, checks size, SHA-256 and ZIP magic
    (any mismatch: file deleted, job failed).
 8. `adb install -r` (keeps app data), then checks the installed `versionName`
@@ -60,7 +61,10 @@ sudo chown 1000:1000 adb-keys data          # container runs as uid 1000
    of the TV subnet, e.g. `192.0.2.255`; default `255.255.255.255`), optional
    `keepalive` (`false` = never probe this TV, see below; default `true`),
    optional `nudge` (`false` = no check-in nudge after install; default `true`),
-   optional `launch` (`false` = no app launch + Home after install; default `true`). The
+   optional `launch` (`false` = no app launch + Home after install, and no screen
+   wake/sleep; default `true`), optional `wake` (`false` = keep the launch but never
+   wake or sleep the screen; default `true`), optional `launch_settle_s` (seconds
+   between launch and Home, 1 to 30; default 6; out of range is clamped). The
    file is re-read when it changes.
 3. **ZAPP_URL** must be `https://...` (the helper exits otherwise). Redirects are
    never followed.
@@ -151,18 +155,36 @@ returns the TV to Home, still before the disconnect:
 
 ```
 adb -s <serial> shell dumpsys media_session          # idle re-check; busy now = skip
-adb -s <serial> shell am start -n com.brxdy22.zapp/.MainActivity -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
-# wait 2.5 s
+adb -s <serial> shell dumpsys power                  # mWakefulness (only with "wake" on)
+adb -s <serial> shell input keyevent KEYCODE_WAKEUP  # only if Asleep/Dozing; then wait up to 4 s for Awake
+adb -s <serial> shell am start -W -n com.brxdy22.zapp/.MainActivity -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
+# wait launch_settle_s (default 6 s)
 adb -s <serial> shell input keyevent KEYCODE_HOME
+adb -s <serial> shell input keyevent KEYCODE_SLEEP   # only if the helper woke the screen
 ```
+
+Why the wake: an app launched while the screen sleeps never reaches the
+foreground (`onResume`), so it never checks in and Zapp keeps showing "Waiting
+for check-in". The helper wakes the screen only after a verified install, only if
+the TV was idle at job start and is still idle right now, and only if the screen
+is `Asleep` or `Dozing`. It puts the screen back to sleep only if it woke it; a TV
+found awake is never put to sleep. Per TV: `"wake": false` keeps the launch but
+never wakes or sleeps; `"launch": false` turns all of this off.
+
+`am start -W` waits until the app is drawn and reports `Status` and `TotalTime`.
+An error (nothing started) means no Home is sent; a timeout still gets Home (the
+app may be up). The screen is put back to sleep in every case where the helper
+woke it.
 
 Explicit exported launcher activity, so the same command works on Android TV,
 Google TV and Fire OS (no `monkey`). Only runs when the TV was idle at job start
 (the idle gate) and is still idle; never after a failed install/check, never on
 connection checks, never in dry run. If `am start` errors, no Home is sent. Any
 failure is only logged and never changes the job result (`installed` stays).
-Log: `job=<id> tv=<id> launch <ok|timeout> home <ok|failed>`, `launch failed`,
-or `launch skipped (TV busy)`. Per TV opt-out: `"launch": false`.
+Log (one line each, `job=<id> tv=<id> ...`): `woke screen` / `wake failed`,
+`launch ok (waited N ms)` / `launch failed (<error|timeout|status x>)`,
+`home ok` / `home failed`, `slept screen` / `sleep failed`, or
+`launch skipped (TV busy)`. Per TV opt-out: `"launch": false` (all) or `"wake": false`.
 
 ## Fire TV notes
 

@@ -1045,7 +1045,7 @@ BOOT = "android.intent.action.BOOT_COMPLETED"
 
 
 HOME_ARGV = ["shell", "input", "keyevent", "KEYCODE_HOME"]
-START_ARGV = ["shell", "am", "start", "-n", "com.brxdy22.zapp/.MainActivity", "-a", "android.intent.action.MAIN",
+START_ARGV = ["shell", "am", "start", "-W", "-n", "com.brxdy22.zapp/.MainActivity", "-a", "android.intent.action.MAIN",
               "-c", "android.intent.category.LAUNCHER"]
 
 
@@ -1198,12 +1198,17 @@ class TestLaunch(Base):
         i_home = args.index(HOME_ARGV)
         i_dc = args.index(["disconnect", SERIAL])
         self.assertTrue(i_pkg < i_bc < i_st < i_home < i_dc)
-        self.assertEqual(args[i_st - 1], ["shell", "dumpsys", "media_session"])   # idle re-check
+        self.assertEqual(args[i_st - 2], ["shell", "dumpsys", "media_session"])   # idle re-check
+        self.assertEqual(args[i_st - 1], ["shell", "dumpsys", "power"])           # screen state
         self.assertEqual(len(self.starts()), 1)
         self.assertEqual(len(self.keys()), 1)
         self.assertGreaterEqual(self.clock.t - t0, helper.LAUNCH_SETTLE)
+        self.assertEqual(helper.LAUNCH_SETTLE, 6.0)
+        self.assertNotIn(["shell", "input", "keyevent", "KEYCODE_WAKEUP"], args)
+        self.assertNotIn(["shell", "input", "keyevent", "KEYCODE_SLEEP"], args)
         self.assertEqual(self.adb_calls()[i_st]["serial"], SERIAL)
-        self.assertIn("launch ok home ok", self.logbuf.getvalue())
+        self.assertIn("launch ok (waited 1234 ms)", self.logbuf.getvalue())
+        self.assertIn("home ok", self.logbuf.getvalue())
         self.assertEqual(self.cmds()[-1], "disconnect")
 
     def test_launch_error_does_not_fail_job_no_home(self):
@@ -1225,7 +1230,8 @@ class TestLaunch(Base):
         h2 = self.make({"key": "closed"})
         self.run_job(h2, job_json(jid=2))
         self.assertEqual(self.last()["state"], "installed")
-        self.assertIn("launch ok home failed", self.logbuf.getvalue())
+        self.assertIn("launch failed (error)", self.logbuf.getvalue())
+        self.assertIn("home failed", self.logbuf.getvalue())
 
     def test_launch_raise_still_disconnects(self):
         tvs = {"1": {"host": TV_HOST, "kind": "fire"}}
@@ -1297,6 +1303,200 @@ class TestLaunch(Base):
         self.run_job(h, job_json())
         h.launch(helper.Job(job_json(jid=9)), h.tvs[1])
         self.assertEqual(self.adb_calls(), [])
+
+
+WAKE_ARGV = ["shell", "input", "keyevent", "KEYCODE_WAKEUP"]
+SLEEP_ARGV = ["shell", "input", "keyevent", "KEYCODE_SLEEP"]
+POWER_ARGV = ["shell", "dumpsys", "power"]
+
+
+class TestWake(Base):
+    def argv(self):
+        return [c["args"] for c in self.adb_calls()]
+
+    def keys(self):
+        return [a[3] for a in self.argv() if a[:3] == ["shell", "input", "keyevent"]]
+
+    def starts(self):
+        return [a for a in self.argv() if a[:3] == ["shell", "am", "start"]]
+
+    def test_asleep_wakes_launches_home_then_sleeps_back(self):
+        for state in ("Asleep", "Dozing"):
+            with self.subTest(state=state):
+                self.setUp()
+                h = self.make({"power": [state, "Asleep", "Awake"]})
+                self.run_job(h, job_json())
+                self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+                args = self.argv()
+                i_media = max(i for i, a in enumerate(args) if a[1:3] == ["dumpsys", "media_session"])
+                i_wake, i_st = args.index(WAKE_ARGV), args.index(START_ARGV)
+                i_home, i_sleep = args.index(HOME_ARGV), args.index(SLEEP_ARGV)
+                i_dc = args.index(["disconnect", SERIAL])
+                self.assertTrue(i_media < i_wake < i_st < i_home < i_sleep < i_dc)
+                # waited for Awake: power polled until awake, then no more polls
+                self.assertEqual(args[i_wake + 1:i_st], [POWER_ARGV, POWER_ARGV])
+                self.assertEqual(self.keys(), ["KEYCODE_WAKEUP", "KEYCODE_HOME", "KEYCODE_SLEEP"])
+                log = self.logbuf.getvalue()
+                for line in ("woke screen", "launch ok (waited 1234 ms)", "home ok", "slept screen"):
+                    self.assertIn(line, log)
+                self.assertLess(log.index("woke screen"), log.index("launch ok"))
+                self.assertLess(log.index("home ok"), log.index("slept screen"))
+
+    def test_wake_wait_is_bounded(self):
+        h = self.make({"power": "Asleep"})
+        t0 = self.clock.t
+        self.run_job(h, job_json())
+        polls = [a for a in self.argv() if a == POWER_ARGV]
+        self.assertEqual(len(polls), 1 + int(helper.WAKE_WAIT / helper.WAKE_POLL))
+        self.assertEqual(len(self.starts()), 1)   # still launches
+        self.assertEqual(self.keys(), ["KEYCODE_WAKEUP", "KEYCODE_HOME", "KEYCODE_SLEEP"])
+        self.assertLess(self.clock.t - t0, helper.WAKE_WAIT + helper.LAUNCH_SETTLE + 60)
+
+    def test_awake_no_wake_no_sleep(self):
+        for state in ("Awake", "Dreaming", "none", "fail"):
+            with self.subTest(state=state):
+                self.setUp()
+                h = self.make({"power": state})
+                self.run_job(h, job_json())
+                self.assertEqual(self.keys(), ["KEYCODE_HOME"])
+                self.assertEqual(len(self.starts()), 1)
+                log = self.logbuf.getvalue()
+                self.assertNotIn("woke screen", log)
+                self.assertNotIn("slept screen", log)
+
+    def test_wake_false_launches_without_power_check(self):
+        h = self.make({"power": "Asleep"}, tvs={"1": {"host": TV_HOST, "wake": False}})
+        self.run_job(h, job_json())
+        self.assertNotIn(POWER_ARGV, self.argv())
+        self.assertEqual(self.keys(), ["KEYCODE_HOME"])
+        self.assertEqual(len(self.starts()), 1)
+
+    def test_launch_false_disables_all(self):
+        h = self.make({"power": "Asleep"}, tvs={"1": {"host": TV_HOST, "launch": False, "wake": True}})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertNotIn(POWER_ARGV, self.argv())
+        self.assertEqual((self.keys(), self.starts()), ([], []))
+
+    def test_busy_now_nothing(self):
+        h = self.make({"media": ["idle", "playing"], "power": "Asleep"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertNotIn(POWER_ARGV, self.argv())
+        self.assertEqual((self.keys(), self.starts()), ([], []))
+        self.assertIn("launch skipped (TV busy)", self.logbuf.getvalue())
+
+    def test_launch_error_after_wake_still_sleeps_back_no_home(self):
+        tvs = {"1": {"host": TV_HOST, "kind": "fire"}}
+        h = self.make({"power": ["Asleep", "Awake"], "start": "missing"}, tvs=tvs)
+        self.run_job(h, job_json())
+        self.assertEqual(self.last(), {"state": "installed", "detail": "1.1-dev9"})
+        self.assertEqual(self.keys(), ["KEYCODE_WAKEUP", "KEYCODE_SLEEP"])
+        self.assertIn("launch failed (error)", self.logbuf.getvalue())
+        self.assertEqual(self.cmds()[-2:], ["disconnect", "kill-server"])
+        self.assertEqual(self.cmds().count("kill-server"), 1)
+
+    def test_launch_raise_after_wake_still_sleeps_back(self):
+        h = self.make({"power": ["Asleep", "Awake"]})
+        orig = h.adb.run
+
+        def run(*args, **kw):
+            if args[2:5] == ("shell", "am", "start"):
+                raise RuntimeError("adb crashed")
+            return orig(*args, **kw)
+        h.adb.run = run
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertEqual(self.keys(), ["KEYCODE_WAKEUP", "KEYCODE_SLEEP"])
+        self.assertIn("launch failed (RuntimeError)", self.logbuf.getvalue())
+        self.assertEqual(self.cmds()[-1], "disconnect")
+
+    def test_wake_key_fails_no_sleep(self):
+        h = self.make({"power": "Asleep", "key_wakeup": "closed"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertEqual(self.keys(), ["KEYCODE_WAKEUP", "KEYCODE_HOME"])
+        log = self.logbuf.getvalue()
+        self.assertIn("wake failed", log)
+        self.assertNotIn("slept screen", log)
+
+    def test_sleep_key_fails_logged_job_ok(self):
+        h = self.make({"power": ["Asleep", "Awake"], "key_sleep": "closed"})
+        self.run_job(h, job_json())
+        self.assertEqual(self.last()["state"], "installed")
+        self.assertIn("sleep failed", self.logbuf.getvalue())
+
+    def test_settle_override_and_clamp(self):
+        tvs, warns = helper.parse_tvs({
+            "1": {"host": TV_HOST}, "2": {"host": TV_HOST, "launch_settle_s": 10},
+            "3": {"host": TV_HOST, "launch_settle_s": 0.2}, "4": {"host": TV_HOST, "launch_settle_s": 99},
+            "5": {"host": TV_HOST, "launch_settle_s": "5"}, "6": {"host": TV_HOST, "launch_settle_s": True},
+            "7": {"host": TV_HOST, "launch_settle_s": 2.5}, "8": {"host": TV_HOST, "wake": "no"},
+            "9": {"host": TV_HOST, "wake": False}})
+        self.assertEqual([tvs[i].launch_settle for i in range(1, 8)], [6.0, 10.0, 1.0, 30.0, 6.0, 6.0, 2.5])
+        self.assertEqual([tvs[i].wake for i in (1, 8, 9)], [True, True, False])
+        self.assertEqual(len(warns), 5)
+        self.assertFalse(any("unknown" in w for w in warns))
+        for w in warns:
+            self.assertNotIn(TV_HOST, w)
+
+    def test_settle_override_used(self):
+        h = self.make(tvs={"1": {"host": TV_HOST, "launch_settle_s": 20}})
+        rec = []
+        orig = h.adb.run
+
+        def run(*args, **kw):
+            if list(args[2:]) == HOME_ARGV:
+                rec.append(self.clock.t)
+            if args[2:5] == ("shell", "am", "start"):
+                rec.append(self.clock.t)
+            return orig(*args, **kw)
+        h.adb.run = run
+        self.run_job(h, job_json())
+        self.assertEqual(len(rec), 2)
+        self.assertEqual(rec[1] - rec[0], 20.0)
+
+    def test_am_start_w_parse(self):
+        p = helper.parse_am_start_w
+        ok_out = "Starting: Intent { }\nStatus: ok\nLaunchState: COLD\nTotalTime: 812\nWaitTime: 830\nComplete\n"
+        self.assertEqual(p(0, ok_out), (True, 812))
+        self.assertEqual(p(0, "Status: ok\nWaitTime: 77\nComplete\n"), (True, 77))
+        self.assertEqual(p(0, "Starting: Intent { }\n"), (True, None))
+        self.assertEqual(p(0, "Starting: Intent { }\nStatus: timeout\nComplete\n"), (False, "status timeout"))
+        self.assertEqual(p(124, "timeout"), (False, "timeout"))
+        self.assertEqual(p(0, "Error type 3\nError: Activity class {x} does not exist.\n"), (False, "error"))
+        self.assertEqual(p(1, "error: closed\n"), (False, "error"))
+        self.assertEqual(p(0, None), (True, None))
+
+    def test_am_start_w_variants_logged(self):
+        cases = {"ok_waitonly": "launch ok (waited 77 ms)", "ok_bare": "launch ok (waited ? ms)",
+                 "status_timeout": "launch failed (status timeout)", "hang": "launch failed (timeout)"}
+        for v, line in cases.items():
+            with self.subTest(v=v):
+                self.setUp()
+                h = self.make({"start": v})
+                self.run_job(h, job_json())
+                self.assertEqual(self.last()["state"], "installed")
+                self.assertIn(line, self.logbuf.getvalue())
+                # Home after ok or any timeout (app may be up); none only after an error
+                self.assertEqual(self.keys(), ["KEYCODE_HOME"])
+
+    def test_wakefulness_parse(self):
+        self.assertEqual(helper.wakefulness("x\n  mWakefulness=Asleep\n  mWakefulnessChanging=false"), "asleep")
+        self.assertEqual(helper.wakefulness("mWakefulness=Dozing"), "dozing")
+        self.assertIsNone(helper.wakefulness("nothing"))
+        self.assertIsNone(helper.wakefulness(None))
+
+    def test_dry_run_and_keepalive_never_wake(self):
+        h = self.make({"power": "Asleep"}, dry_run=True)
+        self.run_job(h, job_json())
+        h.launch(helper.Job(job_json(jid=9)), h.tvs[1])
+        self.assertEqual(self.adb_calls(), [])
+        h2 = self.make({"power": "Asleep"}, rand=lambda: 0)
+        h2.keepalive = helper.parse_keepalive(ka_cfg())
+        h2.keepalive_tick()
+        self.assertEqual(self.cmds(), ["connect", "get-state", "disconnect"])
+        self.assertNotIn(POWER_ARGV, self.argv())
 
 
 if __name__ == "__main__":
