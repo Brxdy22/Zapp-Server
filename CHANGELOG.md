@@ -2,7 +2,40 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev14 server, helper 1.1-dev14)
+## 1.1 (2026-12-16)
+
+Since 1.0. The development builds were tagged 1.1-dev1 to 1.1-dev14; their detailed notes follow below. Server and ADB helper are both version 1.1.
+
+### Features
+- Channel profile (Settings, admins): limit Zapp to one Dispatcharr channel profile, or keep all channels (default). Live, guide, favourites and reminders follow it on web and TVs; a missing or empty profile falls back to all channels.
+- New Settings section **TVs and updates** with three tabs: TVs (versions, last seen, per-TV Update / Update via helper / Approve / Cancel, Update all, Pair a TV), App updates and ADB helper. A summary line shows TVs up to date, helper state and the next scheduled update.
+
+### TV updates and ADB helper
+- Update the TV app from Zapp: store an APK by upload (just pick the APK; version, code and package are read from its manifest) or from the TV app's GitHub releases (Automatic off / download / download and update TVs, Check now, and a GitHub releases list to fetch one chosen release).
+- Live update progress per TV (steps, progress bar, last 5 results, Update all summary), saved across restarts. Install approval (on by default): approve or cancel each install in Zapp.
+- Scheduled TV update: every day or on chosen days at a set time, with "Approve automatically" and Run now.
+- Optional ADB helper container (`tools/adb-helper/`): polls Zapp and installs the stored app over adb when a TV is reachable and idle, verifies the version, nudges a check-in, launches the app once and returns to Home. Optional "Keep checking TV connections" with quiet hours. Zapp still opens no port and never reaches into your network.
+- Zapp never goes backwards: older or same versions are refused (no downgrade option), and a TV already on a newer app is never asked to update. Grayed release rows say why.
+
+### Settings and UI
+- Settings regrouped into 6 groups (Playback, Home and content, Look and layout, Accounts and services, Profiles and access, System and data) with sticky group pills on narrow screens.
+- Settings fills the page: 1 or 2 columns per group by available room; Playback split into Player, Intro and credits, Audio and subtitles.
+- Tabs work with the keyboard and load only when first opened.
+
+### Playback and channels
+- Channel profile changes in Dispatcharr are picked up by the change watch; lists and guide reload in the background.
+- Recordings of channels outside the profile stay visible and playable; favourites and marks outside it are kept, just hidden.
+
+### Fixes
+- Settings > TVs shows the true state of each TV (installed version, last seen, "Unconfirmed" when stale); finished updates show one result line only.
+- Updates close as installed as soon as the TV's reported version meets the target; stale runs of revoked or re-paired TVs are dropped.
+- After a confirmed update only the green result shows (no duplicate "Installed" line).
+
+### Notes
+- No database schema change since 1.0. The TV app device API stays compatible; approval needs TV app 1.1.1 or newer, self check-in 1.1.2 or newer.
+- The ADB helper is optional and runs on your LAN on a normal bridge network; its token works only on the helper paths.
+
+## 1.1-dev13 to 1.1-dev14
 
 ### 1.1-dev14: GitHub releases list says why a row is grayed
 
