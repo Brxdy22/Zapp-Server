@@ -1,0 +1,6 @@
+{
+  "_comment": "Keys are Zapp device ids (Settings > Devices). host/port = the TV's network ADB address. mac + broadcast are optional (best-effort Wake-on-LAN).",
+  "1": {"host": "192.0.2.10", "port": 5555, "kind": "android", "mac": "00:00:00:00:00:00", "broadcast": "192.0.2.255"},
+  "2": {"host": "192.0.2.11", "port": 5555, "kind": "fire"},
+  "3": {"host": "192.0.2.12", "kind": "android"}
+}

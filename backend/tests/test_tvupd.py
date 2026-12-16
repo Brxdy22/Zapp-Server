@@ -185,7 +185,7 @@ class Upd(unittest.TestCase):
         r = self.web.get("/api/devices/updates")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.headers["cache-control"], "no-store")
-        self.assertEqual(set(r.json()), {"now", "stored", "active", "stale", "batch", "approve", "devices"})
+        self.assertEqual(set(r.json()), {"now", "stored", "active", "stale", "batch", "approve", "helper", "devices"})
         self.assertNotIn("name", r.json()["devices"][0])  # light: names come from GET /api/devices
 
         async def verify(user, pw, ip):

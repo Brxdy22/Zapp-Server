@@ -1,0 +1,6 @@
+tvs.json
+config/tvs.json
+adb-keys/
+secrets/
+data/
+__pycache__/

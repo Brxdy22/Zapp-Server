@@ -1,0 +1,47 @@
+# Zapp ADB helper - example compose. Copy next to this folder's files and adjust.
+# No ports are published: the helper only connects out (to ZAPP_URL and to the TVs).
+services:
+  zapp-adb-helper:
+    build: .
+    image: zapp-adb-helper:local
+    container_name: zapp-adb-helper
+    restart: unless-stopped
+    init: true
+    # command: ["--dry-run"]   # run this first: poll + hello + log only
+    environment:
+      ZAPP_URL: "https://zapp.example.com"
+    secrets:
+      - zapp_helper_token
+    volumes:
+      - ./adb-keys:/keys          # adb key pair (new, only for this helper)
+      - ./data:/data              # heartbeat, temp APKs, per-TV locks (/data/locks)
+      - ./config:/config:ro       # tvs.json
+    # Shared lock dir with another adb host (e.g. an AerioTV updater): mount the same
+    # host folder at /data/locks in both containers instead, e.g.
+    #   - ./shared-adb-locks:/data/locks
+    networks:
+      - lan
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  lan:
+    driver: bridge   # plain bridge: needs LAN reach to the TVs (not a VPN/gluetun network)
+
+secrets:
+  zapp_helper_token:
+    file: ./secrets/zapp_helper_token

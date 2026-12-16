@@ -65,9 +65,15 @@ NAME_MAX = 40
 UPD_KEY = "tvapp.updates"
 HIST_MAX = 5
 ACTIVE = ("requested", "waiting", "permission", "downloading", "verifying", "awaiting-approval", "awaiting-confirm",
-          "installing")
+          "installing", "helper-installed")  # 1.1-dev9: helper-installed = the ADB helper installed, TV not heard yet
 STALE = {"requested": 600, "waiting": 900, "permission": 1800, "downloading": 300, "verifying": 300,
-         "awaiting-approval": 1800, "awaiting-confirm": 1800, "installing": 600}
+         "awaiting-approval": 1800, "awaiting-confirm": 1800, "installing": 600, "helper-installed": 600}
+# 1.1-dev9 ADB helper runs (helper.py): r["via"] = "helper" while open and r["helper"] = {job, deadline, hstate, verified}.
+# Never stale by timer: the deadline rules (reconcile) end them; the UI shows "helper offline" from the heartbeat.
+HELPER_VERIFY = 600  # s after the helper's "installed" without a TV check-in -> final installed via helper-verified
+HELPER_GRACE = 900  # s past the deadline an "installing" helper run may still report
+HELPER_MAP = {"queued": "requested", "waking": "waiting", "waiting-for-tv": "waiting", "installing": "installing",
+              "installed": "helper-installed"}
 IMPLICIT = ("installing", "awaiting-confirm", "installed")  # 1.1-dev7: the TV went on: approved (TV button or admin)
 PERM_DETAIL = "install permission needed"  # TV 1.1 SelfUpdate.kt: reported as failed, the flow goes on after it
 BATCH_KEEP = 86400  # s an Update all summary stays visible
@@ -118,7 +124,8 @@ def older(app, ref=TV_APP) -> bool:
 
 # Paths a device token may never use (prefix match). Everything else under /api/ is allowed.
 DENY = ("/api/settings", "/api/state/", "/api/auth/", "/api/device/pair/approve", "/api/devices",
-        "/api/tvapp")  # 1.1-dev4: TV app store (admin web only)
+        "/api/tvapp",  # 1.1-dev4: TV app store (admin web only)
+        "/api/helper")  # 1.1-dev9: ADB helper (its own token; admin web)
 # Stream / image URLs: the only ones that also take ?dt=<token> (players cannot always set headers).
 MEDIA = ("/api/live/", "/api/logo/", "/api/vod/poster/", "/api/vod/image/", "/api/vod/still/")
 MEDIA_VOD = ("/api/vod/movies/", "/api/vod/episodes/", "/api/dvr/")  # dvr: recordings play (dev99)
@@ -186,6 +193,7 @@ class Devices:
         self.uhist = {}  # id -> [finished results, newest first, <= HIST_MAX]
         self.batch = None  # last Update all: {"at", "ids"}
         self.settings = None  # 1.1-dev7 settings.Settings (main.py): tvAppApprove; None = "on"
+        self.helper = None  # 1.1-dev9 helper.Helper (sets itself): ADB helper jobs
         self._ublob = None  # newest serialised update state, written off the loop
         self._ulock = threading.Lock()
         self._load_upd()
@@ -352,7 +360,7 @@ class Devices:
             av = self.available(i, v)
             out.append({"id": i, **m, "old": older(m.get("app")) or av is not None, "available": av,
                         "requested": bool(self.upd.get(i)), "status": self.view_run(i, now),
-                        "hist": self.uhist.get(i, [])})
+                        "hist": self.uhist.get(i, []), "helper_tv": self.helper_tv(i)})
         return out
 
     # ---------- 1.1-dev6 update runs ----------
@@ -384,6 +392,9 @@ class Devices:
             m = self.meta.get(did)
             if m is None:
                 continue
+            if self._active(r) and r.get("helper") and self._helper_due(did, r, m, now):
+                n += 1
+                continue
             if self._active(r) and r["state"] in ("requested", "waiting"):
                 tgt = r.get("target") or (v := v or self.stored())
                 if tgt and m.get("app") and not older(m["app"], tgt):
@@ -406,6 +417,9 @@ class Devices:
         now = now or time.time()
         out = dict(r)
         out["stale"] = self._active(r) and now - (r.get("heard") or r.get("at") or now) > STALE.get(r["state"], 600)
+        if r.get("helper"):
+            out["stale"] = False  # 1.1-dev9: deadline based; offline comes from the helper heartbeat
+            out["helper"] = {**r["helper"], "offline": not (self.helper is not None and self.helper.connected(now))}
         return out
 
     def request_update(self, did, now=None):
@@ -418,6 +432,8 @@ class Devices:
             return None
         now = now or time.time()
         r = self.ustat.get(did)
+        if self._active(r) and r.get("helper"):
+            return ""  # 1.1-dev9: the ADB helper is on it (cancel that first); falsy for update_all / tvfetch
         self.upd[did] = True
         v = self.view_run(did, now)
         if not (self._active(r) and r.get("target") == av) or v["stale"]:
@@ -429,7 +445,7 @@ class Devices:
 
     def update_all(self, now=None) -> int:
         now = now or time.time()
-        ids = [did for did in list(self.meta) if self.request_update(did, now)]
+        ids = [did for did in list(self.meta) if self.request_update(did, now) is True]
         self.mark_batch(ids, now)
         return len(ids)
 
@@ -562,6 +578,9 @@ class Devices:
         if result == "installed" and r.get("target") is None:
             r["target"] = (self.meta.get(did) or {}).get("app")
         self.upd.pop(did, None)
+        hj = r.get("helper")
+        if hj and self.helper is not None:
+            self.helper.run_closed(hj.get("job"), now)  # 1.1-dev9: the helper stops (no-op after its own final)
         h = self.uhist.setdefault(did, [])
         h.insert(0, {"result": result, "target": r.get("target"), "from": r.get("from"), "detail": r.get("detail"),
                      "requested_at": r.get("requested_at"), "finished": now, "via": via, "last": r.get("last")})
@@ -581,6 +600,91 @@ class Devices:
         if self.upd.get(did) and self.available(did) is None:
             self.upd.pop(did, None)  # now on the stored version (or newer): request done
             self._persist()
+
+    # ---------- 1.1-dev9 ADB helper runs ----------
+    def helper_tv(self, did):
+        return self.helper.tv(did) if self.helper is not None else None
+
+    def helper_summary(self, now=None):
+        if self.helper is None:
+            return {"token": False, "connected": False, "last_seen": None, "version": None}
+        return self.helper.summary(now)
+
+    def helper_start(self, did, jid, deadline, target, now=None):
+        """A helper job was queued (helper.py checked: device known, newer APK, no active run). No request flag:
+        the TV itself is not asked (its offer keeps requested = false)."""
+        now = now or time.time()
+        r = self._new_run(did, now, target, requested_at=now)
+        r.update(via="helper", detail="queued for helper",
+                 helper={"job": jid, "deadline": deadline, "hstate": "queued", "verified": False})
+        self.upd.pop(did, None)
+        self._persist()
+        return r
+
+    def helper_report(self, did, jid, state, detail=None, now=None):
+        """A helper status for job jid, mapped onto the run (helper.HELPER states)."""
+        r = self.ustat.get(did)
+        h = (r or {}).get("helper")
+        if not self._active(r) or not h or h.get("job") != jid:
+            return
+        now = now or time.time()
+        prev = r["state"]
+        h["hstate"] = state
+        r["heard"] = now
+        if state in ("failed", "cancelled"):
+            r["last"] = prev
+            self._finish(did, r, state, now, (detail or "helper failed") if state == "failed" else detail, "helper")
+            return
+        new = HELPER_MAP.get(state)
+        if new is None:
+            return
+        if new != "requested":
+            r["started"] = r["started"] or now
+        if new == "requested":
+            r["detail"] = "queued for helper"
+        elif new == "waiting":
+            r["detail"] = detail or "waiting-for-tv"
+        else:
+            r["detail"] = detail
+        r["pct"] = None
+        if new != prev:
+            r["state"], r["at"] = new, now
+            if new == "helper-installed":
+                h["installed_at"] = now
+                m = self.meta.get(did) or {}
+                if m.get("app") and not older(m["app"], r.get("target")):
+                    r["last"] = new
+                    self._finish(did, r, "installed", now, None, "version")  # the TV already checked in
+                    return
+            self._persist()
+
+    def _helper_due(self, did, r, m, now) -> bool:
+        """reconcile() for an open helper run: True when it closed it."""
+        h, st = r["helper"], r["state"]
+        if st == "helper-installed":
+            if m.get("app") and not older(m["app"], r.get("target")):
+                r["last"] = st
+                self._finish(did, r, "installed", now, None, "version")
+                return True
+            if now - (h.get("installed_at") or r.get("at") or now) > HELPER_VERIFY:
+                h["verified"] = True
+                r["last"] = st
+                self._finish(did, r, "installed", now, "installed by helper, TV has not checked in",
+                             "helper-verified")
+                return True
+            return False
+        dl = h.get("deadline") or 0
+        if st == "installing":
+            if now > dl + HELPER_GRACE:
+                r["last"] = st
+                self._finish(did, r, "failed", now, "no result from the helper", "helper")
+                return True
+            return False
+        if now > dl:
+            r["last"] = st
+            self._finish(did, r, "failed", now, "TV never came online", "helper")
+            return True
+        return False
 
     def _load_upd(self):
         try:
@@ -634,9 +738,10 @@ class Devices:
                 else:
                     active += 1
             devs.append({"id": i, "app": m.get("app"), "last_seen": m.get("last_seen"), "available": self.available(i, v),
-                         "requested": bool(self.upd.get(i)), "status": st, "hist": self.uhist.get(i, [])})
+                         "requested": bool(self.upd.get(i)), "status": st, "hist": self.uhist.get(i, []),
+                         "helper_tv": self.helper_tv(i)})
         return {"now": now, "stored": v, "active": active, "stale": stale, "batch": self.batch_view(now),
-                "approve": "on" if self.approval_on() else "off", "devices": devs}
+                "approve": "on" if self.approval_on() else "off", "helper": self.helper_summary(now), "devices": devs}
 
     def apps(self, now=None):
         """Server tab: [{name, app, old}] per device, newest first (small: MAX_DEVICES). dev92: devices not seen for
@@ -662,6 +767,8 @@ class Devices:
         self.saved.pop(did, None)
         self.raw.pop(did, None)
         self.upd.pop(did, None)
+        if self.helper is not None:
+            self.helper.device_gone(did)  # 1.1-dev9: no orphan helper job
         had = [self.ustat.pop(did, None), self.uhist.pop(did, None)]
         if self.batch and did in self.batch["ids"]:  # dev8: no orphan id in the Update all line
             self.batch["ids"] = [x for x in self.batch["ids"] if x != did]
@@ -879,7 +986,8 @@ async def devices_list(request):
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
     now = time.time()
     return JSONResponse({"devices": d.list(now), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view(now),
-                         "approve": "on" if d.approval_on() else "off", "now": now}, headers=_NS)
+                         "approve": "on" if d.approval_on() else "off", "helper": d.helper_summary(now), "now": now},
+                        headers=_NS)
 
 
 async def device_update(request):
@@ -889,6 +997,8 @@ async def device_update(request):
     r = d.request_update(did)
     if r is False:
         return _err("no such device", 404)
+    if r == "":
+        return _err("the ADB helper is updating this TV: cancel that first", 409)
     if r is None:
         return _err("no newer app", 409)
     return JSONResponse({"device": next(x for x in d.list() if x["id"] == did)}, headers=_NS)

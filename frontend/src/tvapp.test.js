@@ -82,7 +82,7 @@ test('upload errors: server text first, then by status', () => {
 
 test('TV app card + Devices: no polling unless an update is on its way, timers cleaned', () => {
   const dev = readFileSync(new URL('./Devices.svelte', import.meta.url), 'utf8');
-  assert.match(dev, /if \(!alive \|\| page \|\| TVM\) return;\s*const ms = pollMs\(srv \|\| counts\(list\), document\.hidden\);/);
+  assert.match(dev, /if \(!alive \|\| page \|\| TVM\) return;\s*const ms = pollMs\(srv \|\| (?:allC|c)ounts\(list\), document\.hidden\);/);
   assert.match(dev, /clearTimeout\(pollT\);\s*document\.removeEventListener\('visibilitychange', vis\)/);
   assert.ok(!/setInterval\(load/.test(dev));
   const card = readFileSync(new URL('./TvAppSettings.svelte', import.meta.url), 'utf8');

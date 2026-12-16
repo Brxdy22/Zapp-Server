@@ -19,6 +19,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
 from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows
+from . import helper as zhelper
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
 from .body import Body
@@ -2304,6 +2305,7 @@ async def lifespan(app):
     app.state.devices.settings = app.state.settings  # 1.1-dev7 tvAppApprove (update approval)
     app.state.tvapp = app.state.devices.tvapp = tvapp.Store(cfg.data_dir / "tvapp")  # 1.1-dev4 TV app updates
     # 1.1-dev5: TV app from GitHub Releases (Settings tvAppAuto); first auto check 5 min after boot, then daily
+    app.state.helper = zhelper.Helper(app.state.db, app.state.devices, app.state.settings)  # 1.1-dev9 ADB helper
     app.state.tvfetch = tvfetch.Fetcher(app.state.tvapp, app.state.devices, app.state.settings)
     app.state.tvfetch.start()
     app.state.kids = app.state.hidden.kids = app.state.channels.kids = kids.Kids(app.state.db)
@@ -2528,7 +2530,8 @@ app = Starlette(
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in tvapp.ROUTES),
-        *(Route(p, f, methods=m) for p, f, m in tvfetch.ROUTES),  # 1.1-dev5 POST /api/tvapp/check
+        *(Route(p, f, methods=m) for p, f, m in tvfetch.ROUTES),
+        *(Route(p, f, methods=m) for p, f, m in zhelper.ROUTES),  # 1.1-dev9 ADB helper  # 1.1-dev5 POST /api/tvapp/check
         *(Route(p, f, methods=m) for p, f, m in tvrows.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in state.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in kids.ROUTES),
@@ -2674,11 +2677,31 @@ async def app(scope, receive, send):  # noqa: F811
         # WebView apps send it as cookie zapp_dt: a bad cookie is dropped and the web login path runs instead.
         tok, from_cookie = devices.token_src(scope, path)
         did = None
+        hp = getattr(_inner.state, "helper", None)
+        if hp is not None and zhelper.principal(path):
+            # 1.1-dev9 ADB helper token: only these paths; bad tokens counted per IP (429 when over the limit)
+            ip, now = (scope.get("client") or ("?",))[0], time.time()
+            if hp.blocked(ip, now):
+                return await zhelper.too_many(send)
+            if tok is not None and not from_cookie:
+                if hp.is_token(tok):
+                    hp.used(now)
+                    scope.setdefault("state", {})["helper"] = True
+                    if path == zhelper.APK_PATH:
+                        return await _inner(scope, receive, send)  # Range + exact length, never gzip
+                    return await _gzip(scope, receive, send)
+                dv = getattr(_inner.state, "devices", None)
+                if dv is not None and dv.check(tok) is not None:
+                    return await devices.reject(send, scope_err=True)  # a TV token: not for helper paths
+                hp.bad_token(ip, now)
+                return await devices.reject(send)
         if tok is not None:
             dv = getattr(_inner.state, "devices", None)
             did = dv.check(tok) if dv is not None else None
             if did is None:
                 if not from_cookie:
+                    if hp is not None and hp.is_token(tok):
+                        return await devices.reject(send, scope_err=True)  # helper token: helper paths only
                     return await devices.reject(send)  # unknown / revoked: 401 at once
                 send = devices.clearing_send(send)
         elif media and (sg := tvrows.signed_of(scope, path)) is not None:
@@ -2754,7 +2777,8 @@ class _NoLiveAccess(logging.Filter):
         p = str(args[2])
         if p.startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
                          "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection",
-                         "/api/vod/services", "/api/search", "/api/sync", "/api/sports/now")) or "/hls/" in p:
+                         "/api/vod/services", "/api/search", "/api/sync", "/api/sports/now",
+                         "/api/helper/jobs", "/api/helper/hello")) or "/hls/" in p:  # 1.1-dev9: helper poll + heartbeat
             return False
         if "dt=" in p:
             record.args = args[:2] + (_DT_Q.sub(r"\1-", p),) + args[3:]

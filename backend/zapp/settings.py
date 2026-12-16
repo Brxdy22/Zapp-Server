@@ -51,6 +51,8 @@ DEFAULTS = {
     # 1.1-dev7: "on" = a TV that downloaded + verified a new app waits for Approve install in Settings > Devices (or
     # its own Install now button); "off" = it installs at once (TV 1.1 and older never wait). Admin-only like every PUT.
     "tvAppApprove": "on",
+    # 1.1-dev9: hours an ADB helper job may wait for its TV (reachable + idle) before it fails. Admin-only like every PUT.
+    "helperDeadlineHours": 24,
 }
 DISK_MAX = 2000  # GB, top of the dvrMinFreeGb / dvrWarnFreeGb clamp (bottom 1)
 SLOT_MAX = 16  # most real slots one account may be given in dvrSlots
@@ -138,6 +140,7 @@ _OK = {
     "tvAppAuto": lambda v: v in ("off", "fetch", "update"),
     "tvAppRepo": lambda v: _repo_ok(v),
     "tvAppApprove": lambda v: v in ("on", "off"),
+    "helperDeadlineHours": lambda v: type(v) is int and 1 <= v <= 72,
 }
 _FIX = {"epgOffsets": fix_offsets, "dvrSlots": fix_slots, "dvrMinFreeGb": fix_gb, "dvrWarnFreeGb": fix_gb}  # applied after the check (clean, stored)
 MAX_BODY = 4096

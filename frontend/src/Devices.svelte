@@ -15,9 +15,12 @@
   // and, when a newer APK exists or an update is open and the TV has been silent > 10 min, an "Unconfirmed" line
   // (the version is only what the TV last reported; Zapp cannot reach TVs, nothing here pings them). Polls drop rows
   // of devices the server no longer has and reload the list once when a new (re-paired) device shows up.
+  // 1.1-dev9 ADB helper: "Update via helper" per row (only with a helper token; off with a reason when the helper is
+  // offline, the TV is not in its list or nothing newer is stored; tvapp.js helperBtn). Same poll: 10 s while a
+  // helper run is queued / waits for the TV, 2 s while it installs / waits for the check-in (tvapp.js pollMs).
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
-  import { pending, counts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates } from './tvapp.js';
+  import { pending, allCounts, srvCounts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates, helperBtn } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
   const AL = /[^ABCDEFGHJKMNPQRSTUVWXYZ23456789]/g; // server alphabet (no 0/O/1/I/L)
@@ -39,7 +42,8 @@
   let updBad = $state(false);
   let tick = 0;
   let pollT = 0;
-  let srv = null; // {active, stale} from the last updates poll (null: count from the list)
+  let srv = null; // {active, stale, hfast, hslow} from the last updates poll (null: count from the list)
+  let helper = $state(null); // {token, connected, last_seen, version} (1.1-dev9 ADB helper; null: old server)
   let batch = $state(null); // last Update all summary
   let UP = $state(null); // UpdateProgress component, imported on first need
   let alive = true;
@@ -79,7 +83,7 @@
   function schedule(now = false) {
     clearTimeout(pollT);
     if (!alive || page || TVM) return;
-    const ms = pollMs(srv || counts(list), document.hidden);
+    const ms = pollMs(srv || allCounts(list), document.hidden);
     if (ms) pollT = setTimeout(poll, now ? 0 : ms);
   }
 
@@ -98,6 +102,7 @@
         stored = j.stored ?? null;
         approveMode = j.approve || 'on';
         batch = j.batch || null;
+        helper = j.helper ?? null;
         srv = null;
         stamp(j.now);
         need();
@@ -112,14 +117,15 @@
       const r = await fetch('/api/devices/updates', { cache: 'no-store' });
       if (r.ok && list) {
         const j = await r.json();
-        const m = mergeUpdates(list, j.devices);
+        const m = mergeUpdates(list, j);
         list = m.list;
         if (m.fresh) return load(); // a device the list lacks (re-paired elsewhere): names / profiles need the full list
         batch = j.batch || null;
+        if (m.helper !== undefined) helper = m.helper;
         stamp(j.now);
         stored = j.stored ?? null;
         if (j.approve) approveMode = j.approve;
-        srv = { active: j.active, stale: j.stale };
+        srv = srvCounts(j, list);
         need();
       } else srv = { active: 0, stale: 0 }; // 403 / error: stop
     } catch {
@@ -128,12 +134,13 @@
     schedule();
   }
 
-  async function update(id) {
+  // how = 'update' (the TV fetches the APK) | 'helper-update' (1.1-dev9: the ADB helper installs it)
+  async function update(id, how = 'update') {
     if (updBusy) return;
     updBusy = id ?? 'all';
     updMsg = '';
     try {
-      const r = await fetch(id == null ? '/api/devices/update-all' : `/api/devices/${id}/update`, { method: 'POST' });
+      const r = await fetch(id == null ? '/api/devices/update-all' : `/api/devices/${id}/${how}`, { method: 'POST' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       updBad = false;
@@ -329,9 +336,10 @@
                     <small>{t('devices.upd.alsoTv')}</small>
                   </div>
                 {/if}
-                {#if UP && !TVM && (d.status || d.requested || d.hist?.length)}<UP {d} busy={!!updBusy} onretry={() => update(d.id)} />{/if}
+                {#if UP && !TVM && (d.status || d.requested || d.hist?.length)}<UP {d} now={nowS} busy={!!updBusy} onretry={() => update(d.id, d.status?.helper ? 'helper-update' : 'update')} />{/if}
               </div>
               {#if !TVM}
+                {@const hb = helperBtn(d, helper)}
                 <div class="ctl">
                   {#if c.kind === 'update'}
                     <button class="btn pri" disabled={!!updBusy} aria-label={t('devices.upd.updateAria', { name: d.name, v: c.v })}
@@ -345,6 +353,12 @@
                     <button class="btn" disabled title={c.kind === 'unknown' ? t('devices.upd.unknownApp') : undefined}>
                       {c.kind === 'unknown' ? t('devices.upd.update') : t('devices.upd.upToDate')}
                     </button>
+                  {/if}
+                  {#if hb.show}
+                    <button class="btn" aria-disabled={hb.ok ? undefined : 'true'} title={hb.ok ? undefined : t(hb.why)}
+                      aria-describedby={hb.ok ? undefined : `hw${d.id}`} aria-label={t('devices.upd.h.btnAria', { name: d.name })}
+                      disabled={!!updBusy} onclick={() => hb.ok && update(d.id, 'helper-update')}>{t('devices.upd.h.btn')}</button>
+                    {#if !hb.ok}<span class="sr" id="hw{d.id}">{t(hb.why)}</span>{/if}
                   {/if}
                 </div>
               {/if}
@@ -506,12 +520,21 @@
     border-radius: 8px;
     cursor: pointer;
   }
-  .btn:hover:not(:disabled) {
+  .btn:hover:not(:disabled):not([aria-disabled='true']) {
     background: var(--block-hover);
   }
-  .btn:disabled {
+  .btn:disabled,
+  .btn[aria-disabled='true'] {
     opacity: 0.5;
     cursor: default;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .btn.pri {
     background: var(--accent);

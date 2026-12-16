@@ -349,6 +349,27 @@
         "confirm": "Confirm on TV",
         "installing": "Installing",
         "installed": "Installed"
+      },
+      "h": {
+        "btn": "Update via helper",
+        "btnAria": "Update {name} via the ADB helper",
+        "whyOffline": "Helper offline",
+        "whyNoTv": "TV not set up in the helper",
+        "queued": "Queued for helper, until {time}",
+        "waiting": "Waiting for the TV to come online, until {time}",
+        "offline": "Helper offline",
+        "installing": "Helper is installing",
+        "installed": "Installed by helper, waiting for the TV to check in",
+        "verified": "Installed (confirmed by helper; TV has not checked in)",
+        "histOk": "Installed {v} (confirmed by helper)",
+        "fire": "Fire installs only when idle"
+      },
+      "hsteps": {
+        "queued": "Queued",
+        "waittv": "Waiting for TV",
+        "installing": "Installing",
+        "checkin": "Waiting for check-in",
+        "installed": "Installed"
       }
     }
   },
@@ -407,6 +428,64 @@
       "onHint": "TVs download the new app, then wait until you press Approve install in Devices (or Install now on the TV).",
       "offHint": "TVs install as soon as the download is checked.",
       "hint": "Only TV app 1.1.1 and newer wait for approval. Older TV apps install as before."
+    }
+  },
+  "helper": {
+    "title": "ADB helper",
+    "hint": "Optional: a small container on your network installs the TV app by adb, with no taps on the TV. Zapp only queues the jobs; the helper asks for them.",
+    "never": "never",
+    "st": {
+      "title": "Helper status",
+      "never": "Not connected yet",
+      "on": "Connected · last seen {seen}",
+      "off": "Offline · last seen {seen}",
+      "version": "version {v}"
+    },
+    "tv": {
+      "list": "TVs the helper knows",
+      "reach": "Reachable",
+      "noReach": "Not reachable",
+      "adb": "last adb OK {when}",
+      "adbNever": "never",
+      "fire": "Fire TV: installs only when idle",
+      "none": "The helper lists no TVs yet."
+    },
+    "tok": {
+      "title": "Helper token",
+      "none": "No token: the helper cannot connect.",
+      "info": "Created {created} · last used {used}",
+      "create": "Create token",
+      "rotate": "Rotate",
+      "revoke": "Revoke",
+      "confirmRotate": "Make a new token? The old one stops working at once.",
+      "yesRotate": "Yes, rotate",
+      "confirmRevoke": "Revoke the token? The helper stops at once.",
+      "yesRevoke": "Yes, revoke",
+      "revoked": "Token revoked.",
+      "madeMsg": "New token made. Copy it now.",
+      "secret": "Helper token (shown once)",
+      "once": "Shown only now. Save it as the helper's secret file, then press Done.",
+      "copy": "Copy",
+      "copied": "Copied.",
+      "copyHint": "Selected: press Ctrl+C to copy.",
+      "done": "Done"
+    },
+    "dl": {
+      "title": "Job deadline",
+      "unit": "hours",
+      "hint": "How long a helper job waits for the TV to come online before it fails.",
+      "err": "Enter a whole number from {min} to {max}.",
+      "saved": "Saved."
+    },
+    "setup": {
+      "title": "Setup steps",
+      "s1": "Create a token above and copy it.",
+      "s2": "Save the token as the helper's secret file on the machine that runs it.",
+      "s3": "Copy tvs.example.json to tvs.json and add each TV with its device id:",
+      "noTvs": "No paired TVs yet.",
+      "s4": "Allow adb once on each TV (accept the prompt on screen).",
+      "s5": "Start the helper container. Its status shows here within a minute.",
+      "more": "More in the repository:"
     }
   },
   "tools": {

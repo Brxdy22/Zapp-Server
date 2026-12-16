@@ -139,6 +139,42 @@ assets `zapp-tv-<ver>.apk`, `zapp-tv-<ver>.apk.sha256` and `zapp-tv-<ver>.json` 
 Store: `DATA_DIR/tvapp/` holds `zapp-tv-<versionName>.apk`, `.sha256` (sha256sum format) and `meta.json`; newest
 and previous only. File names come from the validated versionName, never the uploaded name.
 
+## ADB helper (1.1-dev9)
+
+Optional. A small pull-based container on the LAN (`tools/adb-helper/`) installs the stored APK on a TV with
+`adb install -r`. Zapp never reaches into the LAN: the helper polls Zapp. Promise: the job is **queued** and runs when
+the TV is reachable and idle before its deadline (Settings `helperDeadlineHours`, 1-72, default 24). Wake-on-LAN is
+best effort only (Wi-Fi TVs often ignore it). The TV device API above is unchanged.
+
+**Helper token.** One token, made in web Settings > ADB helper (POST `/api/helper/token`, shown once; POST again =
+rotate, the old one stops at once; DELETE = revoke). Stored only as sha256 (table `meta`). Sent as
+`Authorization: Bearer <token>`. It is valid **only** on the four helper paths below; on every other path it gets
+**403**. A device token or a web session on those four paths gets 401/403. Unknown tokens on helper paths: 401, and
+after 10 bad tokens a minute from one IP: **429** (`Retry-After: 60`).
+
+| Method | Path | Answer |
+|---|---|---|
+| GET | `/api/helper/jobs` | 204 no jobs; 304 on a matching `If-None-Match`; else `{jobs:[{id, device_id, device_name, target:{version, code, sha256, size}, deadline, state, cancel}], poll:15}` + `ETag`. A job stays listed until the helper reports a final state; `cancel: true` = stop now (admin cancel, TV revoked, deadline passed, or the TV already reported the target) |
+| GET/HEAD | `/api/helper/apk?job=<id>` | the stored APK (Range, `ETag: "<sha256>"`, no-store). 404 unknown or closed job, 410 cancelled, **409** when the stored APK changed since the job was made |
+| POST | `/api/helper/jobs/<id>/status` `{state, detail?, pct?}` | 204. `state`: `queued` / `waking` / `waiting-for-tv` / `installing` / `installed` / `failed` / `cancelled`; `detail` cut to 120 chars; only these keys (400 else). A final state cannot change (409); sending the same final state again = 204 |
+| POST | `/api/helper/hello` `{version, tvs:[{device_id, reachable, last_adb_ok, kind?}]}` | 204. Heartbeat (~30 s). Strict allow-list: any other key (host, IP, MAC, port, ...) = 400. `kind`: `android` / `fire`. Unknown device ids are dropped |
+
+Admin web only (Dispatcharr admin while the login is on; device token 403; kid profile refused):
+`GET /api/helper` (token exists / created / last used, helper last seen / connected (< 60 s) / version, per-TV
+reachable + last adb ok, deadline hours, jobs), `POST|DELETE /api/helper/token`,
+`POST /api/devices/<id>/helper-update` (409: no newer APK, no token, an update already running, or the helper's TV
+list lacks this TV), `POST /api/devices/<id>/helper-cancel`. The existing `POST /api/devices/<id>/cancel` also
+cancels an open helper job. `GET /api/devices` and `/api/devices/updates` add `helper {token, connected, last_seen,
+version}` and per row `helper_tv {reachable, last_adb_ok, kind}` or null.
+
+**Run mapping** (Settings > Devices): queued = `requested` ("queued for helper"), waking / waiting-for-tv =
+`waiting`, installing = `installing`, helper installed = `helper-installed` (still open: "installed by helper,
+waiting for the TV to check in"). It closes as `installed` when the TV reports `X-Zapp-App` >= target (TV 1.1.2+
+checks in after an install), or after 10 min without a check-in as `installed` via `helper-verified` (flagged).
+Helper runs are never "no response": the deadline ends them (`failed` "TV never came online"; `installing` gets
+15 min extra), and the UI shows "helper offline" from the heartbeat. Retry = a new job and run id. The TV's own
+offer keeps `requested: false` during a helper run.
+
 ## Native player plan (0.6-dev118 .. dev126)
 
 A TV app with its own player (Media3) sends its decoder caps as `cap=` on `/api/vod/<movies|episodes>/<id>/info` and
@@ -190,7 +226,8 @@ A device token may: browse (channels, guide, logos, movies, series, search, shel
 `/api/device/me`, `GET /api/profiles`, `POST /api/profiles/switch`, `POST /api/profiles/pin/check`. All per-profile data is the token's profile.
 
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
-(web login and sessions; only `GET /api/auth/status` is allowed), `/api/device/pair/approve`, `/api/devices*`. Those need the web app.
+(web login and sessions; only `GET /api/auth/status` is allowed), `/api/device/pair/approve`, `/api/devices*`,
+`/api/tvapp*`, `/api/helper*` (1.1-dev9). Those need the web app (or, for the four helper paths, the helper token).
 
 Web side: any signed-in user may approve a pairing (the TV's QR link). Listing, re-assigning and revoking
 devices (`/api/devices*`) is for Dispatcharr admins (user_level 10+) only while the login is on: others get

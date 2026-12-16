@@ -7,19 +7,25 @@
   // and cancelled runs (neither ok nor failed).
   // 1.1-dev8: steps + bar only while a run is open (tvapp.js active). A finished run (installed / failed / cancelled)
   // is one compact result line with its time: it never looks like an update in progress.
+  // 1.1-dev9 ADB helper runs (status.helper): own short steps (Queued, Waiting for TV, Installing, Waiting for
+  // check-in, Installed), never "No response" (status.stale is false for them), Fire TV idle hint, Retry asks the
+  // helper again (Devices.svelte onretry), no 6 h TV pause hint.
   import { t } from './i18n.svelte.js';
-  import { STEPS, stepOf, barOf, statusKey, histKey, active } from './tvapp.js';
+  import { STEPS, HSTEPS, stepOf, barOf, statusKey, histKey, active, isHelper, fireHint } from './tvapp.js';
 
-  let { d, busy = false, onretry } = $props();
+  let { d, busy = false, onretry, now } = $props();
 
   const st = $derived(d.status);
+  const hr = $derived(isHelper(st));
+  const steps = $derived(hr ? HSTEPS : STEPS);
+  const sk = $derived(hr ? 'hsteps' : 'steps');
   const cur = $derived(stepOf(st));
   const bar = $derived(barOf(st));
   const run = $derived(active(st) || (d.requested && !st));
   const ok = $derived(st?.state === 'installed');
   const bad = $derived(st?.state === 'failed');
   const line = $derived.by(() => {
-    const k = statusKey(d);
+    const k = statusKey(d, now);
     return k ? t(k[0], k[1]) : '';
   });
   // history without the run shown above (its own entry is hist[0] once finished)
@@ -30,14 +36,14 @@
       ? t('devices.upd.installedV', { v: st?.target || d.available })
       : s === 'downloading' && i === cur && bar.mode === 'det'
         ? t('devices.upd.downloadingPct', { pct: bar.pct })
-        : t(`devices.upd.steps.${s}`);
+        : t(`devices.upd.${sk}.${s}`);
 </script>
 
 {#if run || st}
-  <div class="up" class:ok class:bad class:stale={st?.stale && run}>
+  <div class="up" class:ok class:bad class:stale={st?.stale && run && !hr}>
     {#if run}
       <ol class="steps" aria-hidden="true">
-        {#each STEPS as s, i (s)}
+        {#each steps as s, i (s)}
           <li class:done={i < cur} class:cur={i === cur}>{stepLabel(s, i)}</li>
         {/each}
       </ol>
@@ -53,11 +59,12 @@
       <span>{line}</span>
       {#if st?.finished}<small>· {fmt(st.finished)}</small>{/if}
     </p>
-    {#if bad && st.last}<small class="why">{t('devices.upd.failedAt', { step: t(`devices.upd.steps.${STEPS[cur] || 'requested'}`) })}</small>{/if}
+    {#if bad && st.last}<small class="why">{t('devices.upd.failedAt', { step: t(`devices.upd.${sk}.${steps[cur] || steps[0]}`) })}</small>{/if}
+    {#if fireHint(d)}<small>{t('devices.upd.h.fire')}</small>{/if}
     {#if bad && d.available}
       <div class="retry">
         <button class="btn" disabled={busy} onclick={onretry}>{t('devices.upd.retry')}</button>
-        <small>{t('devices.upd.retryHint')}</small>
+        {#if !hr}<small>{t('devices.upd.retryHint')}</small>{/if}
       </div>
     {/if}
   </div>

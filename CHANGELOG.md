@@ -2,7 +2,29 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## Unreleased (1.1-dev8)
+## Unreleased (1.1-dev9)
+
+### 1.1-dev9: ADB helper (install TV app updates over adb from a small LAN container)
+
+#### Features
+- New optional ADB helper container (`tools/adb-helper/`): it polls Zapp, and when a TV is reachable and idle it installs the stored TV app with `adb install -r`, checks the installed version and always disconnects. Zapp never reaches into your network and opens no port.
+- Settings > Devices: "Update via helper" next to Update (when the helper is connected and a newer app is stored). The row says "Queued for helper, until <time>", then waiting for the TV, installing, and "Installed by helper, waiting for the TV to check in". Cancel stops a queued or waiting job. Retry makes a new job.
+- New Settings card "ADB helper" (admins, web only): create, rotate or revoke the helper token (shown once, with Copy), helper status (connected, last seen, version), each TV's reachability and last adb success, how long a job may wait (1-72 h, default 24), and short setup steps.
+- A job waits for the TV: it is queued and installs when the TV is reachable and idle before the deadline. Wake-on-LAN is sent best effort only; Wi-Fi TVs often ignore it. Fire TV sticks install only when idle and adb is released right after.
+
+#### Improvements
+- An update finishes as installed when the TV checks in with the new version (TV app 1.1.2 or newer does this by itself after an install). Without a check-in within 10 minutes it is accepted as installed by the helper and marked so.
+- Helper updates never show "No response": they end at their deadline ("TV never came online"), and the row shows "Helper offline" when the helper stops checking in.
+
+#### Security
+- The helper token is stored only as a hash and works only on the four helper paths; everywhere else it is refused. TV tokens and web sessions cannot use the helper paths. Repeated bad tokens from one address are slowed down.
+- The helper heartbeat accepts only a fixed set of fields: no addresses or hardware ids ever reach Zapp. TV addresses stay in the helper's own config file.
+- The helper downloads the APK pinned to the job (size, sha256, zip check), refuses plain http and redirects off the Zapp host, runs as a non-root user on a read-only root file system with all capabilities dropped.
+
+#### Notes and limits
+- The helper needs adb network debugging on each TV and one "Always allow" confirmation per TV. It runs on a normal bridge network on your LAN, not behind the VPN.
+- No database schema change. The TV app device API is unchanged.
+
 
 ### 1.1-dev8: Settings > Devices shows the true state of each TV
 

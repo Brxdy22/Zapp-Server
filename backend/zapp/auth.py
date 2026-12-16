@@ -491,7 +491,8 @@ OPEN = ("/api/auth/", "/api/health", "/api/vod/src/")  # vod/src: local ffmpeg l
 # user needs (GET /api/settings for player prefs, GET /api/profiles for the switcher) stay open; pairing
 # approval (/api/device/pair/approve, the TV's QR link) stays open to any signed-in user. Clear continue
 # watching / clear history stay open too: they only touch the caller's own active profile.
-_ADMIN_ALL = ("/api/settings/action/", "/api/devices", "/api/state/", "/api/tvapp")  # tvapp: 1.1-dev4
+_ADMIN_ALL = ("/api/settings/action/", "/api/devices", "/api/state/", "/api/tvapp",  # tvapp: 1.1-dev4
+              "/api/helper")  # 1.1-dev9 ADB helper (its own token paths skip this: main.py)
 _OPEN_ACTIONS = ("/api/settings/action/clear-continue", "/api/settings/action/clear-history")
 
 

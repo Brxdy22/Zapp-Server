@@ -78,7 +78,7 @@ test('Devices: last seen relative + absolute tooltip, unconfirmed line, report h
   assert.match(dev, /title=\{fmt\(d\.last_seen\)\}/);
   assert.match(dev, /\{#if unc\}<small class="unc">\{t\('devices\.unconfirmed'\)\}/);
   assert.match(dev, /t\('devices\.reportHint'\)/);
-  assert.match(dev, /mergeUpdates\(list, j\.devices\)/);
+  assert.match(dev, /mergeUpdates\(list, j(\.devices)?\)/); // 1.1-dev9: whole answer (helper fields)
   assert.match(dev, /stamp\(j\.now\)/);
   assert.ok(!/setInterval\((load|poll|stamp)/.test(dev));
   assert.ok(!/\/api\/device\/(me|app-update)/.test(dev), 'never pings TVs');
