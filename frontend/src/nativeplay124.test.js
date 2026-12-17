@@ -67,5 +67,7 @@ test('infoRows: hdr row only with the native player, after Frame rate', () => {
 
 test('Toolbox HDR row: native mode, or (1.1.2) the web player from hdr_tx', () => {
   const s = src('./Toolbox.svelte');
-  assert.match(s, /const hd = f \? hdrText\(f\.mode, vod\?\.info\?\.native, t\) : vod\?\.info\?\.hdr_tx \? hdrText\(\{ hout: 'sdr' \}, vod\.info\.hdr_tx, t\) : null;/);
+  // 1.1.2.1: the web note only while the web player plays transcode (webTx, see tonemap1121.test.js)
+  assert.match(s, /const wt = f \? null : webTx\(vod\?\.info, vod\?\.used\?\.\(\)\);/);
+  assert.match(s, /const hd = f \? hdrText\(f\.mode, vod\?\.info\?\.native, t\) : wt \? hdrText\(\{ hout: 'sdr' \}, wt, t\) : null;/);
 });

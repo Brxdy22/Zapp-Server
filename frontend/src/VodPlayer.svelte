@@ -1319,7 +1319,7 @@
           <span class="grow"></span>
           <!-- always there once info is in (Off + "no subtitles in this source" when the source has none) -->
           {#if info}{#await import('./TrackMenu.svelte') then M}<M.default ctl={tctl} />{/await}{/if}
-          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, npFx: () => !!nv && npm.fxNative(npm.npVer()), eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w), srvSub: srvSubOf, srvSubUse }} />{/await}{/if}
+          {#if info}{#await import('./Toolbox.svelte') then M}<M.default video={() => vel} hls={() => hls} akey={() => 'vod'} vod={{ info, base, used: () => used, subs: () => tr.sub >= 0 && (used !== 'direct' || !!tr.subs[tr.sub]?.online), ctl: tctl, np: () => nv, npFx: () => !!nv && npm.fxNative(npm.npVer()), eng: () => eng && { ...eng, log: engLog }, web: (w) => toWeb(true, w), srvSub: srvSubOf, srvSubUse }} />{/await}{/if}
           {#if !TV}
             <!-- web only: a TV shows and sets the volume itself -->
             <button onclick={() => (video.muted = !video.muted)} aria-label={tt('player.mute')}>{P.muted || P.volume === 0 ? '🔇' : '🔊'}</button>

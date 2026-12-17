@@ -218,11 +218,12 @@ def tonemap_src(v: dict) -> str:
 
 
 def web_hdr(info: dict, tm: bool) -> dict | None:
-    """1.1.2: HDR note for a web player (no cap: it plays info['auto']): None unless the server transcodes a non-SDR
-    title. {hdr_src, hdr_out: 'sdr', hdr_warn: tonemapped | washed | dvcolors} (same values as the native plan)."""
+    """1.1.2: HDR note for a web player (no cap): what a server transcode of a non-SDR title does, None for SDR.
+    {hdr_src, hdr_out: 'sdr', hdr_warn: tonemapped | washed | dvcolors} (same values as the native plan).
+    1.1.2.1: no longer gated on info['auto'] == 'transcode': the web player shows it only while it really plays
+    transcode (its own mode: auto, a hand pick or a fallback), so an HDR remux / direct title switched to
+    transcode gets the note too (no extra call)."""
     info = info if isinstance(info, dict) else {}
-    if info.get("auto") != "transcode":
-        return None
     v = info.get("video") or {}
     dovi = bool(v.get("dovi"))
     src = (f"dv{v['dv_profile']}" if type(v.get("dv_profile")) is int else "dv") if dovi else _hdr(v)

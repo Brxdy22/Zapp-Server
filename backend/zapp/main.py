@@ -1497,7 +1497,7 @@ async def vod_info(request):
         info = {**info, "native": n}
     else:
         w = znative.web_hdr(info, tm)
-        if w is not None:  # 1.1.2: web players (no cap) get the HDR transcode note too (Toolbox)
+        if w is not None:  # 1.1.2: web players (no cap) get the HDR transcode note (1.1.2.1: any HDR title, shown in transcode)
             info = {**info, "hdr_tx": w}
     return JSONResponse(info, headers={"Cache-Control": "no-cache"})
 

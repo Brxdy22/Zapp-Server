@@ -274,7 +274,9 @@ class Routes(unittest.IsolatedAsyncioTestCase):
                         "state": {"profile": 1}}, receive)
 
     async def test_info_no_cap_parity(self):
-        old = main.JSONResponse(dict(INFO), headers={"Cache-Control": "no-cache"})  # the dev117 answer
+        # the dev117 answer; 1.1.2.1: plus hdr_tx for this HDR (auto remux) title, the web note for a transcode
+        old = main.JSONResponse({**INFO, "hdr_tx": {"hdr_src": "hdr10", "hdr_out": "sdr", "hdr_warn": "washed"}},
+                                headers={"Cache-Control": "no-cache"})
         for qs in (b"", b"cap=", b"cap=v%3Dh264", b"cap=" + b"v:h264," * 100, b"x=1"):
             r = await main.vod_info(self.req(qs))
             self.assertEqual(r.body, old.body, qs)

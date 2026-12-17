@@ -201,7 +201,8 @@ A TV app with its own player (Media3) sends its decoder caps as `cap=` on `/api/
   heavy, hdr_src, hdr_out, hdr_warn, ac}`. `ok` false = keep the web player.
 - `hdr_warn` (transcode of a non-SDR title only): `tonemapped` (1.1.2: HDR10 / HLG / DV base tone-mapped to SDR on
   the server GPU), `washed` (no tone-map: pale), `dvcolors` (DV 5 / 10.0: wrong colours), else empty. Without
-  `cap` (browsers) the same note comes as `hdr_tx: {hdr_src, hdr_out: "sdr", hdr_warn}` when the title transcodes.
+  `cap` (browsers) the same note comes as `hdr_tx: {hdr_src, hdr_out: "sdr", hdr_warn}` for every non-SDR title
+  (1.1.2.1: also when `auto` is remux / direct; the web player shows it only while it plays transcode).
 - `/play?mode=auto&cap=` plays that plan (`X-Zapp-Native: mode;reason;ok`). An explicit `mode=` wins (e.g.
   `mode=remux` for server subtitles: text tracks as WebVTT next to the HLS segments).
 - `ac` (dev126) = audio of the HLS job (remux / transcode) for this device: `copy` (the device passes or decodes the

@@ -270,7 +270,13 @@ class Notes(unittest.TestCase):
         self.assertIsNone(zn.web_hdr(info(tr="bt709", prim="bt709"), True))  # SDR transcode: nothing to say
         i = {"format": "mov,mp4", "video": {"codec": "h264", "pix_fmt": "yuv420p", "transfer": "smpte2084"}}
         i["auto"] = zvod.pick_mode(i)
-        self.assertIsNone(zn.web_hdr(i, True))  # not transcoded
+        self.assertNotEqual(i["auto"], "transcode")
+        # 1.1.2.1: an HDR title whose auto is remux / direct still gets the note (the web player shows it only when
+        # switched to transcode by hand or by fallback)
+        self.assertEqual(zn.web_hdr(i, True), {"hdr_src": "hdr10", "hdr_out": "sdr", "hdr_warn": "tonemapped"})
+        self.assertEqual(zn.web_hdr(i, False)["hdr_warn"], "washed")
+        i["video"] = {"codec": "h264", "pix_fmt": "yuv420p", "transfer": "bt709"}
+        self.assertIsNone(zn.web_hdr(i, True))  # SDR remux: nothing to say
         self.assertIsNone(zn.web_hdr(None, True))
 
 
@@ -308,6 +314,16 @@ class Routes(unittest.IsolatedAsyncioTestCase):
         self.info = info(dv=5)
         self.assertEqual((await self.get())["hdr_tx"]["hdr_warn"], "dvcolors")
         self.info = info(tr="bt709", prim="bt709")
+        self.assertNotIn("hdr_tx", await self.get())
+
+    async def test_web_note_remux_title(self):
+        # 1.1.2.1: HDR title whose auto is remux / direct: hdr_tx still there (Toolbox shows it in transcode only)
+        self.info = {**info(), "auto": "remux"}
+        d = await self.get()
+        self.assertEqual(d["hdr_tx"], {"hdr_src": "hdr10", "hdr_out": "sdr", "hdr_warn": "tonemapped"})
+        self.info = {**info(), "auto": "direct"}
+        self.assertEqual((await self.get())["hdr_tx"]["hdr_warn"], "tonemapped")
+        self.info = {**info(tr="bt709", prim="bt709"), "auto": "remux"}
         self.assertNotIn("hdr_tx", await self.get())
 
     async def test_native_gets_tonemapped(self):

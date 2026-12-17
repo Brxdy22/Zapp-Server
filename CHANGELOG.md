@@ -2,6 +2,13 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.2.1 (2026-12-17)
+
+Web player HDR note fix. Server and ADB helper 1.1.2.1.
+
+### Fixes
+- Web player Toolbox: the HDR row ("tone-mapped to SDR on the server GPU", or the pale / wrong colours note) was missing when an HDR title that plays as remux or direct by default was switched to transcode by hand or by the fallback. The tone-map itself already ran; only the note was missing. `/info` now carries `hdr_tx` for every HDR title, and the web player shows it only while it really plays transcode (no extra request).
+
 ## 1.1.2 (2026-12-16)
 
 HDR tone-map on transcode, Vulkan prep (libegl1), Continue watching fix. Server and ADB helper 1.1.2.

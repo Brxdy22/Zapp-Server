@@ -13,13 +13,14 @@
   import { DV, recNow, record, extendRec, stopRec, cancelRec, isBusy, openSeries } from './dvr.svelte.js';
   import { MODES, aspectOf, setAspect, nextMode } from './aspect.js';
   import { SLEEP, setSleep } from './sleep.svelte.js';
-  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText, afrText, hdrText } from './toolbox.js';
+  import { SPEEDS, SLEEPS, ahead, infoRows, engText, statText, afrText, hdrText, webTx } from './toolbox.js';
   import { nightOk, nightOf, setNight, setAv, PRESETS } from './night.js';
   import { nightPref, saveNight, avPref, saveAv } from './nightpref.js';
   import { AV_MAX, stepAv, avKey } from './avoffset.js';
   import { AO, setAudioOnly } from './audioonly.svelte.js';
 
-  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, subs(), ctl,
+  // video(): the element; hls(): its hls.js instance or null; akey(): aspect key; vod: {info, base, used() (1.1.2.1:
+  // mode playing), subs(), ctl,
   // np(): the native facade while the TV app plays (dev120), eng(): engine {n, why, arg, log}, web(why): to hls.js}
   // np(): live only (dev125): the TV app's native player facade while the sound tile plays on it (livenative.js)
   let { live = false, video, hls = () => null, np = () => null, akey, vod = null, look = 'bar' } = $props();
@@ -131,7 +132,9 @@
     const e = vod ? vod.eng?.() : f?.eng;
     fxNa = f?.mode?.fx === 'na';
     // 1.1.2: web player: the server's HDR transcode note (hdr_tx: tone-mapped / pale / DV colours) as the SDR it plays
-    const hd = f ? hdrText(f.mode, vod?.info?.native, t) : vod?.info?.hdr_tx ? hdrText({ hout: 'sdr' }, vod.info.hdr_tx, t) : null;
+    // 1.1.2.1: only while the web player really plays transcode (auto, a hand pick or a fallback): read every tick
+    const wt = f ? null : webTx(vod?.info, vod?.used?.());
+    const hd = f ? hdrText(f.mode, vod?.info?.native, t) : wt ? hdrText({ hout: 'sdr' }, wt, t) : null;
     hdrWarn = hd?.warn || '';
     elog = e?.log?.slice(-4) || [];
     rows = infoRows({

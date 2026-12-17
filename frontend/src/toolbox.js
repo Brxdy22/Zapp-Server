@@ -73,6 +73,12 @@ export function afrText(np, t) {
   return f && k !== 'nofps' ? `${f} · ${w}` : w;
 }
 
+/**
+ * 1.1.2.1: web player HDR note: the server's hdr_tx (/info, any HDR title) only while the web player really plays
+ * transcode (auto, a hand pick or a fallback); remux / direct keep the source HDR: no note. -> hdr_tx or null.
+ */
+export const webTx = (info, used) => (used === 'transcode' && info?.hdr_tx) || null;
+
 const HDR_OK = new Set(['dv', 'hdr10', 'hlg', 'sdr', 'tonemap']);
 /**
  * dev124: toolbox HDR row from the server plan (info.native: hdr_src, hdr_out = expected, hdr_warn) and the
