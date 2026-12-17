@@ -4,7 +4,7 @@ Zapp is a self-hosted web player for [Dispatcharr](https://github.com/Dispatchar
 
 It runs as one small container. The backend is Python (Starlette) with SQLite and starts ffmpeg when it needs it. The frontend is Svelte 5 with hls.js. Zapp only talks to your Dispatcharr server and, if you turn them on, a few metadata services (see [Network](#network)).
 
-Version 1.1.2.1. Author: Brxdy22. Licence: MIT.
+Version 1.1.3. Author: Brxdy22. Licence: MIT.
 
 ## Screenshots
 
@@ -59,7 +59,8 @@ All screenshots use made-up demo data (channels, guide, titles and artwork).
 - Theme search finds titles by what they are about (keywords, cast, plot), not only by name. It has synonyms, a typo pass and a "why" chip that says why a title matched.
 - Quality badges: 4K, HDR10, HLG, Dolby Vision, 5.1, 7.1.
 - Zapp picks direct play, remux or transcode per file. NVENC is used when an NVIDIA GPU is present.
-- Resume points, Continue watching, next-episode autoplay, mark watched, and skip intro or credits when the file has chapters.
+- Resume points, Continue watching, next-episode autoplay, mark watched.
+- Skip intro, recap and credits (Next episode) from file chapters or IntroDB data (daily open-data file, looked up on the server; no title leaves your network). Episodes without marks get a Skip intro that learns the length you skip per season, else a set jump (30 to 90 s). Auto-skip is off unless a profile turns it on.
 - Source picker for titles that several providers carry. When a source fails, Zapp moves to the next one.
 
 **DVR and recordings** (uses Dispatcharr's recordings)

@@ -20,6 +20,7 @@ from starlette.routing import Route
 
 from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows
 from . import tvsched
+from . import skipdb
 from . import helper as zhelper
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
@@ -1681,19 +1682,61 @@ async def osubs_file(request):
     return Response(body, media_type="text/vtt; charset=utf-8", headers=h)
 
 
-def marks_body(info) -> bytes:
-    """dev112 skip marks body of a cached probe: {"marks": [{type, start, end}]} ([] when none / old probe)."""
+def marks_body(info, db=None) -> bytes:
+    """dev112 skip marks body of a cached probe: {"marks": [{type, start, end}]} ([] when none / old probe).
+    1.1.3: db = SkipDb.marks() answer of an episode: chapters win per type, IntroDB fills the rest (each mark has
+    src chapter | introdb), plus "none" (types IntroDB says are absent) and "pending" (ids still loading)."""
     m = (info or {}).get("marks")
-    return json.dumps({"marks": m if isinstance(m, list) else []}, separators=(",", ":")).encode()
+    m = m if isinstance(m, list) else []
+    if db is None:
+        return json.dumps({"marks": m}, separators=(",", ":")).encode()
+    out = {"marks": skipdb.merge(m, db["marks"]), "none": db["none"], "pending": db["pending"]}
+    return json.dumps(out, separators=(",", ":")).encode()
+
+
+def _ep_marks(state, eid, info):
+    """1.1.3: IntroDB marks of an episode from memory + local reads only (never waits on the network: an unknown
+    TMDB -> IMDb id is fetched in the background and the answer says pending). None: not an episode / no data."""
+    sk = getattr(state, "skipdb", None)
+    shows = getattr(state, "shows", None)
+    if sk is None or shows is None:
+        return None
+    e = shows.eps.get(eid)
+    if not e or not e.get("sid"):
+        return None
+    hit = shows.infos.get(e["sid"])
+    tid = hit and hit[1].get("tmdb_id")
+    if not tid:
+        row = state.db.execute("SELECT tmdb_id FROM series WHERE id=?", (e["sid"],)).fetchone()
+        tid = row and row[0]
+    try:
+        tid = int(tid) if tid else None
+    except (TypeError, ValueError):
+        tid = None
+    dur = (info or {}).get("duration") or e.get("dur") or 0
+    try:
+        dur = float(dur)
+    except (TypeError, ValueError):
+        dur = 0.0
+    return sk.marks(tid, e.get("s"), e.get("n"), dur)
 
 
 async def vod_marks(request):
     """dev112: GET /api/vod/{movies|episodes}/<id>/marks -> skip marks from the cached probe only (never a
     probe, never a source open: no marks before the first play). ETag + 304. Kids: same title gate as playback
-    (kidvod path ids)."""
+    (kidvod path ids). 1.1.3: episodes also get IntroDB marks (skipdb.py, local data; never blocks)."""
     mid = _key(request)
-    info = await asyncio.to_thread(request.app.state.vod._cached_info, mid)
-    body = marks_body(info)
+    st = request.app.state
+    info = await asyncio.to_thread(st.vod._cached_info, mid)
+    db_m = None
+    if isinstance(mid, str):
+        try:
+            db_m = _ep_marks(st, int(mid[1:]), info)
+        except Exception as e:  # never fails the marks: chapters only
+            logging.getLogger("zapp").warning("episode marks: %s", type(e).__name__)
+    body = marks_body(info, db_m)
+    if db_m and db_m["pending"]:
+        return Response(body, media_type="application/json", headers={"Cache-Control": "no-store"})
     tag = '"m' + hashlib.blake2s(body, digest_size=8).hexdigest() + '"'
     h = {"ETag": tag, "Cache-Control": "private, no-cache"}
     if request.headers.get("if-none-match") == tag:
@@ -2296,6 +2339,8 @@ async def lifespan(app):
     app.state.themes = Themes(app.state.db, app.state.tmdb, {"movie": app.state.catalog, "series": app.state.series})
     app.state.themes.start()
     app.state.shows = Shows(app.state.dc, app.state.db, app.state.tmdb, app.state.series)
+    app.state.skipdb = skipdb.SkipDb(cfg.data_dir, app.state.tmdb)  # 1.1.3 IntroDB marks (daily dump, own file)
+    app.state.skipdb.start()
     app.state.vod.episodes = app.state.shows.play_meta
     app.state.stills = Logos(app.state.dc, cfg.data_dir, "stills", "/api/vod/episodes/{}/image/?kind=movie_image",
                              (300, 169), 75)
@@ -2378,6 +2423,7 @@ async def lifespan(app):
         await app.state.series.close()
         await app.state.vod.close()
         await app.state.recvod.close()
+        await app.state.skipdb.close()
         await app.state.tmdb.close()
         await app.state.osubs.close()
         await app.state.trakt.close()

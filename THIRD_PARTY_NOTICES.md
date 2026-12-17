@@ -67,6 +67,9 @@ any of them.
 - **SubDL**: online subtitle search, with an admin's own key.
 - **Trakt**: scrobble and watchlist, with an admin's own app.
 - **ESPN** public scoreboard: live scores for Teamarr event channels, only with `TEAMARR_URL` set.
+- **IntroDB** (introdb.app): intro, recap and credits times for episodes, from its daily open-data file
+  (downloaded once a day, looked up locally). Contains data from IntroDB (introdb.app), available under the ODbL
+  (Open Database License 1.0, https://opendatacommons.org/licenses/odbl/1-0/).
 
 ## Licence texts
 

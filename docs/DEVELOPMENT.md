@@ -51,6 +51,7 @@ docs/             these notes
 | `catalog.py` | Local movie and series indexes for the grids |
 | `themes.py`, `search.py` | FTS5 theme index and the search box |
 | `tmdb.py`, `shows.py` | Title, person and series pages with TMDB data |
+| `skipmarks.py`, `skipdb.py` | Skip intro / recap / credits: file chapters, IntroDB daily open-data file (own `skipdb.db`, sha256-checked swap, TMDB -> IMDb ids cached), learned length + skipJump prefs |
 | `playback.py`, `shelves.py`, `stats.py` | Dashboard Catalog and Server tabs; resume rows, played marks, Continue watching (hide: meta `cw.hidden` per profile; mark watched / unwatched: resume row at the end / at 0) |
 | `profiles.py` | Profiles and the active profile per request |
 | `kids.py` | Kid profiles, optional household PIN (scrypt hash, backoff; guards leaving a kid profile, clearable while kids exist), Settings lock (needs a PIN), kid refusals, profile switch |

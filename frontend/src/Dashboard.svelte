@@ -468,6 +468,14 @@
         <div><b>{dur(s.uptime)}</b><span>{t('dash.kUptime')}</span></div>
       </div>
       <p class="muted small">{t('dash.started', { date: new Date((s.now - s.uptime) * 1000).toLocaleString() })}</p>
+      <!-- 1.1.3: IntroDB dump status (backend skipdb.py) + the ODbL credit -->
+      {#if s.introdb}
+        <p class="muted small">
+          {#if s.introdb.rows}{t('dash.introdb', { rows: n(s.introdb.rows), date: (s.introdb.date || '').slice(0, 10) || '–', ok: s.introdb.ok ? new Date(s.introdb.ok * 1000).toLocaleString() : '–' })}{:else}{t('dash.introdbNone')}{/if}
+          {#if s.introdb.err} · {t('dash.introdbErr', { err: s.introdb.err })}{/if}
+        </p>
+      {/if}
+      <p class="muted small">{t('settings.player.introdbCredit')}</p>
       {#if s.tv?.devices?.length}
         <h3>{t('dash.tvApps')}</h3>
         <ul class="tvapps">

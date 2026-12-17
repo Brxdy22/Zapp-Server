@@ -36,7 +36,7 @@
   import { followPlay } from './moved.js';
   import { P as PR } from './profiles.svelte.js';
   import { putPref } from './prefput.js';
-  import { plan as skipPlan, showing, autoSkip, creditsUp, target as skipTarget, learn, learnKey, labelKey, GRACE, ADJUST_MS } from './skipmarks.js';
+  import { plan as skipPlan, showing, autoSkip, creditsUp, target as skipTarget, learn, learnKey, btnKey, toNext, carryDone, GRACE, ADJUST_MS } from './skipmarks.js';
 
   let { id, kind = 'movie', full = true } = $props();
   // svelte-ignore state_referenced_locally (App remounts the player per title)
@@ -160,8 +160,11 @@
     fetch(to, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
   }
   // dev112 skip intro / recap / credits (skipmarks.js): plan built once per title from info.marks (+ the
-  // learned intro of the series + season, or a plain +85 s Skip intro on episodes); timeupdate only compares <= 7
+  // learned intro of the series + season, or a plain Skip intro on episodes); timeupdate only compares <= 7
   // ranges and writes state when the shown mark changes. Off: Settings > Skip buttons (prefs skipBtn).
+  // 1.1.3: episodes ask .../marks once after /info (IntroDB marks, server-local data; the play never waits for it),
+  // once more ~2.5 s later when the server is still loading the series ids (pending); the plan is rebuilt, used
+  // buttons stay used. IntroDB credits show a Next episode / Skip credits button (no countdown unless auto-skip).
   const skipOn = $derived(PR.prefs?.skipBtn !== false);
   let skipP = [];
   let skipDone = new Set();
@@ -170,17 +173,36 @@
   let credAt = 0;
   let pend = null; // {key, s, e, until}: a learned intro waiting ADJUST_MS for a correcting seek
   let pendT = 0;
-  function skipInit() {
+  let marksT = 0;
+  const skipOpts = (marks, none) => ({ marks, none, ep, key: ep ? learnKey(info?.series, info?.season) : '', learned: PR.prefs?.skipLearn, jump: PR.prefs?.skipJump });
+  function skipInit(my) {
+    clearTimeout(marksT);
     skipDone = new Set();
     skipI = -1;
     credits = false;
-    skipP = rec || !info ? [] : skipPlan({ marks: info.marks, ep, key: ep ? learnKey(info.series, info.season) : '', learned: PR.prefs?.skipLearn });
+    skipP = rec || !info ? [] : skipPlan(skipOpts(info.marks));
+    if (ep && !rec && info && my != null) loadMarks(my, 0);
+  }
+  async function loadMarks(my, n) {
+    try {
+      const r = await fetch(`${base}/marks`);
+      const d = r.ok ? await r.json() : null;
+      if (my !== token || !info || !d || !Array.isArray(d.marks)) return;
+      const np = skipPlan(skipOpts(d.marks, d.none));
+      skipDone = carryDone(skipP, skipDone, np);
+      skipP = np;
+      skipI = -1;
+      if (d.pending && n < 1) marksT = setTimeout(() => my === token && loadMarks(my, n + 1), 2500);
+    } catch {
+      /* offline / old server: chapters + learned + plain jump as before */
+    }
   }
   function skipTick(t) {
     if (!skipP.length) return;
     if (credits && t < credAt - GRACE) ((credits = false), stopCd()); // sought back out of the credits
     if (!skipOn) return skipI !== -1 && (skipI = -1);
-    const a = autoSkip(skipP, t, skipDone, PR.prefs?.skipAuto === true);
+    const aOn = PR.prefs?.skipAuto === true;
+    const a = autoSkip(skipP, t, skipDone, aOn);
     if (a >= 0) {
       skipDone.add(a);
       skipI = -1;
@@ -189,9 +211,9 @@
     }
     let i = showing(skipP, t, skipDone);
     const m = i >= 0 ? skipP[i] : null;
-    if (m?.type === 'credits' && ep && info?.next && auto) {
-      i = -1; // Up Next on: no Skip credits button, the countdown starts with the credits
-      if (creditsUp(m, t, info.next, auto) && !credits) {
+    if (m?.type === 'credits' && ep && info?.next && auto && (m.src !== 'introdb' || aOn)) {
+      i = -1; // Up Next on: no Skip credits button, the countdown starts with the (chapter) credits
+      if (creditsUp(m, t, info.next, auto, aOn) && !credits) {
         skipDone.add(skipP.indexOf(m));
         credits = true;
         credAt = m.start;
@@ -209,19 +231,20 @@
     const t = video.currentTime;
     skipDone.add(i);
     skipI = -1;
+    if (ep && toNext(m, info?.next)) return goNext(); // 1.1.3 credits: Next episode
     const to = skipTarget(m, t);
     const key = ep && m.type === 'intro' && m.src !== 'chapter' ? learnKey(info?.series, info?.season) : '';
     if (key) {
       commitLearn();
-      pend = { key, s: t, e: to, until: performance.now() + ADJUST_MS };
+      // learned = the LENGTH from the press (an IntroDB intro: from its start); the next plain skip jumps that far
+      pend = { key, s: m.src === 'introdb' ? Math.max(t, m.start) : t, e: to, until: performance.now() + ADJUST_MS };
       pendT = setTimeout(commitLearn, ADJUST_MS);
     }
     seek(to);
   }
   function onSeeked() {
     if (!pend || performance.now() > pend.until) return;
-    const p = video.currentTime;
-    if (p > pend.s + 5) pend.e = p; // a correction after the jump (learn() checks the range)
+    pend.e = video.currentTime; // 1.1.3: any seek (back too) is a correction; before the press = no intro (learn() drops it)
   }
   function commitLearn() {
     clearTimeout(pendT);
@@ -230,7 +253,7 @@
     const n = p && learn(PR.prefs?.skipLearn, p.key, p.s, p.e);
     if (n) putPref('skipLearn', n);
   }
-  $effect(() => () => commitLearn());
+  $effect(() => () => (clearTimeout(marksT), commitLearn()));
   // Engine events (the <video> element's, and the same handlers on the native facade)
   const onPlay = () => ((paused = false), (ended = false), stopCd(), wake());
   const onPause = () => ((paused = true), (idle = false), clearTimeout(stallT), video.ended || report());
@@ -360,7 +383,7 @@
         if (my !== token) return;
         info = d;
         dur = d.duration || 0;
-        skipInit();
+        skipInit(my);
         if (d.resume?.pos > 0 && !fromStart() && !quiet) resumeAt = Math.max(0, d.resume.pos - 3);
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
@@ -917,11 +940,11 @@
     const dir = seekDir(e);
     if (dir) return (holdKey(e, dir), true);
     // OK with the controls hidden: play / pause, the bar shows (wake above) and focus stays on the stage
-    // dev112: a marked range's skip button holds OK; the plain +85 s guess does not (OK stays play / pause in an
+    // dev112: a marked range's skip button holds OK; the plain / learned jump (1.1.3) does not (OK stays play / pause in an
     // episode's first 3 min): Up focuses it, OK presses it, Back hides the controls as always
     const sm = skipI >= 0 ? skipP[skipI] : null;
-    if (k === 'Enter' && !e.repeat && sm && sm.src !== 'manual') return (doSkip(), true);
-    if (k === 'ArrowUp' && sm?.src === 'manual') {
+    if (k === 'Enter' && !e.repeat && sm && sm.to != null) return (doSkip(), true);
+    if (k === 'ArrowUp' && sm && sm.to == null) {
       queueMicrotask(() => root?.querySelector('.skipb')?.focus({ preventScroll: true }));
       return true;
     }
@@ -1228,7 +1251,7 @@
     {#if note}<div class="note" role="status">{note}</div>{/if}
     {#if full && skipI >= 0 && !error && !ended}
       <!-- dev112: TV: OK on the stage presses it (tvKey), Back still leaves; hides at the range end -->
-      <button class="skipb" class:tvf={TV && idle && skipP[skipI]?.src !== 'manual'} onclick={doSkip} onpointerdown={stop}>{tt(labelKey(skipP[skipI]?.type))}</button>
+      <button class="skipb" class:tvf={TV && idle && skipP[skipI]?.to != null} onclick={doSkip} onpointerdown={stop}>{tt(btnKey(skipP[skipI], ep && info?.next))}</button>
     {/if}
     {#if (ended || credits) && info?.next && !error}
       <div class="err nextup">

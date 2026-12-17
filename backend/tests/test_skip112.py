@@ -81,7 +81,7 @@ class Learn(unittest.TestCase):
         self.assertEqual(clean_learn({}), {})
         v = clean_learn({"5:1": [30, 115], "5:2": [0, 901], "x:1": [1, 2], "6:1": [10, 5], "7:1": [0, 400],
                          "8:1": [1.5, 9], "9:1": [1, 2, 3], "10:1": "a", "11:0": [0, 85]})
-        self.assertEqual(v, {"5:1": [30, 115], "11:0": [0, 85]})
+        self.assertEqual(v, {"5:1": 85, "11:0": 85})  # 1.1.3: old [start, end] pairs become the length
         many = {f"{i}:1": [0, 85] for i in range(1, 260)}
         got = clean_learn(many)
         self.assertEqual(len(got), skipmarks.LEARN_MAX)
@@ -143,7 +143,7 @@ class Route(unittest.TestCase):
         r = self.c.put("/api/profiles/prefs", json={"skipBtn": False, "skipLearn": {"5:1": [30, 115], "x": [1, 2]}})
         self.assertEqual(r.status_code, 200)
         p = r.json()["prefs"]
-        self.assertEqual((p["skipBtn"], p["skipLearn"]), (False, {"5:1": [30, 115]}))
+        self.assertEqual((p["skipBtn"], p["skipLearn"]), (False, {"5:1": 85}))
         b = self.add("B")["id"]
         self.assertNotIn("skipBtn", self.c.get("/api/profiles/prefs", headers={"X-Zapp-Profile": str(b)}).json()["prefs"])
         self.assertEqual(self.c.put("/api/profiles/prefs", json={"skipAuto": 1}).status_code, 400)
@@ -156,14 +156,14 @@ class StateRoundTrip(unittest.TestCase):
         self.pr.set_prefs(1, {"skipAuto": True, "skipLearn": {"5:1": [30, 115]}})
         d = self.export().json()
         pr = d["data"]["profiles"][0]["prefs"]
-        self.assertEqual((pr["skipAuto"], pr["skipLearn"]), (True, {"5:1": [30, 115]}))
+        self.assertEqual((pr["skipAuto"], pr["skipLearn"]), (True, {"5:1": 85}))  # 1.1.3: stored as length
         self.conn.execute("DELETE FROM meta WHERE key = 'prefs'")
         self.conn.commit()
         self.pr.prefs.clear()
         edited = json.loads(json.dumps(d))
         edited["data"]["profiles"][0]["prefs"]["skipLearn"] = {"5:1": [30, 115], "6:1": [0, 5000]}
         self.assertEqual(self.imp(edited, "merge").status_code, 200)
-        self.assertEqual(self.pr.prefs_of(1)["skipLearn"], {"5:1": [30, 115]})
+        self.assertEqual(self.pr.prefs_of(1)["skipLearn"], {"5:1": 85})
         bad = json.loads(json.dumps(d))
         bad["data"]["profiles"][0]["prefs"]["skipBtn"] = "yes"
         self.assertEqual(self.imp(bad).status_code, 400)

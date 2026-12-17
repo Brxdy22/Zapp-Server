@@ -9,8 +9,9 @@ Titles probed before dev112 have no "marks" key: none until their next probe (re
 Recordings: Dispatcharr's comskip runs in "cut" mode here (ads cut out of the MKV, the EDL deleted) and exposes no
 EDL or ranges through its API, so there are no ad ranges to skip.
 
-Per series learned intro (prefs skipLearn, profiles.py): {"<series id>:<season>": [start, end]} seconds, written by
-the player when the viewer presses Skip intro; clean_learn() validates and caps it.
+Per series learned intro (prefs skipLearn, profiles.py): {"<series id>:<season>": length} seconds (1.1.3; before:
+[start, end], migrated on read), written by the player when the viewer presses Skip intro (+ a correcting seek);
+clean_learn() validates and caps it. 1.1.3: episodes also get IntroDB marks (skipdb.py) through .../marks.
 """
 import re
 
@@ -98,27 +99,48 @@ def chapters(chs, duration=0.0) -> list:
 LEARN_MAX = 200
 LEARN_END = 900  # s: an intro ends within the first 15 min
 LEARN_LEN = 300  # s: and is at most 5 min long
+LEARN_MIN = 5  # s
 _LKEY = re.compile(r"^\d{1,10}:\d{1,4}$")
 
 
+def learn_len(r):
+    """One stored learned intro -> its length in s (int) or None. 1.1.3 stores the length (int); older Zapps
+    stored [start, end] (migrated on read: end - start)."""
+    if type(r) is int:
+        n = r
+    elif isinstance(r, list) and len(r) == 2 and all(type(x) is int for x in r):
+        s, e = r
+        if not (0 <= s < e <= LEARN_END):
+            return None
+        n = e - s
+    else:
+        return None
+    return n if LEARN_MIN <= n <= LEARN_LEN else None
+
+
 def clean_learn(v):
-    """skipLearn cleaner: {"<sid>:<season>": [start, end]} ints, 0 <= start < end <= LEARN_END, end - start <=
-    LEARN_LEN. Bad entries are dropped (a stored value never fails the whole prefs row), the newest LEARN_MAX kept
-    (insertion order = oldest first). Only a non-dict is refused."""
+    """skipLearn cleaner: {"<sid>:<season>": length s} (1.1.3; old [start, end] pairs become end - start),
+    LEARN_MIN <= length <= LEARN_LEN. Bad entries are dropped (a stored value never fails the whole prefs row),
+    the newest LEARN_MAX kept (insertion order = oldest first). Only a non-dict is refused."""
     if not isinstance(v, dict):
         return None
     out = {}
     for k, r in v.items():
-        if not isinstance(k, str) or not _LKEY.match(k) or not isinstance(r, list) or len(r) != 2:
-            continue
-        s, e = r
-        if type(s) is not int or type(e) is not int or not (0 <= s < e <= LEARN_END) or e - s > LEARN_LEN:
+        n = learn_len(r)
+        if not isinstance(k, str) or not _LKEY.match(k) or n is None:
             continue
         out.pop(k, None)
-        out[k] = [s, e]
+        out[k] = n
     if len(out) > LEARN_MAX:
         out = dict(list(out.items())[-LEARN_MAX:])
     return out
+
+
+JUMPS = (30, 45, 60, 75, 90)  # 1.1.3 skipJump: the plain Skip intro jump (s), missing = 60
+
+
+def clean_jump(v):
+    return v if type(v) is int and v in JUMPS else None
 
 
 def flag(v):

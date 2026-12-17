@@ -13,6 +13,7 @@
   import { putPref } from './prefput.js';
   import { t, locale, locales, setLocale, lazy } from './i18n.svelte.js';
   import { LANGS, langName, langOptions } from './tracks.js';
+  import { JUMPS as SKIP_JUMPS, jumpOf } from './skipmarks.js';
   import { TV, CHKEYS, chMode, fireTV, TVTEXT } from './tv.js';
   import { textPref, saveText } from './webtext.js';
   import { S as SY, syncClick, setSyncMode } from './data.svelte.js';
@@ -311,7 +312,15 @@
             <div class="lbl"><b>{t('settings.player.skipAuto')}</b><small>{t('settings.player.skipAutoHint')}</small></div>
             {@render toggle(PR.prefs?.skipAuto === true, () => putPref('skipAuto', PR.prefs?.skipAuto !== true), t('settings.player.skipAuto'))}
           </div>
+          <!-- 1.1.3: plain Skip intro jump (prefs skipJump, missing = 60 s) -->
+          <div class="row">
+            <div class="lbl"><b>{t('settings.player.skipJump')}</b><small>{t('settings.player.skipJumpHint')}</small></div>
+            {@render seg(SKIP_JUMPS, jumpOf(PR.prefs?.skipJump), (v) => putPref('skipJump', v), t('settings.player.skipJumpAria'))}
+          </div>
         {/if}
+        <div class="row">
+          <div class="lbl"><small>{t('settings.player.introdbCredit')}</small></div>
+        </div>
       </section>
       <section>
         <h2>{t('tracks.button')}</h2>

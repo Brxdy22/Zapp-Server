@@ -516,6 +516,13 @@ class Stats:
         return {"configured": conf, "reach": reach, "auth": True if ok else auth if reach else None,
                 "tmdb": bool(tm and tm.on), "channels": channels}
 
+    def _introdb(self):
+        sk = getattr(self.s, "skipdb", None)
+        try:
+            return sk.status() if sk is not None else None
+        except Exception:
+            return None
+
     async def response_body(self, scope=DEFAULT) -> bytes:
         """scope: profile id or "all" (the usage numbers; everything else is shared)."""
         at, body = self.body.get(scope) or (0.0, None)
@@ -546,6 +553,7 @@ class Stats:
             "usage_profile": scope,
             "tv": self._tv(),
             "setup": self._setup(dc, catalog["channels"]),
+            "introdb": self._introdb(),  # 1.1.3 IntroDB dump status (Server tab, About)
         }
         body = json.dumps(out, separators=(",", ":")).encode()
         if len(self.body) > 20:

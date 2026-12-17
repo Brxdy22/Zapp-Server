@@ -15,10 +15,11 @@ const MK = [
 test('plan: chapter marks, learned intro, plain guess', () => {
   const p = K.plan({ marks: MK, ep: true, key: '5:1', learned: { '5:1': [30, 115] } });
   assert.deepEqual(p.map((m) => [m.type, m.src, m.to]), [['recap', 'chapter', 20], ['intro', 'chapter', 90], ['credits', 'chapter', 1560]]);
+  // 1.1.3: learned = a length from the press (old [start, end] read as end - start), in the first 3 min
   const l = K.plan({ marks: [], ep: true, key: '5:1', learned: { '5:1': [30, 115] } });
-  assert.deepEqual(l, [{ type: 'intro', start: 20, end: 115, to: 115, src: 'learn' }]);
+  assert.deepEqual(l, [{ type: 'intro', start: 0, end: K.MANUAL_END, to: null, len: 85, src: 'learn' }]);
   const g = K.plan({ marks: undefined, ep: true, key: '5:2', learned: { '5:1': [30, 115] } });
-  assert.deepEqual(g, [{ type: 'intro', start: 0, end: K.MANUAL_END, to: null, src: 'manual' }]);
+  assert.deepEqual(g, [{ type: 'intro', start: 0, end: K.MANUAL_END, to: null, len: K.MANUAL_JUMP, src: 'manual' }]);
   assert.deepEqual(K.plan({ marks: [], ep: false }), []); // movie without marks: nothing, no cost
   assert.deepEqual(K.plan({ marks: [{ type: 'x', start: 0, end: 5 }, { type: 'intro', start: 9, end: 3 }, null] }), []);
 });
@@ -36,7 +37,7 @@ test('showing: grace before, hide at end, done stays hidden', () => {
   assert.equal(K.showing(p, NaN, done), -1);
 });
 
-test('auto-skip: chapter intro only, once', () => {
+test('auto-skip: marked intro only, once', () => {
   const p = K.plan({ marks: MK, ep: true });
   const done = new Set();
   assert.equal(K.autoSkip(p, 70, done, false), -1); // setting off (default)
@@ -57,14 +58,16 @@ test('credits: Up Next countdown when on and a next episode exists, else Skip cr
   assert.equal(K.creditsUp(m, 1500, { id: 2 }, false), false);
   assert.equal(K.target(K.plan({ marks: MK })[2], 1501), 1560);
   assert.equal(K.target({ to: null }, 40), 40 + K.MANUAL_JUMP);
+  assert.equal(K.target({ to: null, len: 45 }, 40), 85);
 });
 
 test('learn: ints, rules, newest kept, capped', () => {
-  assert.deepEqual(K.learn(null, '5:1', 30.4, 115.6), { '5:1': [30, 116] });
+  assert.deepEqual(K.learn(null, '5:1', 30.4, 115.6), { '5:1': 86 }); // 1.1.3: the length
   assert.equal(K.learn({}, '', 0, 85), null);
   assert.equal(K.learn({}, '5:1', 0, 1000), null); // past 15 min
   assert.equal(K.learn({}, '5:1', 10, 400), null); // longer than 5 min
   assert.equal(K.learn({}, '5:1', 50, 40), null);
+  assert.equal(K.learn({}, '5:1', 50, 53), null); // < 5 s
   const m = {};
   for (let i = 1; i <= K.LEARN_MAX; i++) m[`${i}:1`] = [0, 85];
   const n = K.learn(m, '1:1', 5, 90); // existing key moves to the end
@@ -80,10 +83,10 @@ test('learn: ints, rules, newest kept, capped', () => {
 
 test('VodPlayer wiring: one plan per title, TV OK, Back untouched, no extra request', () => {
   const v = src('./VodPlayer.svelte');
-  assert.match(v, /info = d;\n\s+dur = d\.duration \|\| 0;\n\s+skipInit\(\);/);
+  assert.match(v, /info = d;\n\s+dur = d\.duration \|\| 0;\n\s+skipInit\(my\);/);
   assert.match(v, /function onTime\(\) \{\n\s+cur = video\.currentTime;\n\s+skipTick\(cur\);/);
-  assert.match(v, /k === 'Enter' && !e\.repeat && sm && sm\.src !== 'manual'\) return \(doSkip\(\), true\)/);
-  assert.ok(!/\/marks/.test(v)); // marks ride the probe info: no request of their own
+  assert.match(v, /k === 'Enter' && !e\.repeat && sm && sm\.to != null\) return \(doSkip\(\), true\)/);
+  assert.equal(v.match(/\/marks`/g).length, 1); // 1.1.3: one .../marks ask per episode (see skip113.test.js)
   assert.match(v, /class="skipb"/);
   assert.match(v, /\(ended \|\| credits\) && info\?\.next/);
   // Escape (Back) handling comes before the skip / OK lines and was not changed

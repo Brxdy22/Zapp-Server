@@ -2,6 +2,25 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.3 (2026-12-17)
+
+Accurate Skip intro from IntroDB. Server and ADB helper 1.1.3.
+
+### Improvements
+- Episodes now get real intro, recap, credits and post-credits times from IntroDB (introdb.app). Zapp downloads IntroDB's daily open-data file once a day in the background, checks it against the published SHA-256, and swaps it into its own small database (`skipdb.db` in the data folder) in one step. A bad, cut or wrong file keeps the last good data. Lookups are local: no title, id or episode is sent anywhere when you play.
+- Series are matched by their TMDB id (TMDB external ids, cached 30 days; a title with no IMDb id is asked again after a day) and the season / episode numbers. Needs `TMDB_KEY`. No key, offline or no data: the player works as before.
+- Order per episode: file chapters, then IntroDB, then the length you skipped last time in that season, then a plain jump. "Skip intro" jumps to the exact IntroDB end.
+- New "Next episode" button during IntroDB credits (or "Skip credits" when there is no next episode or a post-credits scene follows). Chapter credits keep the Up Next countdown.
+- Learned intros are now stored as a length: the next Skip intro in that season jumps that far from where you press it. Any seek within 20 s after a skip, back or forward, corrects it. Older saved intros keep working.
+- New setting "Skip intro jump" per profile: 30, 45, 60 (default, was 85), 75 or 90 s.
+- Auto-skip stays off on every profile (kids included) unless turned on; when on it also skips IntroDB intros and starts the Up Next countdown at IntroDB credits.
+- Server tab (About box) shows the IntroDB data status: marks, data date, last good check, last error.
+- Credit line in Settings and the Server tab: "Contains data from IntroDB (introdb.app), available under the ODbL."
+
+### Notes
+- IntroDB numbers seasons in TVDB aired order. Shows whose provider numbering differs (anime, specials, split seasons) can get no marks or wrong ones; marks that do not fit the file (too long, past the end, intro in the second half, credits in the first) are dropped.
+- `GET /api/vod/episodes/<id>/marks` now also returns `src` per mark, `none` and `pending`.
+
 ## 1.1.2.1 (2026-12-17)
 
 Web player HDR note fix. Server and ADB helper 1.1.2.1.
