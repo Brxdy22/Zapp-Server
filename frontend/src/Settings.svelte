@@ -178,6 +178,7 @@
     if (running && !document.hidden) pollT = setTimeout(poll, 4000);
   }
   $effect(() => {
+    if (!shows(who, 'data')) return; // 1.1.4-dev1: the TMDB line is in the admin Data rows only (never on a TV)
     const t = setTimeout(poll, 0); // after first paint of the page
     const vis = () => !document.hidden && poll();
     document.addEventListener('visibilitychange', vis);
@@ -190,7 +191,7 @@
   });
   // ---------- section index ----------
   const GROUPS = ['play', 'content', 'look', 'services', 'tvs', 'people', 'system'];
-  // only `services` and `tvs` can be empty (non-admin, TV, kid): no index button and no group then, so jump() never
+  // `services`, `tvs` (and on a TV `content`, `people`) can be empty (non-admin, TV, kid): no index button and no group then, so jump() never
   // lands on an empty group. Same conditions as the cards in it (Trakt, online subtitles, providers, EPG offset, channel profile)
   const svcOn = $derived(
     (!PR.k.kids[PR.active] && (PR.trakt || (shows(who, 'trakt') && !TV))) ||
@@ -199,7 +200,13 @@
   );
   // 1.1-dev11 TVs and updates (Devices, TV app, ADB helper in one tabbed card): admins, web only, never kids
   const tvsOn = $derived(!TV && !PR.k.kids[PR.active] && shows(who, 'devices'));
-  const groups = $derived(GROUPS.filter((g) => (g !== 'services' || svcOn) && (g !== 'tvs' || tvsOn)));
+  // 1.1.4-dev1 TV barebones: content editors (launcher rows, hidden, collections, smart rows, sports) and People
+  // (profiles editor, Account) are web only; a TV switches profiles from the rail (ProfileSwitch). No empty group.
+  const contentOn = !TV;
+  const peopleOn = $derived(!TV || shows(who, 'profiles'));
+  const groups = $derived(
+    GROUPS.filter((g) => (g !== 'services' || svcOn) && (g !== 'tvs' || tvsOn) && (g !== 'content' || contentOn) && (g !== 'people' || peopleOn)),
+  );
   let setEl = $state(null);
   // a jump: one scroll, no scroll listener. TV: focus the group's first control (D-pad goes on from there)
   function jump(g) {
@@ -348,6 +355,7 @@
       </section>
       </div>
     </div>
+    {#if contentOn}
     <div class="grp" data-grp="content" id="set-content">
       <h2 class="gh" tabindex="-1">{t('settings.groups.content')}</h2>
       <div class="cols">
@@ -361,6 +369,7 @@
       {#if !PR.k.kids[PR.active]}{#await lazy(import('./SportsSettings.svelte'), 'sports') then M}<M.default />{/await}{/if}
       </div>
     </div>
+    {/if}
     <div class="grp" data-grp="look" id="set-look">
       <h2 class="gh" tabindex="-1">{t('settings.groups.look')}</h2>
       <div class="cols">
@@ -472,13 +481,16 @@
       </div>
     </div>
     {/if}
+    {#if peopleOn}
     <div class="grp" data-grp="people" id="set-people">
       <h2 class="gh" tabindex="-1">{t('settings.groups.people')}</h2>
       <div class="cols">
       {#if shows(who, 'profiles')}{#await import('./ProfilesSettings.svelte') then M}<M.default />{/await}{/if}
-      <AuthSettings />
+      <!-- 1.1.4-dev1: no Account box on a TV (its device token is the login: no session to show or sign out) -->
+      {#if !TV}<AuthSettings />{/if}
       </div>
     </div>
+    {/if}
     <div class="grp" data-grp="system" id="set-system">
       <h2 class="gh" tabindex="-1">{t('settings.groups.system')}</h2>
       <div class="cols">

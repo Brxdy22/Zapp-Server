@@ -57,6 +57,7 @@
     if (Number.isFinite(srvNow)) skew = srvNow - Date.now() / 1000;
     nowS = Date.now() / 1000 + skew;
   };
+  let tvCfg = $state(null); // 1.1.4-dev1: {default, builtin, fields} from GET /api/devices (old server: none)
   const TVM = typeof document !== 'undefined' && document.documentElement.classList.contains('tv'); // never on TV
   let nameEl;
   let prof = $state(P.active); // profile the new TV signs in as (select shown with 2+ profiles)
@@ -111,6 +112,7 @@
         approveMode = j.approve || 'on';
         batch = j.batch || null;
         helper = j.helper ?? null;
+        tvCfg = j.tv_config ?? null; // 1.1.4-dev1 server-pushed TV config (TvConfig.svelte)
         srv = null;
         stamp(j.now);
         need();
@@ -396,6 +398,8 @@
             </li>
           {/each}
         </ul>
+        <!-- 1.1.4-dev1: TV config, all-TVs default + per-TV override (lazy chunk, web only) -->
+        {#if tvCfg && !TVM}{#await import('./TvConfig.svelte') then M}<M.default devs={list} cfg={tvCfg} />{/await}{/if}
         {#if batchLine && !TVM}<p class="batch" class:bad={batch?.failed > 0} role="status">{batchLine}</p>{/if}
         {#if updMsg}<p class="msg" class:bad={updBad} role="status">{updMsg}</p>{/if}
         {#if list.some((d) => d.available)}

@@ -1,4 +1,5 @@
 <script>
+  import { TV } from './tv.js'; // 1.1.4-dev1: no Server tab link on a TV
   // Dashboard Catalog tab: billboard, what plays now, what was watched, watch time. Boxes in the shared
   // layout engine (L from Dashboard: drag, resize, add/remove, lock, saved per tab).
   // Polls /api/playback (server-cached, local tables only) only while mounted and the page is visible;
@@ -378,7 +379,7 @@
     <section class="blank" aria-live="polite">
       <h2>{t(blank === 'building' ? 'dash.cat.blank.buildTitle' : 'dash.cat.blank.title')}</h2>
       <p>{t(blank === 'building' ? 'dash.cat.blank.buildText' : 'dash.cat.blank.text')}</p>
-      {#if blank === 'empty'}<p><a href="#/dashboard/server">{t('dash.cat.blank.check')}</a></p>{/if}
+      {#if blank === 'empty' && !TV}<p><a href="#/dashboard/server">{t('dash.cat.blank.check')}</a></p>{/if}
     </section>
   {:else}
     <BoxGrid {L} body={box} link={boxLink} />

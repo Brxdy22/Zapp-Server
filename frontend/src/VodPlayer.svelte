@@ -36,6 +36,7 @@
   import { followPlay } from './moved.js';
   import { P as PR } from './profiles.svelte.js';
   import { putPref } from './prefput.js';
+  import { srvWeb } from './tvcfg.js'; // 1.1.4-dev1 server-pushed TV config: engine web
   import { plan as skipPlan, showing, autoSkip, creditsUp, target as skipTarget, learn, learnKey, btnKey, toNext, carryDone, GRACE, ADJUST_MS } from './skipmarks.js';
 
   let { id, kind = 'movie', full = true } = $props();
@@ -367,7 +368,8 @@
       let cap = '';
       if (TV && rec && typeof window.ZappApp?.np === 'function') engSet(false, 'rec'); // dev122: said, not silent
       if (npApp() && !webOnly) {
-        const why = !full ? 'full' : m !== 'auto' ? 'mode' : window.ZappApp.npEnabled?.() !== true ? 'off' : '';
+        // 1.1.4-dev1: srv = the server's TV config says web player for this TV (tvcfg.js)
+        const why = !full ? 'full' : m !== 'auto' ? 'mode' : srvWeb() ? 'srv' : window.ZappApp.npEnabled?.() !== true ? 'off' : '';
         if (why) engSet(false, why, m);
         else if (!(cap = (npm ??= await import('./nativeplay.js')).npCap())) engSet(false, 'cap');
       }

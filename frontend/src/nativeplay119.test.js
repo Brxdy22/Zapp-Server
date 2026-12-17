@@ -203,7 +203,8 @@ test('VodPlayer: gate, cap on /info + /play, path only, fallback rules', () => {
   // web: TV is false, nothing else runs, nativeplay.js never loads
   // dev120: same gate, split so the toolbox can say why web was used
   assert.match(s, /const npApp = \(\) => TV && !rec && typeof window\.ZappApp\?\.np === 'function';/);
-  assert.match(s, /if \(npApp\(\) && !webOnly\) \{\n\s*const why = !full \? 'full' : m !== 'auto' \? 'mode' : window\.ZappApp\.npEnabled\?\.\(\) !== true \? 'off' : '';/);
+  // 1.1.4-dev1: the server's TV config (engine web) comes before the app's own switch (reason 'srv')
+  assert.match(s, /if \(npApp\(\) && !webOnly\) \{\n(\s*\/\/[^\n]*\n)?\s*const why = !full \? 'full' : m !== 'auto' \? 'mode' : srvWeb\(\) \? 'srv' : window\.ZappApp\.npEnabled\?\.\(\) !== true \? 'off' : '';/);
   assert.match(s, /else if \(!\(cap = \(npm \?\?= await import\('\.\/nativeplay\.js'\)\)\.npCap\(\)\)\) engSet\(false, 'cap'\);/);
   assert.match(s, /fetch\(`\$\{base\}\/info\?v=\$\{vid\}\$\{cap \? `&cap=\$\{encodeURIComponent\(cap\)\}` : ''\}`\)/);
   assert.match(s, /const path = `\$\{base\}\/play\?mode=\$\{ss \? 'remux' : 'auto'\}&v=\$\{vid\}\$\{tr\.q\(\)\}&cap=/);

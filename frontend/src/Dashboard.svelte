@@ -16,10 +16,13 @@
   import { dvrDue, dvrLine } from './dvrline.js';
 
   // svc: Catalog sub tab (#/dashboard/svc/<name>), null = All; all: View all page of its new|pop row
-  let { tab = 'catalog', svc = null, all = null } = $props();
+  // 1.1.4-dev1 TV barebones: no Server tab on a TV (web only): #/dashboard/server shows Catalog there, and its
+  // 3 s /api/stats poll, layout copy and "TVs on old app" pill never start (they all key off tab === 'server').
+  let { tab: tabIn = 'catalog', svc = null, all = null } = $props();
+  const tab = $derived(TV && tabIn === 'server' ? 'catalog' : tabIn);
   const TABS = [
     { id: 'catalog', key: 'dash.tabCatalog', href: '#/dashboard' },
-    { id: 'server', key: 'dash.tabServer', href: '#/dashboard/server' },
+    ...(TV ? [] : [{ id: 'server', key: 'dash.tabServer', href: '#/dashboard/server' }]),
   ];
   const POLL = 3000;
   let s = $state(null);

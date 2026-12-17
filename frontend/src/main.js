@@ -6,7 +6,8 @@ import { watchChunks } from './stale.js';
 import { watchOutage } from './outage.svelte.js';
 import { reloadData } from './data.svelte.js';
 import { lazy } from './i18n.svelte.js'; // ProfilePicker strings come with its chunk
-import { setWho } from './session.js';
+import { setWho, who } from './session.js';
+import { startTvCfg } from './tvcfg.js'; // 1.1.4-dev1: server-pushed TV config (device token only)
 import { startAwake } from './tvawake.js'; // dev93: TV app only (ZappApp.awake); web: returns at once
 import { startText } from './webtext.js'; // dev110: web text size (profile pref), before the first mount
 
@@ -38,6 +39,7 @@ function watch401() {
 Promise.all([st, tv]).then(([s]) => {
   if (s && s.enabled && !s.ok) return lazy(import('./Login.svelte'), 'login').then((M) => mount(M.default, { target }));
   setWho(s);
+  startTvCfg(who.device);
   if (s && s.enabled) watch401();
   // Profiles: "Who's watching?" (lazy chunk) when several exist and this browser has not picked one
   return boot().then((b) => {

@@ -353,7 +353,8 @@ test('Settings: every section sits in one of the 7 index groups, in order', () =
   assert.match(markup, /\{#if svcOn\}\s*<div class="grp" data-grp="services"/);
   assert.match(markup, /\{#if tvsOn\}\s*<div class="grp" data-grp="tvs"/);
   assert.match(src, /const tvsOn = \$derived\(!TV && !PR\.k\.kids\[PR\.active\] && shows\(who, 'devices'\)\);/);
-  assert.match(src, /const groups = \$derived\(GROUPS\.filter\(\(g\) => \(g !== 'services' \|\| svcOn\) && \(g !== 'tvs' \|\| tvsOn\)\)\);/);
+  // 1.1.4-dev1: content and people can be empty on a TV too (web-only editors, profiles editor, Account)
+  assert.match(src, /GROUPS\.filter\(\(g\) => \(g !== 'services' \|\| svcOn\) && \(g !== 'tvs' \|\| tvsOn\) && \(g !== 'content' \|\| contentOn\) && \(g !== 'people' \|\| peopleOn\)\)/);
   // the TV cards left people for good
   for (const c of ['Devices', 'TvAppSettings', 'HelperSettings']) assert.ok(!part('people').includes(c), `${c} not in people`);
   assert.match(src, /\{#each groups as g \(g\)\}<button/);

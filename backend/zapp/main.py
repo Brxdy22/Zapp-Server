@@ -2783,7 +2783,7 @@ async def app(scope, receive, send):  # noqa: F811
             if path == "/api/auth/status" and scope.get("method") == "GET":
                 dv.seen(did, raw=devices.app_raw(scope))
                 return await devices.device_status(send)  # the SPA boots without a login page
-            if devices.denied(path):
+            if devices.denied(path, scope.get("method", "GET")):
                 return await devices.reject(send, scope_err=True)  # settings, login, pairing, devices: web only
             dv.seen(did, raw=devices.app_raw(scope))
             if devices.streaming(path):

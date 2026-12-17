@@ -491,6 +491,13 @@ def _m11_reports(conn):
         conn.execute(st)
 
 
+def _m12_device_cfg(conn):
+    """1.1.4-dev1 server-pushed TV config (devices.py): column devices.tvcfg (TEXT, JSON of one TV's override, NULL =
+    follow the all-TVs default in meta "tv.cfg"). Additive: 1.1.3 (v11 code) logs "newer than this Zapp" and ignores
+    the column (its SELECT names its columns)."""
+    _add_col(conn, "devices", "tvcfg", "TEXT")
+
+
 # Ordered, append only. Entry N (1-based) moves the DB from user_version N-1 to N. Never edit or reorder
 # a shipped entry: add a new function at the end.
 MIGRATIONS = [
@@ -505,6 +512,7 @@ MIGRATIONS = [
     _m9_device_app,
     _m10_remap,
     _m11_reports,
+    _m12_device_cfg,
 ]
 VERSION = len(MIGRATIONS)
 

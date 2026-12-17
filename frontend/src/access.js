@@ -8,7 +8,12 @@
 
 export const ADMIN_SECTIONS = ['profiles', 'providers', 'epgoff', 'data', 'backup', 'devices', 'dsync', 'reports', 'osubs', 'trakt', 'chprof', 'tvapp', 'helper'];
 
-/** who: { enabled, user: { admin } } from /api/auth/status (session.js). */
-export const isAdmin = (who) => !who || !who.enabled || !!(who.user && who.user.admin);
+// 1.1.4-dev1 TV barebones: a TV is never an admin in the UI. Its device token gets {"enabled": false, "device": true}
+// from /api/auth/status (which used to read as "login off = admin": admin cards on the TV, then 403 from the server),
+// and TV mode (who.tv, html.tv) counts the same, so a TV browser signed in as an admin still gets the lean TV UI.
+// Admin work (Server tab, provider order, profiles editor, sync, Data tools, content editors, TVs) is web only.
+
+/** who: { enabled, user: { admin }, device?, tv? } from /api/auth/status (session.js). */
+export const isAdmin = (who) => !(who && (who.device || who.tv)) && (!who || !who.enabled || !!(who.user && who.user.admin));
 
 export const shows = (who, section) => isAdmin(who) || !ADMIN_SECTIONS.includes(section);

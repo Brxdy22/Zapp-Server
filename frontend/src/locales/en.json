@@ -284,6 +284,29 @@
     "signedOutOthers": "Other browsers signed out: {n}."
   },
   "devices": {
+    "cfg": {
+      "title": "TV settings",
+      "hint": "Set here for every TV, then change single TVs if needed. TVs pick up a change at their next start.",
+      "allTvs": "All TVs",
+      "forTv": "Settings of {name}",
+      "followsDefault": "follows All TVs",
+      "own": { "one": "1 own setting", "other": "{count} own settings" },
+      "useDefault": "All TVs ({v})",
+      "saved": "Saved.",
+      "note": "Native player falls back to the web player by itself when a title fails. Audio passthrough and frame-rate match need a newer TV app; until then the TV's own settings apply.",
+      "k": {
+        "engine": "Player",
+        "passthrough": "Audio passthrough",
+        "afr": "Frame-rate match",
+        "ok_fullscreen": "OK on a channel: full screen"
+      },
+      "v": {
+        "engine": { "native": "Native (web if it fails)", "web": "Web player" },
+        "passthrough": { "auto": "Auto", "off": "Off" },
+        "afr": { "vod": "Movies and series", "off": "Off", "all": "Movies, series and live" },
+        "ok_fullscreen": { "true": "On", "false": "Off" }
+      }
+    },
     "title": "Devices",
     "pairTv": "Pair a TV",
     "pageHint": "Check the code matches the one on the TV screen, give the TV a name, then pair.",
@@ -716,7 +739,8 @@
         "err": "fallback after error {x}",
         "off": "native off on this TV",
         "mode": "mode {x} picked",
-        "cap": "no device caps"
+        "cap": "no device caps",
+        "srv": "web player set for this TV in Zapp"
       }
     },
     "reconnecting": "Upstream reconnecting",

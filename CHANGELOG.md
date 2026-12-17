@@ -2,6 +2,27 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.4-dev1 (2026-12-17, dev build)
+
+TV barebones, phase 1: Zapp web is the control center, the TV gets a lean, player-first UI. Server only (no new TV app needed). Server and ADB helper 1.1.4-dev1.
+
+### TV
+- A TV is never an admin in the UI any more. Its device token got `{"enabled": false, "device": true}` from `/api/auth/status`, which the web read as "login off = admin": admin cards showed on the TV and the server then refused them (403). `device: true` and TV mode (`html.tv`) now both mean "not an admin".
+- Web only now (hidden on TVs): Dashboard Server tab (its 3 s stats poll never starts on a TV; `#/dashboard/server` shows Catalog), provider order, profiles editor, Dispatcharr sync, Data tools (rebuild index, TMDB refill, clear posters), content editors (launcher rows, hidden channels, channel collections, smart rows, sports), Account box. Empty Settings groups (Content, People) drop out of the TV index.
+- Kept on TVs: search, profile switch (main / kids, with PIN), Clear Continue watching and Clear history (own profile only; now also allowed for device tokens on the server, kid profiles still refused).
+- The TV reads its server config from `GET /api/device/me` once per start (idle, after first paint, last copy kept for the next start). Player "Web" in Zapp keeps that TV on the web player; "Native" (default) uses the TV app's native player, which falls back to the web player by itself when a title fails.
+
+### Web
+- Settings > TVs and updates > TVs: new "TV settings" block: one setting for all TVs plus a per-TV override (Player native / web, audio passthrough, frame-rate match, OK on a channel opens full screen). Admins only.
+
+### Server
+- Device tokens can no longer use any admin-only write of the web login rule (Dispatcharr sync interval and Sync now, profile edits, PIN / Settings lock), so a TV never has more rights than a non-admin web user.
+- New TV config: `GET/PUT /api/devices/config` (all-TVs default), `PUT /api/devices/<id> {"config"}` (per-TV override), `tv_config` in `GET /api/device/me` and `GET /api/devices`. Unknown keys or values: 400. See docs/DEVICE_API.md.
+- Database v12: column `devices.tvcfg` (additive; 1.1.3 on a v12 database ignores it).
+
+### Notes
+- TV app 1.3 needs no update. Audio passthrough and frame-rate match from Zapp need a later TV app; until then the TV's own settings apply. OK-opens-full-screen is stored now and used by the coming TV Home (phase 2).
+
 ## 1.1.3 (2026-12-17)
 
 Accurate Skip intro from IntroDB. Server and ADB helper 1.1.3.

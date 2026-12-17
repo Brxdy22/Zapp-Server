@@ -74,6 +74,10 @@ file has not had yet, in order.
   status, updated)` (merge lookup) and `reports_updated (updated)` (list order, 90-day prune on start). Shape frozen
   in `db.py` (`V11_TABLES`). Additive: dev138 (v10 code) on a v11 DB logs "newer than this Zapp" and ignores it.
 
+- **Version 12 (`_m12_device_cfg`, 1.1.4-dev1 server-pushed TV config)** adds the column `devices.tvcfg` (TEXT, JSON
+  of one TV's config override; NULL = follow the all-TVs default kept in `meta` key `tv.cfg`). Additive: 1.1.3 (v11
+  code) on a v12 DB logs "newer than this Zapp" and ignores the column.
+
 ## Add a migration
 
 1. Write a function at the end of the migrations block in `db.py`:

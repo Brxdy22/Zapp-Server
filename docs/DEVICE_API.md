@@ -26,7 +26,7 @@ within the code window (at least 2 minutes after approval) is dropped and the de
 | GET | `/api/device/pair/poll?poll_id=` | none | `{"status":"pending"}` / `{"status":"approved","token":"..."}` (once) / `{"status":"expired"}` |
 | POST | `/api/device/pair/approve` `{code, name, profile?}` | web (login session); never a device token | `{"device":{id,name,created,profile}}`; 400 unknown profile; 404 bad code; 429 backoff; 409 device limit (50) |
 | GET | `/api/auth/status` | device token (header or cookie) | `{"enabled":false,"ok":true,"user":null,"remember":false,"device":true}` |
-| GET | `/api/device/me` | device token | `{id, name, created, profile, profile_name}`; 401 if the token is unknown/revoked |
+| GET | `/api/device/me` | device token | `{id, name, created, profile, profile_name, tv_config}`; 401 if the token is unknown/revoked (`tv_config`: 1.1.4-dev1, see TV config below) |
 | DELETE | `/api/device/me` | device token | 204; the TV unpairs itself ("Sign out") |
 | GET | `/api/devices` | web | `{"devices":[{id,name,created,last_seen,profile}]}` |
 | PUT | `/api/devices/<id>` `{profile}` | web | `{"device":{...}}` tie the TV to another profile; 400 unknown profile; 404 unknown |
@@ -248,10 +248,41 @@ A device token may: browse (channels, guide, logos, movies, series, search, shel
 Blocked for device tokens (**403** `{"error":"not allowed for devices"}`): `/api/settings*`, `/api/auth/*`
 (web login and sessions; only `GET /api/auth/status` is allowed), `/api/device/pair/approve`, `/api/devices*`,
 `/api/tvapp*`, `/api/helper*` (1.1-dev9). Those need the web app (or, for the four helper paths, the helper token).
+1.1.4-dev1: also every admin-only write of the web login rule (`auth.admin_only`: `PUT /api/sync/mode`,
+`POST /api/sync/parts`, profile edits, PIN / Settings lock, ...), so a TV never has more than a non-admin web user.
+Open to a TV like to every signed-in web user: `POST /api/settings/action/clear-continue` and `.../clear-history`
+(the token's own profile only; a kid profile is still refused).
+
+`GET /api/auth/status` with a device token answers `{"enabled": false, "ok": true, "user": null, "device": true}`.
+The web UI (1.1.4-dev1) treats `device: true`, and any page in TV mode (`html.tv`), as **not an admin**: no Server
+tab, no admin Settings cards, no content editors on a TV. The server rules above are the real gate.
 
 Web side: any signed-in user may approve a pairing (the TV's QR link). Listing, re-assigning and revoking
 devices (`/api/devices*`) is for Dispatcharr admins (user_level 10+) only while the login is on: others get
 **403** `{"error":"admin only","code":"admin"}`.
+
+## TV config (1.1.4-dev1)
+
+Server-pushed settings per TV, edited by admins in the web app (Settings > TVs and updates > TVs): one **all-TVs
+default** plus an optional **per-TV override** (only the keys that TV changes). Stored in `meta` (`tv.cfg`) and
+`devices.tvcfg` (DB v12). Additive: TV app 1.3 ignores it.
+
+| Key | Values (first = built-in) | Applied by |
+|---|---|---|
+| `engine` | `native`, `web` | web layer now: `web` = always the web player on that TV. `native` = the TV app's Media3 player while the app allows it (its own Web / Native choice and 3-failures-in-24 h auto-off still win); any native failure falls back to the web player for that title |
+| `passthrough` | `auto`, `off` | later APK (Phase 3/4, `open.pt`); today the app's local setting |
+| `afr` | `vod`, `off`, `all` | later APK (Phase 3/4, `open.afr`); today the app's local setting |
+| `ok_fullscreen` | `true`, `false` | Phase 2 web (OK on a channel opens full screen) |
+
+| Method | Path | Auth | Answer |
+|---|---|---|---|
+| GET | `/api/device/me` | device token | `tv_config`: merged built-in < default < override |
+| GET / PUT | `/api/devices/config` | admin (web) | `{default, builtin, fields}`; PUT a full or partial object (missing = built-in), 400 on an unknown key / bad value |
+| PUT | `/api/devices/<id>` | admin (web) | `{"config": {...} \| null}` (null / `{}` = follow the default); may come with `profile`. -> `{device, tv_config}` |
+| GET | `/api/devices` | admin (web) | each device carries `tvcfg` (its override); top level `tv_config` = `{default, builtin, fields}` |
+
+The web app on a TV reads `GET /api/device/me` once per page load (idle, after first paint; last answer kept in
+localStorage `zapp.tvcfg` for the next start). No polling.
 
 ## Launcher rows + external player (0.6-dev53)
 

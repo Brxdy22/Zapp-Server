@@ -33,7 +33,7 @@ from urllib.parse import parse_qsl
 from starlette.responses import JSONResponse, Response
 
 from . import TV_APP, edge
-from .auth import Limiter, _ip, _json, _locked_out
+from .auth import Limiter, _ip, _json, _locked_out, admin_only
 from .profiles import DEFAULT
 
 log = logging.getLogger("zapp.devices")
@@ -78,7 +78,45 @@ IMPLICIT = ("installing", "awaiting-confirm", "installed")  # 1.1-dev7: the TV w
 PERM_DETAIL = "install permission needed"  # TV 1.1 SelfUpdate.kt: reported as failed, the flow goes on after it
 BATCH_KEEP = 86400  # s an Update all summary stays visible
 SCHEMA = """CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1, app TEXT)"""
+hash TEXT NOT NULL UNIQUE, created REAL NOT NULL, last_seen REAL, profile_id INTEGER NOT NULL DEFAULT 1, app TEXT,
+tvcfg TEXT)"""
+
+# 1.1.4-dev1 server-pushed TV config (web Settings > TVs, admins). One all-TVs default (table meta, key TVCFG_KEY, JSON)
+# plus a per-TV override (devices.tvcfg, JSON of only the keys that TV changes; DB v12). GET /api/device/me sends the
+# merged result as "tv_config" (additive: TV app 1.3 ignores it, its own local settings stay in charge there).
+# Values: first entry = built-in default. engine: native (the TV app's Media3 player; any native failure falls back
+# to the web player for that title, and the app's 3-failures-in-24 h rule stays) or web (always the web player).
+# passthrough / afr: the TV app's native audio passthrough and frame-rate match (applied by a later APK; today the
+# app's local choice wins). ok_fullscreen: Phase 2 placeholder (OK on a channel opens full screen).
+TVCFG_KEY = "tv.cfg"
+TVCFG = {"engine": ("native", "web"), "passthrough": ("auto", "off"), "afr": ("vod", "off", "all"),
+         "ok_fullscreen": (True, False)}
+TVCFG_BUILTIN = {k: v[0] for k, v in TVCFG.items()}
+
+
+def cfg_clean(v, strict=True):
+    """A TV config object -> dict of its known keys with valid values. strict (writes): None on any unknown key, bad
+    value or non-object; else (reads of stored JSON) bad parts are dropped. None / {} -> {}."""
+    if v is None:
+        return {}
+    if not isinstance(v, dict):
+        return None if strict else {}
+    out = {}
+    for k, x in v.items():
+        ok = TVCFG.get(k)
+        if ok is None or not any(type(x) is type(o) and x == o for o in ok):
+            if strict:
+                return None
+            continue
+        out[k] = x
+    return out
+
+
+def _cfg_load(raw):
+    try:
+        return cfg_clean(json.loads(raw), strict=False) if raw else {}
+    except (TypeError, ValueError):
+        return {}
 _APP = re.compile(rb"ZappTV/(\d{1,4}(?:\.\d{1,4}){0,3}(?:-[A-Za-z0-9.]{1,16})?)")
 
 
@@ -182,17 +220,19 @@ class Devices:
         self.conn = conn
         self.profiles = profiles  # profiles.Profiles: valid() for approve / set_profile
         conn.execute(SCHEMA)
+        if "tvcfg" not in {r[1] for r in conn.execute("PRAGMA table_info(devices)")}:
+            conn.execute("ALTER TABLE devices ADD COLUMN tvcfg TEXT")  # = db v12 (bare test DBs)
         conn.commit()
         self.by_hash = {}  # sha256 hex -> device id (the hot-path set)
         self.meta = {}  # id -> {"name", "created", "last_seen", "profile"}
         self.saved = {}  # id -> last_seen value in the DB
         self.streamed = {}  # 1.1-dev12: id -> time of its last stream request (memory only; helper keepalive busy list)
         self.raw = {}  # id -> last raw X-Zapp-App / User-Agent bytes (skip the parse while unchanged)
-        for i, name, h, created, seen, pid, app in conn.execute(
-                "SELECT id, name, hash, created, last_seen, profile_id, app FROM devices"):
+        for i, name, h, created, seen, pid, app, cfg in conn.execute(
+                "SELECT id, name, hash, created, last_seen, profile_id, app, tvcfg FROM devices"):
             self.by_hash[h] = i
             self.meta[i] = {"name": name, "created": created, "last_seen": seen, "profile": pid or DEFAULT,
-                            "app": app}
+                            "app": app, "tvcfg": _cfg_load(cfg)}
             self.saved[i] = seen or 0
         self.pending = {}  # poll hash -> {"code", "exp", "token", "id"}
         self.start_rate = Rate(START_PER_MIN)
@@ -209,6 +249,7 @@ class Devices:
         self._ublob = None  # newest serialised update state, written off the loop
         self._ulock = threading.Lock()
         self._load_upd()
+        self.cfg_default = self._cfg_default()  # 1.1.4-dev1 all-TVs default (partial; built-ins fill the rest)
 
     # ---------- tokens (hot path) ----------
     def check(self, token):
@@ -234,6 +275,50 @@ class Devices:
         m["profile"] = pid
         log.info("device %s now on profile %s", did, pid)
         return {"id": did, **m}
+
+    # ---------- 1.1.4-dev1 TV config ----------
+    def _cfg_default(self):
+        try:
+            row = self.conn.execute("SELECT value FROM meta WHERE key=?", (TVCFG_KEY,)).fetchone()
+        except Exception:
+            return {}
+        return _cfg_load(row[0] if row else None)
+
+    def default_cfg(self) -> dict:
+        """The all-TVs default, built-ins filled in."""
+        return {**TVCFG_BUILTIN, **self.cfg_default}
+
+    def tv_config(self, did) -> dict:
+        """Merged config of one TV: built-in < all-TVs default < this TV's override (three dict merges)."""
+        m = self.meta.get(did) or {}
+        return {**TVCFG_BUILTIN, **self.cfg_default, **(m.get("tvcfg") or {})}
+
+    def set_default_cfg(self, cfg) -> dict | None:
+        """Replace the all-TVs default with a full / partial object (missing keys = built-in). None if invalid."""
+        c = cfg_clean(cfg)
+        if c is None:
+            return None
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                          (TVCFG_KEY, json.dumps(c, separators=(",", ":"))))
+        self.conn.commit()
+        self.cfg_default = c
+        log.info("TV config default now %s", c or "built-in")
+        return self.default_cfg()
+
+    def set_cfg(self, did, cfg) -> dict | None | bool:
+        """Replace one TV's override (None / {} = follow the default). False: no such device, None: invalid."""
+        m = self.meta.get(did)
+        if m is None:
+            return False
+        c = cfg_clean(cfg)
+        if c is None:
+            return None
+        self.conn.execute("UPDATE devices SET tvcfg=? WHERE id=?",
+                          (json.dumps(c, separators=(",", ":")) if c else None, did))
+        self.conn.commit()
+        m["tvcfg"] = c
+        log.info("device %s TV config override %s", did, c or "none")
+        return c
 
     def moved(self, old, new):
         """Profile `old` was deleted (its DB rows already moved): move the in-memory devices too."""
@@ -354,7 +439,7 @@ class Devices:
                                 "VALUES (?, ?, ?, NULL, ?)", (name, h, now, profile))
         self.conn.commit()
         did = cur.lastrowid
-        self.meta[did] = {"name": name, "created": now, "last_seen": None, "profile": profile, "app": None}
+        self.meta[did] = {"name": name, "created": now, "last_seen": None, "profile": profile, "app": None, "tvcfg": {}}
         self.saved[did] = 0
         self.by_hash[h] = did
         hit.update(token=token, id=did, code="", exp=max(hit["exp"], now + COLLECT_GRACE))  # code single-use
@@ -893,8 +978,17 @@ async def device_status(send):
     await send({"type": "http.response.body", "body": body})
 
 
-def denied(path) -> bool:
-    return path.startswith(DENY)
+# 1.1.4-dev1: the two Data buttons every signed-in web user has (auth._OPEN_ACTIONS: they only touch the caller's own
+# active profile = the TV's profile) work for a TV too; a kid profile is still refused (kids.DENY).
+DEVICE_OPEN = ("/api/settings/action/clear-continue", "/api/settings/action/clear-history")
+
+
+def denied(path, method="GET") -> bool:
+    """A device token may not use this path: DENY prefixes, and (1.1.4-dev1) every admin-only write of the web login
+    rule (auth.admin_only: sync mode / Sync now, profile edits, ...), so a TV never has more than a non-admin user."""
+    if path in DEVICE_OPEN:
+        return method != "POST"
+    return path.startswith(DENY) or admin_only(path, method)
 
 
 _BAD = (b'{"error":"bad device token"}', [(b"content-type", b"application/json"), (b"cache-control", b"no-store"),
@@ -1023,6 +1117,7 @@ async def devices_list(request):
         return JSONResponse({"revoked": d.revoke_all()}, headers=_NS)
     now = time.time()
     return JSONResponse({"devices": d.list(now), "tv_app": TV_APP, "stored": d.stored(), "batch": d.batch_view(now),
+                         "tv_config": _cfg_view(d),  # 1.1.4-dev1
                          "approve": "on" if d.approval_on() else "off", "helper": d.helper_summary(now), "now": now,
                          **_sched(request, now)}, headers=_NS)
 
@@ -1095,21 +1190,42 @@ async def devices_update_all(request):
 
 
 async def device_one(request):
-    """DELETE /api/devices/<id>: revoke one. PUT {"profile": id}: tie it to another profile."""
+    """DELETE /api/devices/<id>: revoke one. PUT {"profile": id}: tie it to another profile. 1.1.4-dev1: PUT
+    {"config": {...} | null}: this TV's config override (null / {} = follow the all-TVs default); both may come."""
     d = request.app.state.devices
     did = request.path_params["did"]
     if request.method == "PUT":
-        body = await _json(request)
-        pid = body.get("profile") if isinstance(body, dict) else None
-        if type(pid) is not int or not d.valid_profile(pid):
-            return _err("unknown profile", 400)
-        dev = d.set_profile(did, pid)
-        if dev is None:
+        body = await _json(request, 2048)
+        if not isinstance(body, dict) or not ("profile" in body or "config" in body):
+            return _err("profile or config needed", 400)
+        if did not in d.meta:
             return _err("no such device", 404)
-        return JSONResponse({"device": dev}, headers=_NS)
+        pid = body.get("profile")
+        if "profile" in body and (type(pid) is not int or not d.valid_profile(pid)):
+            return _err("unknown profile", 400)
+        if "config" in body and cfg_clean(body["config"]) is None:
+            return _err("bad config", 400)
+        if "config" in body:
+            d.set_cfg(did, body["config"])
+        dev = d.set_profile(did, pid) if "profile" in body else {"id": did, **d.meta[did]}
+        return JSONResponse({"device": dev, "tv_config": d.tv_config(did)}, headers=_NS)
     if not d.revoke(did):
         return _err("no such device", 404)
     return Response(status_code=204)
+
+
+async def devices_config(request):
+    """GET / PUT /api/devices/config (1.1.4-dev1, admin web only like all /api/devices): the all-TVs default TV config.
+    PUT a full or partial object (missing keys = built-in). -> {"default", "builtin", "fields"}."""
+    d = request.app.state.devices
+    if request.method == "PUT":
+        if d.set_default_cfg(await _json(request, 2048)) is None:
+            return _err("bad config", 400)
+    return JSONResponse(_cfg_view(d), headers=_NS)
+
+
+def _cfg_view(d):
+    return {"default": d.default_cfg(), "builtin": TVCFG_BUILTIN, "fields": {k: list(v) for k, v in TVCFG.items()}}
 
 
 async def device_me(request):
@@ -1124,7 +1240,7 @@ async def device_me(request):
     m = d.meta[did]
     pr = d.profiles.rows.get(m["profile"]) if d.profiles is not None else None
     out = {"id": did, "name": m["name"], "created": m["created"], "profile": m["profile"],
-           "profile_name": pr["name"] if pr else None}
+           "profile_name": pr["name"] if pr else None, "tv_config": d.tv_config(did)}  # 1.1.4-dev1 (additive)
     from .tvapp import offer  # 1.1-dev4: newer TV app stored -> app_update (additive)
     o = offer(d, did, app_raw(request.scope))
     if o is not None:
@@ -1135,6 +1251,7 @@ async def device_me(request):
 ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/poll", pair_poll, ["GET"]),
           ("/api/device/pair/approve", pair_approve, ["POST"]), ("/api/device/me", device_me, ["GET", "DELETE"]),
           ("/api/devices", devices_list, ["GET", "DELETE"]), ("/api/devices/{did:int}", device_one, ["PUT", "DELETE"]),
+          ("/api/devices/config", devices_config, ["GET", "PUT"]),  # 1.1.4-dev1
           ("/api/devices/{did:int}/update", device_update, ["POST"]),
           ("/api/devices/update-all", devices_update_all, ["POST"]),
           ("/api/devices/updates", devices_updates, ["GET"]),
