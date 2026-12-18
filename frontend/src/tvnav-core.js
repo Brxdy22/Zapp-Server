@@ -324,15 +324,26 @@ export function gridSpan(n, topOf, top0, bot0, pad = GRID_PAD) {
   return [Math.max(0, a - pad), Math.min(n, c + pad)];
 }
 
-// ---------- Phase 2 TV Home D-pad (tvnav.js home*; TvHome.svelte DOM: search, then section.tvrow rows) ----------
-// Row index ri: -1 = the search box on top, 0.. = the rows shown (n). Cards are indexes inside a row.
+// ---------- Phase 2 TV Home D-pad (tvnav.js home*; TvHome.svelte DOM: search, hero, then section.tvrow rows) ----------
+// Row index ri: -1 = the search box on top, HOME_HERO (-2) = the hero's buttons (1.1.6: the billboard between
+// search and the rows), 0.. = the rows shown (n). Cards are indexes inside a row.
+export const HOME_HERO = -2;
 /**
- * Up / Down on Home. -> row index to enter, 'search', 'stay' (last row Down: the key is used, nothing moves),
- * or null (not Home's: the normal spatial move, eg Up from the search box).
+ * Up / Down on Home. hero: the page has hero buttons. -> row index to enter, 'hero', 'search', 'stay' (last row
+ * Down: the key is used, nothing moves), or null (not Home's: the normal spatial move, eg Up from the search box).
+ * Order top to bottom: search, hero, rows.
  */
-export function homeVert(ri, n, dir) {
-  if (dir === 'down') return ri + 1 < n ? ri + 1 : ri < 0 ? null : 'stay';
-  if (dir === 'up') return ri > 0 ? ri - 1 : ri === 0 ? 'search' : null;
+export function homeVert(ri, n, dir, hero = false) {
+  if (ri === HOME_HERO) {
+    if (dir === 'down') return n > 0 ? 0 : 'stay';
+    if (dir === 'up') return 'search';
+    return null;
+  }
+  if (dir === 'down') {
+    if (ri < 0 && hero) return 'hero';
+    return ri + 1 < n ? ri + 1 : ri < 0 ? null : 'stay';
+  }
+  if (dir === 'up') return ri > 0 ? ri - 1 : ri === 0 ? (hero ? 'hero' : 'search') : null;
   return null;
 }
 /**
@@ -361,11 +372,11 @@ export function homeSide(i, n, dir) {
   if (dir === 'left') return i > 0 ? i - 1 : null;
   return null;
 }
-/** Back on Home: a lower row -> the first row (0), the first row -> 'search', the search box -> null (the
- *  normal Back: the rail). */
+/** Back on Home: a lower row -> the first row (0), the first row / the hero -> 'search', the search box -> null
+ *  (the normal Back: the rail). */
 export function homeBack(ri) {
   if (ri > 0) return 0;
-  if (ri === 0) return 'search';
+  if (ri === 0 || ri === HOME_HERO) return 'search';
   return null;
 }
 /**

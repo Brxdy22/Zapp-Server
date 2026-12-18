@@ -22,7 +22,7 @@ import { aoStart, aoRegister } from './audioonly.svelte.js';
 import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
 import { castKind, castAlt } from './cast.svelte.js';
-import { natOk, engineStep, afterPaint } from './livegate.js';
+import { natOk, engineStep, afterPaint, natBack, backStart } from './livegate.js';
 
 let Hls = null;
 let hlsP = null;
@@ -141,6 +141,7 @@ const R = Array.from({ length: N }, () => ({
   pend: null, // channel waiting for the hls.js chunk
   ac: null, // AbortController for this start's media listeners
   dvr: false, // user seeked back: hls.js live catch-up is off until LIVE
+  back: null, // dev143: {id, s} a native rewound spot handed to the next hls.js start of channel id (older app)
   wait: 0, // TV: staggered start pending (resumeOthers)
   slow: 0, // cold start timer (watchSlow)
   sp: 0, // source line poll while the "Still trying" note shows (srcPoll)
@@ -473,7 +474,9 @@ export function playIn(i, ch, rebuild = false) {
   P.off = false;
   const cc = liveCc(ch.id); // captions turned on for this channel (session): the full build reads them
   // dev125: TV full screen, one tile, TV app with native live (npVer 7): the app's Media3 player (livenative.js)
-  if (TV && natOk({ tv: TV, full: P.full, i, active: P.active, tiles: T, cc, web: NWEB.has(ch.id), app: window.ZappApp })) return natIn(i, ch, rebuild);
+  // dev143: out of full screen a tile already on native stays there (a zap in the dock / mini card) when the app
+  // draws into a box (npVer 9); else hls.js as before
+  if (TV && natOk({ tv: TV, full: P.full, i, active: P.active, tiles: T, cc, web: NWEB.has(ch.id), app: window.ZappApp, keep: !!r.nv })) return natIn(i, ch, rebuild);
   if (r.nv) NL.off(i); // native left (Back to dock, multiview, captions): the app stops, the channel stays registered
   if (!Hls || (cc && !full)) {
     // Very first start before the player chunk arrived (usually a few ms)
@@ -518,9 +521,13 @@ export function playIn(i, ch, rebuild = false) {
     // Cold start: the first playlist is short, so start near its end
     // (length - 2 s) instead of its very start; then back to the normal 12 s.
     let first = true;
+    const back = r.back?.id === ch.id ? r.back.s : 0; // dev143: native -> hls.js handoff while rewound
+    r.back = null;
     h.on(Hls.Events.LEVEL_LOADED, (_, d) => {
       if (!first) return;
       first = false;
+      const to = back > 0 ? backStart(d.details, sync, back) : null;
+      if (to != null) return setDvr(r, true), h.startLoad(to); // no snap back to live; the start fragment there
       const t = d.details.totalduration - 2;
       if (t < sync) h.targetLatency = Math.max(2, t);
     });
@@ -648,15 +655,21 @@ function natIn(i, ch, rebuild) {
   if (i === P.active) sync();
   persistTiles();
 }
-/** Full screen entered / left, a 2nd tile came or went (Player.svelte): the sound tile changes engine if the gate says so. */
+/** Full screen entered / left, a 2nd tile came or went, dock <-> mini card (Player.svelte): the sound tile changes engine
+ * if the gate says so (dev143: or its native picture moves to the new box). */
 export function natSync() {
   const i = P.active;
   const ch = T[i].ch;
   const r = R[i];
   if (!TV || !ch || P.off || T[i].error || r.pend) return;
-  const step = engineStep(natOk({ tv: TV, full: P.full, i, active: i, tiles: T, cc: liveCc(ch.id), web: NWEB.has(ch.id), app: window.ZappApp }), r.nv);
+  const step = engineStep(natOk({ tv: TV, full: P.full, i, active: i, tiles: T, cc: liveCc(ch.id), web: NWEB.has(ch.id), app: window.ZappApp, keep: !!r.nv }), r.nv);
   if (step === 'native') return playIn(i, ch, true);
+  // dev143 (npVer 9): still native = full screen in / out or the box moved: the app's picture follows (cmd rect),
+  // nothing stops or restarts, the spot and the sound go on
+  if (!step) return r.nv && NL.place(i);
   if (step !== 'web') return;
+  // dev143: older app: a rewound spot goes along (hls.js starts that far behind its live point, natBack)
+  r.back = natBack(NL.state(r.nv), ch.id);
   // dev142: Back out of native full screen. The app stops now (the page shows again in this frame, focus can land),
   // hls.js starts after that frame painted (its cold start used to hold the Back frame on a slow stick); the dock's
   // start screen (logo) covers the gap instead of a black box. A newer start (full screen again, a zap) wins (token).

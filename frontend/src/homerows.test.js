@@ -13,6 +13,9 @@ import {
   tileOf,
   liveHref,
   posterSrc,
+  bigOf,
+  heroPick,
+  cardOf,
   ROWS_MAX,
   CARDS_MAX,
 } from './homerows.js';
@@ -226,4 +229,82 @@ test('recently added rows: poster id from the grid row endpoints -> /api/vod/pos
   assert.equal(posterSrc(''), null);
   assert.equal(posterSrc(undefined), null);
   assert.equal(posterSrc('https://image.tmdb.org/t/p/w342/x.jpg'), 'https://image.tmdb.org/t/p/w342/x.jpg');
+});
+
+// 1.1.6 Apple TV style hero: every card carries its hero (h) from what the row answers already hold
+test('hero: Continue watching card -> resume at once, 1280 px backdrop, meta, progress', () => {
+  const d = full();
+  d.tv.watch = [
+    { k: 'episode', id: 7, sid: 70, t: 'Show', s: 2, e: 3, sub: 'Pilot', pos: 300, dur: 600, img: '/api/vod/image/card/s.jpg', ar: 0 },
+    { k: 'movie', id: 1, t: 'M1', pos: 60, dur: 5400, img: '/api/vod/poster/9', ar: 1 },
+  ];
+  const [a, b] = buildRows(d, { t })[0].cards;
+  assert.equal(a.h.bd, '/api/vod/image/backdrop/s.jpg');
+  assert.equal(a.h.art, null);
+  assert.deepEqual(a.h.play, { href: '#/vod/episode/7/play', label: 'tvhome.resume', kind: 'episode', id: 7 });
+  assert.equal(a.h.info, '#/vod/series/70');
+  assert.equal(a.h.prog, 0.5);
+  assert.deepEqual(a.h.meta, ['tvhome.kSeries', 'tvhome.ep{"s":2,"e":3}', 'Pilot', 'tvhome.left{"time":"5m"}']);
+  assert.equal(b.h.bd, null); // poster only: gradient + poster look
+  assert.equal(b.h.art, '/api/vod/poster/9');
+  assert.ok(b.h.meta.includes('1h 30m'));
+  d.tv.watch = [{ k: 'episode', id: 8, t: 'S', next: 1, pos: 0, dur: 0 }];
+  assert.equal(buildRows(d, { t })[0].cards[0].h.play.label, 'tvhome.playNext');
+});
+
+test('hero: titles, channels, recordings', () => {
+  const d = full();
+  d.movies.items = [{ id: 501, name: 'Big', year: 2026, rating: 7.43, poster: 4321, duration: 6840 }];
+  d.series.items = [{ id: 77, name: 'Show', year: 2024, poster: 88, episodes: 24 }];
+  d.mylist.items = [{ kind: 'movie', id: 13, name: 'Later', backdrop: '/api/vod/image/card/l.jpg', genres: ['Drama', 'War', 'X'], overview: 'Plot.' }];
+  d.tv.watch = []; // a free slot for the group row next to Recordings
+  d.recs = { items: [{ id: 4, status: 'recording', title: 'Now', sub: 'Ep', start: 200, progress: 0.5, poster: '/api/logo/3' }] };
+  d.tv.rows[0].items = [ch(50, { now: { t: 'News', s: 100, e: 200 }, nx: { t: 'Weather', s: 200 } })];
+  const by = Object.fromEntries(buildRows(d, { t, full: true, at: 150 }).map((r) => [r.key, r]));
+  const m = by.movies.cards[0].h;
+  assert.deepEqual(m.meta, ['tvhome.kMovie', 2026, '\u2605 7.4', '1h 54m']);
+  assert.equal(m.art, '/api/vod/poster/4321');
+  assert.deepEqual(m.play, { href: '#/vod/movie/501/play', label: 'tvhome.play', kind: 'movie', id: 501 });
+  assert.equal(m.info, '#/vod/movie/501');
+  const s = by.series.cards[0].h;
+  assert.deepEqual(s.play, { href: '#/vod/series/77', label: 'tvhome.episodes' }); // the series page picks the episode
+  assert.equal(s.info, null);
+  assert.ok(s.meta.includes('tvhome.epsN{"n":24}'));
+  const l = by.mylist.cards[0].h;
+  assert.equal(l.bd, '/api/vod/image/backdrop/l.jpg');
+  assert.equal(l.ov, 'Plot.');
+  assert.deepEqual(l.meta.slice(-2), ['Drama', 'War']);
+  const c = by['g:5'].cards[0].h;
+  assert.equal(c.logo, true);
+  assert.equal(c.play.href, '#/live/50/full');
+  assert.equal(c.info, '#/live/50');
+  assert.equal(c.ov, 'tvhome.upNext{"title":"Weather"}');
+  assert.equal(c.prog, 0.5);
+  const nf = buildRows(d, { t, full: false, at: 150 }).find((r) => r.key === 'g:5').cards[0].h;
+  assert.equal(nf.play.href, '#/live/50'); // OK respects okFull
+  assert.equal(nf.info, null);
+  const r = by.recordings.cards[0].h;
+  assert.equal(r.play.href, '#/vod/rec/4/play');
+  assert.equal(r.play.rec.id, 4);
+  assert.deepEqual(r.meta, ['tvhome.kRec', 'Ep', 'tvhome.recNow']);
+});
+
+test('hero: first pick and re-find', () => {
+  const d = full();
+  let rows = buildRows(d, { t });
+  assert.equal(heroPick(rows).key, 'cw:movie:1'); // Continue watching first, even without a backdrop
+  d.tv.watch = [];
+  d.mylist.items = [{ kind: 'movie', id: 13, name: 'Later', backdrop: '/api/vod/image/card/l.jpg' }];
+  rows = buildRows(d, { t });
+  assert.equal(heroPick(rows).key, 'movie:13'); // first with a backdrop (live logos skipped)
+  d.mylist.items = [];
+  rows = buildRows(d, { t });
+  assert.equal(heroPick(rows).key, 'movie:11'); // else first poster
+  assert.equal(heroPick([]), null);
+  assert.equal(cardOf(rows, 'series:12').name, 'Ser');
+  assert.equal(cardOf(rows, 'nope'), null);
+  assert.equal(cardOf(rows, null), null);
+  assert.equal(bigOf('/api/vod/image/card/a.jpg'), '/api/vod/image/backdrop/a.jpg');
+  assert.equal(bigOf('/api/vod/poster/3'), null);
+  assert.equal(bigOf(null), null);
 });

@@ -22,6 +22,9 @@ export const infoHref = (c) =>
   c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
 /** Tile-size backdrop (512 px, disk-cached) instead of the 1280 px billboard file. */
 export const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
+/** The other way: a card backdrop -> its 1280 px billboard file (TV Home hero). Not a backdrop URL -> null. */
+export const bigOf = (u) =>
+  typeof u === 'string' && /\/api\/vod\/image\/(card|backdrop)\//.test(u) ? u.replace('/api/vod/image/card/', '/api/vod/image/backdrop/') : null;
 /** Poster src of a card: the grid / row endpoints (/api/vod/movies|series[/row]) send the local poster id (an
  *  int, catalog.list), shelf / playback cards send a ready URL. -> URL or null. */
 export const posterSrc = (p) =>
@@ -100,6 +103,7 @@ export function watchFromResume(list) {
     const bd = thumbOf(r.backdrop);
     if (bd) x.img = bd;
     else if (r.poster) x.img = r.poster;
+    if (r.overview) x.ov = r.overview; // the hero's synopsis (/api/tv/rows has none yet)
     out.push(x);
   }
   return out;
@@ -108,40 +112,97 @@ export function watchFromResume(list) {
 const cap = (a) => (a.length > CARDS_MAX ? a.slice(0, CARDS_MAX) : a);
 const progOf = (now, at) => (now && now.e > now.s ? Math.min(1, Math.max(0, (at - now.s) / (now.e - now.s))) : null);
 
+// ---------- hero (the big billboard on top: what the focused card is) ----------
+// h: {name, meta: [strings], ov (synopsis or ''), bd (1280 px backdrop or null), art (poster / logo URL for the
+// no-backdrop look), logo (art is a logo: contained), prog (0..1 | null), play: {href, label, kind?, id?, rec?},
+// info (href | null)}. Only what the row answers already carry: no extra read per card.
+const nz = (a) => a.filter((v) => v !== '' && v != null && v !== false);
+const stars = (r) => (r ? `\u2605 ${Math.round(r * 10) / 10}` : '');
+
 function watchCard(x, t, clear) {
   const item = { kind: x.k, id: x.id, sid: x.sid ?? null };
   const left = x.next ? t('tvhome.nextEp') : x.dur > 0 ? t('tvhome.left', { time: shortDur(x.dur - x.pos) }) : '';
+  const ep = x.s != null && x.e != null ? t('tvhome.ep', { s: x.s, e: x.e }) : '';
+  const bd = x.bd || (x.ar === 1 ? null : bigOf(x.img));
+  const h = {
+    name: x.t || t('tvhome.untitled'),
+    meta: nz([t(x.k === 'episode' ? 'tvhome.kSeries' : 'tvhome.kMovie'), ep, x.sub, x.k === 'movie' && x.dur > 0 ? shortDur(x.dur) : '', left]),
+    ov: x.ov || '',
+    bd,
+    art: bd ? null : x.img || null,
+    logo: false,
+    prog: contProg({ pos: x.pos, dur: x.dur, next: x.next }),
+    play: { href: `#/vod/${x.k}/${x.id}/play`, label: t(x.next ? 'tvhome.playNext' : 'tvhome.resume'), kind: x.k, id: x.id },
+    info: infoHref(item),
+  };
   return {
+    h,
     key: `cw:${x.k}:${x.id}`,
     href: `#/vod/${x.k}/${x.id}/play`, // OK resumes at once (the hold menu has Details)
     info: infoHref(item),
     img: x.img || null,
     name: x.t || t('tvhome.untitled'),
-    label: [x.s != null && x.e != null ? t('tvhome.ep', { s: x.s, e: x.e }) : '', left].filter(Boolean).join(' · '),
+    label: [ep, left].filter(Boolean).join(' · '),
     prog: contProg({ pos: x.pos, dur: x.dur, next: x.next }),
     item,
     clear,
   };
 }
 
-function chanCard(x, full, at) {
+function chanCard(x, full, at, t) {
   const num = chNum(x.num);
+  const prog = progOf(x.now, at);
+  const h = {
+    name: x.d ? x.n : x.n || '',
+    meta: nz([t('tvhome.kLive'), x.d || (num ? `${num} ${x.n}` : ''), x.d ? '' : x.now?.t]),
+    ov: x.nx?.t ? t('tvhome.upNext', { title: x.nx.t }) : '',
+    bd: null,
+    art: x.img || null,
+    logo: true,
+    prog,
+    play: { href: liveHref(x.id, full), label: t('tvhome.watchLive') },
+    info: full ? `#/live/${x.id}` : null, // not full: Play already opens the Live page on it
+  };
   return {
+    h,
     key: `ch:${x.id}`,
     href: liveHref(x.id, full),
     logo: x.img || null,
     name: x.d ? x.n : num ? `${num} ${x.n}` : x.n, // Live now: "A @ H 2-1" (channel + league below)
     label: x.d || x.now?.t || '',
-    prog: progOf(x.now, at),
+    prog,
     live: !!(x.d || x.now),
   };
 }
 
-function titleCard(c, kind) {
+function titleCard(c, kind, t) {
   const k = c.kind || kind;
+  const info = infoHref({ kind: k, id: c.id });
+  const bd = bigOf(c.backdrop);
+  const h = {
+    name: c.name || '',
+    meta: nz([
+      t(k === 'movie' ? 'tvhome.kMovie' : 'tvhome.kSeries'),
+      c.year,
+      stars(c.rating),
+      k === 'movie' && c.duration > 0 ? shortDur(c.duration) : '',
+      k === 'series' && c.episodes > 0 ? t('tvhome.epsN', { n: c.episodes }) : '',
+      ...(Array.isArray(c.genres) ? c.genres.slice(0, 2) : []),
+    ]),
+    ov: c.overview || '',
+    bd,
+    art: bd ? null : posterSrc(c.poster),
+    logo: false,
+    prog: null,
+    // a movie plays at once (the player resumes a started one); a series opens its page (the episode to play
+    // needs the played marks: one more read, so not here)
+    play: k === 'movie' ? { href: `#/vod/movie/${c.id}/play`, label: t('tvhome.play'), kind: 'movie', id: c.id } : { href: info, label: t('tvhome.episodes') },
+    info: k === 'movie' ? info : null,
+  };
   return {
+    h,
     key: `${k}:${c.id}`,
-    href: infoHref({ kind: k, id: c.id }),
+    href: info,
     img: posterSrc(c.poster) || thumbOf(c.backdrop) || null, // Recently added rows: poster is an id, not a URL
     name: c.name || '',
     label: c.year ? String(c.year) : '',
@@ -149,15 +210,29 @@ function titleCard(c, kind) {
 }
 
 function recCard(r, t) {
+  const now = r.status === 'recording';
+  const prog = now && r.progress != null ? Math.min(1, Math.max(0, r.progress)) : null;
+  const h = {
+    name: r.title || t('tvhome.untitled'),
+    meta: nz([t('tvhome.kRec'), r.sub, now ? t('tvhome.recNow') : '']),
+    ov: '',
+    bd: null,
+    art: r.poster || null,
+    logo: true,
+    prog,
+    play: { href: `#/vod/rec/${r.id}/play`, label: t('tvhome.play'), rec: r },
+    info: '#/recordings',
+  };
   return {
+    h,
     key: `rec:${r.id}`,
     href: `#/vod/rec/${r.id}/play`,
     rec: r,
     logo: r.poster || null, // a Dispatcharr logo (programme / channel art): contained, not cropped
     name: r.title || t('tvhome.untitled'),
-    label: r.status === 'recording' ? t('tvhome.recNow') : r.sub || '',
-    prog: r.status === 'recording' && r.progress != null ? Math.min(1, Math.max(0, r.progress)) : null,
-    live: r.status === 'recording',
+    label: now ? t('tvhome.recNow') : r.sub || '',
+    prog,
+    live: now,
   };
 }
 
@@ -178,16 +253,16 @@ export function buildRows(d, o) {
   add('continue', t('tvhome.continue'), true, watch.filter((x) => !(gone && gone(x.k, x.id, x.sid))).map((x) => watchCard(x, t, c.clear)));
   const tvRows = Array.isArray(d?.tv?.rows) ? d.tv.rows : [];
   const live = tvRows.find((r) => r?.k === 'live');
-  add('live', t('tvhome.live'), true, (live?.items || []).map((x) => chanCard(x, full, at)));
-  if (c.m) add('movies', t('tvhome.movies'), false, (d?.movies?.items || []).map((x) => titleCard(x, 'movie')));
-  if (c.s) add('series', t('tvhome.series'), false, (d?.series?.items || []).map((x) => titleCard(x, 'series')));
+  add('live', t('tvhome.live'), true, (live?.items || []).map((x) => chanCard(x, full, at, t)));
+  if (c.m) add('movies', t('tvhome.movies'), false, (d?.movies?.items || []).map((x) => titleCard(x, 'movie', t)));
+  if (c.s) add('series', t('tvhome.series'), false, (d?.series?.items || []).map((x) => titleCard(x, 'series', t)));
   if (c.m || c.s) {
     const ok = (x) => (x.kind === 'movie' ? c.m : x.kind === 'series' ? c.s : false);
-    add('mylist', t('tvhome.mylist'), false, (d?.mylist?.items || []).filter(ok).map((x) => titleCard(x)));
+    add('mylist', t('tvhome.mylist'), false, (d?.mylist?.items || []).filter(ok).map((x) => titleCard(x, null, t)));
   }
   for (const r of tvRows) {
     if (!r || r.k === 'live' || typeof r.k !== 'string') continue;
-    add(r.k, r.name || '', true, (r.items || []).map((x) => chanCard(x, full, at)));
+    add(r.k, r.name || '', true, (r.items || []).map((x) => chanCard(x, full, at, t)));
   }
   const recs = (d?.recs?.items || [])
     .filter((r) => recPlayable(r) && (!c.kid || r.kid_ok))
@@ -195,4 +270,29 @@ export function buildRows(d, o) {
   const out = rows.slice(0, ROWS_MAX - (recs.length ? 1 : 0));
   if (recs.length) out.push({ key: 'recordings', title: t('tvhome.recordings'), wide: true, cards: cap(recs.map((r) => recCard(r, t))) });
   return out;
+}
+
+/**
+ * The hero's first title (before any card has focus): the first Continue watching card, else the first card
+ * with a backdrop (rows in order), else the first with poster art, else the first card. -> card or null.
+ */
+export function heroPick(rows) {
+  const cw = rows?.[0]?.key === 'continue' ? rows[0].cards?.[0] : null;
+  if (cw?.h) return cw;
+  let art = null,
+    any = null;
+  for (const r of rows || [])
+    for (const c of r.cards || []) {
+      if (!c.h) continue;
+      if (c.h.bd) return c;
+      if (!art && c.h.art && !c.h.logo) art = c;
+      any ||= c;
+    }
+  return art || any;
+}
+/** The card of key k in rows (the hero's title after a re-read), or null. */
+export function cardOf(rows, k) {
+  if (k == null) return null;
+  for (const r of rows || []) for (const c of r.cards || []) if (c.key === k) return c;
+  return null;
 }

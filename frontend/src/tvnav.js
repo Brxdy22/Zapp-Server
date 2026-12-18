@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore, HOME_HERO } from './tvnav-core.js';
 import { P, exit as stopLive } from './player.svelte.js';
 import { V } from './vod.svelte.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
@@ -149,7 +149,11 @@ function go(el) {
   el.focus({ preventScroll: true });
   const card = el.matches?.(HOME_CARD);
   if (card) homeShow(el); // its row first (scrollLeft), then the page shows the whole row (title too)
-  ((card && el.closest('section.tvrow')) || el).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  const sec = card && el.closest('section.tvrow');
+  // Home hero buttons, or the first row (it overlaps the hero's foot): the whole hero shows first
+  const hero = (sec ? !sec.previousElementSibling : el.matches?.(HOME_HB)) && el.closest('.tvhome')?.querySelector('.thero');
+  if (hero) hero.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  (sec || el).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   fit(el); // after the scroll: where it really sits
   if (el === lastMain) lastRect = el.getBoundingClientRect(); // layout is clean here (fit read it)
 }
@@ -290,13 +294,17 @@ addEventListener('focusin', (e) => {
 // (column memory, clamped to the cards rendered), else the one under the focus; Up from the first row = search,
 // Down from search = first row, Down on the last row stays. Left / Right: card to card (Left from the first =
 // the rail, normal move); Right at the end stays. Back: a lower row -> first row -> search -> rail (back()).
+// 1.1.6 hero (.thero, a billboard between search and rows): its buttons sit between them in Up / Down (first row
+// Up = hero, hero Up = search, search Down = hero); Left / Right between its buttons, Back = search.
 // Rows scroll by an instant scrollLeft that keeps a neighbour card in view (rowScroll). Reads only the cards
 // it needs (no page-wide rect batch). Pure parts: tvnav-core home*, rowScroll, winRestore.
 const HOME_CARD = '.tvhome section.tvrow a.card[data-i]';
 const HOME_IN = '.tvhome .srch input';
+const HOME_HB = '.tvhome .thero a.hbtn'; // 1.1.6 hero buttons (Play, More info): between search and the rows
 // row index of a Home spot: -1 = search box, null = not a Home spot (search results, empty-page link...)
 function homeRi(t, rows) {
   if (t.matches?.(HOME_IN)) return -1;
+  if (t.matches?.(HOME_HB)) return HOME_HERO;
   if (!t.matches?.(HOME_CARD)) return null;
   const i = Array.prototype.indexOf.call(rows, t.closest('section.tvrow'));
   return i < 0 ? null : i;
@@ -331,17 +339,18 @@ function homeMove(t, dir) {
   const ri = homeRi(t, rows);
   if (ri === null) return false;
   if (dir === 'left' || dir === 'right') {
-    if (ri < 0) return false;
-    const k = t.parentElement.children;
-    const j = homeSide(+t.getAttribute('data-i'), k.length, dir);
+    if (ri === -1) return false;
+    const k = t.parentElement.children; // hero: its buttons box holds only the buttons
+    const j = homeSide(ri === HOME_HERO ? Array.prototype.indexOf.call(k, t) : +t.getAttribute('data-i'), k.length, dir);
     if (j === null) return false;
     if (j !== 'stay' && k[j]) go(k[j]);
     return true;
   }
-  const v = homeVert(ri, rows.length, dir);
+  const hb = home.querySelector(HOME_HB);
+  const v = homeVert(ri, rows.length, dir, !!hb);
   if (v === null) return false;
   if (v === 'stay') return true;
-  const el = v === 'search' ? home.querySelector(HOME_IN) : homeCard(rows[v], ri < 0 ? null : t);
+  const el = v === 'search' ? home.querySelector(HOME_IN) : v === 'hero' ? hb : homeCard(rows[v], ri < 0 ? null : t);
   if (!el) return false;
   go(el);
   return true;

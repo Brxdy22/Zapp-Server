@@ -1,18 +1,25 @@
 <script>
-  // Phase 2 TV Home (TV only; desktop keeps the Dashboard). Search on top (CatSearch), then up to ROWS_MAX rows:
-  // Continue watching, Live now, Recently added movies / series, My list, the profile's tvRows groups, Recordings
-  // (only with something to play). No billboard. Row data and order: homerows.js (pure, tested).
-  // DOM contract (tvnav / other chunks rely on it): root .tvhome, search first in the DOM, each row
-  // section.tvrow[data-row=<key>], cards are plain links (OK = their href) in a [data-nav-list] box, the first
-  // card is [data-nav-first] (initial focus: OK plays at once, Up = search).
+  // Phase 2 TV Home (TV only; desktop keeps the Dashboard), Apple TV style (1.1.6): a small search pill top
+  // right (CatSearch), a full-width hero billboard (backdrop fading into the page, title, one meta line, synopsis
+  // when the rows carry one, Play + More info), then up to ROWS_MAX rows overlapping the hero's foot: Continue
+  // watching, Live now, Recently added movies / series, My list, the profile's tvRows groups, Recordings (only
+  // with something to play). Row + hero data and order: homerows.js (pure, tested; each card carries its hero h).
+  // Hero: the first Continue watching card (else the first with a backdrop), then the focused card, 250 ms after
+  // the focus settles (one timer). Its backdrop (the card's 1280 px file) is decoded off screen first, then fades
+  // in over the old one (opacity on one layer, old layer dropped at the end); no backdrop = a gradient + the
+  // poster / logo. No extra reads: only what the row answers carry. No video, no autoplay.
+  // DOM contract (tvnav / other chunks rely on it): root .tvhome, search first in the DOM, then the hero
+  // (.thero, buttons a.hbtn), each row section.tvrow[data-row=<key>], cards are plain links (OK = their href) in
+  // a [data-nav-list] box, the first card is [data-nav-first] (initial focus: OK plays at once, Up = hero
+  // buttons, Up again = search).
   // Snappy: one read per source on open (all in parallel, server-cached, one state write); again only on a
   // Continue watching change, a player close, a tab return after a minute, or the rows' own wake time (next
   // programme end / game start). Rows render a window of cards that grows as the focus nears its end; fixed
   // card boxes (no shift), lazy images, rows skip layout off screen (content-visibility). No timers per card.
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import CatSearch from './CatSearch.svelte';
   import { t, need } from './i18n.svelte.js';
-  import { buildRows, sourcesOf, watchFromResume } from './homerows.js';
+  import { buildRows, sourcesOf, watchFromResume, heroPick, cardOf } from './homerows.js';
   import { kidOf } from './profiles.svelte.js';
   import { CW, isGone, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
   import { V, play } from './vod.svelte.js';
@@ -28,6 +35,7 @@
   const WAKE_MAX = 15 * 60000;
   const WIN0 = 8; // cards rendered per row at first
   const WIN_STEP = 6;
+  const HERO_MS = 250; // the hero follows the focus once it settles
 
   let d = $state.raw(null); // {tv, watch, movies, series, mylist, recs}
   let at = $state(Date.now() / 1000); // live progress clock (set per read, never ticks)
@@ -83,6 +91,8 @@
     return () => {
       ctl?.abort();
       clearTimeout(wakeT);
+      clearTimeout(heroT);
+      hseq++; // a backdrop still decoding lands nowhere
       document.removeEventListener('visibilitychange', vis);
     };
   });
@@ -118,6 +128,62 @@
     CW.n; // a hide shows at once (isGone)
     return d ? buildRows(d, { kid: KID, t, full: okFull(), at, gone }) : [];
   });
+  // ---------- hero ----------
+  let hc = $state.raw(null); // the hero's card (its h)
+  let ly = $state.raw([]); // backdrop layers, newest last (two only while the new one fades in)
+  let heroT = null;
+  let hseq = 0;
+  const still = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function setHero(c) {
+    if (!c?.h) return;
+    hc = c;
+    const h = c.h;
+    const k = h.bd || `a:${h.art || ''}`;
+    if (ly.length && ly[ly.length - 1].k === k) return; // same picture: text only
+    const n = ++hseq;
+    const put = (bd) => {
+      if (n !== hseq) return; // a newer hero came first
+      const L = { k, n, bd, art: bd ? null : h.art, logo: h.logo };
+      ly = ly.length && !still() ? [ly[ly.length - 1], L] : [L];
+    };
+    if (!h.bd) return put(null);
+    // decode off screen first (the same request the <img> then reuses): the fade never shows a half image
+    const im = new Image();
+    im.decoding = 'async';
+    im.src = h.bd;
+    if (im.decode) im.decode().then(() => put(h.bd), () => put(null));
+    else (im.onload = () => put(h.bd)), (im.onerror = () => put(null));
+  }
+  // first rows / a re-read: keep the hero's title when it is still there (fresh data), else pick again
+  $effect(() => {
+    const rs = rows;
+    untrack(() => {
+      if (!rs.length) return void ((hc = null), (ly = []));
+      setHero((hc && cardOf(rs, hc.key)) || heroPick(rs));
+    });
+  });
+  // a card took the focus: its title once the focus settles (one timer, no read)
+  function heroFocus(e) {
+    const a = e.target?.closest?.('a.card[data-i]');
+    const key = a?.closest('section.tvrow')?.getAttribute('data-row');
+    if (key == null) return;
+    clearTimeout(heroT);
+    heroT = setTimeout(() => setHero(rows.find((r) => r.key === key)?.cards[+a.getAttribute('data-i')]), HERO_MS);
+  }
+  const dropOld = (L) => () => ly.length > 1 && ly[ly.length - 1] === L && (ly = [L]);
+  // Play: a title plays / resumes at once (the player reads its saved spot), a recording through playRec, a
+  // channel / series page by its href
+  function heroPlay(e) {
+    const p = hc?.h?.play;
+    if (!p) return;
+    if (p.rec) {
+      if (playRec(p.rec)) e.preventDefault();
+    } else if (p.kind) {
+      e.preventDefault();
+      play(p.kind, p.id);
+    }
+  }
+
   const shownOf = (r) => Math.min(r.cards.length, win[r.key] || WIN0);
   // focus near the end of the rendered window: render the next cards (one state write per step)
   function grow(r, e) {
@@ -166,8 +232,43 @@
 </script>
 
 <!-- data-nav-wait: tvnav's route focus restore waits for the rows (not the search box while they load) -->
-<div class="tvhome" bind:this={root} data-nav-wait={d ? undefined : ''}>
+<div class="tvhome" class:hashero={!!hc} bind:this={root} data-nav-wait={d ? undefined : ''}>
   <div class="srch"><CatSearch /></div>
+  {#if hc}
+    {@const h = hc.h}
+    <section class="thero" aria-label={h.name}>
+      <div class="bg" aria-hidden="true">
+        {#each ly as l (l.n)}
+          <div class="ly" onanimationend={dropOld(l)}>
+            {#if l.bd}
+              <img class="bd" src={l.bd} alt="" decoding="async" />
+            {:else if l.art}
+              <img class="side" class:lg={l.logo} src={l.art} alt="" decoding="async" onerror={hide} />
+            {/if}
+          </div>
+        {/each}
+        <div class="shade"></div>
+      </div>
+      <div class="hx">
+        <h2 class="ht">{h.name}</h2>
+        {#if h.meta.length}<p class="meta">{h.meta.join(' · ')}</p>{/if}
+        {#if h.prog != null}<div class="hp"><div style:transform={`scaleX(${h.prog})`}></div></div>{/if}
+        {#if h.ov}<p class="ov">{h.ov}</p>{/if}
+        <div class="hbtns">
+          {#if h.play.href}
+            <a class="hbtn" href={h.play.href} onclick={heroPlay}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>{h.play.label}
+            </a>
+          {/if}
+          {#if h.info}
+            <a class="hbtn" href={h.info}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2zm0-8h-2V7h2z" /></svg>{t('tvhome.more')}
+            </a>
+          {/if}
+        </div>
+      </div>
+    </section>
+  {/if}
   {#if d && !rows.length}
     <div class="empty">
       <p>{t('tvhome.empty')}</p>
@@ -176,11 +277,12 @@
   {:else if !d}
     <!-- quiet, static placeholder (no shimmer); fades in only when the read is slow, so a fast open never flashes -->
     <div class="wait" aria-busy="true" aria-label={t('tvhome.loading')}>
+      <span class="wh"></span>
       <span class="wt"></span>
       <div class="wr"><span></span><span></span><span></span><span></span><span></span></div>
     </div>
   {/if}
-  <div class="rows" data-nav-list>
+  <div class="rows" data-nav-list onfocusin={heroFocus}>
     {#each rows as r, ri (r.key)}
       <section class="tvrow" class:wide={r.wide} data-row={r.key} aria-label={r.title}>
         <h2>{r.title}</h2>
@@ -221,41 +323,208 @@
 <style>
   /* Old WebView safe (Fire TV 118): no :has, inset, aspect-ratio or container queries; fixed card boxes in rem
      (TV text size scales them, so the 2:3 / 16:9 sizes hold), one layer per card at most (no will-change), no
-     shadows / filters / blur on cards. Focus look (ring + small scale) lives in tv.css (.tvhome rules). */
+     filters / blur anywhere. Card focus look (lift 1.08 + soft shadow) and the hero button focus live in tv.css
+     (.tvhome rules). */
   .tvhome {
+    position: relative;
     padding: 0.25rem 0 2rem;
   }
+  /* search: a small pill top right over the hero (first in the DOM); it widens while it has the focus (its
+     own box only: absolute, nothing else moves) */
   .srch {
-    max-width: 36rem;
-    margin: 0 0 0.75rem;
+    position: absolute;
+    z-index: 4;
+    top: 0;
+    right: 0;
+    width: 12rem;
   }
-  .rows {
-    display: block;
+  .srch:focus-within {
+    width: 30rem;
   }
-  .tvrow {
-    margin: 0 0 1rem;
-    content-visibility: auto;
-    contain-intrinsic-size: auto 19rem;
+  /* ---------- hero ---------- */
+  /* full width: out to main's 16 px padding (top, left, right); 60 % of the screen (style px: / zoom) */
+  .thero {
+    position: relative;
+    z-index: 0;
+    height: 25rem;
+    height: calc(60vh / var(--tvzoom, 1));
+    margin: -16px -16px 0;
+    overflow: hidden;
   }
-  .tvrow.wide {
-    contain-intrinsic-size: auto 14.5rem;
+  .bg,
+  .ly,
+  .shade {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
   }
-  h2 {
-    margin: 0 0 0.1rem;
-    padding: 0 0.1rem;
-    font-size: 1.3rem;
-    font-weight: 600;
-    line-height: 1.3;
-    letter-spacing: 0.01em;
+  /* the no-backdrop look: a calm accent wash on the page colour (also under a backdrop that is still decoding) */
+  .bg {
+    background: #15181d;
+    background: radial-gradient(ellipse at 78% 30%, color-mix(in srgb, var(--accent) 28%, var(--bg)) 0%, var(--bg) 68%);
+  }
+  /* each new picture fades in once over the old (opacity on one layer, no loop) */
+  .ly {
+    animation: tvh-in 0.4s ease-out both;
+  }
+  .bd {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    object-fit: cover;
+    object-position: 50% 20%;
+  }
+  /* poster / logo on the right when there is no backdrop */
+  .side {
+    position: absolute;
+    top: 12%;
+    right: 8%;
+    height: 68%;
+    max-width: 30%;
+    border-radius: 0.75rem;
+    object-fit: cover;
+    box-shadow: 0 1rem 2rem rgba(0, 0, 0, 0.45);
+  }
+  .side.lg {
+    top: 18%;
+    height: 44%;
+    max-width: 26%;
+    padding: 1.5rem;
+    box-sizing: border-box;
+    object-fit: contain;
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    box-shadow: none;
+  }
+  /* fade into the page: dark left for the text, the page colour at the foot under the rows */
+  .shade {
+    background:
+      linear-gradient(90deg, var(--bg) 0%, rgba(15, 17, 20, 0.75) 30%, transparent 62%),
+      linear-gradient(0deg, var(--bg) 0%, transparent 50%);
+    background:
+      linear-gradient(90deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 78%, transparent) 30%, transparent 62%),
+      linear-gradient(0deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 22%, transparent 50%);
+  }
+  .hx {
+    position: absolute;
+    left: calc(16px + 0.1rem);
+    bottom: 4.75rem; /* above the first row's overlap */
+    width: 36rem;
+    max-width: 50%;
+  }
+  .ht {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    margin: 0 0 0.35rem;
+    font-size: 2.5rem;
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -0.01em;
     color: var(--text);
   }
-  /* room on every side for the ring + the 1.04 focus scale (nothing clips, nothing shifts) */
+  .meta {
+    margin: 0 0 0.5rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 0.95rem;
+    font-weight: 500;
+    color: var(--text);
+    opacity: 0.8;
+  }
+  .hp {
+    width: 12rem;
+    height: 4px;
+    margin: 0 0 0.6rem;
+    border-radius: 2px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.25);
+  }
+  .hp > div {
+    height: 100%;
+    background: var(--text);
+    transform-origin: left;
+  }
+  .ov {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    margin: 0 0 0.9rem;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    color: var(--text);
+    opacity: 0.85;
+  }
+  .hbtns {
+    display: flex;
+    padding: 0.3rem 0 0.3rem 0.1rem; /* room for the focus scale */
+  }
+  .hbtn {
+    flex: none;
+    display: flex;
+    align-items: center;
+    margin-right: 0.85rem;
+    padding: 0.6rem 1.35rem 0.6rem 1.05rem;
+    border-radius: 0.6rem;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.16);
+    background: color-mix(in srgb, var(--text) 16%, transparent);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .hbtn svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    margin-right: 0.5rem;
+    fill: currentColor;
+  }
+  /* ---------- rows ---------- */
+  /* the rows overlap the hero's foot (Apple TV) */
+  .rows {
+    position: relative;
+    z-index: 1;
+    display: block;
+  }
+  .hashero .rows {
+    margin-top: -3.5rem;
+  }
+  .tvrow {
+    margin: 0 0 0.5rem;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 21rem;
+  }
+  .tvrow.wide {
+    contain-intrinsic-size: auto 16rem;
+  }
+  /* the rows the focus is not in step back a little (instant, no fade: one paint per row move) */
+  .rows:focus-within .tvrow:not(:focus-within) {
+    opacity: 0.6;
+  }
+  .tvrow h2 {
+    margin: 0;
+    padding: 0 0.1rem;
+    font-size: 1.45rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.005em;
+    color: var(--text);
+  }
+  /* room on every side for the 1.08 focus lift + its shadow (nothing clips, nothing shifts) */
   .sc {
     display: flex;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 0.6rem 0.5rem 0.5rem;
-    margin: 0 -0.5rem;
+    padding: 0.9rem 1.25rem 0.9rem;
+    margin: 0 -1.25rem;
     scrollbar-width: none;
   }
   .sc::-webkit-scrollbar {
@@ -264,23 +533,23 @@
   .card {
     flex: none;
     display: block;
-    width: 8.5rem;
-    margin-right: 1rem;
+    width: 9.5rem;
+    margin-right: 1.4rem;
     color: inherit;
     text-decoration: none;
   }
   .wide .card {
-    width: 15rem;
+    width: 17rem;
   }
   .art {
     position: relative;
-    height: 12.75rem; /* 2:3 */
-    border-radius: 0.5rem;
+    height: 14.25rem; /* 2:3 */
+    border-radius: 0.75rem;
     overflow: hidden;
     background: var(--hover, #22262d);
   }
   .wide .art {
-    height: 8.4375rem; /* 16:9 */
+    height: 9.5625rem; /* 16:9 */
   }
   .art img {
     position: absolute;
@@ -313,7 +582,7 @@
     justify-content: center;
     padding: 0.75rem;
     text-align: center;
-    font-size: 0.85rem;
+    font-size: 0.9rem;
     font-weight: 600;
     line-height: 1.3;
     color: var(--muted);
@@ -321,33 +590,35 @@
   }
   .pill {
     position: absolute;
-    top: 0.4rem;
-    left: 0.4rem;
-    padding: 0.05rem 0.35rem;
-    border-radius: 0.25rem;
+    top: 0.5rem;
+    left: 0.5rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 0.3rem;
     font-size: 0.65rem;
     font-weight: 700;
     letter-spacing: 0.04em;
     background: #d93a3a;
     color: #fff;
   }
-  /* thin progress line flush with the art's bottom edge */
+  /* progress line inset at the art's foot (Apple TV) */
   .pbar {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 3px;
-    background: rgba(255, 255, 255, 0.22);
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: 0.6rem;
+    height: 4px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.3);
   }
   .pbar > div {
     height: 100%;
-    background: var(--accent);
+    background: #fff;
     transform-origin: left;
   }
   .txt {
     display: block;
-    padding: 0.45rem 0.1rem 0;
+    padding: 0.5rem 0.1rem 0;
     line-height: 1.3;
   }
   .txt b,
@@ -358,17 +629,17 @@
     text-overflow: ellipsis;
   }
   .txt b {
-    font-size: 0.85rem;
-    font-weight: 500;
+    font-size: 0.9rem;
+    font-weight: 600;
     color: var(--text);
   }
   .txt small {
     margin-top: 0.1rem;
-    font-size: 0.75rem;
+    font-size: 0.78rem;
     color: var(--muted);
   }
   .empty {
-    margin: 3rem 0;
+    margin: 4rem 0 3rem;
     text-align: center;
     color: var(--muted);
   }
@@ -378,8 +649,8 @@
   }
   .empty a {
     display: inline-block;
-    padding: 0.5rem 1.25rem;
-    border-radius: 999px;
+    padding: 0.55rem 1.4rem;
+    border-radius: 0.6rem;
     background: var(--hover, #22262d);
     color: var(--text);
     text-decoration: none;
@@ -387,15 +658,21 @@
   }
   /* loading: static blocks, hidden for the first 0.6 s (one opacity step, no loop) */
   .wait {
-    padding: 0.6rem 0 0;
     opacity: 0;
     animation: tvh-in 0.3s ease 0.6s forwards;
+  }
+  .wh {
+    display: block;
+    height: 21rem;
+    height: calc(60vh / var(--tvzoom, 1) - 3.5rem - 16px);
+    margin: -16px -16px 0;
+    background: var(--surface, #181b20);
   }
   .wt {
     display: block;
     width: 11rem;
-    height: 1.1rem;
-    margin: 0 0 1rem;
+    height: 1.3rem;
+    margin: 1rem 0 1rem;
     border-radius: 0.3rem;
     background: var(--hover, #22262d);
   }
@@ -405,19 +682,23 @@
   }
   .wr span {
     flex: none;
-    width: 15rem;
-    height: 8.4375rem;
-    margin-right: 1rem;
-    border-radius: 0.5rem;
+    width: 17rem;
+    height: 9.5625rem;
+    margin-right: 1.4rem;
+    border-radius: 0.75rem;
     background: var(--surface, #181b20);
   }
   @keyframes tvh-in {
+    from {
+      opacity: 0;
+    }
     to {
       opacity: 1;
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .wait {
+    .wait,
+    .ly {
       animation: none;
       opacity: 1;
     }

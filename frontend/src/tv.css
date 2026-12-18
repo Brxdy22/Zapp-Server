@@ -496,47 +496,66 @@ html.tv .hero {
   --vh: calc(1dvh / var(--tvzoom, 1));
 }
 
-/* TV Home (TvHome.svelte, 1.1.5): all rules scoped to .tvhome. Focus = the 3 px accent ring (above) + a small
-   scale of the art only (transform: compositor, no layout shift; the rows' padding leaves room). No shadow,
-   no will-change. At a clipped row edge (.tvin) the ring goes inside and the art does not scale. */
+/* TV Home (TvHome.svelte, 1.1.6 Apple TV style): all rules scoped to .tvhome. Card focus = the art lifts
+   (scale 1.08: transform, compositor, no layout shift; the rows' padding leaves room) with a soft shadow and a
+   thin light edge instead of the accent ring. No will-change, no filter. At a clipped row edge (.tvin) the
+   ring goes inside and the art does not scale. */
 html.tv .tvhome .lift-art {
-  transition: transform 0.12s ease-out;
+  transition: transform 0.14s ease-out;
 }
 html.tv .tvhome .lift:focus-visible .lift-art {
-  transform: scale(1.04);
+  transform: scale(1.08);
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.85),
+    0 0.7rem 1.4rem rgba(0, 0, 0, 0.5);
 }
 html.tv .tvhome .lift.tvin:focus-visible .lift-art {
   transform: none;
+  box-shadow: none;
 }
 html.tv .tvhome .lift:focus-visible .txt b {
   color: var(--text);
-  font-weight: 600;
+}
+/* hero buttons: translucent at rest, solid (text colour) with a small lift when focused; no ring */
+html.tv .tvhome .thero .hbtn {
+  transition: transform 0.14s ease-out;
+}
+html.tv .tvhome .thero .hbtn:focus-visible {
+  outline: none;
+  background: var(--text);
+  color: var(--bg);
+  transform: scale(1.06);
 }
 @media (prefers-reduced-motion: reduce) {
-  html.tv .tvhome .lift-art {
+  html.tv .tvhome .lift-art,
+  html.tv .tvhome .thero .hbtn {
     transition: none;
   }
   html.tv .tvhome .lift:focus-visible .lift-art {
     transform: none;
   }
 }
-/* Home search: a calm, larger pill at the top (beats CatSearch's scoped desktop size) */
+/* Home search: a small pill top right over the hero (beats CatSearch's scoped desktop size) */
 html.tv .tvhome .srch .cs {
   max-width: none;
   margin: 0;
 }
 html.tv .tvhome .srch .cs .ico {
-  left: 0.9rem;
-  width: 1.1rem;
-  height: 1.1rem;
+  left: 0.85rem;
+  width: 1rem;
+  height: 1rem;
+  fill: var(--text);
+  opacity: 0.8;
 }
 html.tv .tvhome .srch .cs input {
-  padding: 0.6rem 1rem 0.6rem 2.6rem;
-  border: 1px solid transparent;
-  background: var(--surface);
-  font-size: 1rem;
+  padding: 0.45rem 0.9rem 0.45rem 2.3rem;
+  border: 2px solid transparent;
+  background: rgba(0, 0, 0, 0.45);
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  font-size: 0.9rem;
 }
 html.tv .tvhome .srch .cs input:focus {
-  border-color: var(--accent);
+  border-color: var(--text);
+  background: var(--surface);
   box-shadow: none;
 }

@@ -2,6 +2,12 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.5-dev3 (2026-12-18)
+
+- TV Home in Apple TV style: full-width hero billboard (Play / More info), bigger rounded cards, lift on focus, small search pill.
+- Seamless Back from full screen (needs TV app 1.4, native protocol 9): the native player moves into the mini box without restarting. Older apps keep the previous fallback.
+- TV mini player has no controls: OK or a click brings it back to full screen.
+
 ## 1.1.5-dev2 (2026-12-18)
 
 - TV Home: cleaner design (fixed card sizes, quiet focus, thin progress bar, no shimmer).

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fireTV, chMode } from './tv.js';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep, numKey, numPush, numFind, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep, numKey, numPush, numFind, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore, HOME_HERO } from './tvnav-core.js';
 import { rowStep } from './rowstep.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
@@ -395,6 +395,23 @@ test('home: Up / Down between search and rows', () => {
   assert.equal(homeVert(1, 3, 'left'), null);
 });
 
+test('home: hero buttons sit between search and the rows (1.1.6)', () => {
+  const H = HOME_HERO;
+  assert.equal(homeVert(0, 3, 'up', true), 'hero'); // first row Up = hero buttons
+  assert.equal(homeVert(H, 3, 'up', true), 'search'); // hero Up = search
+  assert.equal(homeVert(-1, 3, 'down', true), 'hero'); // search Down = hero
+  assert.equal(homeVert(H, 3, 'down', true), 0); // hero Down = first row
+  assert.equal(homeVert(H, 0, 'down', true), 'stay'); // no rows: the key is used
+  assert.equal(homeVert(H, 3, 'left', true), null);
+  assert.equal(homeVert(1, 3, 'up', true), 0); // lower rows unchanged
+  assert.equal(homeVert(-1, 3, 'up', true), null);
+  assert.equal(homeBack(H), 'search');
+  // hero buttons: Left / Right like a row (Left from the first = rail, Right at the end stays)
+  assert.equal(homeSide(0, 2, 'right'), 1);
+  assert.equal(homeSide(1, 2, 'right'), 'stay');
+  assert.equal(homeSide(0, 2, 'left'), null);
+});
+
 test('home: row entry with column memory, clamped to the rendered window', () => {
   assert.equal(homeEntry(4, 8), 4);
   assert.equal(homeEntry(11, 8), 7); // remembered past the window: last rendered
@@ -441,6 +458,7 @@ test('home: focus restore into a windowed row', () => {
   assert.equal(winRestore(2, 0, true), -1);
 });
 
+const nav0 = () => readFileSync(new URL('./tvnav.js', import.meta.url), 'utf8');
 test('home: TvHome keeps the DOM tvnav home* relies on', () => {
   const src = readFileSync(new URL('./TvHome.svelte', import.meta.url), 'utf8');
   assert.match(src, /<div class="tvhome"[^>]*data-nav-wait=\{d \? undefined : ''\}/);
@@ -448,6 +466,17 @@ test('home: TvHome keeps the DOM tvnav home* relies on', () => {
   assert.match(src, /class="sc"[^\n]*data-nav-win[^\n]*ontvwant=/);
   assert.match(src, /class="card lift"\s+href=\{c\.href\}\s+data-i=\{i\}/);
   assert.match(src, /<div class="srch"><CatSearch \/><\/div>/);
+  // search first, then the hero (buttons a.hbtn), then the rows box
+  const si = src.indexOf('<div class="srch">'),
+    hi = src.indexOf('<section class="thero"'),
+    ri = src.indexOf('<div class="rows" data-nav-list');
+  assert.ok(si > 0 && hi > si && ri > hi);
+  assert.match(src, /<a class="hbtn" href=\{h\.play\.href\}/);
+  assert.match(src, /<a class="hbtn" href=\{h\.info\}/);
+  assert.match(nav0(), /const HOME_HB = '\.tvhome \.thero a\.hbtn'/);
+  // snappy: no autoplay video / trailer, no blur or filters, no will-change on Home
+  assert.ok(!/<video|<iframe|trailer/i.test(src.slice(src.indexOf('</script>'))));
+  assert.ok(!/filter\s*:|will-change|backdrop-filter|:has\(|\binset:|aspect-ratio|@container/.test(src.slice(src.indexOf('<style>')).replace(/\/\*[\s\S]*?\*\//g, '')));
   assert.match(src, /window\.zappTV\?\.pending\?\.\(\)/);
   const nav = readFileSync(new URL('./tvnav.js', import.meta.url), 'utf8');
   assert.match(nav, /pending: \(\) => pend/);

@@ -148,6 +148,7 @@
     return () => el.removeEventListener('focusin', on);
   });
   function showBar() {
+    if (mini) return toFull(true); // dev143: the TV mini card has no controls: OK / click = full screen again
     keep();
     barFor();
     queueMicrotask(() => focus(barEl?.querySelector('.tvbtns button')));
@@ -204,8 +205,9 @@
     });
   });
   // dev125: full screen in / out, a 2nd tile: the sound tile's engine follows (native live, livegate.js)
+  // dev143: dock <-> mini card too (npVer 9: the native picture moves into the new box, no restart)
   $effect(() => {
-    if (TV) void (P.full, mvOn), untrack(natSync);
+    if (TV) void (P.full, mvOn, docked, mini), untrack(natSync);
   });
   // Full screen ends with the player (exited, nothing playing)
   $effect(() => {
@@ -246,6 +248,8 @@
   // Docked tile without native controls: a mouse click plays / pauses, a double click is full screen
   // (touch: a tap only brings up the bar). Native full screen: the browser's own handling.
   function vidClick(e, i) {
+    // dev143: web mini player (floating): a click / tap on the picture = full screen
+    if (!TV && !docked && i === P.active && T[i].ch) return fullscreen();
     if (TV || !docked || multi || i !== P.active || !T[i].ch || e.pointerType !== 'mouse') return;
     togglePlay();
   }
@@ -403,6 +407,11 @@
     return () => clearInterval(t);
   });
   const np = $derived(mini && LNOW.id === P.ch?.id ? nowOf(LNOW.list, clock) : null);
+  // dev143: no control bar on the mini card (a bar left up from the dock goes); a click / OK on it = full screen
+  $effect(() => {
+    if (mini) untrack(hideBar);
+  });
+  const miniFull = () => mini && P.ch && !P.off && toFull(true);
   let logoBad = $state(null); // logo id that failed to load
 
   const multi = $derived(!TV && docked && P.layout > 1); // TV: mvOn, MvTv.svelte
@@ -559,6 +568,7 @@
         class:sp={i === spot}
         hidden={TV ? !(mvOn ? t.ch : act) : !(docked ? i < P.layout : act)}
         onpointerdown={() => setActive(i)}
+        onclick={() => act && miniFull()}
         onkeydown={(e) => {
           if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ') && !act) {
             e.preventDefault();
@@ -673,7 +683,8 @@
   </div>
   {#if mini}
     <!-- dev142: caption strip of the TV mini card (fixed height: the video never moves when a title comes or goes) -->
-    <div class="mcap" class:barup={bar} aria-hidden="true">
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="mcap" aria-hidden="true" onclick={miniFull}>
       {#if P.ch.logo_id && logoBad !== P.ch.logo_id}<img class="mlogo" src={`/api/logo/${P.ch.logo_id}`} alt="" decoding="async" onerror={() => (logoBad = P.ch?.logo_id)} />{/if}
       <span class="mtxt"><b>{P.ch.name}</b>{#if np?.t}<small>{np.t}</small>{/if}</span>
       <span class="mlive">{tt('player.seek.live')}</span>
@@ -1182,6 +1193,29 @@
   :global(html.tv) .player.tvmini .screen:focus-visible::after {
     display: none; /* the card rings itself */
   }
+  /* dev143: no controls on the card: pointer + a lighter frame on hover, a click / OK = full screen */
+  :global(html.tv) .player.tvmini .screen,
+  :global(html.tv) .player.tvmini .mcap {
+    cursor: pointer;
+  }
+  :global(html.tv) .player.tvmini:hover::before {
+    border-color: rgba(255, 255, 255, 0.42);
+  }
+  /* dev143 native mini (html.npm, npVer 9): the app draws under the page, seen through a hole over the video
+     (nativeplay.js .nphole, radius 9). The frame turns see-through and the card colour comes from a 5 px ring
+     around the video (outer radius 14 = the frame's) and the caption strip, so the card stays opaque around the
+     picture and nothing else lets the video show through. */
+  :global(html.npm) .player.tvmini::before {
+    background: transparent;
+  }
+  :global(html.npm) .player.tvmini .screen {
+    border-radius: 9px;
+    box-shadow: 0 0 0 5px #15171c;
+  }
+  :global(html.npm) .player.tvmini .mcap {
+    background: #15171c;
+    box-shadow: -5px 0 0 #15171c, 5px 0 0 #15171c, 0 5px 0 #15171c;
+  }
   .mcap {
     position: relative;
     display: flex;
@@ -1191,9 +1225,6 @@
     padding: 7px 4px 0;
     color: #fff;
     animation: mcap 0.22s ease-out;
-  }
-  .mcap.barup {
-    visibility: hidden; /* the control bar (TvBar) sits over it */
   }
   .mlogo {
     flex: none;

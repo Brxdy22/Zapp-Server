@@ -14,13 +14,18 @@ import { DV } from './dvr.svelte.js';
 import { need } from './i18n.svelte.js';
 import { liveTarget } from './liveseek.js';
 import { liveOpen, natWin, errAct, reopen } from './livenp.js';
+import { rectLive } from './livegate.js';
+import { rectScale } from './tv.js';
 
 let X = null; // player.svelte.js internals: { R, T, P, NWEB, vid, playIn, unslow, reasonText, STALL_MS }
 const F = []; // facade per tile, made on its first native start and kept (warm: zaps and reopens reuse it)
 const NF = []; // a native frame played on this channel session (errAct first rule)
 const ENG = []; // engine errors after the first frame on this channel session (the 2nd -> web)
 // the live player's box under the app's picture: transparent, its (empty) <video> hidden; nativeplay.js adds the rest
-const STYLE = 'html.np .player.tvfs,html.np .player.tvfs .tiles,html.np .player.tvfs .screen{background:transparent!important}html.np .player.tvfs video{visibility:hidden}';
+// dev143 (html.npm): the same for the dock / mini card box (the app draws into the box under the page's hole)
+const STYLE =
+  'html.np .player.tvfs,html.np .player.tvfs .tiles,html.np .player.tvfs .screen{background:transparent!important}html.np .player.tvfs video{visibility:hidden}' +
+  'html.npm .player,html.npm .player .tiles,html.npm .player .screen{background:transparent!important}html.npm .player video{visibility:hidden}';
 let styled = false;
 let toastN = 0;
 
@@ -95,8 +100,52 @@ export function start(i, ch, rebuild) {
     styled = true;
   }
   const o = liveOpen({ cid: ch.id, v: X.vid(i), s: r.sid, q: liveQuery(ch.id), lat: LATENCY[S.liveLatency] ?? LATENCY.normal, night: nightPref(), av: avPref(), ao: AO.on, title: ch.name || '', aspect: aspNative(npVer()) ? aspectOf(`ch:${ch.id}`) : undefined });
+  place(i); // dev143: the box (or full screen) goes with the open
   if (f.open(o)) f.play();
   T[i].blocked = false;
+}
+
+// ---------- dev143: native mini player (npVer 9 rect) ----------
+// Out of full screen the app draws into the tile's video box (dock / TV mini card); the box is measured once per
+// change (full screen in / out, dock <-> side spot, zap) and again only when it resizes (ResizeObserver on the
+// <video>, window resize), debounced: no per-frame work, one layout read per settle.
+let ro = null;
+let roT = 0;
+let roOn = -1; // tile watched (-1 none)
+const later = () => {
+  clearTimeout(roT);
+  roT = setTimeout(() => roOn >= 0 && place(roOn), 120);
+};
+function watch(i) {
+  if (roOn === i) return;
+  unwatch();
+  roOn = i;
+  addEventListener('resize', later);
+  if (typeof ResizeObserver === 'function') (ro = new ResizeObserver(later)).observe(X.R[i].video);
+}
+function unwatch() {
+  if (roOn < 0) return;
+  roOn = -1;
+  clearTimeout(roT);
+  removeEventListener('resize', later);
+  ro?.disconnect();
+  ro = null;
+}
+
+/** Tile i's native picture follows the page: full screen, or the box of its <video> (npVer 9 only). A box not laid
+ * out yet (zero size) keeps the last one; the ResizeObserver brings the real one. */
+export function place(i) {
+  const { R, P } = X;
+  const f = R[i]?.nv;
+  if (!f || !rectLive(window.ZappApp)) return;
+  if (P.full) {
+    unwatch();
+    return f.view(null);
+  }
+  const v = R[i].video;
+  const r = v?.getBoundingClientRect();
+  f.view(r, rectScale(), innerWidth, innerHeight, v?.closest?.('.tvmini') ? 9 : 6);
+  watch(i);
 }
 
 /** Leave native on tile i (full screen left, multiview, captions, stop): the app stops; r.cur stays registered. */
@@ -106,6 +155,7 @@ export function off(i) {
   if (!f) return;
   r.nv = null;
   unstall(i);
+  if (roOn === i) unwatch();
   f.stop();
 }
 

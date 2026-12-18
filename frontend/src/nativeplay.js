@@ -19,6 +19,10 @@
 // (dv | hdr10 | hlg | sdr | tonemap | '' unknown) for the toolbox HDR row; nothing sent to the app.
 // dev125 (APK 0.9.0 = npVer 7): live too (livenative.js): open.live / latency /
 // latencyMax, pos.edge (the live point in the window, -1 on VOD) and goLive() = {cmd:'live'}.
+// dev143 (APK npVer 9 = livegate.js NP_RECT): the app moves / resizes its picture without stopping it:
+// {cmd:'rect', x, y, w, h, vw, vh} = draw into that box (screen CSS px of a vw x vh viewport, rounded outwards);
+// {cmd:'rect', x:0, y:0, w:0, h:0} = the whole screen again (w / h <= 0); the app keeps it across opens, a stop clears it. view() sends it; the page then shows (html.npm)
+// with a hole over the box (a fixed element outside the zoomed <body>, the page colour as its huge shadow).
 import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
 import { clampAv } from './avoffset.js';
@@ -75,7 +79,8 @@ export const useNative = (o) => !engineWhy(o);
 export const fxNative = (ver) => ver >= 4;
 /** npVer 5: the app matches the TV refresh rate to open.fps. */
 export const afrNative = (ver) => ver >= 5;
-/** npVer 8 (APK not built yet, caption style contract): the app styles its SubtitleView from open.sub. */
+/** Caption style contract: open.sub goes to npVer 8+ apps (unknown field, ignored there); the app styling its
+ * SubtitleView from it is not built yet: reserved for npVer 10 (9 = dev143 rect, livegate.js NP_RECT). */
 export const subNative = (ver) => ver >= 8;
 /** dev132: npVer 8 (APK 0.9.4): the app draws the picture shape itself (open.aspect + cmd aspect {m}, VOD + live).
  * Older apps answer an unknown command with an error: they never get either. */
@@ -85,6 +90,19 @@ export const aspOf = (m) => (SHAPES.includes(m) ? m : 'fit');
 /** open.sub: {size: s|m|l|xl, bg: bool} from Settings > Player (bad values: m / true). */
 export const subOf = (o) => ({ size: ['s', 'm', 'l', 'xl'].includes(o?.size) ? o.size : 'm', bg: o?.bg !== false });
 /** open.fps: probe frame rate 1 < fps <= 200, 3 decimals; else null (the app then reads the stream). */
+/** dev143: the box rect (getBoundingClientRect, rect px) -> {x, y, w, h, vw, vh} in screen CSS px for cmd rect
+ * (k = tv.js rectScale(); x / y floored, right / bottom ceiled: the picture never shows a seam inside the page's
+ * hole), clamped to the vw x vh viewport; null = no usable box (hidden, zero size). */
+export function boxOf(r, k = 1, vw = 0, vh = 0) {
+  if (!r || !(r.width > 0) || !(r.height > 0) || !(k > 0)) return null;
+  const W = vw > 0 ? Math.round(vw) : Infinity, H = vh > 0 ? Math.round(vh) : Infinity;
+  const x = Math.max(0, Math.floor(r.left * k)), y = Math.max(0, Math.floor(r.top * k));
+  const x2 = Math.min(W, Math.ceil((r.left + r.width) * k)), y2 = Math.min(H, Math.ceil((r.top + r.height) * k));
+  if (!(x2 > x) || !(y2 > y)) return null;
+  return { x, y, w: x2 - x, h: y2 - y, vw: W === Infinity ? 0 : W, vh: H === Infinity ? 0 : H };
+}
+const boxKey = (b) => (b ? `${b.x},${b.y},${b.w},${b.h},${b.vw},${b.vh}` : 'full');
+
 export const fpsOf = (f) => (Number.isFinite(+f) && f !== null && +f > 1 && +f <= 200 ? Math.round(+f * 1000) / 1000 : null);
 
 // ---------- track mapping (pure) ----------
@@ -176,6 +194,8 @@ const STYLE =
   'html.np,html.np body,html.np .vp.full,html.np .vp.full .stage{background:transparent!important}' +
   'html.np .app,html.np .vp.full video{visibility:hidden}' +
   '.npsub{position:absolute;left:4%;right:4%;bottom:7%;text-align:center;pointer-events:none;white-space:pre-line;line-height:1.3;font-size:5vh}' +
+  'html.npm,html.npm body{background:transparent!important}' +
+  '.nphole{position:fixed;z-index:-1;pointer-events:none;display:none;box-shadow:0 0 0 200vmax var(--bg,#0f1114)}html.npm .nphole{display:block}' +
   '.npsub span{background:rgba(0,0,0,.6);color:#fff;padding:0 .3em;-webkit-box-decoration-break:clone;box-decoration-break:clone}';
 let styled = false;
 let live = null; // the facade the app's events go to (one native player at a time)
@@ -268,6 +288,11 @@ export class NativeVideo extends EventTarget {
   #gone = false; // the app stopped native play by itself (Home, sleep): play() opens again at the spot
   #first = false;
   #sub = null; // SubLayer (sidecar / online subtitles), made by subfeed.js through addTextTrack
+  #box = null; // dev143: where the app draws (view()): null = full screen, else the cmd rect box
+  #hole = null; // its exact screen px {l, t, w, h} (the page's hole)
+  #vk = ''; // last rect sent (key)
+  #rv = false; // view() used: this app takes rect (npVer 9)
+  #holeEl = null;
   #last = {}; // last audio / text index asked of the app (open or pick): each value sent once
   #vo = false; // video off (audio only)
   id = 0;
@@ -418,14 +443,59 @@ export class NativeVideo extends EventTarget {
         d.head.appendChild(s);
         styled = true;
       }
-      d.documentElement.classList.add('np');
+      this.#cls(true);
     }
     return this.#reopen();
   }
   #reopen() {
+    // dev143: the box (or full screen) first, then the open: the app keeps a rect across opens but a stop / its own
+    // end clears it, so it is sent again with every open (one cheap call; the app opens straight into the box)
+    if (this.#rv && !this.#rect(true)) return false;
     const ok = this.#send('open', this.#open);
     if (ok && this.#vo) this.#send('video', { off: true });
     return ok;
+  }
+  #rect(force = false) {
+    const k = boxKey(this.#box);
+    if (k === this.#vk && !force) return true;
+    this.#vk = k;
+    return this.#send('rect', this.#box ? { ...this.#box } : { x: 0, y: 0, w: 0, h: 0 });
+  }
+  /** html.np (full screen: the page transparent, hidden) or html.npm (box: the page shows, a hole over the box). */
+  #cls(on) {
+    const c = this.#doc?.documentElement?.classList;
+    if (!c) return;
+    const m = on && !!this.#box;
+    if (on && !m) c.add('np');
+    else c.remove('np');
+    if (m) c.add('npm');
+    else c.remove('npm');
+    const h = this.#hole;
+    if (m && h && this.#doc.createElement) {
+      const e = (this.#holeEl ||= this.#doc.createElement('i'));
+      if (e.style) e.style.cssText = `left:${h.l}px;top:${h.t}px;width:${h.w}px;height:${h.h}px;border-radius:${h.r}px`;
+      if (e.className !== 'nphole') e.className = 'nphole';
+      if (!e.isConnected) this.#doc.documentElement.appendChild?.(e); // outside the zoomed <body>: screen px
+    }
+  }
+  /** dev143 (npVer 9): r = the video box (getBoundingClientRect) -> the app draws there and the page shows again with
+   * a hole over it; r null = full screen again. k = rectScale, vw / vh = the viewport (screen CSS px). Nothing
+   * stops or reopens; the rect goes out only when it changed (or with the next open). false = no usable box.
+   * rad: the hole's corner radius (style px; the page colour covers the picture's corners: SurfaceView is square). */
+  view(r, k = 1, vw = 0, vh = 0, rad = 0) {
+    this.#rv = true;
+    const b = r ? boxOf(r, k, vw, vh) : null;
+    if (r && !b) return false;
+    this.#box = b;
+    this.#hole = r ? { l: r.left * k, t: r.top * k, w: r.width * k, h: r.height * k, r: Math.max(0, rad * k) } : null;
+    if (!this.#c || this.#gone) return true; // goes with the next open / reopen
+    this.#rect();
+    this.#cls(true);
+    return true;
+  }
+  /** The box the app draws into now (null = full screen). */
+  get box() {
+    return this.#box;
   }
 
   /** The app's event (JSON string; an object is accepted too). */
@@ -525,7 +595,7 @@ export class NativeVideo extends EventTarget {
         c.run = false;
         if (e.why === 'off') return this.#fail({ code: 'disabled', first: !this.#first });
         this.#gone = true;
-        this.#doc?.documentElement.classList.remove('np'); // the app made the page opaque again
+        this.#cls(false); // the app made the page opaque again
         if (this.paused) return;
         this.paused = true;
         this.#awake(false);
@@ -600,7 +670,7 @@ export class NativeVideo extends EventTarget {
       this.#first = false;
       this.#open = { ...this.#open, startMs: Math.round(c.pos), id: (this.id = ++seq) };
       live = this;
-      this.#doc?.documentElement.classList.add('np');
+      this.#cls(true);
       this.#reopen();
     } else this.#send('play');
     return Promise.resolve();
@@ -628,6 +698,6 @@ export class NativeVideo extends EventTarget {
     this.#sub?.kill();
     this.paused = true;
     this.#awake(false);
-    this.#doc?.documentElement.classList.remove('np');
+    this.#cls(false);
   }
 }

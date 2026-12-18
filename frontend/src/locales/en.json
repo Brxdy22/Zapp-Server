@@ -2485,6 +2485,18 @@
     "untitled": "Untitled",
     "empty": "Nothing here yet.",
     "openLive": "Open Live TV",
-    "loading": "Loading Home"
+    "loading": "Loading Home",
+    "play": "Play",
+    "resume": "Resume",
+    "playNext": "Play next episode",
+    "episodes": "Episodes",
+    "more": "More info",
+    "watchLive": "Watch live",
+    "upNext": "Up next: {title}",
+    "kMovie": "Movie",
+    "kSeries": "Series",
+    "kLive": "Live",
+    "kRec": "Recording",
+    "epsN": "{n} episodes"
   }
 }
