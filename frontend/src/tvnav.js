@@ -7,7 +7,7 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore, HOME_HERO } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore, HOME_HERO, rowPick } from './tvnav-core.js';
 import { P, exit as stopLive } from './player.svelte.js';
 import { V } from './vod.svelte.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
@@ -276,11 +276,11 @@ function rowEntry(el, t, dir) {
   const row = el.closest?.('[data-nav-row]');
   if (!row || row.contains(t)) return el;
   const last = row._navLast;
-  if (last?.isConnected && row.contains(last) && shown(last)) return last;
   const on = row.querySelector('.on, [aria-current="page"], [aria-pressed="true"]');
-  if (on && shown(on)) return on;
-  for (const c of row.querySelectorAll(SEL)) if ((c.tabIndex >= 0 || c.hasAttribute('data-nav')) && shown(c)) return c;
-  return el;
+  let first = null;
+  for (const c of row.querySelectorAll(SEL)) if ((c.tabIndex >= 0 || c.hasAttribute('data-nav')) && shown(c) && (first = c)) break;
+  const ok = (x) => (x?.isConnected && row.contains(x) && shown(x) ? x : null);
+  return rowPick({ last: ok(last), on: on && shown(on) ? on : null, first, fromPlayer: !!t?.closest?.('.player') }) || el;
 }
 addEventListener('focusin', (e) => {
   const r = e.target?.closest?.('[data-nav-row]');

@@ -127,6 +127,17 @@ export function holdKind(el) {
 }
 
 /**
+ * dev144: which chip a chip row ([data-nav-row]) entered from outside by Up / Down lands on: the one last focused
+ * in it, else the selected one, else the first. From a player box (Live dock, mini card) the selected one wins
+ * over the memory (Down from the dock: the day shown, a known spot, not the last pill passed by).
+ * Args: chips or null (shown ones only). -> chip or null.
+ */
+export function rowPick({ last = null, on = null, first = null, fromPlayer = false }) {
+  if (fromPlayer && on) return on;
+  return last || on || first;
+}
+
+/**
  * OK (Enter) presses on a TV remote. A held OK reaches the page as more keydowns before the keyup, often with
  * e.repeat false (Sony WebView 157: keydown, keydown, keyup), so "held" is tracked here. One OK = one action:
  * every keydown after the first, until the keyup, is swallowed (a held OK on a menu button never fires the

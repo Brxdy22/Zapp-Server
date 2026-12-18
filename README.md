@@ -4,7 +4,7 @@ Zapp is a self-hosted web player for [Dispatcharr](https://github.com/Dispatchar
 
 It runs as one small container. The backend is Python (Starlette) with SQLite and starts ffmpeg when it needs it. The frontend is Svelte 5 with hls.js. Zapp only talks to your Dispatcharr server and, if you turn them on, a few metadata services (see [Network](#network)).
 
-Version 1.1.5-dev3. Author: Brxdy22. Licence: MIT.
+Version 1.1.5-dev4. Author: Brxdy22. Licence: MIT.
 
 ## Screenshots
 

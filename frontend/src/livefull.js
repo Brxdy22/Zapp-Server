@@ -26,3 +26,10 @@ export function nowOf(list, t) {
   for (const p of list || []) if (p.s <= t && t < p.e) return { t: p.t || '', f: Math.min(1, Math.max(0, (t - p.s) / (p.e - p.s))) };
   return null;
 }
+
+/** dev144: a short OK (tvok keyup / Enter) on the TV live box. Out of full screen (Live page dock, mini card on other
+ * pages, multiview too) = 'full' (no control bar on the box, the native picture just takes the full rect); in full
+ * screen or with focus on the bar = 'pass' (the full-screen OK: channel list / bar button / multiview grid). */
+export function boxOk({ full = false, onBar = false } = {}) {
+  return full || onBar ? 'pass' : 'full';
+}

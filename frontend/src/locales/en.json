@@ -1284,6 +1284,7 @@
   "guide": {
     "hintTv": "OK to watch · Hold OK for options",
     "hintPick": "OK adds it to multiview",
+    "hintNav": "Hold ▲▼ to page · Today = top, now",
     "hintWeb": "Double-click to watch · Right-click for options",
     "leftShort": "{t} left",
     "inShort": "in {t}",

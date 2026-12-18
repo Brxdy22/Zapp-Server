@@ -44,6 +44,7 @@
   import { progState, shortDur, firstLine } from './guideinfo.js';
   import { progParser, trimToday, stickX } from './guideparse.js';
   import { descStore } from './guidedesc.js';
+  import { colTime, vStep, vKey, pageDue } from './guidenav.js';
   const guideDef = () => (innerHeight / zoom()) * 0.32;
   // TV: dock size fixed (no resize bar), the guide keeps the rest of the screen
   const dockH = $derived(TV ? guideDef() : (P.dockH ?? guideDef()));
@@ -661,15 +662,20 @@
     });
   });
 
-  // TV double-tap Back (tvnav.js 'tvtop'): first channel row, top of the list, time back to now
-  function toTop() {
+  // TV double-tap Back (tvnav.js 'tvtop'), a held Up on the first row, OK on the Today pill: first channel row,
+  // top of the list, time back to now. dev144: the ring on the programme airing now (was the channel column); a
+  // later day shown: the Today rows come a tick later, the ring follows them.
+  function toTop(grid = false) {
     if (!rows.length) return;
     showToday();
-    sel = { r: 0, p: -1 };
+    const at = () => rows[0] && (sel = { r: 0, p: TV && rows[0].progs.length ? nowIndex(rows[0].progs, now) : -1 });
+    at();
     pin = rows[0].ch.id;
     follow = true;
     if (gridEl) gridEl.scrollTop = 0;
     if (gridEl && win) applyFollow();
+    tick().then(at);
+    if (grid) gridEl?.focus({ preventScroll: true });
   }
 
   function jumpNow() {
@@ -1015,14 +1021,33 @@
   // TV: one grid move per frame. A held D-pad repeats faster than a TV paints the guide; every repeat used
   // to queue a move + render, so the ring lagged and kept going after the key was let go.
   let moving = false;
+  // dev144: held = e.repeat, or a 2nd keydown of the same key before its keyup (Sony WebView sends no repeat flag);
+  // keyup / blur clears it. col = the time column Up / Down keep ({r, p, t}: valid while sel is still that cell).
+  let downK = '',
+    pageT = -1e9,
+    col = null;
+  const keyUp = () => (downK = '');
+  const viewT = () => (win ? win.s + ((gridEl?.scrollLeft ?? 0) / PX) * MIN : now); // time at the view's left edge
   function onKey(e) {
-    if (TV && moving && e.repeat && e.key.startsWith('Arrow')) return e.preventDefault();
+    const held = TV && (e.repeat || downK === e.key);
+    downK = e.key;
+    if (TV && moving && held && e.key.startsWith('Arrow')) return e.preventDefault();
     const row = rows[sel.r];
     if (!row) return;
     let { r, p } = sel;
-    // TV: Left from the channel column and Up from the first row leave the grid (tvnav.js: rail, filters)
-    if (TV && e.key === 'ArrowUp' && r === 0 && MV.pick && mvHook.up?.()) return e.preventDefault(); // pick banner
-    if (TV && ((e.key === 'ArrowLeft' && p < 0) || (e.key === 'ArrowUp' && r === 0))) return;
+    // TV: Left from the channel column and Up from the first row leave the grid (tvnav.js: rail, filters: day
+    // pills); a held Up stops on the first row (no fly-out), held there = first channel + Now + list top
+    if (TV && e.key === 'ArrowUp' && r === 0 && !held && MV.pick && mvHook.up?.()) return e.preventDefault(); // pick banner
+    const vk = vKey(e.key, r, held);
+    if (TV && ((e.key === 'ArrowLeft' && p < 0) || vk === 'leave')) return;
+    const vd = vk === 'leave' ? -1 : vk?.d; // web: Up on the first row stays (clamped)
+    if (vk === 'top' || (vk && Math.abs(vk.d) > 1)) {
+      // page steps / top: one per PAGE_MS while held (a TV repeat is faster than a page can be read)
+      e.preventDefault();
+      if (held && !pageDue(pageT, e.timeStamp || performance.now())) return;
+      pageT = e.timeStamp || performance.now();
+      if (vk === 'top') return toTop();
+    }
     // TV: Right from the channel lands on the first programme in view (not hours back); Left walks back
     // to the programme on now (or the first in view), then the channel, then the rail
     const x0 = TV ? (gridEl?.scrollLeft ?? 0) + 4 : -Infinity;
@@ -1037,10 +1062,11 @@
       return e.preventDefault();
     } else if (e.key === 'ArrowRight') p = Math.min(row.progs.length - 1, p + 1);
     else if (e.key === 'ArrowLeft') p = Math.max(-1, p - 1);
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      const t = Math.max(row.progs[p]?.s ?? now, win.s);
-      r = Math.min(rows.length - 1, Math.max(0, r + (e.key === 'ArrowDown' ? 1 : -1)));
-      p = p < 0 ? -1 : nowIndex(rows[r].progs, t);
+    else if (vd) {
+      // dev144: the time column stays put (was the programme start: long shows walked the ring to the left)
+      const t = p < 0 ? null : col && col.r === r && col.p === p ? col.t : colTime(row.progs[p], viewT(), now);
+      ({ r, p } = vStep(rows, sel, vd, t));
+      col = t == null ? null : { r, p, t };
     } else if (e.key === 'Enter') {
       e.preventDefault();
       return okRow(row);
@@ -1075,7 +1101,7 @@
         class:busy={loadingDay === d.day}
         aria-pressed={on}
         title={d.day >= emptyFrom ? tt('guide.dayNoData') : undefined}
-        onclick={() => (i === 0 ? jumpNow() : pickDay(d.day))}>{d.label}</button
+        onclick={() => (i === 0 ? (TV ? toTop(true) : jumpNow()) : pickDay(d.day))}>{d.label}</button
       >
     {/each}
   </div>
@@ -1100,7 +1126,7 @@
         {#if dst?.at === 'now'}
           <p class="meta prow"><span class="ibar"><i style="transform:scaleX({dst.f})"></i></span>{tt('guide.leftShort', { t: shortDur(dst.leftMin) })}</p>
         {/if}
-        {#if TV}<p class="meta small">{hint}</p>{/if}
+        {#if TV}<p class="meta small">{hint}{MV.pick ? '' : ` · ${tt('guide.hintNav')}`}</p>{/if}
         {#if descOf(shown, dgen)}<p class="desc">{descOf(shown, dgen)}</p>{/if}
         {#if !TV}<!-- TV: OK on the guide plays; one focus stop less between guide and player -->
           <button class="play" onclick={() => playRow({ ch: shown.ch })}>
@@ -1246,6 +1272,8 @@
     onpointerleave={hideTip}
     onscroll={measure}
     onkeydown={onKey}
+    onkeyup={keyUp}
+    onblur={keyUp}
     data-hold={TV ? 'ok' : undefined}
     ontvok={() => okRow(rows[sel.r])}
     ontvhold={holdSel}

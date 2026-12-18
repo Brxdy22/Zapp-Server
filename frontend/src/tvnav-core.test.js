@@ -483,6 +483,41 @@ test('home: TvHome keeps the DOM tvnav home* relies on', () => {
   assert.match(nav, /scope === document\.body && homeMove\(t, dir\)/);
 });
 
+test('home: the first card / hero focus lift fits the gutter (main clips at its left edge, by the rail)', () => {
+  const src = readFileSync(new URL('./TvHome.svelte', import.meta.url), 'utf8');
+  const st = src.slice(src.indexOf('<style>')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const rule = (sel) => st.match(new RegExp('\\n  ' + sel.replace(/\./g, '\\.') + ' \\{([^}]*)\\}'))?.[1] || '';
+  const tvg = +rule('.tvhome').match(/--tvg: ([\d.]+)rem;/)?.[1];
+  assert.ok(tvg > 0, '--tvg in rem (grows with the TV text size)');
+  // the row scroller never reaches past main's 16 px padding (that part was cut, the ring + shadow with it)
+  const sc = rule('.sc');
+  assert.match(sc, /margin: 0 -16px;/);
+  assert.match(sc, /padding: ([\d.]+)rem var\(--tvg\);/);
+  assert.match(sc, /scroll-padding: 0 var\(--tvg\);/);
+  assert.match(sc, /overflow-x: auto;/); // scrollLeft row scroll stays
+  // hero text, row titles and the first card share the gutter
+  assert.match(rule('.hx'), /left: var\(--tvg\);/);
+  assert.match(rule('.tvrow h2'), /padding: 0 0 0 calc\(var\(--tvg\) - 16px\);/);
+  // the lift's reach (tv.css): scale growth of the widest card + the shadow's sideways / top reach
+  const css = readFileSync(new URL('./tv.css', import.meta.url), 'utf8');
+  const lift = css.match(/html\.tv \.tvhome \.lift:focus-visible \.lift-art \{([^}]*)\}/)[1];
+  const k = +lift.match(/transform: scale\(([\d.]+)\)/)[1];
+  const [, oy, blur, spread] = lift.match(/0 ([\d.]+)rem ([\d.]+)rem (-?[\d.]+)rem rgba\(0, 0, 0/).map(Number);
+  const edge = +lift.match(/0 0 0 (\d+)px rgba\(255/)[1];
+  const wide = +rule('.wide .card').match(/width: ([\d.]+)rem/)[1];
+  const tall = +rule('.art').match(/height: ([\d.]+)rem/)[1];
+  const grow = (w) => (w * (k - 1)) / 2;
+  const side = grow(wide) + Math.max((blur + spread) * k, (edge * k) / 12); // px edge at a 12 px rem floor
+  assert.ok(side <= tvg, `side reach ${side}rem > gutter ${tvg}rem`);
+  const padTop = +sc.match(/padding: ([\d.]+)rem/)[1];
+  const top = grow(tall) + Math.max((blur + spread - oy) * k, (edge * k) / 12);
+  assert.ok(top <= padTop, `top reach ${top}rem > row padding ${padTop}rem`);
+  // hero buttons lift inside the hero (its clip is main's edge, the buttons start on the gutter); search pill:
+  // its ring is its own border (no outside outline to cut)
+  assert.match(css, /html\.tv \.tvhome \.thero \.hbtn:focus-visible \{[^}]*transform: scale\(1\.0\d\)/);
+  assert.match(css, /html\.tv \.tvhome \.srch \.cs input:focus \{\s*outline: none;/);
+});
+
 test('tv.css: rail fits the screen height (one-line labels, height-driven padding, no clip)', () => {
   const css = readFileSync(new URL('./tv.css', import.meta.url), 'utf8');
   assert.match(css, /html\.tv \.app > nav a \{[^}]*padding-top: clamp\(3px, calc\(1\.3vh \/ var\(--tvzoom, 1\)\), 10px\)/);

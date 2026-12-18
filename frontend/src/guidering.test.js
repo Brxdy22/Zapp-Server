@@ -40,7 +40,7 @@ test('Guide.svelte: no transition on the cells, sticky titles only under .stk', 
 
 test('Guide.svelte: TV held D-pad = one move per frame, info strip debounced, no fetch in onKey', () => {
   const on = gjs.slice(gjs.indexOf('function onKey'), gjs.indexOf("const hide = (e)"));
-  assert.match(on, /if \(TV && moving && e\.repeat/);
+  assert.match(on, /if \(TV && moving && held && e\.key\.startsWith/); // dev144: held = repeat or Sony 2nd keydown
   assert.match(on, /requestAnimationFrame\(\(\) => \(moving = false\)\)/);
   assert.ok(!/fetch\(|getBoundingClientRect|scrollIntoView/.test(on), 'no network / rect reads per move');
   assert.match(gjs, /setTimeout\(\(\) => \(info = d\), 100\)/);

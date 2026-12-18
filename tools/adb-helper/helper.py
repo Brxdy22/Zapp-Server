@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1.5-dev3"
+VERSION = "1.1.5-dev4"
 PACKAGE = "com.brxdy22.zapp"
 USER_AGENT = "zapp-adb-helper/" + VERSION
 

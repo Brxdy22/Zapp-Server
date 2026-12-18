@@ -153,6 +153,24 @@ html.tv .grid:focus-visible:not(:has(.sel)) {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
 }
+/* dev144: Live guide header (search, Live now, group, sort, Now, day pills, title hits): a white ring + a small
+   scale, clear on the accent-filled (selected) ones too (the accent ring vanished into the blue fill, and
+   inside the day row's scroll clip it was drawn inside). The day row gets room so the ring stays outside. */
+html.tv .guide .filters :is(button, input):focus-visible,
+html.tv .guide .hits .hit:focus-visible {
+  outline: 3px solid #fff !important;
+  outline-offset: 2px;
+  transform: scale(1.06);
+}
+html.tv .guide .filters .tvin:focus-visible,
+html.tv .guide .hits .hit.tvin:focus-visible {
+  outline-offset: -3px !important;
+  transform: none;
+}
+html.tv .guide .filters .days {
+  padding: 8px;
+  margin: -8px;
+}
 /* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
 html.tv .grid .sel {
   transition: none;
@@ -499,7 +517,9 @@ html.tv .hero {
 /* TV Home (TvHome.svelte, 1.1.6 Apple TV style): all rules scoped to .tvhome. Card focus = the art lifts
    (scale 1.08: transform, compositor, no layout shift; the rows' padding leaves room) with a soft shadow and a
    thin light edge instead of the accent ring. No will-change, no filter. At a clipped row edge (.tvin) the
-   ring goes inside and the art does not scale. */
+   ring goes inside and the art does not scale. Reach past the art: lift 0.04 x width (max 0.68rem) + the
+   shadow (spread -0.3rem cuts its blur to 0.9rem sideways, about 0.3rem above): it must stay inside the
+   TvHome gutter --tvg (1.75rem) and the row's 1rem top padding, else main / the row clips it. */
 html.tv .tvhome .lift-art {
   transition: transform 0.14s ease-out;
 }
@@ -507,7 +527,7 @@ html.tv .tvhome .lift:focus-visible .lift-art {
   transform: scale(1.08);
   box-shadow:
     0 0 0 2px rgba(255, 255, 255, 0.85),
-    0 0.7rem 1.4rem rgba(0, 0, 0, 0.5);
+    0 0.6rem 1.2rem -0.3rem rgba(0, 0, 0, 0.5);
 }
 html.tv .tvhome .lift.tvin:focus-visible .lift-art {
   transform: none;
@@ -555,6 +575,7 @@ html.tv .tvhome .srch .cs input {
   font-size: 0.9rem;
 }
 html.tv .tvhome .srch .cs input:focus {
+  outline: none; /* the ring is its own border: inside the pill, nothing can clip it */
   border-color: var(--text);
   background: var(--surface);
   box-shadow: none;

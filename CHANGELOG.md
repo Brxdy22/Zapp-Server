@@ -2,6 +2,13 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.5-dev4 (2026-12-18)
+
+- Fix: TV Home first card outline no longer clipped on the left (wider left gutter).
+- Fix: OK on the TV mini card goes straight to full screen (no controls).
+- TV Guide: held Up/Down pages 8 rows, held Up (or OK on the Today pill) jumps to top / now, steadier time column.
+- Fix: every focused guide header control (including the selected day pill) shows a clear focus ring; Down from the mini card lands on the selected day pill.
+
 ## 1.1.5-dev3 (2026-12-18)
 
 - TV Home in Apple TV style: full-width hero billboard (Play / More info), bigger rounded cards, lift on focus, small search pill.

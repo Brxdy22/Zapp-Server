@@ -325,7 +325,12 @@
      (TV text size scales them, so the 2:3 / 16:9 sizes hold), one layer per card at most (no will-change), no
      filters / blur anywhere. Card focus look (lift 1.08 + soft shadow) and the hero button focus live in tv.css
      (.tvhome rules). */
+  /* --tvg: the left gutter from main's left edge (main clips there, overflow hidden, the rail is next to it):
+     the hero text, the row titles and the first card all start on it. 1.75rem = room for the focus lift of the
+     widest card (17rem x 0.04 = 0.68rem) + its edge + shadow (tv.css, about 1rem). rem, so it grows with the TV
+     text size like the cards do (main's 16 px padding does not; 1.25rem past it was cut at big text sizes). */
   .tvhome {
+    --tvg: 1.75rem;
     position: relative;
     padding: 0.25rem 0 2rem;
   }
@@ -411,7 +416,7 @@
   }
   .hx {
     position: absolute;
-    left: calc(16px + 0.1rem);
+    left: var(--tvg);
     bottom: 4.75rem; /* above the first row's overlap */
     width: 36rem;
     max-width: 50%;
@@ -464,7 +469,7 @@
   }
   .hbtns {
     display: flex;
-    padding: 0.3rem 0 0.3rem 0.1rem; /* room for the focus scale */
+    padding: 0.3rem 0; /* room for the focus scale (sideways: the gutter) */
   }
   .hbtn {
     flex: none;
@@ -511,20 +516,23 @@
   }
   .tvrow h2 {
     margin: 0;
-    padding: 0 0.1rem;
+    padding: 0 0 0 calc(var(--tvg) - 16px); /* main's content box starts 16px in */
     font-size: 1.45rem;
     font-weight: 700;
     line-height: 1.3;
     letter-spacing: -0.005em;
     color: var(--text);
   }
-  /* room on every side for the 1.08 focus lift + its shadow (nothing clips, nothing shifts) */
+  /* room on every side for the 1.08 focus lift + its edge + shadow (nothing clips, nothing shifts): the box
+     spans main's whole width (out over its 16 px padding to main's clip edge, never past it), the cards start
+     on the gutter (padding), and the gutter is also the scroll padding (a browser scroll into view keeps it) */
   .sc {
     display: flex;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 0.9rem 1.25rem 0.9rem;
-    margin: 0 -1.25rem;
+    padding: 1rem var(--tvg);
+    margin: 0 -16px;
+    scroll-padding: 0 var(--tvg);
     scrollbar-width: none;
   }
   .sc::-webkit-scrollbar {
@@ -672,13 +680,14 @@
     display: block;
     width: 11rem;
     height: 1.3rem;
-    margin: 1rem 0 1rem;
+    margin: 1rem 0 1rem calc(var(--tvg) - 16px);
     border-radius: 0.3rem;
     background: var(--hover, #22262d);
   }
   .wr {
     display: flex;
     overflow: hidden;
+    margin-left: calc(var(--tvg) - 16px);
   }
   .wr span {
     flex: none;

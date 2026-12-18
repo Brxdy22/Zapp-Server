@@ -8,7 +8,7 @@
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
     natSync, activeNp, LNOW,
   } from './player.svelte.js';
-  import { fullBack, nowOf } from './livefull.js';
+  import { fullBack, nowOf, boxOk } from './livefull.js';
   import { mediaAction } from './vodkeys.js';
   import { okAct } from './chanlist.js';
   import { holdFocus } from './backfocus.js';
@@ -148,7 +148,9 @@
     return () => el.removeEventListener('focusin', on);
   });
   function showBar() {
-    if (mini) return toFull(true); // dev143: the TV mini card has no controls: OK / click = full screen again
+    // dev144: the TV dock (Live page) and the mini card have no controls: OK / click = full screen (was: mini only,
+    // the Live page dock is not `mini`, so OK there still brought the bar)
+    if (TV && !P.full) return toFull(true);
     keep();
     barFor();
     queueMicrotask(() => focus(barEl?.querySelector('.tvbtns button')));
@@ -352,15 +354,16 @@
     }
     // full screen D-pad Up/Down: a zap only when this TV uses them as channel keys (tv.js dpadZaps), else the bar
     if (P.full && (k === 'ArrowUp' || k === 'ArrowDown')) return dpadZaps() ? zapBy(k === 'ArrowUp' ? 1 : -1) || true : (showBar(), true);
+    if (k === 'Enter' && boxOk({ full: P.full, onBar }) === 'full') return (toFull(true), true); // dev144: dock / mini
     if (k === 'Enter' && okAct({ full: P.full, mv: mvOn, onBar }) === 'list') return (openList(), true);
     if (k === 'Enter' || (P.full && (k === 'ArrowLeft' || k === 'ArrowRight'))) return (showBar(), true);
     return false;
   }
 
-  // TV: the docked / side tile is a [data-hold="ok"]: a short OK ('tvok' from tvnav.js) = the control bar as
-  // before, a long press = its action menu (full screen, favourite, stop)
+  // TV: the docked / side tile is a [data-hold="ok"]: a short OK ('tvok' from tvnav.js, on the keyup) = full screen
+  // (dev144: no control bar on the dock / mini card; multiview: the full-screen grid), a long press = its action menu
   function tileOk() {
-    if (P.ch && !P.off) mvOn ? toFull(true) : showBar(); // multiview: OK opens the full-screen grid
+    if (P.ch && !P.off && boxOk({ full: P.full }) === 'full') toFull(true);
   }
   function tileActs(e) {
     const ch = P.ch;
@@ -409,9 +412,9 @@
   const np = $derived(mini && LNOW.id === P.ch?.id ? nowOf(LNOW.list, clock) : null);
   // dev143: no control bar on the mini card (a bar left up from the dock goes); a click / OK on it = full screen
   $effect(() => {
-    if (mini) untrack(hideBar);
+    if (TV && !P.full && bar) untrack(hideBar); // dev144: dock too
   });
-  const miniFull = () => mini && P.ch && !P.off && toFull(true);
+  const miniFull = () => TV && (mini || docked) && P.ch && !P.off && boxOk({ full: P.full }) === 'full' && toFull(true);
   let logoBad = $state(null); // logo id that failed to load
 
   const multi = $derived(!TV && docked && P.layout > 1); // TV: mvOn, MvTv.svelte

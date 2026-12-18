@@ -152,10 +152,10 @@ test('wiring: natSync moves the picture (no restart), Player effect deps, mini c
   assert.match(ln, /if \(roOn === i\) unwatch\(\);\s*f\.stop\(\);/);
   const pl = src('./Player.svelte');
   assert.match(pl, /void \(P\.full, mvOn, docked, mini\), untrack\(natSync\)/);
-  assert.match(pl, /if \(mini\) return toFull\(true\);/); // OK (tvok / Enter) on the card
+  assert.match(pl, /if \(TV && !P\.full\) return toFull\(true\);/); // OK (tvok / Enter) on the card (dev144: dock too)
   assert.match(pl, /onclick=\{\(\) => act && miniFull\(\)\}/); // pointer click on the card
   assert.match(pl, /class="mcap" aria-hidden="true" onclick=\{miniFull\}/);
-  assert.match(pl, /if \(mini\) untrack\(hideBar\)/);
+  assert.match(pl, /if \(TV && !P\.full && bar\) untrack\(hideBar\)/);
   assert.match(pl, /if \(!TV && !docked && i === P\.active && T\[i\]\.ch\) return fullscreen\(\);/);
   assert.match(pl, /html\.npm\) \.player\.tvmini::before \{\s*background: transparent;/);
   assert.match(pl, /\.player\.tvmini:hover::before/);
