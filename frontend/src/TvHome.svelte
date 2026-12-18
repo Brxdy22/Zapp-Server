@@ -125,6 +125,12 @@
     const n = shownOf(r);
     if (i >= 0 && i >= n - 3 && n < r.cards.length) win[r.key] = Math.min(r.cards.length, n + WIN_STEP);
   }
+  // tvnav focus restore (Back to Home) asks for a card past the window ('tvwant', detail = its index): render it
+  // (+3 so the grow above does not fire at once); tvnav focuses it next frame, or the last card if it is gone
+  function want(r, i) {
+    const n = shownOf(r);
+    if (i >= n && n < r.cards.length) win[r.key] = Math.min(r.cards.length, i + 4);
+  }
 
   // first data: nothing focused yet (tvnav's page entry came before the rows) -> the first card
   let entered = false;
@@ -133,7 +139,7 @@
     entered = true;
     tick().then(() => {
       const a = document.activeElement;
-      if (a && a !== document.body) return;
+      if ((a && a !== document.body) || window.zappTV?.pending?.()) return; // tvnav's route restore places it
       const el = root?.querySelector('[data-nav-first]');
       if (el) (window.zappTV?.focus || ((x) => x.focus({ preventScroll: true })))(el);
     });
@@ -159,7 +165,8 @@
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 </script>
 
-<div class="tvhome" bind:this={root}>
+<!-- data-nav-wait: tvnav's route focus restore waits for the rows (not the search box while they load) -->
+<div class="tvhome" bind:this={root} data-nav-wait={d ? undefined : ''}>
   <div class="srch"><CatSearch /></div>
   {#if d && !rows.length}
     <p class="empty">{t('tvhome.empty')} <a href="#/live">{t('tvhome.openLive')}</a></p>
@@ -170,7 +177,7 @@
     {#each rows as r, ri (r.key)}
       <section class="tvrow" class:wide={r.wide} data-row={r.key} aria-label={r.title}>
         <h2>{r.title}</h2>
-        <div class="sc" role="group" onfocusin={(e) => grow(r, e)}>
+        <div class="sc" role="group" data-nav-win onfocusin={(e) => grow(r, e)} ontvwant={(e) => want(r, +e.detail)}>
           {#each r.cards.slice(0, shownOf(r)) as c, i (c.key)}
             <a
               class="card lift"

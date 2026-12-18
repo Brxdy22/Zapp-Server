@@ -7,11 +7,11 @@
 //   zappTV.focus(el): focus + instant scroll + ring fit, for components that move the focus themselves.
 // Pure parts: tvnav-core.js (tested).
 import './tv.css';
-import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN } from './tvnav-core.js';
+import { DIRS, pick, pickLine, fieldLeaves, isRoot, zoomOf, okKeys, holdKind, backItems, dblBack, entryOf, dblPage, backAct, armAfter, isBackKey, STOP_MS, gridSpan, GRID_MIN, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore } from './tvnav-core.js';
 import { P, exit as stopLive } from './player.svelte.js';
 import { V } from './vod.svelte.js';
 import { pathOf, at, sigOf } from './scrollkeep.js';
-import { rectScale, tvText } from './tv.js';
+import { rectScale, rz, tvText } from './tv.js';
 import { lazy, need, t as tt } from './i18n.svelte.js';
 import { numKeydown, cancel as numCancel } from './tvnum.js';
 import { CL } from './chanlist.js';
@@ -103,6 +103,7 @@ const isText = (el) => el?.tagName === 'TEXTAREA' || (el?.tagName === 'INPUT' &&
 // wait: a disabled main spot (Title Play before the episodes came) is waited for (null) instead of skipped
 function first(scope, wait = false) {
   if (!scope) return null;
+  if (wait && scope.querySelector('[data-nav-wait]')) return null; // a page still loading its content (TvHome rows)
   const pref = scope.querySelector('[data-nav-first]'); // a page's main spot (Live: the guide grid)
   if (pref && inView(pref) && shown(pref)) {
     if (!pref.disabled) return pref;
@@ -146,7 +147,9 @@ function back2(el) {
 
 function go(el) {
   el.focus({ preventScroll: true });
-  el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+  const card = el.matches?.(HOME_CARD);
+  if (card) homeShow(el); // its row first (scrollLeft), then the page shows the whole row (title too)
+  ((card && el.closest('section.tvrow')) || el).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   fit(el); // after the scroll: where it really sits
   if (el === lastMain) lastRect = el.getBoundingClientRect(); // layout is clean here (fit read it)
 }
@@ -201,6 +204,7 @@ function move(t, dir) {
   // The rail is its own column: Up/Down stay in it, Right leaves it (back to where you were in the page);
   // the page reaches it with Left only
   const scope = scopeOf(t);
+  if (scope === document.body && homeMove(t, dir)) return true;
   const fromRail = !!railEl()?.contains(t);
   if (dir === 'right' && fromRail && lastMain?.isConnected && inView(lastMain)) {
     go(lastMain);
@@ -277,7 +281,104 @@ function rowEntry(el, t, dir) {
 addEventListener('focusin', (e) => {
   const r = e.target?.closest?.('[data-nav-row]');
   if (r) r._navLast = e.target;
+  if (e.target?.matches?.(HOME_CARD)) e.target.parentElement._navI = +e.target.getAttribute('data-i'); // column memory
 });
+
+// ---------- Phase 2 TV Home (TvHome.svelte) ----------
+// Search box on top, then rows: section.tvrow > .sc[data-nav-win] > a.card[data-i] (only the first cards render,
+// the row grows as the focus nears its end). Up / Down: row to row, onto the card last focused in that row
+// (column memory, clamped to the cards rendered), else the one under the focus; Up from the first row = search,
+// Down from search = first row, Down on the last row stays. Left / Right: card to card (Left from the first =
+// the rail, normal move); Right at the end stays. Back: a lower row -> first row -> search -> rail (back()).
+// Rows scroll by an instant scrollLeft that keeps a neighbour card in view (rowScroll). Reads only the cards
+// it needs (no page-wide rect batch). Pure parts: tvnav-core home*, rowScroll, winRestore.
+const HOME_CARD = '.tvhome section.tvrow a.card[data-i]';
+const HOME_IN = '.tvhome .srch input';
+// row index of a Home spot: -1 = search box, null = not a Home spot (search results, empty-page link...)
+function homeRi(t, rows) {
+  if (t.matches?.(HOME_IN)) return -1;
+  if (!t.matches?.(HOME_CARD)) return null;
+  const i = Array.prototype.indexOf.call(rows, t.closest('section.tvrow'));
+  return i < 0 ? null : i;
+}
+// the card to enter a row on; from: the focused card (nearest under it when the row has no memory yet)
+function homeCard(sec, from) {
+  const sc = sec?.querySelector('[data-nav-win]');
+  const k = sc?.children;
+  if (!k?.length) return null;
+  const cs = [];
+  let x = null,
+    lo,
+    hi;
+  if (sc._navI == null && from) {
+    const f = from.getBoundingClientRect();
+    const b = sc.getBoundingClientRect();
+    x = (f.left + f.right) / 2;
+    lo = b.left;
+    hi = b.right;
+    for (const c of k) {
+      const r = c.getBoundingClientRect();
+      cs.push((r.left + r.right) / 2);
+    }
+  }
+  const i = homeEntry(sc._navI, k.length, cs, x, lo, hi);
+  return i < 0 ? null : k[i];
+}
+function homeMove(t, dir) {
+  const home = t.closest?.('.tvhome');
+  if (!home) return false;
+  const rows = home.querySelectorAll('section.tvrow');
+  const ri = homeRi(t, rows);
+  if (ri === null) return false;
+  if (dir === 'left' || dir === 'right') {
+    if (ri < 0) return false;
+    const k = t.parentElement.children;
+    const j = homeSide(+t.getAttribute('data-i'), k.length, dir);
+    if (j === null) return false;
+    if (j !== 'stay' && k[j]) go(k[j]);
+    return true;
+  }
+  const v = homeVert(ri, rows.length, dir);
+  if (v === null) return false;
+  if (v === 'stay') return true;
+  const el = v === 'search' ? home.querySelector(HOME_IN) : homeCard(rows[v], ri < 0 ? null : t);
+  if (!el) return false;
+  go(el);
+  return true;
+}
+// Back on Home: the spot to go to, or null (the normal Back)
+function homeBackTo(t) {
+  const home = t?.closest?.('.tvhome');
+  if (!home) return null;
+  const rows = home.querySelectorAll('section.tvrow');
+  const ri = homeRi(t, rows);
+  if (ri === null) return null;
+  const v = homeBack(ri);
+  return v === null ? null : v === 'search' ? home.querySelector(HOME_IN) : homeCard(rows[v], null);
+}
+// keep a card inside its row box with a neighbour peeking (one read pair, one scrollLeft write)
+function homeShow(card) {
+  const sc = card.parentElement;
+  if (!sc) return;
+  const d = rowScroll(card.getBoundingClientRect(), sc.getBoundingClientRect());
+  if (d) sc.scrollLeft += d / rz(); // rect px -> style px
+}
+// Focus restore into a windowed row ([data-nav-win]): the remembered card may not be rendered yet (a row
+// starts with its first cards): ask the row for it once ('tvwant', detail = index; TvHome renders up to it),
+// then the card, or the last rendered one. -> element, 'want' (retry next frame) or null.
+function winAt(main, s, asked) {
+  if (!s.path.length) return null;
+  const box = at(main, s.path.slice(0, -1));
+  if (!box?.hasAttribute?.('data-nav-win')) return null;
+  const want = s.path[s.path.length - 1];
+  const r = winRestore(want, box.children.length, asked);
+  if (r === 'want') {
+    box.dispatchEvent(new CustomEvent('tvwant', { detail: want }));
+    return 'want';
+  }
+  const el = r >= 0 ? box.children[r] : null;
+  return el && sigOf(el) === s.sig ? el : null;
+}
 
 let busy = false;
 function onKey(e) {
@@ -486,6 +587,7 @@ function restore(wait = WAIT) {
   cancelAnimationFrame(stopR);
   const t0 = performance.now(),
     k0 = typed;
+  let asked = false; // a windowed row was asked for the remembered card (winAt)
   pend = true;
   const tick = () => {
     pend = false;
@@ -502,11 +604,20 @@ function restore(wait = WAIT) {
     if (s) {
       const n = at(main, s.path);
       if (n && sigOf(n) === s.sig && n.isConnected) el = n;
+      else if (!n) {
+        const w = winAt(main, s, asked);
+        if (w === 'want') asked = true;
+        else el = w;
+        // Home with its rows in: a spot that is gone for good (a search result, the panel is closed) waits for
+        // nothing, its first card now instead of after WAIT
+        if (!el && w !== 'want' && main.querySelector('.tvhome:not([data-nav-wait])')) el = first(main);
+      }
     }
     if (!el && (!s || late)) el = first(main, !late);
     if (el) {
       pend = false;
       el.focus({ preventScroll: true }); // scrollkeep.js puts the scroll back
+      if (el.matches?.(HOME_CARD)) homeShow(el); // a row card rendered late: scrollkeep may have clamped its row
       return fit(el);
     }
     if (!late) stopR = requestAnimationFrame(tick);
@@ -724,6 +835,12 @@ function back() {
       return true;
     }
   }
+  // Home: lower row -> first row -> search (then the rail, below)
+  const h = main?.contains(t) ? homeBackTo(t) : null;
+  if (h) {
+    go(h);
+    return true;
+  }
   if (main?.contains(t) && isRoot(location.hash)) {
     const a = railEl()?.querySelector('a.on') || railEl()?.querySelector('a');
     if (a) {
@@ -772,5 +889,7 @@ function text(v) {
   de.style.fontSize = tvText(v) + 'px';
 }
 
-window.zappTV = { back, backHold, keys, zoom, text, focus: go }; // focus: a component moving the D-pad focus itself (ring fit + scroll)
+// focus: a component moving the D-pad focus itself (ring fit + scroll); pending: a route focus restore still runs
+// (a page that focuses its own first spot when its data lands, TvHome, leaves it to the restore)
+window.zappTV = { back, backHold, keys, zoom, text, focus: go, pending: () => pend };
 if (/[?&]tvkeys(=|&|$)/.test(location.search) || ls('zapp.tvkeys') === '1') import('./tvkeys.js').then((m) => (probe = m).show());

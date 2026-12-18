@@ -2,6 +2,23 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.5-dev1 (2026-12-18)
+
+TV barebones, phase 2 (dev build, not released): TV Home, a 5-item rail and a lighter TV start. Server only (no new TV app needed). Server and ADB helper 1.1.5-dev1.
+
+### TV
+- New TV Home (the start page): search at the top, then rows: Continue watching, Live now, Recently added movies and series, My list, your TV rows, and Recordings only when there are playable recordings. At most 6 rows of 15 cards, drawn as you move.
+- 5-item rail: Home, Live, Movies, Series, Settings; Recordings shows only when recordings exist.
+- OK on a channel (guide or a Home Live card) opens it full screen at once. Uses the TV setting "OK opens full screen" (`ok_fullscreen`, on by default); off = the old two-step (preview first).
+
+### Performance
+- Guide and live Player are their own chunks now: Home, Movies or Settings start without parsing them. Their strings load with them.
+- hls.js stays out of a TV's first paint: it preloads 5 s after load (when the TV is idle) or as soon as focus lands on a live channel card, instead of after the guide paint.
+- A TV that starts on Home preloads the Home chunk and its strings together with the main bundle (one round trip less).
+- Starting a channel from another page before the player is ready (first seconds after start) no longer does nothing: the start waits and runs once the player is mounted.
+- Bundle budgets checked by `npm run size`: main bundle at most 70 KB gzip / 190 KB raw, no hls.js in it, TV first load at most 330 KB.
+- `?perf=1` logs start, Home paint, first focus and guide paint times to the browser console (developer aid; nothing is sent).
+
 ## 1.1.4 (2026-12-18)
 
 TV barebones, phase 1: Zapp web is the control center, the TV gets a lean, player-first UI. Server only (no new TV app needed). Server and ADB helper 1.1.4.

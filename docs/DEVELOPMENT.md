@@ -15,6 +15,9 @@ Tests:
 ```sh
 # frontend: Node 22+ (the glob in the test script needs it), from frontend/
 cd frontend && npm ci && npm test
+# bundle budgets (after a build): entry chunk <= 70 KB gz / 190 KB raw, no hls.js in the
+# entry graph, TV first load (entry + tvnav + TvHome + CatSearch) <= 330 KB raw
+npm run build && npm run size
 
 # backend: stdlib unittest inside the built image (has ffmpeg and the deps).
 # Mount the whole repo: some tests read frontend files.
@@ -208,3 +211,16 @@ Zapp must stay fast and light. Check these on every change:
 - **Index, don't scan:** grids, filters and search run on SQLite indexes, not on Dispatcharr calls.
 - Background jobs (index build, TMDB fill, theme index sync) run off the event loop and never block a
   request.
+- **Bundle budgets** (`npm run size`, `frontend/tools/size-check.mjs`): entry chunk at most 70 KB gzip /
+  190 KB raw; hls.js (full or light) never in the entry's static import graph; TV first load (entry graph +
+  `tvnav`, `TvHome`, `CatSearch` chunks and their static imports) at most 330 KB raw. Fails with exit 1.
+- **TV first paint:** index.html preloads the `tvnav` chunk on every TV, and the `TvHome` chunk (+ its
+  strings) when the TV starts on Home (`vite.config.js` zappTvPreload). Guide and Player are lazy chunks; their
+  `guide` / `player` strings are lazy too (only the few keys the main bundle stores stay in the shell,
+  `i18n-shell.js`). hls.js/light preloads on the web at load (idle), on a TV 5 s after load (idle) or as soon
+  as focus lands on a live link (`#/live/<id>`); `play()` loads it anyway.
+- **Play before the Player is mounted:** `playIn()` keeps the newest start per tile, fires `zappneedplayer`
+  and replays it once `attach()` gets the tile's `<video>` (a stop drops it).
+- **Perf marks:** open Zapp with `?perf=1` (before the `#`): `public/perf.js` logs `start`, `home-paint`,
+  `first-focus` and `guide-paint` (ms since navigation start, also `performance.mark('zapp-<name>')`) to the
+  console. Without the flag index.html runs one regex test and fetches nothing.

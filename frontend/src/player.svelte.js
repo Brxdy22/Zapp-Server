@@ -44,22 +44,23 @@ export function loadHls(want = false) {
   ));
   return p;
 }
-export const PRE_TV = 8000; // ms: TV hls.js preload waits at most this long for the guide paint
+export const PRE_TV = 5000; // ms after load: TV hls.js preload (Home paints and settles first), then on idle
 if (typeof window !== 'undefined') {
-  const idle = () =>
-    window.requestIdleCallback
-      ? requestIdleCallback(() => loadHls().catch(() => {}), { timeout: 2500 })
-      : setTimeout(() => loadHls().catch(() => {}), 1500);
-  // dev107: TV: after the guide's first paint (Guide.svelte 'zappguidepaint'), at most PRE_TV ms after load,
-  // so the hls.js parse never competes with the first guide render on a TV stick. Web: on load as before.
-  let painted = false, loaded = false, done = false, t = 0;
-  const go = () => !done && ((done = true), clearTimeout(t), idle());
-  if (TV) addEventListener('zappguidepaint', () => ((painted = true), loaded && go()), { once: true });
-  const start = () => {
-    loaded = true;
-    if (!TV || painted) return go();
-    t = setTimeout(go, PRE_TV); // no guide on the start page (or it failed): later anyway
+  let done = false, t = 0;
+  const go = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(t);
+    removeEventListener('focusin', warm, true);
+    const pre = () => loadHls().catch(() => {});
+    window.requestIdleCallback ? requestIdleCallback(pre, { timeout: 2500 }) : setTimeout(pre, 1500);
   };
+  // Phase 2: TV starts on Home (no guide paint any more): hls.js stays out of the first paint. Preload PRE_TV
+  // after load, or earlier when focus lands on a live link (Home Live row card, #/live/<id>): the user is heading
+  // for live. One capture listener, removed once done. Web: on load as before (play() loads it anyway).
+  const warm = (e) => e.target?.closest?.('a[href^="#/live/"]') && go();
+  if (TV) addEventListener('focusin', warm, true);
+  const start = () => (TV ? (t = setTimeout(go, PRE_TV)) : go());
   if (document.readyState === 'complete') start();
   else window.addEventListener('load', start, { once: true });
 }
@@ -229,6 +230,8 @@ export function attach(i, el) {
   const r = R[i];
   r.video = el;
   applyAudio(i);
+  const w = want[i];
+  if (w) (want[i] = null), setTimeout(() => R[i].video && playIn(i, w.ch, w.rebuild)); // after the mount flush
   // Jump recorder: last 50 seek/stall events, read with zappJumps() in the console (cheap: no DOM, no network)
   let lastT = 0;
   const note = (what) => {
@@ -394,6 +397,7 @@ export function tryPlay(i = P.active, my = R[i].token) {
 
 function stopHls(i) {
   const r = R[i];
+  want[i] = null; // a stop before the Player mounted drops the queued start
   if (r.nv) NL.off(i);
   unslow(i);
   r.token++;
@@ -441,11 +445,22 @@ const BACK_ACTIVE = liveBack(TV); // dev107: TV 30 s, web 60 s (tvbuf.js)
 // Muted (multiview) tiles: TV keeps less buffer (memory of a 1 GB stick, decoder feed), the web as before
 const MUTED = TV ? { ahead: 10, back: 4 } : { ahead: 20, back: 10 };
 
+// Phase 2: the Player chunk mounts lazily (Live visit / idle 1.5 s web, 6 s TV). A start asked before tile i has
+// its <video> (mini player, reminder, channel link from another page) waits here: the newest ask per tile,
+// replayed once by attach(). NEED_PLAYER asks App.svelte to load + mount the Player now.
+const want = [];
+export const NEED_PLAYER = 'zappneedplayer';
+
 // Start channel ch in tile i (rebuild = retry after error, keeps try count)
 export function playIn(i, ch, rebuild = false) {
   const r = R[i];
   const video = r.video;
-  if (!video) return;
+  if (!video) {
+    if (!ch) return;
+    want[i] = { ch, rebuild };
+    if (typeof window !== 'undefined') dispatchEvent(new Event(NEED_PLAYER));
+    return;
+  }
   P.off = false;
   const cc = liveCc(ch.id); // captions turned on for this channel (session): the full build reads them
   // dev125: TV full screen, one tile, TV app with native live (npVer 7): the app's Media3 player (livenative.js)

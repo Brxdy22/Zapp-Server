@@ -323,3 +323,69 @@ export function gridSpan(n, topOf, top0, bot0, pad = GRID_PAD) {
   }
   return [Math.max(0, a - pad), Math.min(n, c + pad)];
 }
+
+// ---------- Phase 2 TV Home D-pad (tvnav.js home*; TvHome.svelte DOM: search, then section.tvrow rows) ----------
+// Row index ri: -1 = the search box on top, 0.. = the rows shown (n). Cards are indexes inside a row.
+/**
+ * Up / Down on Home. -> row index to enter, 'search', 'stay' (last row Down: the key is used, nothing moves),
+ * or null (not Home's: the normal spatial move, eg Up from the search box).
+ */
+export function homeVert(ri, n, dir) {
+  if (dir === 'down') return ri + 1 < n ? ri + 1 : ri < 0 ? null : 'stay';
+  if (dir === 'up') return ri > 0 ? ri - 1 : ri === 0 ? 'search' : null;
+  return null;
+}
+/**
+ * Card a row is entered on (Up / Down into it, Down from search, Back to the first row). Column memory: the
+ * card last focused in that row, clamped to the cards rendered (n, windowed rows); else the card whose centre
+ * is nearest x among those inside the row's box [lo, hi] (cs: card centres, same px as x), else the first.
+ */
+export function homeEntry(mem, n, cs = [], x = null, lo = -Infinity, hi = Infinity) {
+  if (!(n > 0)) return -1;
+  if (mem != null && mem >= 0) return Math.min(mem, n - 1);
+  if (x == null || !cs.length) return 0;
+  let best = -1,
+    bd = Infinity;
+  for (let pass = 0; pass < 2 && best < 0; pass++)
+    for (let i = 0; i < Math.min(n, cs.length); i++) {
+      if (!pass && (cs[i] < lo || cs[i] > hi)) continue; // on screen first, any card next
+      const d = Math.abs(cs[i] - x);
+      if (d < bd) (bd = d), (best = i);
+    }
+  return best < 0 ? 0 : best;
+}
+/** Left / Right inside a row of n rendered cards: the next index, 'stay' at the row end (Right), or null (Left
+ *  from the first card: the normal move, ie the rail). */
+export function homeSide(i, n, dir) {
+  if (dir === 'right') return i + 1 < n ? i + 1 : 'stay';
+  if (dir === 'left') return i > 0 ? i - 1 : null;
+  return null;
+}
+/** Back on Home: a lower row -> the first row (0), the first row -> 'search', the search box -> null (the
+ *  normal Back: the rail). */
+export function homeBack(ri) {
+  if (ri > 0) return 0;
+  if (ri === 0) return 'search';
+  return null;
+}
+/**
+ * Horizontal scroll (rect px, + = right) that keeps a focused card inside its row box with a peek of its
+ * neighbours: pad = 0.6 card, at most what the box has to spare. c / b: {left, right} of card / box. 0 = none.
+ */
+export function rowScroll(c, b, k = 0.6) {
+  const w = c.right - c.left;
+  const pad = Math.max(0, Math.min(w * k, (b.right - b.left - w) / 2));
+  if (c.left - pad < b.left) return c.left - pad - b.left;
+  if (c.right + pad > b.right) return c.right + pad - b.right;
+  return 0;
+}
+/**
+ * Focus restore into a windowed row ([data-nav-win], TvHome: only the first cards render): the remembered
+ * index i against the n rendered. -> i (there), 'want' (ask the row to render it: 'tvwant' event, retry next
+ * frame), or the last rendered card (asked already / the row has fewer now), -1 = empty row.
+ */
+export function winRestore(i, n, asked) {
+  if (i < n) return i;
+  if (!asked) return 'want';
+  return n > 0 ? n - 1 : -1;
+}

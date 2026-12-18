@@ -185,7 +185,7 @@ test('tvnav: long grids windowed, Movies grid marked', () => {
   assert.match(src('./Movies.svelte'), /class="grid" data-nav-list data-nav-grid/);
 });
 
-test('TV start: tvnav modulepreload from the TV script, hls preload after the guide paint', () => {
+test('TV start: tvnav modulepreload from the TV script, hls preload after Home settles (Phase 2)', () => {
   const html = src('../index.html');
   const tv = html.slice(html.indexOf('if (!tv) return;'));
   assert.ok(tv.indexOf('/*zapp-tv-preload*/') > 0 && tv.indexOf('/*zapp-tv-preload*/') < tv.indexOf('</script>'));
@@ -194,7 +194,8 @@ test('TV start: tvnav modulepreload from the TV script, hls preload after the gu
   assert.match(js, /l\.rel="preload";l\.as='style';l\.href="\/assets\/tvnav-x\.css"/);
   assert.match(src('../vite.config.js'), /zappTvPreload\(\)/);
   const p = src('./player.svelte.js');
-  assert.match(p, /addEventListener\('zappguidepaint'/);
-  assert.match(p, /if \(!TV \|\| painted\) return go\(\);/); // web: on load as before
+  assert.doesNotMatch(p, /addEventListener\('zappguidepaint'/); // Phase 2: TV starts on Home, no guide paint
+  assert.match(p, /const start = \(\) => \(TV \? \(t = setTimeout\(go, PRE_TV\)\) : go\(\)\);/); // web: on load as before
+  assert.match(p, /if \(TV\) addEventListener\('focusin', warm, true\);/); // TV: earlier on a live link focus
   assert.match(src('./Guide.svelte'), /dispatchEvent\(new Event\('zappguidepaint'\)\)/);
 });

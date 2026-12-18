@@ -7,7 +7,7 @@
   import { RP } from './reportopen.svelte.js';
   import { S as SY } from './data.svelte.js';
   import { DV, fsHost } from './dvr.svelte.js';
-  import { P, exit as exitLive } from './player.svelte.js';
+  import { P, exit as exitLive, NEED_PLAYER } from './player.svelte.js';
   import { TV } from './tv.js';
   import { HOLD_HREF } from './holdhref.js';
   import * as SK from './scrollkeep.js';
@@ -92,10 +92,10 @@
   // effect starts the channel at once and that start needs them).
   let guideP = null;
   let playerP = null;
-  const loadGuide = () => (guideP ||= import('./Guide.svelte').catch((e) => ((guideP = null), Promise.reject(e))));
+  const loadGuide = () => (guideP ||= lazy(import('./Guide.svelte'), 'guide', 'player').catch((e) => ((guideP = null), Promise.reject(e))));
   let PlayerC = $state(null);
   let plReady = $state(false);
-  const loadPlayer = () => (playerP ||= import('./Player.svelte').then((m) => (PlayerC = m.default), () => (playerP = null)));
+  const loadPlayer = () => (playerP ||= lazy(import('./Player.svelte'), 'player').then((m) => (PlayerC = m.default), () => (playerP = null)));
   const LIVE = /^#\/?live(\/|$|\?)/;
   if (LIVE.test(location.hash)) (loadPlayer(), loadGuide());
   $effect(() => {
@@ -111,6 +111,11 @@
     const idle = () => (window.requestIdleCallback ? (i = requestIdleCallback(() => loadPlayer(), { timeout: 3000 })) : loadPlayer());
     const t = setTimeout(idle, TV ? 6000 : 1500);
     return () => (clearTimeout(t), i && window.cancelIdleCallback?.(i));
+  });
+  $effect(() => {
+    const need = () => loadPlayer();
+    addEventListener(NEED_PLAYER, need);
+    return () => removeEventListener(NEED_PLAYER, need);
   });
 
   // "?" opens the keyboard shortcut help (Keys.svelte, own chunk loaded on first use; not while typing)

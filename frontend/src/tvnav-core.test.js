@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fireTV, chMode } from './tv.js';
-import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep, numKey, numPush, numFind } from './tvnav-core.js';
+import { pick, fieldLeaves, isRoot, autoZoom, zoomOf, okKeys, holdKind, HOLD_HREF, pickLine, backItems, dblBack, entryOf, dblPage, selRows, selStep, numKey, numPush, numFind, homeVert, homeEntry, homeSide, homeBack, rowScroll, winRestore } from './tvnav-core.js';
 import { rowStep } from './rowstep.js';
 
 const R = (left, top, w = 100, h = 60) => ({ left, top, right: left + w, bottom: top + h });
@@ -381,4 +381,84 @@ test('Settings: every index group has its label in en.json (settings.groups.<g>)
   assert.ok(groups.length === 7);
   for (const g of groups) assert.ok(typeof en.settings.groups[g] === 'string' && en.settings.groups[g], g);
   assert.ok(en.settings.groups.aria);
+});
+
+// ---------- Phase 2 TV Home D-pad ----------
+test('home: Up / Down between search and rows', () => {
+  assert.equal(homeVert(-1, 3, 'down'), 0); // search -> first row
+  assert.equal(homeVert(0, 3, 'up'), 'search'); // first row -> search
+  assert.equal(homeVert(0, 3, 'down'), 1);
+  assert.equal(homeVert(2, 3, 'up'), 1);
+  assert.equal(homeVert(2, 3, 'down'), 'stay'); // last row: key used, nothing moves
+  assert.equal(homeVert(-1, 3, 'up'), null); // search Up: normal move
+  assert.equal(homeVert(-1, 0, 'down'), null); // no rows yet: normal move
+  assert.equal(homeVert(1, 3, 'left'), null);
+});
+
+test('home: row entry with column memory, clamped to the rendered window', () => {
+  assert.equal(homeEntry(4, 8), 4);
+  assert.equal(homeEntry(11, 8), 7); // remembered past the window: last rendered
+  assert.equal(homeEntry(0, 8, [10, 20], 500), 0); // memory beats geometry
+  assert.equal(homeEntry(null, 8), 0); // no memory, no x (Down from search): first
+  assert.equal(homeEntry(null, 0), -1);
+  // no memory: nearest centre to x among on-screen cards, then any
+  const cs = [-200, -50, 100, 250, 400, 550];
+  assert.equal(homeEntry(null, 6, cs, 260, 0, 600), 3);
+  assert.equal(homeEntry(null, 6, cs, -60, 0, 600), 2); // -50 is off screen: nearest on screen wins
+  assert.equal(homeEntry(null, 6, cs, 300, 1000, 2000), 3); // nothing on screen: nearest of all
+  assert.equal(homeEntry(null, 3, cs, 540, 0, 600), 2); // only n rendered count
+});
+
+test('home: Left / Right inside a row', () => {
+  assert.equal(homeSide(0, 8, 'right'), 1);
+  assert.equal(homeSide(7, 8, 'right'), 'stay');
+  assert.equal(homeSide(3, 8, 'left'), 2);
+  assert.equal(homeSide(0, 8, 'left'), null); // rail via the normal move
+  assert.equal(homeSide(2, 8, 'up'), null);
+});
+
+test('home: Back = lower row -> first row -> search -> rail', () => {
+  assert.equal(homeBack(3), 0);
+  assert.equal(homeBack(1), 0);
+  assert.equal(homeBack(0), 'search');
+  assert.equal(homeBack(-1), null);
+});
+
+test('home: row scroll keeps the card in its box with a neighbour peeking', () => {
+  const b = { left: 0, right: 1000 };
+  assert.equal(rowScroll({ left: 300, right: 400 }, b), 0);
+  assert.equal(rowScroll({ left: 900, right: 1000 }, b), 60); // right edge: 0.6 card of room
+  assert.equal(rowScroll({ left: 20, right: 120 }, b), -40);
+  assert.equal(rowScroll({ left: 1200, right: 1300 }, b), 360); // off screen right
+  // wide card in a narrow box: pad capped by the spare room
+  assert.equal(rowScroll({ left: 0, right: 300 }, { left: 0, right: 400 }), -50);
+});
+
+test('home: focus restore into a windowed row', () => {
+  assert.equal(winRestore(3, 8, false), 3);
+  assert.equal(winRestore(11, 8, false), 'want'); // ask the row to render it first
+  assert.equal(winRestore(11, 8, true), 7); // still not there: last rendered
+  assert.equal(winRestore(2, 0, true), -1);
+});
+
+test('home: TvHome keeps the DOM tvnav home* relies on', () => {
+  const src = readFileSync(new URL('./TvHome.svelte', import.meta.url), 'utf8');
+  assert.match(src, /<div class="tvhome"[^>]*data-nav-wait=\{d \? undefined : ''\}/);
+  assert.match(src, /<section class="tvrow"/);
+  assert.match(src, /class="sc"[^\n]*data-nav-win[^\n]*ontvwant=/);
+  assert.match(src, /class="card lift"\s+href=\{c\.href\}\s+data-i=\{i\}/);
+  assert.match(src, /<div class="srch"><CatSearch \/><\/div>/);
+  assert.match(src, /window\.zappTV\?\.pending\?\.\(\)/);
+  const nav = readFileSync(new URL('./tvnav.js', import.meta.url), 'utf8');
+  assert.match(nav, /pending: \(\) => pend/);
+  assert.match(nav, /scope === document\.body && homeMove\(t, dir\)/);
+});
+
+test('tv.css: rail fits the screen height (one-line labels, height-driven padding, no clip)', () => {
+  const css = readFileSync(new URL('./tv.css', import.meta.url), 'utf8');
+  assert.match(css, /html\.tv \.app > nav a \{[^}]*padding-top: clamp\(3px, calc\(1\.3vh \/ var\(--tvzoom, 1\)\), 10px\)/);
+  assert.match(css, /html\.tv \.app > nav a span \{\s*white-space: nowrap;/);
+  const rail = css.slice(css.indexOf('html.tv .app > nav {'), css.indexOf('html.tv .app > nav .brand'));
+  assert.ok(!/overflow\s*:/.test(rail), 'no overflow clip on the rail (profile menu)');
+  assert.ok(!/:has\(|\binset:|aspect-ratio|@container/.test(rail));
 });

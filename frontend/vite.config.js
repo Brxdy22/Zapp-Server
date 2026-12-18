@@ -112,6 +112,11 @@ function zappEn() {
 // downloading only after the main bundle ran. The build swaps the /*zapp-tv-preload*/ mark in index.html's TV
 // script (it runs only when html.tv is set: a desktop downloads nothing more) for a modulepreload of that chunk
 // and a preload of its CSS. Dev server: the mark stays a comment.
+// Phase 2: when the TV starts on Home (no hash or #/dashboard...), TvHome's chunk (+ CatSearch, CSS) and the
+// string chunks App.svelte's lazy() waits for (TV_HOME_STR) are preloaded too, so Home is not one more round trip
+// behind the main bundle. A #/live start skips them (the Guide / Player chunks load from App there).
+const TV_HOME_STR = ['tvhome', 'search', 'watch'];
+const TV_HOME_RE = '^(#\\/?(dashboard([/?].*)?)?)?$';
 function zappTvPreload() {
   let base = '/';
   return {
@@ -124,22 +129,59 @@ function zappTvPreload() {
       order: 'post',
       handler(html, ctx) {
         const b = ctx.bundle || {};
-        const tvm = (id) => /[\\/]src[\\/]tvnav\.js$/.test(id || '');
-        const c = Object.values(b).find((f) => f.type === 'chunk' && (tvm(f.facadeModuleId) || (f.moduleIds || Object.keys(f.modules || {})).some(tvm)));
+        const chunks = Object.values(b).filter((f) => f.type === 'chunk');
+        const find = (re) => chunks.find((f) => re.test(f.facadeModuleId || '') || (f.moduleIds || Object.keys(f.modules || {})).some((id) => re.test(id || '')));
+        // chunk file + shared chunks it imports (the entry: loaded anyway) + their CSS
+        const files = (c) => {
+          const deps = (c.imports || []).map((f) => b[f]).filter((d) => d && !d.isEntry);
+          return [c.fileName, ...deps.map((d) => d.fileName), ...[c, ...deps].flatMap((d) => [...(d.viteMetadata?.importedCss || [])])];
+        };
+        const c = find(/[\\/]src[\\/]tvnav\.js$/);
         if (!c) {
           this.warn?.('zapp-tv-preload: tvnav chunk not found');
           return html.replace('/*zapp-tv-preload*/', '');
         }
-        const css = [...(c.viteMetadata?.importedCss || [])];
-        const deps = (c.imports || []).filter((f) => b[f] && !b[f].isEntry); // shared chunks it needs (entry: loaded anyway)
-        return html.replace('/*zapp-tv-preload*/', 'var l;' + tvPreloadJs([c.fileName, ...deps, ...css], base));
+        const tv = files(c);
+        const h = find(/[\\/]src[\\/]TvHome\.svelte$/);
+        const home = [];
+        if (!h) this.warn?.('zapp-tv-preload: TvHome chunk not found');
+        else {
+          for (const f of files(h)) if (!tv.includes(f) && !home.includes(f)) home.push(f);
+          for (const s of TV_HOME_STR) {
+            const e = chunks.find((f) => f.fileName.startsWith('assets/en-' + s + '-'));
+            if (e && !home.includes(e.fileName)) home.push(e.fileName);
+          }
+        }
+        // CSS last in each list: JS (the critical path) first
+        const order = (a) => [...a.filter((f) => !f.endsWith('.css')), ...a.filter((f) => f.endsWith('.css'))];
+        const js = 'var l;' + tvPreloadJs(tv, base) + (home.length ? `if(new RegExp(${JSON.stringify(TV_HOME_RE)}).test(location.hash)){${tvPreloadJs(order(home), base)}}` : '');
+        return html.replace('/*zapp-tv-preload*/', js);
       },
     },
   };
 }
 
+// Phase 2: perf marks behind ?perf=1. index.html gets one tiny guard; only with the flag it loads public/perf.js
+// (console log of start / home-paint / first-focus / guide-paint). Off: one regex test, nothing fetched.
+function zappPerf() {
+  let base = '/';
+  return {
+    name: 'zapp-perf',
+    configResolved(c) {
+      base = c.base || '/';
+    },
+    transformIndexHtml: () => [
+      {
+        tag: 'script',
+        injectTo: 'head-prepend',
+        children: `/[?&]perf=1(&|$)/.test(location.search)&&(window.__zperf=performance.now(),document.head.appendChild(document.createElement('script')).src=${JSON.stringify(base + 'perf.js')})`,
+      },
+    ],
+  };
+}
+
 export default defineConfig({
-  plugins: [svelte(), zappEn(), zappSw(), zappTvPreload()],
+  plugins: [svelte(), zappEn(), zappSw(), zappTvPreload(), zappPerf()],
   build: {
     // Everything the first paint needs (statically imported from main.js, Svelte runtime included) in ONE
     // chunk: without this, modules that lazy chunks also import get split into many small startup files.

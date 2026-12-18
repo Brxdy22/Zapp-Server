@@ -104,9 +104,26 @@ html.tv a.ccard:focus-visible .logo {
   box-shadow: 0 0 0 3px var(--accent) !important;
 }
 
-/* Rail: desktop width, labels a bit bigger */
+/* Rail: desktop width, labels a bit bigger. Phase 2: 5 items (6 with Recordings) + profile must fit the screen
+   height without a scroll at any TV text size: one-line labels (never a 2nd line), and
+   the item padding follows the screen height in style px (100vh / zoom: 720 at the auto zoom; a bigger
+   manual zoom leaves less): 10 px down to 3 px. clamp() / min(): Chrome 79+, fine for Fire TV WebView 118. */
+html.tv .app > nav {
+  gap: 2px;
+  padding-top: 8px;
+  padding-bottom: 8px; /* no overflow clip: the profile menu pops out to the right */
+}
+html.tv .app > nav .brand {
+  margin: 2px 0 6px;
+}
 html.tv .app > nav a {
+  flex: none;
   font-size: 0.8rem;
+  padding-top: clamp(3px, calc(1.3vh / var(--tvzoom, 1)), 10px);
+  padding-bottom: clamp(3px, calc(1.3vh / var(--tvzoom, 1)), 10px);
+}
+html.tv .app > nav a span {
+  white-space: nowrap; /* no clip either: it would cut the focus underline below */
 }
 /* dev92: the focused rail item's label (i18n text under its icon) stands out: full text colour + an accent bar
    under it. Paint only (colour, text-decoration): same box, no layout move for the other icons. */
