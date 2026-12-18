@@ -24,6 +24,7 @@
   import { untrack } from 'svelte';
   import { emptyState } from './setup.js';
   import { epCode, contProg, shortDur, liveProg, topByKind, wallPosters, boxLink } from './catrows.js';
+  import { thumbOf, chNum, chanHref as href, tileOf } from './homerows.js'; // shared with TvHome (pure, tested)
   loadPlayed(); // series Resume on the billboard uses the played marks (AerioTV too)
 
   let { L } = $props();
@@ -109,21 +110,10 @@
     return n === 1 ? t('dash.cat.yesterday') : tp('dash.cat.daysAgo', n);
   };
   const num = (x) => (x == null ? '–' : x.toLocaleString());
-  const chNum = (n) => (n == null ? '' : String(Number.isInteger(n) ? n : +n.toFixed(1)));
   const dayName = (iso, long) =>
     new Date(iso + 'T12:00:00').toLocaleDateString(undefined, long ? { weekday: 'long', month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric' });
   const hide = (e) => (e.currentTarget.style.visibility = 'hidden');
 
-  const href = (c) =>
-    c.id == null
-      ? null
-      : c.kind === 'live'
-        ? `#/live/${c.id}`
-        : c.kind === 'movie'
-          ? `#/vod/movie/${c.id}`
-          : c.kind === 'series'
-            ? `#/vod/series/${c.id}`
-            : null;
   // now-playing row: this browser's own title opens its player, others open the title page
   const heroHref = (p) => {
     if (p.kind === 'live') return p.id != null ? `#/live/${p.id}` : null;
@@ -206,8 +196,6 @@
     const code = r.kind === 'episode' ? /^S\d+E\d+$/.exec((r.sub || '').split(' · ')[0])?.[0] : '';
     return t('catalog.slide.resumeAt', { time: `${code ? code + ' ' : ''}${hms(r.pos)}` });
   };
-  // tile-size backdrop (512 px, disk-cached) instead of the 1280 px billboard file
-  const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
   const resume = $derived(d?.resume || []);
   const popular = $derived(d?.popular || []);
   // Top 10: first 10 popular titles; the Map feeds the small TOP 10 badge on every row
@@ -219,19 +207,6 @@
     if (sig === topSig) return topPrev;
     topSig = sig;
     return (topPrev = new Map(top10.map((c, k) => [`${c.kind}:${c.id}`, k + 1])));
-  });
-  const tileOf = (c) => ({
-    key: `${c.kind}:${c.id}`,
-    kind: c.kind,
-    id: c.id,
-    name: c.name,
-    year: c.year,
-    rating: c.rating,
-    genres: c.genres,
-    tag: c.tag,
-    poster: c.poster,
-    backdrop: thumbOf(c.backdrop),
-    href: infoOf(c),
   });
   const topTiles = $derived(top10.map(tileOf));
   // Top 10 movies / series (popular has POP_N = 10 of each kind)

@@ -1,0 +1,195 @@
+// node --test frontend/src/homerows.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildRows,
+  sourcesOf,
+  capsOf,
+  watchFromResume,
+  infoHref,
+  thumbOf,
+  chNum,
+  chanHref,
+  tileOf,
+  liveHref,
+  ROWS_MAX,
+  CARDS_MAX,
+} from './homerows.js';
+
+const t = (k, v) => (v ? `${k}${JSON.stringify(v)}` : k);
+const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+const ch = (id, extra = {}) => ({ id, n: `Ch ${id}`, num: id, img: `/api/logo/${id}`, ...extra });
+const full = () => ({
+  tv: {
+    watch: [{ k: 'movie', id: 1, t: 'M1', pos: 60, dur: 600 }],
+    rows: [
+      { k: 'g:5', name: 'News', items: [ch(50)] },
+      { k: 'live', name: 'Live now', items: [ch(9, { n: 'A @ H 1-0', d: 'Ch 9 · NBA' })] },
+      { k: 'c:2', name: 'Faves', items: [ch(20)] },
+      { k: 'g:6', name: 'Empty', items: [] },
+    ],
+  },
+  movies: { items: [{ kind: 'movie', id: 11, name: 'Mov', year: 2024, poster: '/p/11' }] },
+  series: { items: [{ kind: 'series', id: 12, name: 'Ser', poster: '/p/12' }] },
+  mylist: { items: [{ kind: 'movie', id: 13, name: 'Later' }] },
+  recs: { items: [] },
+});
+
+test('row order: continue, live, movies, series, my list, tvRows groups', () => {
+  const rows = buildRows(full(), { t });
+  assert.deepEqual(
+    rows.map((r) => r.key),
+    ['continue', 'live', 'movies', 'series', 'mylist', 'g:5'],
+  );
+  assert.equal(rows.length, ROWS_MAX);
+  assert.equal(rows[0].wide, true);
+  assert.equal(rows[2].wide, false);
+});
+
+test('empty rows are left out', () => {
+  const d = full();
+  d.tv.watch = [];
+  d.series = null;
+  d.mylist = { items: [] };
+  const rows = buildRows(d, { t });
+  assert.deepEqual(
+    rows.map((r) => r.key),
+    ['live', 'movies', 'g:5', 'c:2'],
+  );
+  assert.deepEqual(buildRows(null, { t }), []);
+  assert.deepEqual(buildRows({}, { t }), []);
+});
+
+test('recordings row only when there is something to play; keeps the last slot', () => {
+  const d = full();
+  assert.ok(!buildRows(d, { t }).some((r) => r.key === 'recordings'));
+  d.recs = { items: [{ id: 1, status: 'scheduled', title: 'Later' }, { id: 2, status: 'failed', title: 'X' }] };
+  assert.ok(!buildRows(d, { t }).some((r) => r.key === 'recordings'));
+  d.recs.items.push({ id: 3, status: 'completed', play: true, title: 'Done', start: 100 }, { id: 4, status: 'recording', title: 'Now', start: 200, progress: 0.5 });
+  const rows = buildRows(d, { t });
+  assert.equal(rows.length, ROWS_MAX);
+  const rec = rows.at(-1);
+  assert.equal(rec.key, 'recordings');
+  assert.deepEqual(
+    rec.cards.map((c) => c.key),
+    ['rec:4', 'rec:3'],
+  );
+  assert.equal(rec.cards[0].href, '#/vod/rec/4/play');
+  assert.equal(rec.cards[0].prog, 0.5);
+});
+
+test('cards capped per row', () => {
+  const d = full();
+  d.movies.items = many(40, (i) => ({ kind: 'movie', id: i + 1, name: 'M' + i }));
+  const r = buildRows(d, { t }).find((x) => x.key === 'movies');
+  assert.equal(r.cards.length, CARDS_MAX);
+});
+
+test('kid: only the kinds its caps allow, kid-filtered endpoints', () => {
+  assert.deepEqual(
+    sourcesOf(null).map((s) => s.key),
+    ['tv', 'movies', 'series', 'mylist', 'recs'],
+  );
+  assert.deepEqual(
+    sourcesOf({ mcap: 'PG', tcap: null }).map((s) => s.key),
+    ['tv', 'movies', 'mylist', 'recs'],
+  );
+  assert.deepEqual(
+    sourcesOf({ mcap: null, tcap: null }).map((s) => s.key),
+    ['tv', 'recs'],
+  );
+  assert.ok(sourcesOf({ mcap: 'G' }).find((s) => s.key === 'movies').url.startsWith('/api/vod/movies/row'));
+  const d = full();
+  d.mylist.items.push({ kind: 'series', id: 14, name: 'S' });
+  const rows = buildRows(d, { t, kid: { mcap: 'PG', tcap: null } });
+  assert.ok(!rows.some((r) => r.key === 'series'));
+  assert.deepEqual(
+    rows.find((r) => r.key === 'mylist').cards.map((c) => c.key),
+    ['movie:13'],
+  );
+  assert.ok(!buildRows(d, { t, kid: { mcap: null, tcap: null } }).some((r) => ['movies', 'series', 'mylist'].includes(r.key)));
+});
+
+test('kid: recordings only kid OK, no Continue watching clear', () => {
+  const d = full();
+  d.recs = { items: [{ id: 3, status: 'completed', play: true, title: 'Done', kid_ok: false }] };
+  const kid = { mcap: 'G', tcap: 'TV-Y' };
+  assert.ok(!buildRows(d, { t, kid }).some((r) => r.key === 'recordings'));
+  d.recs.items.push({ id: 5, status: 'completed', play: true, title: 'Ok', kid_ok: true });
+  const rows = buildRows(d, { t, kid });
+  assert.deepEqual(
+    rows.find((r) => r.key === 'recordings').cards.map((c) => c.key),
+    ['rec:5'],
+  );
+  assert.equal(rows[0].cards[0].clear, false);
+  assert.equal(buildRows(d, { t })[0].cards[0].clear, true);
+  assert.deepEqual(capsOf(kid), { m: true, s: true, clear: false, kid: true });
+});
+
+test('continue watching cards: play link, label, progress, gone filter', () => {
+  const d = full();
+  d.tv.watch = [
+    { k: 'episode', id: 7, sid: 70, t: 'Show', s: 2, e: 3, pos: 0, dur: 0, next: 1 },
+    { k: 'movie', id: 1, t: 'M1', pos: 300, dur: 600 },
+  ];
+  const cw = buildRows(d, { t })[0];
+  assert.equal(cw.cards[0].href, '#/vod/episode/7/play');
+  assert.equal(cw.cards[0].info, '#/vod/series/70');
+  assert.equal(cw.cards[0].prog, null);
+  assert.match(cw.cards[0].label, /tvhome\.ep.*tvhome\.nextEp/);
+  assert.equal(cw.cards[1].prog, 0.5);
+  const gone = buildRows(d, { t, gone: (k, id) => k === 'movie' && id === 1 })[0];
+  assert.deepEqual(
+    gone.cards.map((c) => c.key),
+    ['cw:episode:7'],
+  );
+});
+
+test('live cards: OK full screen per config, programme progress', () => {
+  const d = full();
+  d.tv.rows[0].items = [ch(50, { now: { t: 'News at 6', s: 100, e: 200 } })];
+  const rows = buildRows(d, { t, full: true, at: 150 });
+  const g = rows.find((r) => r.key === 'g:5').cards[0];
+  assert.equal(g.href, '#/live/50/full');
+  assert.equal(g.name, '50 Ch 50');
+  assert.equal(g.label, 'News at 6');
+  assert.equal(g.prog, 0.5);
+  const lv = rows.find((r) => r.key === 'live').cards[0];
+  assert.equal(lv.name, 'A @ H 1-0');
+  assert.equal(lv.label, 'Ch 9 · NBA');
+  assert.equal(buildRows(d, { t, full: false, at: 150 }).find((r) => r.key === 'live').cards[0].href, '#/live/9');
+});
+
+test('no Live now row when the profile turned it off', () => {
+  const d = full();
+  d.tv.rows = d.tv.rows.filter((r) => r.k !== 'live');
+  assert.ok(!buildRows(d, { t }).some((r) => r.key === 'live'));
+});
+
+test('browser TV mode: Continue watching from /api/playback resume', () => {
+  const w = watchFromResume([
+    { kind: 'episode', id: 7, sid: 70, name: 'Show', sub: 'S1E2 · Pilot', pos: 10, dur: 100, backdrop: '/api/vod/image/backdrop/x.jpg' },
+    { kind: 'movie', id: 1, name: 'M', pos: 5, dur: 50, poster: '/p' },
+    { kind: 'live', id: 3 },
+  ]);
+  assert.deepEqual(w[0], { k: 'episode', id: 7, t: 'Show', pos: 10, dur: 100, sid: 70, s: 1, e: 2, sub: 'Pilot', img: '/api/vod/image/card/x.jpg' });
+  assert.equal(w[1].img, '/p');
+  assert.equal(w.length, 2);
+  const rows = buildRows({ watch: w }, { t });
+  assert.equal(rows[0].key, 'continue');
+});
+
+test('shared helpers', () => {
+  assert.equal(infoHref({ kind: 'movie', id: 1 }), '#/vod/movie/1');
+  assert.equal(infoHref({ kind: 'episode', id: 1 }), null);
+  assert.equal(thumbOf('/api/vod/image/backdrop/a'), '/api/vod/image/card/a');
+  assert.equal(thumbOf(null), null);
+  assert.equal(chNum(5), '5');
+  assert.equal(chNum(5.1), '5.1');
+  assert.equal(chNum(null), '');
+  assert.equal(chanHref({ kind: 'live', id: 3 }), '#/live/3');
+  assert.equal(chanHref({ kind: 'live' }), null);
+  assert.equal(tileOf({ kind: 'series', id: 2, name: 'S', backdrop: '/api/vod/image/backdrop/b' }).href, '#/vod/series/2');
+  assert.equal(liveHref(4, true), '#/live/4/full');
+  assert.equal(liveHref(4, false), '#/live/4');
+});

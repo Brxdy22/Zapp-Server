@@ -1954,6 +1954,7 @@
     "nav": {
       "aria": "Main",
       "dashboard": "Dashboard",
+      "home": "Home",
       "live": "Live",
       "movies": "Movies",
       "series": "Series",
@@ -2468,5 +2469,21 @@
     "full": "Up to {n} group or collection rows.",
     "noGroups": "No channel groups for this profile.",
     "err": "Could not save. Try again."
+  },
+  "tvhome": {
+    "continue": "Continue watching",
+    "live": "Live now",
+    "movies": "Recently added movies",
+    "series": "Recently added series",
+    "mylist": "My list",
+    "recordings": "Recordings",
+    "livePill": "LIVE",
+    "recNow": "Recording now",
+    "ep": "S{s} E{e}",
+    "left": "{time} left",
+    "nextEp": "Next episode",
+    "untitled": "Untitled",
+    "empty": "Nothing here yet.",
+    "openLive": "Open Live TV"
   }
 }

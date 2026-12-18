@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ADMIN_SECTIONS, isAdmin, shows } from './access.js';
-import { FIELDS, DEF, cfgOf, diffOf, srvWeb, tvc, startTvCfg, KEY } from './tvcfg.js';
+import { FIELDS, DEF, cfgOf, diffOf, srvWeb, tvc, startTvCfg, KEY, okFull } from './tvcfg.js';
 import { npLive, natOk } from './livegate.js';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -129,4 +129,21 @@ test('web Settings > TVs: TvConfig lazy chunk with the list data, admin routes o
     assert.ok(en.k[k], k);
     for (const v of FIELDS[k]) assert.ok(en.v[k][String(v)], `${k}.${v}`);
   }
+});
+
+test('okFull (Phase 2): on unless the server says false; no config / no cache / server down = on', () => {
+  assert.equal(okFull({}), true); // absent
+  assert.equal(okFull(null), true);
+  assert.equal(okFull(undefined), true); // default arg = tvc
+  assert.equal(okFull(DEF), true);
+  assert.equal(okFull(cfgOf(null)), true); // empty cache
+  assert.equal(okFull(cfgOf({ ok_fullscreen: 'false' })), true); // junk is not false
+  assert.equal(okFull({ ok_fullscreen: true }), true);
+  assert.equal(okFull({ ok_fullscreen: false }), false);
+  assert.equal(okFull(cfgOf({ ok_fullscreen: false })), false);
+  const keep = tvc.ok_fullscreen;
+  tvc.ok_fullscreen = false;
+  assert.equal(okFull(), false); // reads the live tvc
+  tvc.ok_fullscreen = keep;
+  assert.equal(okFull(), keep !== false);
 });

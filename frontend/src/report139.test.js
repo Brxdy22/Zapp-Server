@@ -61,7 +61,7 @@ test('menu item "Report a problem" in the guide row, the live tile and the TV ch
 
 test('picker is a lazy chunk: report.js / ReportPick / Reports / ReportFix / report-core never in the main graph', () => {
   const g = mainGraph();
-  assert.ok(g.has('App.svelte') && g.has('Guide.svelte') && g.has('Player.svelte') && g.has('reportopen.svelte.js'));
+  assert.ok(g.has('App.svelte') && g.has('reportopen.svelte.js'));
   for (const f of ['report.js', 'ReportPick.svelte', 'Reports.svelte', 'ReportFix.svelte', 'report-core.js']) assert.ok(!g.has(f), f);
   const a = src('App.svelte');
   assert.match(a, /\{#if RP\.ch\}[\s\S]*?lazy\(import\('\.\/ReportPick\.svelte'\), 'report'\)/);

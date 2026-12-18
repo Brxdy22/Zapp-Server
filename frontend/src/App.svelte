@@ -1,7 +1,5 @@
 <script>
   import { untrack } from 'svelte';
-  import Guide from './Guide.svelte';
-  import Player from './Player.svelte';
   import SyncDot from './SyncDot.svelte';
   import ProfileSwitch from './ProfileSwitch.svelte';
   import { V, nav } from './vod.svelte.js';
@@ -15,8 +13,7 @@
   import * as SK from './scrollkeep.js';
   import { t, lazy } from './i18n.svelte.js';
   import { O, recheck } from './outage.svelte.js';
-  import { collRoute } from './coll.js';
-  import { liveFull } from './livefull.js';
+  import { parseRoute, guardRoute, bootStack, railOf } from './approute.js';
   import { P as PR, kidOf } from './profiles.svelte.js';
   import { S } from './settings.svelte.js';
 
@@ -30,8 +27,12 @@
     { id: 'settings', key: 'settings', d: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1' },
   ];
 
-  // Routes: #/live[/<ch>[/full]], #/movies[?filters], #/series[?filters], #/vod/movie/<id>[/play],
-  // #/vod/series/<id>, #/vod/episode/<id>/play, #/vod/rec/<id>/play, #/recordings, #/vod/person/<tmdb id>, #/collection/<key>[?n=<name>], #/dashboard[/server|/svc/<name>[/all/<new|pop>]], #/myzapp, #/pair?code=
+  // Phase 2 TV rail: Home (the dashboard route, TvHome.svelte), Live, Movies, Series, Settings; Recordings only
+  // once a recording exists (one cached list read, below). My Zapp / Recordings stay routable.
+  const HOME_D = 'M3 11l9-7 9 7M5 10v10h5v-6h4v6h5V10';
+  const NAV_TV = TV ? railOf(NAV.map((n) => (n.id === 'dashboard' ? { ...n, key: 'home', d: HOME_D } : n)), { tv: true, recs: true }) : null;
+
+  // Routes: approute.js (pure, tested: tvnav-rail.test.js)
   // Kid profile (kids.py; the server refuses the rest too): Live only, plus Movies / Series / My Zapp when its
   // VOD is on. No Dashboard, no Settings. Read once: a profile switch reloads the page.
   const KID = kidOf();
@@ -43,74 +44,74 @@
   // dev100: kids get the Recordings entry only once an adult marked a recording kid OK (one list read, 2 s after
   // start, kid profiles only; the server sends kid OK rows only). Main profile: always.
   let kidRecs = $state(false);
-  if (KID)
-    setTimeout(
-      () =>
-        fetch('/api/dvr/recordings')
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => (kidRecs = !!d?.items?.length))
-          .catch(() => {}),
-      2000,
-    );
-  const navShown = $derived(KIDPAGES ? NAV.filter((n) => KIDPAGES.includes(n.id) && (n.id !== 'recordings' || kidRecs)) : NAV);
-  const guard = (r) => {
-    if (!KIDPAGES || KIDPAGES.includes(r.page) || (r.page === 'vod' && r.kind === 'rec')) return r; // rec: the server plays kid OK only
-    history.replaceState(null, '', '#/live');
-    return { page: 'live', arg: null };
+  // Phase 2: the TV (main profile too) asks the same list: once 2 s after start, then again on a DVR change
+  // (DV.ver: marks / a recording starting or ending), at most once a minute (ETag: mostly a 304). Kids: once.
+  let recT = 0;
+  let recAt = 0;
+  const recCheck = () => {
+    recT = 0;
+    recAt = Date.now();
+    fetch('/api/dvr/recordings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => (kidRecs = !!d?.items?.length))
+      .catch(() => {});
   };
-  const parse = () => guard(parse0());
-  const parse0 = () => {
-    const [page = 'dashboard', arg, b, c, d] = location.hash.replace(/^#\/?/, '').split('?')[0].split('/');
-    // Old Guide bookmarks: #/guide[/<id>] -> #/live[/<id>]
-    if (page === 'guide') {
-      history.replaceState(null, '', `#/live${arg ? '/' + arg : ''}`);
-      return { page: 'live', arg: arg ? Number(arg) : null };
-    }
-    // Old Favourites stub: #/favourites -> #/myzapp
-    if (page === 'favourites') {
-      history.replaceState(null, '', '#/myzapp');
-      return { page: 'myzapp', arg: null };
-    }
-    // Old player links: #/movies/<id> -> #/vod/movie/<id>/play
-    if (page === 'movies' && Number(arg)) {
-      history.replaceState(null, '', `#/vod/movie/${Number(arg)}/play`);
-      return { page: 'vod', kind: 'movie', arg: Number(arg), play: true };
-    }
-    if (page === 'vod' && Number(b) > 0 && ['movie', 'person', 'series', 'episode', 'rec'].includes(arg)) {
-      // an episode (and a DVR recording, dev99) has no page of its own: its link plays it
-      if ((arg === 'episode' || arg === 'rec') && c !== 'play') history.replaceState(null, '', `#/vod/${arg}/${Number(b)}/play`);
-      return { page: 'vod', kind: arg, arg: Number(b), play: arg === 'episode' || arg === 'rec' || (arg === 'movie' && c === 'play') };
-    }
-    if (page === 'vod') return { page: 'movies', arg: null };
-    // #/collection/<key>?n=<raw name>: one TMDB collection's parts (the name finds it when the key changed)
-    if (page === 'collection') return { page, arg: null, ...collRoute(location.hash) };
-    // #/dashboard = Catalog tab (All), #/dashboard/svc/<name> = Catalog tab, one streaming service,
-    // #/dashboard/svc/<name>/all/<new|pop> = View all page of that service's Latest / Popular row,
-    // #/dashboard/server = Server tab
-    if (page === 'dashboard') {
-      let svc = null;
-      if (arg === 'svc' && b)
-        try {
-          svc = decodeURIComponent(b);
-        } catch {}
-      const all = svc && c === 'all' && (d === 'new' || d === 'pop') ? d : null;
-      return { page, arg: null, tab: arg === 'server' ? 'server' : 'catalog', svc, all };
-    }
-    // #/pair?code=XXXXXX: approve a TV (its QR code opens this)
-    if (page === 'pair') return { page, arg: null, code: new URLSearchParams(location.hash.split('?')[1] || '').get('code') || '' };
-    // #/myzapp/<row>: View all page of one My Zapp row
-    if (page === 'myzapp') return { page, arg: null, row: arg || '' };
-    // dev141: #/live/<ch>/full (TV launcher card, zapp://live/<ch>/full): that channel straight in the full-screen
-    // player; the entry becomes #/live/<ch> so Back lands on the guide at that channel
-    const lf = liveFull(location.hash);
-    if (lf != null) {
-      history.replaceState(null, '', `#/live/${lf}`);
-      return { page: 'live', arg: lf, full: true };
-    }
-    return { page: NAV.some((n) => n.id === page) ? page : 'dashboard', arg: arg ? Number(arg) : null };
-  };
-  let route = $state(parse());
+  if (KID || TV) {
+    $effect(() => {
+      if (!KID) void DV.ver;
+      untrack(() => {
+        if (!recT && !(KID && recAt)) recT = setTimeout(recCheck, recAt ? Math.max(2000, recAt + 60000 - Date.now()) : 2000);
+      });
+    });
+    $effect(() => () => clearTimeout(recT));
+  }
+  const navShown = $derived(
+    NAV_TV
+      ? railOf(NAV_TV, { tv: true, kidPages: KIDPAGES, recs: kidRecs })
+      : KIDPAGES
+        ? NAV.filter((n) => KIDPAGES.includes(n.id) && (n.id !== 'recordings' || kidRecs))
+        : NAV,
+  );
+  const fix = (x) => (x.to && history.replaceState(null, '', x.to), x.r);
+  const parse = () => fix(guardRoute(fix(parseRoute(location.hash, TV)), KIDPAGES));
+  // Cold start straight into a TV full-screen deep link (#/live/<ch>/full): Home goes under it, so Back from
+  // the guide lands on Home, not on a blank page / app exit
+  const boot0 = parseRoute(location.hash, TV);
+  const bootList = TV && guardRoute(boot0.r, KIDPAGES).to == null ? bootStack(boot0.r, boot0.to, KIDPAGES) : null;
+  if (bootList) {
+    history.replaceState(null, '', bootList[0]);
+    history.pushState(null, '', bootList[1]);
+  }
+  let route = $state(bootList ? boot0.r : parse());
   let hash = location.hash;
+
+  // Phase 2: the Live guide and the live player are lazy chunks (first paint of Home / Movies / Settings never
+  // parses them). A #/live start fetches both at once. The player mounts on the first Live visit, or on idle
+  // after the first paint (a mini player / reminder can start a channel from any page; TV: later, the stick is
+  // busy with its first page). The guide renders only once the player's video boxes are attached (its route
+  // effect starts the channel at once and that start needs them).
+  let guideP = null;
+  let playerP = null;
+  const loadGuide = () => (guideP ||= import('./Guide.svelte').catch((e) => ((guideP = null), Promise.reject(e))));
+  let PlayerC = $state(null);
+  let plReady = $state(false);
+  const loadPlayer = () => (playerP ||= import('./Player.svelte').then((m) => (PlayerC = m.default), () => (playerP = null)));
+  const LIVE = /^#\/?live(\/|$|\?)/;
+  if (LIVE.test(location.hash)) (loadPlayer(), loadGuide());
+  $effect(() => {
+    if (route.page === 'live') untrack(() => (loadPlayer(), loadGuide()));
+  });
+  $effect(() => {
+    if (!PlayerC || plReady) return;
+    const t = setTimeout(() => (plReady = true)); // after the flush that mounted it (attach effects ran)
+    return () => clearTimeout(t);
+  });
+  $effect(() => {
+    let i = 0;
+    const idle = () => (window.requestIdleCallback ? (i = requestIdleCallback(() => loadPlayer(), { timeout: 3000 })) : loadPlayer());
+    const t = setTimeout(idle, TV ? 6000 : 1500);
+    return () => (clearTimeout(t), i && window.cancelIdleCallback?.(i));
+  });
 
   // "?" opens the keyboard shortcut help (Keys.svelte, own chunk loaded on first use; not while typing)
   let keys = $state(false);
@@ -218,7 +219,9 @@
       <h1 class="sr-only">{t(HIDDEN_H1[route.page] || (route.kind === 'rec' ? 'app.h1.recording' : 'app.h1.episode'))}</h1>
     {/if}
     {#if route.page === 'live'}
-      <Guide channelId={route.arg} full={route.full ? route : null} />
+      {#if plReady}
+        {#await loadGuide() then G}<G.default channelId={route.arg} full={route.full ? route : null} />{/await}
+      {/if}
     {:else if route.page === 'movies' || route.page === 'series'}
       <!-- lazy chunks: the Live tab never loads VOD code -->
       {#key route.page}
@@ -240,6 +243,9 @@
       {#await lazy(import('./MyZapp.svelte'), 'mine', 'catalog', 'shelf', 'title') then M}<M.default row={route.row} />{/await}
     {:else if route.page === 'recordings'}
       {#await lazy(import('./Recordings.svelte'), 'recs') then M}<M.default />{/await}
+    {:else if route.page === 'dashboard' && TV}
+      <!-- Phase 2: TV Home (rows; own chunk, never the desktop Dashboard) -->
+      {#await lazy(import('./TvHome.svelte'), 'tvhome', 'search', 'watch') then M}<M.default />{/await}
     {:else if route.page === 'dashboard'}
       {#await lazy(import('./Dashboard.svelte'), 'dash', 'catalog', 'shelf', 'search', 'profiles', 'watch') then M}<M.default tab={route.tab} svc={route.svc} all={route.all} />{/await}
     {:else if route.page === 'pair'}
@@ -255,7 +261,7 @@
     {/if}
   </main>
 </div>
-<Player />
+{#if PlayerC}<PlayerC />{/if}
 {#if keys}
   {#await lazy(import('./Keys.svelte'), 'keys') then M}<M.default onclose={() => (keys = false)} />{/await}
 {/if}

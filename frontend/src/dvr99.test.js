@@ -38,10 +38,11 @@ test('VodPlayer: recording kind uses /api/dvr/<id>, its own resume route, no sou
 
 test('router: #/vod/rec/<id>/play plays (no title page), kid profiles reach it (server gates kid OK)', () => {
   const a = read('./App.svelte');
-  assert.match(a, /\['movie', 'person', 'series', 'episode', 'rec'\]/);
-  assert.match(a, /arg === 'episode' \|\| arg === 'rec' \|\|/);
+  const r = read('./approute.js'); // route parsing / kid guard live in approute.js
+  assert.match(r, /\['movie', 'person', 'series', 'episode', 'rec'\]/);
+  assert.match(r, /arg === 'episode' \|\| arg === 'rec' \|\|/);
   assert.match(a, /route\.kind !== 'episode' && route\.kind !== 'rec'/);
-  assert.match(a, /r\.page === 'vod' && r\.kind === 'rec'/);
+  assert.match(r, /r\.page === 'vod' && r\.kind === 'rec'/);
 });
 
 test('strings: refusal reasons and live button exist', () => {

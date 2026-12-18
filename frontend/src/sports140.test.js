@@ -125,9 +125,12 @@ test('no fetch without sp: absent sp clears, the lazy store loads only with sp +
   assert.match(m, /if \(!force && r === got\) return;/);
   assert.match(m, /if \(res\.status === 304\) got = r;/);
   assert.match(m, /if \(busy\) return void/);
-  // lazy: sports.svelte.js / LiveNow / SportsSettings never in the main graph; ScoreChip + spstate tiny static
+  // lazy: sports.svelte.js / LiveNow / SportsSettings never in the main graph; spstate tiny static,
+  // ScoreChip rides in the lazy Guide chunk (App import()s Guide)
   const g = mainGraph();
-  assert.ok(g.has('Guide.svelte') && g.has('spstate.svelte.js') && g.has('ScoreChip.svelte'));
+  assert.ok(g.has('spstate.svelte.js'));
+  assert.match(src('App.svelte'), /import\('\.\/Guide\.svelte'\)/);
+  assert.match(src('Guide.svelte'), /import ScoreChip from '\.\/ScoreChip\.svelte';/);
   for (const f of ['sports.svelte.js', 'LiveNow.svelte', 'SportsSettings.svelte']) assert.ok(!g.has(f), f);
 });
 

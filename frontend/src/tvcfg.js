@@ -7,7 +7,8 @@
 // the TV app's Media3 player while the app allows it (its own Web / Native choice and 3-failures-in-24 h auto-off
 // still win); any native failure falls back to the web player for that title (VodPlayer toWeb, live NWEB).
 // passthrough / afr: carried for the APK (Phase 3/4: open.pt / open.afr); the app's local settings rule today.
-// ok_fullscreen: Phase 2 (OK on a channel opens full screen).
+// ok_fullscreen: OK on a guide channel / Home live card plays it full screen at once (okFull; off = old two-step:
+// first OK plays in the corner, second OK goes full).
 
 export const KEY = 'zapp.tvcfg';
 export const FIELDS = { engine: ['native', 'web'], passthrough: ['auto', 'off'], afr: ['vod', 'off', 'all'], ok_fullscreen: [true, false] };
@@ -33,6 +34,9 @@ export const tvc = { ...DEF };
 
 /** Server says: web player on this TV. */
 export const srvWeb = (c = tvc) => c.engine === 'web';
+
+/** OK on a channel = full screen at once. Only an explicit false turns it off (no config / no cache / server down = on). */
+export const okFull = (c = tvc) => c?.ok_fullscreen !== false;
 
 function lsGet() {
   try {

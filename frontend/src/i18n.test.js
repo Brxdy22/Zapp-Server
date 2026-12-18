@@ -92,6 +92,6 @@ test('every literal key used by a main-bundle module (static imports from main.j
     for (const m of src.matchAll(imp)) walk(m[1]);
   };
   walk('main.js');
-  assert.ok(seen.has('App.svelte') && seen.has('Guide.svelte') && seen.has('Player.svelte'));
+  assert.ok(seen.has('App.svelte')); // Guide / Player are lazy chunks now (App import())
   assert.deepEqual(out, [], 'add these to SHELL in i18n-shell.js (or load them with lazy()/need())');
 });

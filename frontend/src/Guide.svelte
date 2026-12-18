@@ -37,6 +37,7 @@
   import { t as tt, lazy, locale } from './i18n.svelte.js';
   import { H as HOUR, dayStart, dayQuery, dayPills, nextTarget, todayHours, DayCache, emptyGuide } from './epgwin.js';
   import { TV, zoom, unzoom } from './tv.js';
+  import { okFull } from './tvcfg.js';
   import { mergeGroups, chipOf } from './livechips.js';
   import { foldName } from './searchq.js';
   import { progIndex, progSearch, PQ_MIN, PQ_WAIT } from './guidesearch.js';
@@ -873,7 +874,8 @@
 
   // OK on a row (TV: a short press, the grid is a [data-hold="ok"], tvnav.js sends 'tvok' on the keyup).
   // TV: OK on the channel already playing (or just started: OK twice) = full screen. Its control bar
-  // is OK on the player itself (Player.svelte).
+  // is OK on the player itself (Player.svelte). Phase 2: TV config ok_fullscreen (default on, okFull) = the
+  // first OK plays and goes full (the Live now lnPlay path); off = the two-step above. Back = the grid as left.
   function okRow(row) {
     if (!row) return;
     if (TV && MV.pick) return mvHook.pick?.(row.ch); // multiview pick mode (MvPick.svelte)
@@ -882,6 +884,7 @@
       return (fullFor = row.ch.id); // still switching: full screen once it is on
     }
     playRow(row);
+    if (TV && okFull()) fullFor = row.ch.id; // full screen once it is on
   }
   // Action menu of a channel / programme (TV: hold OK on the grid, desktop: right-click a cell). ActMenu sits at
   // the cell; on TV focus goes back to the grid. Short OK is unchanged (okRow).
