@@ -2,31 +2,9 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## 1.2.1-dev2 (2026-12-18, local build)
+## 1.3 (2026-12-18)
 
-### Movies
-- DV5 / DV 10.0 transcodes reshaped and tone-mapped on the GPU (libplacebo / Vulkan) when the probe passes; else dvcolors note as before.
-
-## 1.2.1-dev1 (2026-12-18, local build)
-
-Phase 3+4 groundwork (web player + server). Works with TV app 1.3 and 1.4 as before; the new fields and the warm command go only to a TV app with native bridge 10 (TV app 1.5).
-
-### TV
-- Passthrough and frame-rate match from Settings > TVs (all-TVs default or per-TV override) now reach the TV app 1.5 player with every native open, once Zapp has the TV's config.
-- TV app 1.5 can build its player early: a playable card that keeps the focus on TV Home asks for it (at most every 30 s; never on older apps).
-- First-picture time: each play on a paired TV reports once how long the first picture took (native: the app's own number; web player: from the start of the play). Small, sent after the picture shows, never delays playback, at most one report every 2 s.
-- Subtitle look (size, box) reaches the TV app 1.5 native player (sent since dev126, now used by the app).
-
-### Settings
-- Devices: one "First picture" line per TV: typical (median) and slow (1 in 10) time for live and movies, per player, from the last 100 plays since Zapp started (memory only).
-
-### API
-- `POST /api/device/metric` (device token only, at most 512 bytes): `{eng, kind, ff, cls, zap?}`; 204, 400 bad body, 401 without a device token.
-- `GET /api/devices`: each device gains `ff` = `[{kind, eng, n, p50, p90}]`.
-
-## 1.2.0.1-dev1 (2026-12-18, local build)
-
-1.2 leftovers. Works with TV app 1.3 and 1.4 (only new optional fields and one new read).
+TV barebones, phases 3 and 4 plus the 1.2 leftovers. Server 1.3 pairs with TV app 1.5: passthrough, frame-rate match and subtitle look from Zapp, the warm player and native first-picture numbers need TV app 1.5 (native bridge 10). Everything else works with TV app 1.3 and 1.4 as before. Contains the local builds 1.2.0.1-dev1, 1.2.1-dev1 and 1.2.1-dev2.
 
 ### TV
 - TV Home hero shows the synopsis for Continue watching titles (`/api/tv/rows` items carry `ov`, and `bd` when needed).
@@ -34,9 +12,22 @@ Phase 3+4 groundwork (web player + server). Works with TV app 1.3 and 1.4 as bef
 - Home shows up to 9 rows (was 6): every row you can turn on fits, so a chosen group row is never cut.
 - Series hero Play resumes the series' Continue watching episode (or plays the next one); without one it opens the series page.
 - The mini player card shows the airing programme even when the Live page was not opened first (one small read, at most once a minute).
+- Passthrough and frame-rate match from Settings > TVs (all-TVs default or per-TV override) now reach the TV app 1.5 player with every native open, once Zapp has the TV's config.
+- Subtitle look (size, box) reaches the TV app 1.5 native player.
+- TV app 1.5 can build its player early: a playable card that keeps the focus on TV Home asks for it (at most every 30 s; never on older apps).
+- First-picture time: each play on a paired TV reports once how long the first picture took (native: the app's own number; web player: from the start of the play). Small, sent after the picture shows, never delays playback, at most one report every 2 s.
+- Settings > TVs and the Server tab now flag TVs on an app older than 1.5.
+
+### Movies
+- Dolby Vision profile 5 / DV 10.0 transcodes are reshaped and tone-mapped on the GPU (libplacebo / Vulkan) when the probe passes; else the dvcolors path as before.
+
+### Settings
+- Devices: one "First picture" line per TV: typical (median) and slow (1 in 10) time for live and movies, per player, from the last 100 plays since Zapp started (memory only).
 
 ### API
 - `GET /api/live/<cid>/now`: airing + next programmes of one channel from guide memory (never fetches).
+- `POST /api/device/metric` (device token only, at most 512 bytes): `{eng, kind, ff, cls, zap?}`; 204, 400 bad body, 401 without a device token.
+- `GET /api/devices`: each device gains `ff` = `[{kind, eng, n, p50, p90}]`.
 
 ## 1.2 (2026-12-18)
 

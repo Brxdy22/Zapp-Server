@@ -235,7 +235,7 @@ class Api(unittest.TestCase):
         self.web.post(f"/api/devices/{did}/update")
         self.tv.get("/api/device/me", headers={**h, "X-Zapp-App": "ZappTV/1.1"})
         row = self.web.get("/api/devices").json()["devices"][0]
-        # old only from TV_APP now (1.2: TV_APP 1.4 is above this test's stored 1.1), not from the stored APK
+        # old only from TV_APP now (TV_APP 1.5 is above this test's stored 1.1), not from the stored APK
         self.assertEqual((row["requested"], row["available"], row["old"]), (False, None, devices.older("1.1")))
         self.assertEqual(self.web.post(f"/api/devices/{did}/update").status_code, 409)  # nothing newer
         self.assertEqual(self.web.post("/api/devices/999/update").status_code, 404)
