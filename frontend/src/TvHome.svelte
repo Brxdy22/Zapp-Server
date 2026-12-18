@@ -4,6 +4,8 @@
   // when the rows carry one, Play + More info), then up to ROWS_MAX rows overlapping the hero's foot: Continue
   // watching, Live now, Recently added movies / series, My list, the profile's tvRows groups, Recordings (only
   // with something to play). Row + hero data and order: homerows.js (pure, tested; each card carries its hero h).
+  // 1.2.0.1: kid profiles too (rows kid-capped), up to 9 rows, synopsis from /api/tv/rows ov, a series' Play =
+  // its Continue watching episode.
   // Hero: the first Continue watching card (else the first with a backdrop), then the focused card, 250 ms after
   // the focus settles (one timer). Its backdrop (the card's 1280 px file) is decoded off screen first, then fades
   // in over the old one (opacity on one layer, old layer dropped at the end); no backdrop = a gradient + the
@@ -24,7 +26,7 @@
   import { CW, isGone, contKey, hideCont, markWatched, openActs } from './watch.svelte.js';
   import { V, play } from './vod.svelte.js';
   import { playRec } from './dvr.svelte.js';
-  import { okFull } from './tvcfg.js';
+  import { okFull, npWarm } from './tvcfg.js';
 
   need('search', 'watch'); // CatSearch strings + the Continue watching hold menu (App passes them too)
 
@@ -168,7 +170,13 @@
     const key = a?.closest('section.tvrow')?.getAttribute('data-row');
     if (key == null) return;
     clearTimeout(heroT);
-    heroT = setTimeout(() => setHero(rows.find((r) => r.key === key)?.cards[+a.getAttribute('data-i')]), HERO_MS);
+    heroT = setTimeout(() => {
+      const c = rows.find((r) => r.key === key)?.cards[+a.getAttribute('data-i')];
+      setHero(c);
+      // 1.2.1-dev1: a card that plays (title, recording, channel): npVer 10+ app builds its player now (tvcfg npWarm)
+      const p = c?.h?.play;
+      if (p && (p.kind || p.rec || p.href?.startsWith('#/live/'))) npWarm();
+    }, HERO_MS);
   }
   const dropOld = (L) => () => ly.length > 1 && ly[ly.length - 1] === L && (ly = [L]);
   // Play: a title plays / resumes at once (the player reads its saved spot), a recording through playRec, a

@@ -158,6 +158,13 @@ BT709 = ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range
 BT709_OPTS = ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"]
 SD_PRIMARIES = {"bt470bg", "smpte170m", "bt470m"}  # SD sources keep their own (BT.601) tags
 _TM = {"ok": None, "task": None}  # OpenCL tone-map probe: once per process, shared by every Vod pipeline
+# 1.2.1: Dolby Vision profile 5 / 10.0 (no base layer, IPTPQc2 colours): only libplacebo (Vulkan) can reshape it
+# (apply_dolbyvision reads the RPU the HEVC decoder attaches). Scale to 1080 first (same as TM_FILTER), then the GPU.
+# Probe passed -> tone-mapped (hdr_warn tonemapped); probe failed / Vulkan missing -> plain chain (dvcolors), as before.
+PL_FILTER = ("hwupload,libplacebo=apply_dolbyvision=1:tonemapping=bt.2390:colorspace=bt709:color_primaries=bt709:"
+             "color_trc=bt709:range=tv:format=yuv420p,hwdownload,format=yuv420p")
+PL_DEV = ["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk"]
+_PL = {"ok": None, "task": None}  # libplacebo (Vulkan) probe: once per process, only when a DV5 title transcodes
 
 
 async def _tm_probe() -> bool:
@@ -190,6 +197,34 @@ async def tonemap_ok() -> bool:
 def tonemap_known():
     """Probe result without waiting: True / False, None = not probed yet."""
     return False if VOD_TONEMAP == "off" else _TM["ok"]
+
+
+async def _pl_probe() -> bool:
+    ok = False
+    try:
+        p = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", *PL_DEV, "-f", "lavfi", "-i", "color=s=256x144:d=0.1",
+            "-vf", "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,"
+            + PL_FILTER, "-f", "null", "-",
+            stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        ok = await asyncio.wait_for(p.wait(), 20) == 0
+    except Exception:
+        ok = False
+    _PL["ok"] = ok
+    log.info("Dolby Vision 5 tone-map (libplacebo / Vulkan): %s", "on" if ok else "not available (DV5 colours wrong)")
+    return ok
+
+
+async def dv_tonemap_ok() -> bool:
+    """1.2.1: True when DV5 / DV10.0 transcodes are reshaped + tone-mapped (VOD_TONEMAP not off and the libplacebo
+    Vulkan probe passed; probed once, on the first DV5 title, never for other titles)."""
+    if VOD_TONEMAP == "off":
+        return False
+    if _PL["ok"] is not None:
+        return _PL["ok"]
+    if _PL["task"] is None or _PL["task"].done():
+        _PL["task"] = asyncio.ensure_future(_pl_probe())
+    return await asyncio.shield(_PL["task"])
 TEXT_SUBS = {"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 MAX_SUBS = 8  # text subtitle tracks written as WebVTT sidecars per job
 MAX_AUDIO = 31  # highest audio index a client may ask for (?a=)
@@ -415,12 +450,14 @@ class HlsJob:
         self.stopping = False
         self.retried = False  # dev78: already restarted once for a missing first segment
         self.next = None  # dev78: the job that replaced this one on that restart
-        self.tm = ""  # 1.1.2: hdr10 | hlg = tone-mapped on the GPU (set by run)
+        self.tm = ""  # 1.1.2: hdr10 | hlg = tone-mapped on the GPU (set by run); 1.2.1: dv5 = libplacebo
 
     def _vf(self) -> tuple[list, str]:
         """1.1.2: transcode video filter -> (device args before -i, -vf). Scale to 1080 first, then the tone-map."""
         h = (self.info.get("video") or {}).get("height") or 0
         vf = "scale=-2:1080," if h > 1080 else ""
+        if self.tm == "dv5":  # 1.2.1: DV without a base layer: libplacebo reshapes (RPU) + tone-maps on Vulkan
+            return PL_DEV, vf + PL_FILTER + self._tags()
         if self.tm:
             return TM_DEV, vf + TM_FILTER + self._tags()
         return [], vf + "format=yuv420p" + self._tags()
@@ -443,7 +480,7 @@ class HlsJob:
         if enc == "h264_nvenc":
             cmd += ["-hwaccel", "cuda"]  # GPU decode too (frames come back to RAM; falls back to CPU)
         dev, vf = self._vf() if self.mode == "transcode" else ([], "")
-        cmd += dev  # 1.1.2: OpenCL device only for a tone-map job
+        cmd += dev  # 1.1.2: OpenCL (1.2.1: Vulkan for dv5) device only for a tone-map job
         if self.start:
             # remux: snap to the keyframe before (copy cannot cut elsewhere);
             # transcode: exact start, so keyframes land on segment edges
@@ -518,7 +555,9 @@ class HlsJob:
                 self.err = (await asyncio.wait_for(err, 1))[-600:]
             except Exception:
                 err.cancel()
-            if self.tm and self.proc.returncode and not self.stopping and b"opencl" in self.err.lower():
+            low = self.err.lower()
+            hit = (b"vulkan" in low or b"placebo" in low) if self.tm == "dv5" else b"opencl" in low
+            if self.tm and self.proc.returncode and not self.stopping and hit:
                 self.vod.tm_failed(self.mid)  # 1.1.2: the next job of this title runs the plain chain
             if self.proc.returncode and not self.stopping:
                 log.warning("%s: ffmpeg exit %s: %s", self.src.name, self.proc.returncode,
@@ -1392,15 +1431,22 @@ class Vod:
 
     async def tonemap(self, info: dict, mid=None) -> str:
         """1.1.2: tone-map for a transcode of this probe info: 'hdr10' | 'hlg' | '' (SDR, DV without an HDR base,
-        VOD_TONEMAP=off, OpenCL missing, or an OpenCL failure on this title before)."""
-        src = tonemap_src((info or {}).get("video"))
-        if not src or mid in self.tm_bad or not await tonemap_ok():
+        VOD_TONEMAP=off, OpenCL missing, or an OpenCL failure on this title before).
+        1.2.1: 'dv5' = Dolby Vision profile 5 / 10.0 reshaped + tone-mapped by libplacebo (Vulkan probe passed);
+        probe failed -> '' (plain chain, dvcolors note, as before). Only a DV5 title ever waits for that probe."""
+        v = (info or {}).get("video")
+        src = tonemap_src(v)
+        if not src:
+            if tonemap_src(v, dv=True) != "dv" or mid in self.tm_bad or not await dv_tonemap_ok():
+                return ""
+            return "dv5"
+        if mid in self.tm_bad or not await tonemap_ok():
             return ""
         return src
 
     def tm_failed(self, mid):
         if mid not in self.tm_bad:
-            log.warning("%s: tone-map failed (OpenCL): plain transcode from now on for this title", mid)
+            log.warning("%s: tone-map failed (OpenCL / Vulkan): plain transcode from now on for this title", mid)
             self.tm_bad.add(mid)
 
     # ---------- HLS ----------

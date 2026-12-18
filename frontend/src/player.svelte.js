@@ -23,6 +23,7 @@ import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
 import { castKind, castAlt } from './cast.svelte.js';
 import { natOk, engineStep, afterPaint, natBack, backStart } from './livegate.js';
+import { ffSend } from './ffmetric.js'; // 1.2.1-dev1 first-frame metric (paired TV only)
 
 let Hls = null;
 let hlsP = null;
@@ -131,6 +132,7 @@ export const T = Array.from({ length: N }, () => new Tile()); // fixed length, n
 // Per-tile runtime (not reactive)
 const R = Array.from({ length: N }, () => ({
   video: null,
+  ffT: 0, // 1.2.1-dev1: hls.js channel start (performance.now) until its first 'playing' (ffmetric.js), 0 = none
   hls: null,
   token: 0,
   attempts: 0,
@@ -299,6 +301,8 @@ export function attach(i, el) {
     }, STALL_MS);
   });
   el.addEventListener('playing', () => {
+    if (r.ffT) ffSend({ eng: 'web', kind: 'live', ff: Math.round(performance.now() - r.ffT) }); // fire-and-forget
+    r.ffT = 0;
     r.played = true;
     unstall();
     unslow(i);
@@ -496,6 +500,7 @@ export function playIn(i, ch, rebuild = false) {
     return;
   }
   const my = prep(i, ch, rebuild);
+  r.ffT = rebuild ? 0 : performance.now(); // a new channel on hls.js (a retry / engine switch is no zap number)
   applyAspect(video, aspectOf(`ch:${ch.id}`)); // picture shape kept per channel (toolbox)
   nightStart(video); // dev93: the profile's night preset (Off: one compare, nothing loaded)
   const ac = (r.ac = new AbortController());
@@ -651,6 +656,7 @@ function natIn(i, ch, rebuild) {
     return;
   }
   prep(i, ch, rebuild);
+  r.ffT = 0; // native: nativeplay.js sends from the app's stats
   NL.start(i, ch, rebuild);
   if (i === P.active) sync();
   persistTiles();

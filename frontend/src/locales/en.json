@@ -325,6 +325,15 @@
     "listHint": "Revoking signs the device out at once.",
     "reportHint": "Zapp cannot reach a TV: each TV reports its app version when Zapp TV runs. After an install by adb, open Zapp TV once.",
     "unconfirmed": "Unconfirmed: version as of last contact. Open Zapp TV or wait for it to check in.",
+    "ff": {
+      "title": "First picture (typical / slow)",
+      "hint": "Time from start to the first picture on this TV: middle and slowest 1 in 10 of the last 100 plays since Zapp started.",
+      "part": "{what} {eng} {p50} / {p90} s ({n})",
+      "live": "Live",
+      "vod": "Movies & shows",
+      "native": "native",
+      "web": "web"
+    },
     "ago": {
       "never": "never",
       "now": "just now",
@@ -2490,6 +2499,8 @@
     "play": "Play",
     "resume": "Resume",
     "playNext": "Play next episode",
+    "resumeEp": "Resume S{s} E{e}",
+    "playEp": "Play S{s} E{e}",
     "episodes": "Episodes",
     "more": "More info",
     "watchLive": "Watch live",

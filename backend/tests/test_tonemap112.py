@@ -139,10 +139,12 @@ class Cmd(unittest.TestCase):
 class Probe(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         zvod._TM.update(ok=None, task=None)
+        zvod._PL.update(ok=None, task=None)  # 1.2.1: DV5 libplacebo probe
         self.calls = []
 
     def tearDown(self):
         zvod._TM.update(ok=None, task=None)
+        zvod._PL.update(ok=None, task=None)
 
     def proc(self, rc):
         calls = self.calls
@@ -207,8 +209,9 @@ class Probe(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(zvod, "VOD_TONEMAP", "gpu"), \
                 mock.patch.object(zvod.asyncio, "create_subprocess_exec", self.proc(0)):
             self.assertEqual(await self.vod().tonemap(info(tr="bt709", prim="bt709"), 7), "")
-            self.assertEqual(await self.vod().tonemap(info(dv=5), 7), "")
-        self.assertEqual(self.calls, [])  # SDR / DV5 titles never wait for (or start) the probe
+            self.assertEqual(await self.vod().tonemap(info(dv=8, compat=2, tr="bt709"), 7), "")
+        self.assertEqual(self.calls, [])  # SDR titles never wait for (or start) the probe (1.2.1: DV5 has its own,
+        # test_dv5pl121)
 
     async def test_title_failed_once_plain_after(self):
         v = self.vod()
@@ -257,15 +260,16 @@ class Notes(unittest.TestCase):
         self.assertEqual(zn.pick_native(info(), cap, True)["hdr_warn"], "tonemapped")
         self.assertEqual(zn.pick_native(info(tr="arib-std-b67"), cap, True)["hdr_warn"], "tonemapped")
         self.assertEqual(zn.pick_native(info(dv=8, compat=1), cap, True)["hdr_warn"], "tonemapped")
-        n = zn.pick_native(info(dv=5), zn.parse_cap(ONN.replace("dv5,", "")), True)  # onn / Fire without DV5 decoder
-        self.assertEqual((n["mode"], n["hdr_warn"]), ("transcode", "dvcolors"))  # still plays, note kept
+        n = zn.pick_native(info(dv=5), zn.parse_cap(ONN.replace("dv5,", "")), False)  # onn / Fire without DV5 decoder
+        self.assertEqual((n["mode"], n["hdr_warn"]), ("transcode", "dvcolors"))  # still plays, note kept (1.2.1:
+        # tm is per title: True for DV5 only when the libplacebo probe passed, see test_dv5pl121)
         self.assertEqual(zn.pick_native(info(), zn.parse_cap(ONN), True)["hdr_warn"], "")  # direct: no note
 
     def test_web_note(self):
         self.assertEqual(zn.web_hdr(info(), True), {"hdr_src": "hdr10", "hdr_out": "sdr", "hdr_warn": "tonemapped"})
         self.assertEqual(zn.web_hdr(info(), False)["hdr_warn"], "washed")
-        self.assertEqual(zn.web_hdr(info(dv=5), True), {"hdr_src": "dv5", "hdr_out": "sdr", "hdr_warn": "dvcolors"})
-        self.assertEqual(zn.web_hdr(info(dv=10, compat=0), True)["hdr_warn"], "dvcolors")
+        self.assertEqual(zn.web_hdr(info(dv=5), False), {"hdr_src": "dv5", "hdr_out": "sdr", "hdr_warn": "dvcolors"})
+        self.assertEqual(zn.web_hdr(info(dv=10, compat=0), False)["hdr_warn"], "dvcolors")
         self.assertEqual(zn.web_hdr(info(dv=8, compat=1), True)["hdr_warn"], "tonemapped")
         self.assertIsNone(zn.web_hdr(info(tr="bt709", prim="bt709"), True))  # SDR transcode: nothing to say
         i = {"format": "mov,mp4", "video": {"codec": "h264", "pix_fmt": "yuv420p", "transfer": "smpte2084"}}

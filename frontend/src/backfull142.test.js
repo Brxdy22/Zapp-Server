@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fullBack, nowOf, liveFull } from './livefull.js';
+import { fullBack, nowOf, liveFull, nowNeed, nowList, NOW_RETRY } from './livefull.js';
 import { engineStep, afterPaint } from './livegate.js';
 
 // dev142: Back out of TV full screen feels instant (native stops now, hls.js after the paint; a Home card's full
@@ -87,4 +87,27 @@ test('mini card CSS: no :has(), no inset, video never clipped / animated', () =>
   assert.doesNotMatch(css, /\binset:/);
   assert.doesNotMatch(css, /tvmini\s*\{[^}]*(transform|opacity|border-radius)/); // the box holding the video
   assert.match(css, /tvmini\s*\{[^}]*overflow: visible/);
+});
+
+test('1.2.0.1 mini card programme without a Live visit: nowNeed / nowList + Player wiring', () => {
+  const L = { id: 5, list: [{ t: 'A', s: 1000, e: 2000 }] };
+  assert.equal(nowNeed(L, 5, 1500, null), false); // the Live page's list covers it: no read
+  assert.equal(nowNeed(L, 7, 1500, null), true); // another channel (Home / search / launcher start)
+  assert.equal(nowNeed({ id: null, list: [] }, 5, 1500, null), true); // never on Live
+  assert.equal(nowNeed(L, 5, 2500, null), true); // ran out
+  assert.equal(nowNeed(L, 7, 1500, { id: 7, at: 1000 }), false); // asked a moment ago
+  assert.equal(nowNeed(L, 7, 1000 + NOW_RETRY, { id: 7, at: 1000 }), true); // once a minute at most
+  assert.equal(nowNeed(L, 7, 1500, { id: 8, at: 1000 }), true); // the ask was for another channel
+  assert.equal(nowNeed(L, null, 1500, null), false);
+  assert.deepEqual(nowList({ l: [{ t: 'A', s: 1, e: 2 }, { s: 2, e: 2 }, { t: 'C', s: 3, e: 4 }] }), [
+    { t: 'A', s: 1000, e: 2000 },
+    { t: 'C', s: 3000, e: 4000 },
+  ]);
+  assert.deepEqual(nowList(null), []);
+  assert.deepEqual(nowList({ l: 'x' }), []);
+  const p = src('./Player.svelte');
+  // only while the mini card shows, LNOW untracked (a Live page write does not re-run it), one GET, no retry loop
+  assert.match(p, /if \(!mini\) return;\s*const id = P\.ch\?\.id;\s*const t = clock;\s*if \(!untrack\(\(\) => nowNeed\(LNOW, id, t, nowAsk\)\)\) return;/);
+  assert.match(p, /fetch\(`\/api\/live\/\$\{id\}\/now`\)/);
+  assert.match(p, /if \(l\?\.length && P\.ch\?\.id === id\) \(LNOW\.id = id\), \(LNOW\.list = l\);/);
 });

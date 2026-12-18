@@ -51,9 +51,11 @@ export function parseRoute(hash, tv = false) {
   return { r: { page: PAGES.includes(page) ? page : 'dashboard', arg: arg ? Number(arg) : null }, to: null };
 }
 
-/** Kid profile: only its pages (kidPages); a DVR recording plays (the server plays kid OK only). Else Live. */
+/** Kid profile: only its pages (kidPages); a DVR recording plays (the server plays kid OK only). Else its Home
+ *  when it has one (TV, 1.2.0.1), else Live. */
 export function guardRoute(r, kidPages) {
   if (!kidPages || kidPages.includes(r.page) || (r.page === 'vod' && r.kind === 'rec')) return { r, to: null };
+  if (kidPages.includes('dashboard')) return { r: { page: 'dashboard', arg: null, tab: 'catalog', svc: null, all: null }, to: '#/dashboard' };
   return { r: { page: 'live', arg: null }, to: '#/live' };
 }
 
@@ -61,7 +63,7 @@ export function guardRoute(r, kidPages) {
  *  page / app exit. Returns the hash list to write (replace the first, push the rest) or null. */
 export function bootStack(r, to, kidPages) {
   if (!r.full || !to) return null;
-  return [kidPages ? '#/live' : '#/dashboard', to];
+  return [kidPages && !kidPages.includes('dashboard') ? '#/live' : '#/dashboard', to];
 }
 
 /** Rail items: nav = App.svelte NAV objects ({ id }). tv: the TV rail ids; kidPages: kid filter; recs: a

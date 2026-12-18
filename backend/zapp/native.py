@@ -26,13 +26,15 @@ pick_native(info, cap) -> {"ok", "mode", "reason", "audio", "hdr", "fps", "heavy
          VOD_NATIVE_AUDIO=aac turns copy / eac3 off (old behaviour). Web players never send cap: always aac.
   hdr_warn ''; tonemapped (1.1.2: HDR10 / HLG / DV base transcoded and tone-mapped to SDR on the server GPU) |
            washed (same, but no tone-map: OpenCL missing or VOD_TONEMAP=off -> pale picture) | dvcolors
-           (DV without a usable base transcoded: green / purple). Only on transcode.
+           (DV without a usable base transcoded: green / purple; 1.2.1: tonemapped instead when the server's
+           libplacebo / Vulkan probe passed). Only on transcode.
 Rules (real device facts + Media3 1.11.1 MediaCodecUtil.getAlternativeCodecMimeType, dev124):
   DV decoder for the profile + `dv` in `h` -> DV. Else a compatible base layer (compat id 1, 2, 4, 6): profiles
   4 / 8 / 9 / 10 play it in the player (Media3 falls back to the HEVC / AVC / AV1 decoder); profile 7 has no
   Media3 fallback -> HLS remux (mpegts drops the DV config: the player sees plain HEVC = HDR10 base). No base
   (profile 5, 10.0): direct only with the DV decoder for that profile (`dv` display -> DV; without -> the box's
-  DV engine maps it, hdr_out tonemap); no decoder -> transcode (wrong colours: the server cannot reshape DV).
+  DV engine maps it, hdr_out tonemap); no decoder -> transcode (1.2.1: reshaped by libplacebo when Vulkan works,
+  else wrong colours).
 AV1 only with the hw `av1` token. DTS / DTS-HD / TrueHD only as passthrough (no device decode), else server AAC.
 """
 
@@ -199,12 +201,24 @@ def _hdr(v: dict) -> str:
     return "sdr"
 
 
-def tonemap_src(v: dict) -> str:
+def _dv_nobase(v: dict) -> bool:
+    """1.2.1: Dolby Vision profile 5 / 10.0 without a base layer (IPTPQc2 colours: only libplacebo can reshape)."""
+    if not v.get("dovi"):
+        return False
+    p, c = v.get("dv_profile"), v.get("dv_compat")
+    if c is None:
+        c = {5: 0, 7: 6, 8: 1}.get(p)
+    return p in (5, 10) and c == 0
+
+
+def tonemap_src(v: dict, dv: bool = False) -> str:
     """1.1.2: what the server transcode can tone-map to SDR BT.709 (vod.py tonemap_opencl): 'hdr10' | 'hlg' | ''.
     HDR10 / HLG by the probe's own transfer tag (the decoded frames carry it: tonemap_opencl needs it); DV only
-    with an HDR10 / HLG base layer (profile 8.1 / 8.4 / 7 / 4: ffmpeg decodes the base, ignores the RPU). No base
-    (profile 5, 10.0) or an SDR base: '' (DV5 colours need libplacebo / Vulkan: not done)."""
+    with an HDR10 / HLG base layer (profile 8.1 / 8.4 / 7 / 4: ffmpeg decodes the base, ignores the RPU). SDR base:
+    ''. 1.2.1: no base (profile 5, 10.0): 'dv' only when dv (the libplacebo / Vulkan probe passed), else ''."""
     v = v if isinstance(v, dict) else {}
+    if _dv_nobase(v):
+        return "dv" if dv else ""  # the RPU carries the colours: no transfer tag needed (DV5 often has none)
     hdr = _hdr(v)
     if hdr == "sdr":
         return ""
@@ -234,8 +248,9 @@ def web_hdr(info: dict, tm: bool) -> dict | None:
 
 def _warn(v: dict, tm: bool) -> str:
     """Transcode of a non-SDR source: tonemapped (server GPU tone-map runs) | dvcolors (DV without a usable base)
-    | washed (no tone-map: pale)."""
-    if tm and tonemap_src(v):
+    | washed (no tone-map: pale). tm = this title's transcode is tone-mapped (Vod.tonemap: OpenCL for HDR10 / HLG /
+    DV base, 1.2.1: libplacebo for DV5 / DV10.0 only when its Vulkan probe passed), so DV without a base counts."""
+    if tm and tonemap_src(v, dv=True):
         return "tonemapped"
     if v.get("dovi"):
         p, c = v.get("dv_profile"), v.get("dv_compat")
@@ -282,7 +297,9 @@ def _out(kind: str, h: set) -> str:
 
 def pick_native(info: dict, cap: dict, tm: bool = False) -> dict:
     """Probe info + parsed cap -> native plan (see module doc). Pure. tm (1.1.2): the server tone-maps HDR on
-    transcode (vod.tonemap probe ok, VOD_TONEMAP not off) -> hdr_warn 'tonemapped' instead of 'washed'."""
+    transcode (vod.tonemap probe ok, VOD_TONEMAP not off) -> hdr_warn 'tonemapped' instead of 'washed'.
+    1.2.1: tm is per title (main._tm_for -> Vod.tonemap); a DV5 / DV10.0 title gets it only when the libplacebo
+    (Vulkan) probe passed -> 'tonemapped' instead of 'dvcolors'."""
     info = info if isinstance(info, dict) else {}
     v = info.get("video") or {}
     a = info.get("audio") or {}
@@ -309,8 +326,8 @@ def pick_native(info: dict, cap: dict, tm: bool = False) -> dict:
         if mode == "transcode":
             out["hdr"], out["heavy"] = "sdr", False  # H.264 8-bit, at most 1080p
             render = "sdr"
-            if src != "sdr":  # 1.1.2: tone-mapped on the GPU when tm (HDR10 / HLG / DV base); never DV reshaping
-                out["hdr_warn"] = ("tonemapped" if tm and tonemap_src(v) else
+            if src != "sdr":  # 1.1.2: tone-mapped on the GPU when tm (HDR10 / HLG / DV base; 1.2.1: DV5 libplacebo)
+                out["hdr_warn"] = ("tonemapped" if tm and tonemap_src(v, dv=True) else  # 1.2.1: DV5 too
                                    "dvcolors" if dovi and not dvb and src != "dv" else "washed")
         miss = [x for x, need in (("no_h264", mode == "transcode" and "h264" not in cap["v"]),
                                   ("no_aac", bool(a) and ac == "aac" and "aac" not in cap["a"])) if need]

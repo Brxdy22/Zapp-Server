@@ -95,7 +95,7 @@ export function hdrText(np, nat, t) {
   const name = m ? t('tools.hdr.dvp', { p: m[1] }) : t(`tools.hdr.src.${src}`);
   const out = tv ? t(`tools.hdr.out.${tv}`) + (act ? '' : ` ${t('tools.hdr.exp')}`) : '';
   let warn = '';
-  const tm = nat?.hdr_warn === 'tonemapped' ? ` · ${t('tools.hdr.tm')}` : ''; // 1.1.2: server GPU tone-map
+  const tm = nat?.hdr_warn === 'tonemapped' ? ` · ${t('tools.hdr.tm')}` : ''; // 1.1.2: server GPU tone-map (1.2.1: DV5 / DV10.0 too, libplacebo; dvcolors only when Vulkan fails)
   if (nat?.hdr_warn === 'washed' || nat?.hdr_warn === 'dvcolors') warn = t(`tools.hdr.warn.${nat.hdr_warn}`);
   else if (act && exp && act !== exp) warn = t('tools.hdr.warn.diff', { a: t(`tools.hdr.out.${act}`), e: t(`tools.hdr.out.${exp}`) });
   return { text: (out ? `${name} → ${out}` : name) + tm, warn };

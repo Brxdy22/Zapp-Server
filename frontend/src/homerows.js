@@ -9,10 +9,15 @@
 //   recs   GET /api/dvr/recordings (a kid profile gets kid OK rows only)
 // Kid profile: movies / series / My list only when its cap allows that kind (else the server refuses anyway),
 // recordings only kid OK ones, no Continue watching actions (remove / mark watched: refused for kids).
+// 1.2.0.1: TV kids have Home too (App.svelte KIDPAGES); every source above is kid-capped by the server.
 import { contProg, shortDur } from './catrows.js';
 import { recPlayable } from './dvrcore.js';
 
-export const ROWS_MAX = 6; // rows on the Home page (Recordings keeps its slot when it has items)
+// rows on the Home page (Recordings keeps its slot when it has items). 1.2.0.1: 6 -> 9 = every row there can be
+// (Continue, Live now, Movies, Series, My list, 3 tvRows groups (profiles.py TVROWS_MAX), Recordings), so a
+// chosen group row is never cut. Stays snappy: rows off screen skip layout (content-visibility), each renders a
+// window of WIN0 cards (TvHome.svelte), images lazy; no extra read (the sources are the same 5).
+export const ROWS_MAX = 9;
 export const CARDS_MAX = 15; // cards per row
 export const ROW_ORDER = ['continue', 'live', 'movies', 'series', 'mylist']; // then tvRows groups, then recordings
 
@@ -103,7 +108,7 @@ export function watchFromResume(list) {
     const bd = thumbOf(r.backdrop);
     if (bd) x.img = bd;
     else if (r.poster) x.img = r.poster;
-    if (r.overview) x.ov = r.overview; // the hero's synopsis (/api/tv/rows has none yet)
+    if (r.overview) x.ov = r.overview; // the hero's synopsis (/api/tv/rows: ov since 1.2.0.1)
     out.push(x);
   }
   return out;
@@ -175,9 +180,17 @@ function chanCard(x, full, at, t) {
   };
 }
 
-function titleCard(c, kind, t) {
+/** 1.2.0.1: series id -> its Continue watching episode ({k: 'episode', id, next?, s?, e?}) from the watch rows. */
+function cwBySid(watch) {
+  const m = new Map();
+  for (const x of watch) if (x.k === 'episode' && x.sid != null && !m.has(x.sid)) m.set(x.sid, x);
+  return m;
+}
+
+function titleCard(c, kind, t, cw) {
   const k = c.kind || kind;
   const info = infoHref({ kind: k, id: c.id });
+  const ep = k === 'series' ? cw?.get(c.id) : null;
   const bd = bigOf(c.backdrop);
   const h = {
     name: c.name || '',
@@ -194,10 +207,15 @@ function titleCard(c, kind, t) {
     art: bd ? null : posterSrc(c.poster),
     logo: false,
     prog: null,
-    // a movie plays at once (the player resumes a started one); a series opens its page (the episode to play
-    // needs the played marks: one more read, so not here)
-    play: k === 'movie' ? { href: `#/vod/movie/${c.id}/play`, label: t('tvhome.play'), kind: 'movie', id: c.id } : { href: info, label: t('tvhome.episodes') },
-    info: k === 'movie' ? info : null,
+    // a movie plays at once (the player resumes a started one); a series plays its Continue watching episode
+    // (resume / next up, 1.2.0.1: from the watch rows already read, no extra read), else opens its page
+    play:
+      k === 'movie'
+        ? { href: `#/vod/movie/${c.id}/play`, label: t('tvhome.play'), kind: 'movie', id: c.id }
+        : ep
+          ? { href: `#/vod/episode/${ep.id}/play`, label: epLabel(ep, t), kind: 'episode', id: ep.id }
+          : { href: info, label: t('tvhome.episodes') },
+    info: k === 'movie' || ep ? info : null,
   };
   return {
     h,
@@ -208,6 +226,11 @@ function titleCard(c, kind, t) {
     label: c.year ? String(c.year) : '',
   };
 }
+
+/** Hero Play label of a series' Continue watching episode: "Resume S1 E3" / "Play S1 E4" (next up); no S/E known:
+ *  "Resume" / "Play next episode". */
+const epLabel = (x, t) =>
+  x.s != null && x.e != null ? t(x.next ? 'tvhome.playEp' : 'tvhome.resumeEp', { s: x.s, e: x.e }) : t(x.next ? 'tvhome.playNext' : 'tvhome.resume');
 
 function recCard(r, t) {
   const now = r.status === 'recording';
@@ -249,16 +272,17 @@ export function buildRows(d, o) {
   const rows = [];
   const add = (key, title, wide, cards) => cards.length && rows.push({ key, title, wide, cards: cap(cards) });
 
-  const watch = d?.tv?.watch ?? d?.watch ?? [];
-  add('continue', t('tvhome.continue'), true, watch.filter((x) => !(gone && gone(x.k, x.id, x.sid))).map((x) => watchCard(x, t, c.clear)));
+  const watch = (d?.tv?.watch ?? d?.watch ?? []).filter((x) => !(gone && gone(x.k, x.id, x.sid)));
+  add('continue', t('tvhome.continue'), true, watch.map((x) => watchCard(x, t, c.clear)));
+  const cw = cwBySid(watch);
   const tvRows = Array.isArray(d?.tv?.rows) ? d.tv.rows : [];
   const live = tvRows.find((r) => r?.k === 'live');
   add('live', t('tvhome.live'), true, (live?.items || []).map((x) => chanCard(x, full, at, t)));
-  if (c.m) add('movies', t('tvhome.movies'), false, (d?.movies?.items || []).map((x) => titleCard(x, 'movie', t)));
-  if (c.s) add('series', t('tvhome.series'), false, (d?.series?.items || []).map((x) => titleCard(x, 'series', t)));
+  if (c.m) add('movies', t('tvhome.movies'), false, (d?.movies?.items || []).map((x) => titleCard(x, 'movie', t, cw)));
+  if (c.s) add('series', t('tvhome.series'), false, (d?.series?.items || []).map((x) => titleCard(x, 'series', t, cw)));
   if (c.m || c.s) {
     const ok = (x) => (x.kind === 'movie' ? c.m : x.kind === 'series' ? c.s : false);
-    add('mylist', t('tvhome.mylist'), false, (d?.mylist?.items || []).filter(ok).map((x) => titleCard(x, null, t)));
+    add('mylist', t('tvhome.mylist'), false, (d?.mylist?.items || []).filter(ok).map((x) => titleCard(x, null, t, cw)));
   }
   for (const r of tvRows) {
     if (!r || r.k === 'live' || typeof r.k !== 'string') continue;

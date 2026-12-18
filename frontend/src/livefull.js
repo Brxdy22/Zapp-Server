@@ -27,6 +27,19 @@ export function nowOf(list, t) {
   return null;
 }
 
+/** 1.2.0.1: the TV mini card needs a programme read (GET /api/live/<id>/now) for channel id at t (ms): LNOW
+ * ({id, list}) is another channel's or ran out (nothing airing now), and the last ask for this channel ({id, at})
+ * was not within NOW_RETRY ms. Guide data kept by the Live page (LNOW) is used as is. */
+export const NOW_RETRY = 60000;
+export function nowNeed(lnow, id, t, ask) {
+  if (id == null) return false;
+  if (lnow?.id === id && nowOf(lnow.list, t)) return false;
+  return !(ask && ask.id === id && t - ask.at < NOW_RETRY);
+}
+/** GET /api/live/<id>/now answer ({l: [{t, s, e}]}, epoch s) -> LNOW list ([{t, s, e}] ms). */
+export const nowList = (j) =>
+  (Array.isArray(j?.l) ? j.l : []).filter((p) => p && p.e > p.s).map((p) => ({ t: p.t || '', s: p.s * 1000, e: p.e * 1000 }));
+
 /** dev144: a short OK (tvok keyup / Enter) on the TV live box. Out of full screen (Live page dock, mini card on other
  * pages, multiview too) = 'full' (no control bar on the box, the native picture just takes the full rect); in full
  * screen or with focus on the bar = 'pass' (the full-screen OK: channel list / bar button / multiview grid). */

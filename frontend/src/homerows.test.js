@@ -43,9 +43,9 @@ test('row order: continue, live, movies, series, my list, tvRows groups', () => 
   const rows = buildRows(full(), { t });
   assert.deepEqual(
     rows.map((r) => r.key),
-    ['continue', 'live', 'movies', 'series', 'mylist', 'g:5'],
+    ['continue', 'live', 'movies', 'series', 'mylist', 'g:5', 'c:2'],
   );
-  assert.equal(rows.length, ROWS_MAX);
+  assert.equal(ROWS_MAX, 9); // 1.2.0.1: every row there can be (5 + 3 tvRows groups + Recordings)
   assert.equal(rows[0].wide, true);
   assert.equal(rows[2].wide, false);
 });
@@ -71,7 +71,7 @@ test('recordings row only when there is something to play; keeps the last slot',
   assert.ok(!buildRows(d, { t }).some((r) => r.key === 'recordings'));
   d.recs.items.push({ id: 3, status: 'completed', play: true, title: 'Done', start: 100 }, { id: 4, status: 'recording', title: 'Now', start: 200, progress: 0.5 });
   const rows = buildRows(d, { t });
-  assert.equal(rows.length, ROWS_MAX);
+  assert.equal(rows.length, 8);
   const rec = rows.at(-1);
   assert.equal(rec.key, 'recordings');
   assert.deepEqual(
@@ -80,6 +80,21 @@ test('recordings row only when there is something to play; keeps the last slot',
   );
   assert.equal(rec.cards[0].href, '#/vod/rec/4/play');
   assert.equal(rec.cards[0].prog, 0.5);
+});
+
+test('1.2.0.1: ROWS_MAX cap still holds (Recordings keeps the last slot) and no chosen group row is cut', () => {
+  const d = full();
+  d.tv.rows.push({ k: 'g:7', name: 'Sport', items: [ch(70)] }, { k: 'g:8', name: 'Kids', items: [ch(80)] });
+  d.recs = { items: [{ id: 3, status: 'completed', play: true, title: 'Done', start: 100 }] };
+  const rows = buildRows(d, { t });
+  assert.equal(rows.length, ROWS_MAX);
+  assert.deepEqual(
+    rows.map((r) => r.key),
+    ['continue', 'live', 'movies', 'series', 'mylist', 'g:5', 'c:2', 'g:7', 'recordings'],
+  );
+  // the real maximum (profiles.py: 3 group rows + Live now) fits without a cut
+  d.tv.rows = d.tv.rows.filter((r) => r.k !== 'g:8' && r.k !== 'g:6');
+  assert.equal(buildRows(d, { t }).length, 9);
 });
 
 test('cards capped per row', () => {
@@ -267,7 +282,7 @@ test('hero: titles, channels, recordings', () => {
   assert.deepEqual(m.play, { href: '#/vod/movie/501/play', label: 'tvhome.play', kind: 'movie', id: 501 });
   assert.equal(m.info, '#/vod/movie/501');
   const s = by.series.cards[0].h;
-  assert.deepEqual(s.play, { href: '#/vod/series/77', label: 'tvhome.episodes' }); // the series page picks the episode
+  assert.deepEqual(s.play, { href: '#/vod/series/77', label: 'tvhome.episodes' }); // nothing started: the series page
   assert.equal(s.info, null);
   assert.ok(s.meta.includes('tvhome.epsN{"n":24}'));
   const l = by.mylist.cards[0].h;
@@ -307,4 +322,52 @@ test('hero: first pick and re-find', () => {
   assert.equal(bigOf('/api/vod/image/card/a.jpg'), '/api/vod/image/backdrop/a.jpg');
   assert.equal(bigOf('/api/vod/poster/3'), null);
   assert.equal(bigOf(null), null);
+});
+
+test('1.2.0.1 hero: a series with a Continue watching episode plays it (resume / next up), else its page', () => {
+  const d = full();
+  d.series.items = [
+    { id: 77, name: 'Show' },
+    { id: 78, name: 'Other' },
+    { id: 79, name: 'Fresh' },
+  ];
+  d.mylist.items = [{ kind: 'series', id: 77, name: 'Show' }];
+  d.tv.watch = [
+    { k: 'episode', id: 901, sid: 77, t: 'Show', s: 1, e: 3, pos: 300, dur: 1200 },
+    { k: 'episode', id: 950, sid: 78, t: 'Other', s: 2, e: 1, pos: 0, dur: 1500, next: 1 },
+    { k: 'episode', id: 960, sid: 77, t: 'Show', s: 1, e: 2, pos: 10, dur: 1200 }, // older row: first one wins
+    { k: 'episode', id: 970, t: 'No sid', pos: 5, dur: 100 },
+  ];
+  const by = Object.fromEntries(buildRows(d, { t }).map((r) => [r.key, r]));
+  const [a, b, c] = by.series.cards.map((x) => x.h);
+  assert.deepEqual(a.play, { href: '#/vod/episode/901/play', label: 'tvhome.resumeEp{"s":1,"e":3}', kind: 'episode', id: 901 });
+  assert.equal(a.info, '#/vod/series/77'); // More info keeps the series page
+  assert.deepEqual(b.play, { href: '#/vod/episode/950/play', label: 'tvhome.playEp{"s":2,"e":1}', kind: 'episode', id: 950 });
+  assert.deepEqual(c.play, { href: '#/vod/series/79', label: 'tvhome.episodes' });
+  assert.equal(c.info, null);
+  assert.equal(by.mylist.cards[0].h.play.id, 901); // My list series too
+  // no S/E on the watch row: plain labels
+  d.tv.watch = [{ k: 'episode', id: 990, sid: 79, t: 'Fresh', pos: 0, dur: 100, next: 1 }];
+  const f = buildRows(d, { t }).find((r) => r.key === 'series').cards[2].h;
+  assert.deepEqual(f.play, { href: '#/vod/episode/990/play', label: 'tvhome.playNext', kind: 'episode', id: 990 });
+  // a series just taken out of Continue watching (gone) goes back to its page
+  const g = buildRows(d, { t, gone: (k, id, sid) => sid === 79 }).find((r) => r.key === 'series').cards[2].h;
+  assert.equal(g.play.href, '#/vod/series/79');
+  // kid: series rows only with a series cap; the same rule
+  const kd = buildRows(d, { t, kid: { mcap: 0, tcap: 2 } }).find((r) => r.key === 'series').cards[2].h;
+  assert.equal(kd.play.id, 990);
+});
+
+test('1.2.0.1 hero: /api/tv/rows watch items carry ov (synopsis) and bd', () => {
+  const d = full();
+  d.tv.watch = [
+    { k: 'movie', id: 1, t: 'M1', pos: 60, dur: 600, img: '/api/vod/image/card/a.jpg', ar: 0, ov: 'A plot.' },
+    { k: 'movie', id: 2, t: 'M2', pos: 60, dur: 600, img: '/api/vod/poster/2', ar: 1, bd: '/x/big.jpg' },
+  ];
+  const [a, b] = buildRows(d, { t }).find((r) => r.key === 'continue').cards.map((c) => c.h);
+  assert.equal(a.ov, 'A plot.');
+  assert.equal(a.bd, '/api/vod/image/backdrop/a.jpg');
+  assert.equal(b.ov, '');
+  assert.equal(b.bd, '/x/big.jpg');
+  assert.equal(b.art, null);
 });

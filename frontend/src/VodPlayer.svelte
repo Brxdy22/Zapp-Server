@@ -36,7 +36,8 @@
   import { followPlay } from './moved.js';
   import { P as PR } from './profiles.svelte.js';
   import { putPref } from './prefput.js';
-  import { srvWeb } from './tvcfg.js'; // 1.1.4-dev1 server-pushed TV config: engine web
+  import { srvWeb, ptAfr } from './tvcfg.js'; // 1.1.4-dev1 server-pushed TV config: engine web
+  import { ffSend } from './ffmetric.js'; // 1.2.1-dev1 first-frame metric (paired TV only)
   import { plan as skipPlan, showing, autoSkip, creditsUp, target as skipTarget, learn, learnKey, btnKey, toNext, carryDone, GRACE, ADJUST_MS } from './skipmarks.js';
 
   let { id, kind = 'movie', full = true } = $props();
@@ -265,7 +266,11 @@
     clearTimeout(stallT);
     clearTimeout(startT);
     steadyAt = performance.now();
-    if (!startMs) startMs = Math.round(performance.now() - t0);
+    if (!startMs) {
+      startMs = Math.round(performance.now() - t0);
+      // 1.2.1-dev1: web engine first frame (native: nativeplay.js sends from the app's stats), fire-and-forget
+      if (video !== nv) ffSend({ eng: 'web', kind: 'vod', ff: startMs });
+    }
     if (srcOn) checkActual();
   }
   const onWaiting = () => ((buffering = true), (steadyAt = 0), armStall());
@@ -489,11 +494,11 @@
     const fx = npm.fxNative(ver) ? { night: nightPref(), av: avPref() } : null;
     // dev123 (npVer 5): probe fps for the app's frame-rate match (older apps: no field)
     const fps = npm.afrNative(ver) ? (info.native.fps ?? null) : undefined;
-    // dev126 (npVer 8, APK not built yet): caption style for the app's SubtitleView (older apps: no field)
+    // dev126 (npVer 8; styled by npVer 10 = APK 1.5): caption style for the app's SubtitleView (older apps: no field)
     const sub = npm.subNative(ver) ? { size: S.subSize, bg: S.subBg } : undefined;
     // dev132 (npVer 8, APK 0.9.4): the VOD picture shape, drawn by the app (older apps: no field)
     const aspect = npm.aspNative(ver) ? aspectOf('vod') : undefined;
-    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps, sub, aspect })) {
+    if (f.open({ path, kind, fmt: npm.fmtOf(use), startMs: resumeAt > 0 ? resumeAt * 1000 : 0, title: name, ...tr.npOpen(), rep, vOff: AO.on && ver >= 2, fx, fps, sub, aspect, ...ptAfr(npm.cfgNative(ver)) })) {
       tr.attach(f, use);
       f.play();
     }

@@ -34,10 +34,11 @@
 
   // Routes: approute.js (pure, tested: tvnav-rail.test.js)
   // Kid profile (kids.py; the server refuses the rest too): Live only, plus Movies / Series / My Zapp when its
-  // VOD is on. No Dashboard, no Settings. Read once: a profile switch reloads the page.
+  // VOD is on. No Dashboard (TV: Home), no Settings. Read once: a profile switch reloads the page.
   const KID = kidOf();
+  // 1.2.0.1: TV kids get TV Home too (rows kid-capped: homerows.js sourcesOf / buildRows + the server's kid rules)
   const KIDPAGES = KID
-    ? ['live', ...(KID.mcap ? ['movies'] : []), ...(KID.tcap ? ['series'] : []), ...(KID.mcap || KID.tcap ? ['myzapp', 'vod', 'collection'] : []), 'recordings']
+    ? [...(TV ? ['dashboard'] : []), 'live', ...(KID.mcap ? ['movies'] : []), ...(KID.tcap ? ['series'] : []), ...(KID.mcap || KID.tcap ? ['myzapp', 'vod', 'collection'] : []), 'recordings']
     : null;
   // dev92: pages whose own component has no h1 (Settings lock PIN pad, Live guide, Movies / Series grids)
   const HIDDEN_H1 = { live: 'app.nav.live', movies: 'app.nav.movies', series: 'app.nav.series' };

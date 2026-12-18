@@ -23,11 +23,14 @@
 // {cmd:'rect', x, y, w, h, vw, vh} = draw into that box (screen CSS px of a vw x vh viewport, rounded outwards);
 // {cmd:'rect', x:0, y:0, w:0, h:0} = the whole screen again (w / h <= 0); the app keeps it across opens, a stop clears it. view() sends it; the page then shows (html.npm)
 // with a hole over the box (a fixed element outside the zoomed <body>, the page colour as its huge shadow).
+// 1.2.1-dev1 (APK 1.5 = npVer 10): open.pt / open.afr from the server TV config (cfgNative), open.sub styled by the
+// app, cmd warm (tvcfg.js npWarm), and stats.zap; the first stats with ff >= 0 goes to ffmetric.js once per open.
 import { holdAwake } from './tvawake.js';
 import { presetOf } from './nightcore.js';
 import { clampAv } from './avoffset.js';
 import { norm, sameLang } from './tracks.js';
 import { MODES as SHAPES } from './aspect.js';
+import { ffSend } from './ffmetric.js';
 
 // ---------- engine choice (pure, nativeplay119.test.js) ----------
 /** The cap string from ZappApp.caps() (only `cap` goes to the server), '' when missing / bad. */
@@ -79,9 +82,15 @@ export const useNative = (o) => !engineWhy(o);
 export const fxNative = (ver) => ver >= 4;
 /** npVer 5: the app matches the TV refresh rate to open.fps. */
 export const afrNative = (ver) => ver >= 5;
-/** Caption style contract: open.sub goes to npVer 8+ apps (unknown field, ignored there); the app styling its
- * SubtitleView from it is not built yet: reserved for npVer 10 (9 = dev143 rect, livegate.js NP_RECT). */
+/** Caption style: open.sub {size, bg} goes to npVer 8+ apps. npVer 10 (APK 1.5, NpSub) styles its SubtitleView from
+ * it (size s|m|l|xl, box or outline); npVer 8 / 9 take the field and ignore it (their default look). */
 export const subNative = (ver) => ver >= 8;
+/** 1.2.1-dev1: npVer 10 (APK 1.5): open.pt (passthrough auto | off) / open.afr (off | vod | all) from the server's TV
+ * config (tvcfg.js ptAfr) win over the app's cache and local prefs; and `cmd warm` (tvcfg.js npWarm). Older apps:
+ * neither field, no command. */
+export const cfgNative = (ver) => ver >= 10;
+const PT = ['auto', 'off'];
+const AFR = ['off', 'vod', 'all'];
 /** dev132: npVer 8 (APK 0.9.4): the app draws the picture shape itself (open.aspect + cmd aspect {m}, VOD + live).
  * Older apps answer an unknown command with an error: they never get either. */
 export const aspNative = (ver) => ver >= 8;
@@ -287,6 +296,7 @@ export class NativeVideo extends EventTarget {
   #open = null; // last open command (a reopen after the app stopped on its own)
   #gone = false; // the app stopped native play by itself (Home, sleep): play() opens again at the spot
   #first = false;
+  #ffm = false; // 1.2.1-dev1: this open's first-frame metric is out (ffmetric.js)
   #sub = null; // SubLayer (sidecar / online subtitles), made by subfeed.js through addTextTrack
   #box = null; // dev143: where the app draws (view()): null = full screen, else the cmd rect box
   #hole = null; // its exact screen px {l, t, w, h} (the page's hole)
@@ -403,11 +413,12 @@ export class NativeVideo extends EventTarget {
 
   /** Open a server path (never a URL or token: the app adds its own device token for its own https origin).
    * fmt: 'file' (direct) | 'hls' (remux / transcode). Returns false when the app refused (error event fired). */
-  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, sub, aspect, live: lv = false, latency = null, latencyMax }) {
+  open({ path, kind = 'movie', fmt = 'hls', startMs = 0, title = '', audio = null, text = null, rep = null, vOff = false, fx = null, fps, sub, aspect, pt, afr, live: lv = false, latency = null, latencyMax }) {
     if (typeof path !== 'string' || !path.startsWith('/api/') || /\/\/|[\s\\#]/.test(path)) throw new Error('np: path only');
     live = this;
     this.id = ++seq;
     this.#first = false;
+    this.#ffm = false;
     this.#gone = false;
     this.paused = true;
     this.ended = false;
@@ -435,6 +446,9 @@ export class NativeVideo extends EventTarget {
     if (sub !== undefined) this.#open.sub = subOf(sub);
     // dev132: picture shape only for an app with npVer 8 (caller passes undefined to older apps: open unchanged)
     if (aspect !== undefined) this.#open.aspect = aspOf(aspect);
+    // 1.2.1-dev1: server TV config for npVer 10 only (callers pass undefined to older apps: open unchanged); bad = left out
+    if (PT.includes(pt)) this.#open.pt = pt;
+    if (AFR.includes(afr)) this.#open.afr = afr;
     const d = this.#doc;
     if (d) {
       if (!styled && d.head) {
@@ -584,6 +598,11 @@ export class NativeVideo extends EventTarget {
       case 'stats':
         // dev121: per-play stall metrics (toolbox row); no event fired, the toolbox reads it on its 2 s tick
         this.stats = statsOf(e);
+        // 1.2.1-dev1: the first stats with a first frame -> one metric per open (fire-and-forget, paired TV only)
+        if (!this.#ffm && this.stats?.ff >= 0) {
+          this.#ffm = true;
+          ffSend({ eng: 'native', kind: this.#open?.live ? 'live' : 'vod', ff: this.stats.ff, cls: this.stats.cls, zap: e.zap });
+        }
         return;
       case 'tracks':
         this.tracks = { audio: Array.isArray(e.audio) ? e.audio : [], text: Array.isArray(e.text) ? e.text : [] };

@@ -10,6 +10,8 @@ default [{"k": "live"}]): "g:<group id>" / "c:<collection id>" (<= ROW_MAX chann
 no row) and "live" (sports.py cached listing: in progress then starting soon, d = channel + league; always sent,
 [] = the APK drops it). wake = the earliest future programme end / game start (epoch s). full: 1 = the web app
 opens #/live/<cid>/full straight in the full-screen player.
+1.2.0.1: watch items gain ov? (synopsis, OV_MAX chars) and bd? (only a backdrop the card img is not made from);
+now_list() serves GET /api/live/<cid>/now (main.py: the TV mini card caption off the Live page).
 
 POST /api/tv/handoff {kind, id}: a short-lived signed play link for an external player (VLC, MX, mpv):
   /api/vod/<movies|episodes>/<id>/play?mode=direct&st=<did>.<m|e><id>.<exp>.<sig>
@@ -35,6 +37,7 @@ from starlette.responses import JSONResponse, Response
 from . import kidvod
 from .profiles import DEFAULT
 from .reqbody import capped
+from .playback import _clip
 from .titles import disp
 
 log = logging.getLogger("zapp.tvrows")
@@ -42,6 +45,8 @@ log = logging.getLogger("zapp.tvrows")
 WATCH_MAX = 20
 FAV_MAX = 30
 ROW_MAX = 30  # dev141: items per group / collection / Live now row
+OV_MAX = 200  # 1.2.0.1: Watch Next synopsis chars (TV Home hero, 3 lines): keeps the rows answer small
+NOW_MAX = 4  # 1.2.0.1: /api/live/<cid>/now programmes (airing + next)
 DEF_ROWS = ({"k": "live"},)  # dev141: profile never set tvRows: Live now on, group rows opt-in
 TTL = 300  # s to start playing a minted link
 IDLE = 3600  # s a started link may sit idle (player paused) and still work
@@ -158,9 +163,16 @@ def _watch(cards, ok):
                 x["next"] = 1
         bd = c.get("backdrop")
         if isinstance(bd, str) and bd.startswith("/api/vod/image/backdrop/"):
+            # bd (1280 px) = img with /card/ -> /backdrop/ (the client derives it: not sent twice)
             x["img"], x["ar"] = bd.replace("/api/vod/image/backdrop/", "/api/vod/image/card/", 1), 0
-        elif isinstance(c.get("poster"), str):
-            x["img"], x["ar"] = c["poster"], 1
+        else:
+            if isinstance(c.get("poster"), str):
+                x["img"], x["ar"] = c["poster"], 1
+            if isinstance(bd, str) and bd:
+                x["bd"] = bd  # a backdrop the card image is not made from: sent as is
+        ov = c.get("overview")
+        if isinstance(ov, str) and ov:
+            x["ov"] = _clip(ov, OV_MAX)
         out.append(x)
         if len(out) >= WATCH_MAX:
             break
@@ -241,6 +253,23 @@ class _Ctx:
             if nxt is not None:
                 f["nx"] = {"t": nxt["title"], "s": _ep(nxt["start"])}
         return f
+
+
+def now_list(progs, cid, now):
+    """1.2.0.1: airing + next programmes of channel cid from guide data in memory: [{t, s, e}] (epoch s), at most
+    NOW_MAX, [] when none (no data, gap at the end). The TV mini player caption on pages other than Live."""
+    ps = progs.get(str(cid)) if progs else None
+    out = []
+    if not ps:
+        return out
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    for p in ps:  # sorted by start
+        if p.get("end", "") <= at:
+            continue
+        out.append({"t": p.get("title") or "", "s": _ep(p["start"]), "e": _ep(p["end"])})
+        if len(out) >= NOW_MAX:
+            break
+    return out
 
 
 def _live_item(ctx, e, c):

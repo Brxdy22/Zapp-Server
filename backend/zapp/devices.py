@@ -35,6 +35,7 @@ from starlette.responses import JSONResponse, Response
 from . import TV_APP, edge
 from .auth import Limiter, _ip, _json, _locked_out, admin_only
 from .profiles import DEFAULT
+from . import tvmetric  # 1.2.1-dev1 first-frame metric (memory only)
 
 log = logging.getLogger("zapp.devices")
 
@@ -250,6 +251,7 @@ class Devices:
         self._ulock = threading.Lock()
         self._load_upd()
         self.cfg_default = self._cfg_default()  # 1.1.4-dev1 all-TVs default (partial; built-ins fill the rest)
+        self.metric = tvmetric.Metrics()  # 1.2.1-dev1: last first-frame reports per TV (memory only)
 
     # ---------- tokens (hot path) ----------
     def check(self, token):
@@ -460,7 +462,7 @@ class Devices:
     def list(self, now=None):
         """Newest first; app = TV app version (None until it reports one), old = older than TV_APP or the stored
         APK. 1.1-dev4: available (newer stored version or None), requested, status (update run, see view_run).
-        1.1-dev6: hist (last results, newest first)."""
+        1.1-dev6: hist (last results, newest first). 1.2.1-dev1: ff = first-frame p50 / p90 (tvmetric.summary)."""
         v = self.stored()
         now = now or time.time()
         self.reconcile(now)
@@ -469,7 +471,8 @@ class Devices:
             av = self.available(i, v)
             out.append({"id": i, **m, "old": older(m.get("app")) or av is not None, "available": av,
                         "requested": bool(self.upd.get(i)), "status": self.view_run(i, now),
-                        "hist": self.uhist.get(i, []), "helper_tv": self.helper_tv(i)})
+                        "hist": self.uhist.get(i, []), "helper_tv": self.helper_tv(i),
+                        "ff": self.metric.summary(i)})
         return out
 
     # ---------- 1.1-dev6 update runs ----------
@@ -889,6 +892,7 @@ class Devices:
         self.saved.pop(did, None)
         self.raw.pop(did, None)
         self.upd.pop(did, None)
+        self.metric.drop(did)  # 1.2.1-dev1
         if self.helper is not None:
             self.helper.device_gone(did)  # 1.1-dev9: no orphan helper job
         had = [self.ustat.pop(did, None), self.uhist.pop(did, None)]
@@ -913,6 +917,7 @@ class Devices:
         self.upd.clear()
         self.ustat.clear()
         self.uhist.clear()
+        self.metric = tvmetric.Metrics()  # 1.2.1-dev1
         self.batch = None
         self._persist()
         for e in self.pending.values():  # approved-but-uncollected tokens die too
@@ -1257,5 +1262,6 @@ ROUTES = (("/api/device/pair/start", pair_start, ["POST"]), ("/api/device/pair/p
           ("/api/devices/updates", devices_updates, ["GET"]),
           ("/api/devices/{did:int}/approve", device_approve, ["POST"]),  # 1.1-dev7
           ("/api/devices/{did:int}/cancel", device_cancel, ["POST"]),
-          ("/api/devices/approve-all", devices_approve_all, ["POST"]))
+          ("/api/devices/approve-all", devices_approve_all, ["POST"]),
+          *tvmetric.ROUTES)  # 1.2.1-dev1 POST /api/device/metric (device token only; not under DENY /api/devices)
 OPEN = ("/api/device/pair/start", "/api/device/pair/poll", "/api/device/me")  # no login session needed

@@ -270,8 +270,8 @@ default** plus an optional **per-TV override** (only the keys that TV changes). 
 | Key | Values (first = built-in) | Applied by |
 |---|---|---|
 | `engine` | `native`, `web` | web layer now: `web` = always the web player on that TV. `native` = the TV app's Media3 player while the app allows it (its own Web / Native choice and 3-failures-in-24 h auto-off still win); any native failure falls back to the web player for that title |
-| `passthrough` | `auto`, `off` | later APK (Phase 3/4, `open.pt`); today the app's local setting |
-| `afr` | `vod`, `off`, `all` | later APK (Phase 3/4, `open.afr`); today the app's local setting |
+| `passthrough` | `auto`, `off` | 1.2.1-dev1: native open field `pt` to TV app 1.5 (npVer 10) only; older apps: their local setting |
+| `afr` | `vod`, `off`, `all` | 1.2.1-dev1: native open field `afr` to TV app 1.5 (npVer 10) only; older apps: their local setting |
 | `ok_fullscreen` | `true`, `false` | Phase 2 web (OK on a channel opens full screen) |
 
 | Method | Path | Auth | Answer |
@@ -282,7 +282,19 @@ default** plus an optional **per-TV override** (only the keys that TV changes). 
 | GET | `/api/devices` | admin (web) | each device carries `tvcfg` (its override); top level `tv_config` = `{default, builtin, fields}` |
 
 The web app on a TV reads `GET /api/device/me` once per page load (idle, after first paint; last answer kept in
-localStorage `zapp.tvcfg` for the next start). No polling.
+localStorage `zapp.tvcfg` for the next start). No polling. `pt` / `afr` go in the native open only once a stored
+or fresh config is known (never the built-in default), so the app's own settings rule until then.
+
+## First-frame metric (1.2.1-dev1)
+
+| Method | Path | Auth | Answer |
+|---|---|---|---|
+| POST | `/api/device/metric` | device token only (a web login gets 401) | body `{eng: native\|web, kind: live\|vod, ff: ms 0..120000, cls?: hi\|lo\|"", zap?: {keep: bool, pl, seg, vinit, ready: ms or -1}}`, JSON, at most 512 B; unknown keys / bad values 400; 204 |
+| GET | `/api/devices` | admin (web) | each device carries `ff: [{kind, eng, n, p50, p90}]` (ms, nearest rank) |
+
+Memory only: a ring of the last 100 reports per TV (lost on restart, dropped on revoke); at most one stored per TV
+per second. The TV web layer (`ffmetric.js`) posts once per open (native: first app `stats` with `ff >= 0`; web
+player: first frame), on idle, at most one every 2 s, and never waits for the answer.
 
 ## Launcher rows + external player (0.6-dev53)
 
@@ -302,6 +314,12 @@ device: TVs on the same profile get the same answer; a kid profile gets only kid
   collection rows (max 30 channels, missing or empty = no row), `live` = "Live now" games in progress then starting
   soon (`n` "AWY @ HOM 21-17 Q3 4:12", `d` channel · league; always sent, `items: []` = drop the row). `wake` =
   earliest future programme end / game start (unix s): refresh then.
+  1.2.0.1: `watch` items gain `ov?` (synopsis, at most ~200 chars, for the TV Home hero) and `bd?` (a 1280 px
+  backdrop path, only when `img` is not made from it; with `ar` 0 the backdrop is `img` with `/card/` ->
+  `/backdrop/`). Old apps ignore both.
+- `GET /api/live/<cid>/now` (1.2.0.1, any signed-in client, kid rules apply: 403 outside its groups) ->
+  `{"l": [{t, s, e (unix s)}]}`: the airing + next programmes (at most 4) from the guide data in memory; never
+  fetches, `[]` when none. The web TV mini card reads it when the Live page has not kept that channel's list.
 - `POST /api/tv/handoff {"kind": "movie"|"episode", "id": <id>}` -> `{"path", "title", "pos" (resume s), "ttl"}`.
   `path` = `/api/vod/<movies|episodes>/<id>/play?mode=direct&st=<signed>`: a direct byte stream (Range works) an
   external player may open without any header. The link is signed for this title and device only, starts within

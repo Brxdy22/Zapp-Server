@@ -5,7 +5,7 @@ export const PAUSE_MS = 15000; // play after a longer pause: fresh open (the ser
 export const TRIES = 5; // retry ladder (reopen after 1 s x tries), as hls.js
 
 /** open command fields for channel cid (NativeVideo.open): live point start, latency from the preset {sync, max} (s). */
-export function liveOpen({ cid, v, s, q = '', lat, night = 'off', av = 0, ao = false, title = '', aspect }) {
+export function liveOpen({ cid, v, s, q = '', lat, night = 'off', av = 0, ao = false, title = '', aspect, pt, afr }) {
   const o = {
     path: `/api/live/${cid}/index.m3u8?v=${v}&s=${s}${q}`,
     kind: 'live',
@@ -19,6 +19,9 @@ export function liveOpen({ cid, v, s, q = '', lat, night = 'off', av = 0, ao = f
     vOff: !!ao,
   };
   if (aspect !== undefined) o.aspect = aspect; // dev132: npVer 8 only (the channel's picture shape)
+  // 1.2.1-dev1: server TV config (tvcfg.js ptAfr): npVer 10 only, callers pass undefined to older apps
+  if (pt !== undefined) o.pt = pt;
+  if (afr !== undefined) o.afr = afr;
   return o;
 }
 

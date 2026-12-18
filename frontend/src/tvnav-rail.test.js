@@ -65,6 +65,21 @@ test('kid guard: own pages and recordings only, else Live', () => {
   assert.equal(guardRoute(P('#/settings').r, null).to, null);
 });
 
+test('1.2.0.1 TV kid: Home is a kid page (rows kid-capped), the guard and the boot stack land there', () => {
+  const kid = ['dashboard', 'live', 'movies', 'myzapp', 'vod', 'collection', 'recordings'];
+  const home = { page: 'dashboard', arg: null, tab: 'catalog', svc: null, all: null };
+  assert.equal(guardRoute(P('', true).r, kid).to, null); // TV start: Home
+  assert.equal(guardRoute(P('#/dashboard', true).r, kid).to, null);
+  assert.deepEqual(guardRoute(P('#/settings', true).r, kid), { r: home, to: '#/dashboard' });
+  assert.deepEqual(guardRoute(P('#/series', true).r, kid).to, '#/dashboard'); // no series cap
+  const x = P('#/live/12/full', true);
+  assert.deepEqual(bootStack(x.r, x.to, kid), ['#/dashboard', '#/live/12']);
+  assert.deepEqual(ids(railOf(NAV, { tv: true, kidPages: kid })), ['dashboard', 'live', 'movies']);
+  assert.ok(!ids(railOf(NAV, { tv: true, kidPages: kid, recs: true })).includes('settings'));
+  // App.svelte: TV kids only (the desktop kid keeps no Dashboard)
+  assert.match(app, /const KIDPAGES = KID\s*\? \[\.\.\.\(TV \? \['dashboard'\] : \[\]\), 'live',/);
+});
+
 test('cold start into a full-screen deep link: Home goes under it (Back lands Home, not blank)', () => {
   const x = P('#/live/12/full', true);
   assert.deepEqual(bootStack(x.r, x.to, null), ['#/dashboard', '#/live/12']);
@@ -85,7 +100,7 @@ test('TV rail: Home Live Movies Series Settings (5), Recordings as 6th only when
   assert.deepEqual(ids(railOf(NAV)), PAGES);
 });
 
-test('kid filter: KIDPAGES still applies on TV, never Settings / Home', () => {
+test('kid filter: KIDPAGES still applies on TV, never Settings (Home only when KIDPAGES has it)', () => {
   const kid = ['live', 'movies', 'myzapp', 'vod', 'collection', 'recordings'];
   assert.deepEqual(ids(railOf(NAV, { tv: true, kidPages: kid })), ['live', 'movies']);
   assert.deepEqual(ids(railOf(NAV, { tv: true, kidPages: kid, recs: true })), ['live', 'movies', 'recordings']);

@@ -24,6 +24,7 @@
   import { tick as nextTick } from 'svelte';
   import { t, tp } from './i18n.svelte.js';
   import { P } from './profiles.svelte.js';
+  import { secs } from './ffmetric.js'; // 1.2.1-dev1 first-frame line
   import { pending, allCounts, srvCounts, pollMs, batchKey, rowCtl, needsApproval, approvalCount, agoKey, unconfirmed, mergeUpdates, helperBtn, showAppLine } from './tvapp.js';
 
   let { page = false, code: code0 = '' } = $props();
@@ -350,6 +351,7 @@
                   </small>
                 {/if}
                 {#if unc}<small class="unc">{t('devices.unconfirmed')}</small>{/if}
+                {#if d.ff?.length}<small title={t('devices.ff.hint')}>{t('devices.ff.title')}: {d.ff.map((x) => t('devices.ff.part', { what: t(`devices.ff.${x.kind}`), eng: t(`devices.ff.${x.eng}`), p50: secs(x.p50), p90: secs(x.p90), n: x.n })).join(' · ')}</small>{/if}
                 {#if ask}
                   <div class="appr" aria-live="polite">
                     <b>{t('devices.upd.ready', { name: d.name })}</b>

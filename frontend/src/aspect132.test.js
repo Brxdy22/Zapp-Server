@@ -66,6 +66,6 @@ test('live open: aspect only when given', () => {
 test('wiring: VOD + live open on npVer 8 only, Toolbox / key send the pick', () => {
   assert.match(src('./VodPlayer.svelte'), /const aspect = npm\.aspNative\(ver\) \? aspectOf\('vod'\) : undefined;/);
   assert.match(src('./VodPlayer.svelte'), /nv\?\.aspect\(m\);/);
-  assert.match(src('./livenative.js'), /aspect: aspNative\(npVer\(\)\) \? aspectOf\(`ch:\$\{ch\.id\}`\) : undefined/);
+  assert.match(src('./livenative.js'), /aspect: aspNative\((?:npVer\(\)|ver)\) \? aspectOf\(`ch:\$\{ch\.id\}`\) : undefined/);
   assert.match(src('./Toolbox.svelte'), /setAspect\(akey\(\), m, video\(\)\), fac\(\)\?\.aspect\?\.\(m\)/);
 });

@@ -89,7 +89,7 @@ test('engine gate: server "web" keeps live on the web player; "native" leaves th
   // VOD: same gate, reason 'srv' (Toolbox engine line), checked before the app's npEnabled
   const v = src('./VodPlayer.svelte');
   assert.match(v, /m !== 'auto' \? 'mode' : srvWeb\(\) \? 'srv' : window\.ZappApp\.npEnabled\?\.\(\) !== true \? 'off'/);
-  assert.match(v, /import \{ srvWeb \} from '\.\/tvcfg\.js';/);
+  assert.match(v, /import \{ srvWeb(, ptAfr)? \} from '\.\/tvcfg\.js';/);
   assert.ok(JSON.parse(src('./locales/en.json')).tools.eng.why.srv);
 });
 

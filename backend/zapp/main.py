@@ -1175,6 +1175,18 @@ async def live_tracks(request):
                         headers={"Cache-Control": "no-store"})
 
 
+async def live_now(request):
+    """1.2.0.1 {"l": [{t, s, e}]}: the channel's airing + next programmes (epoch s) from guide data in memory, for
+    the TV mini player caption off the Live page. Never fetches; [] when the guide is not loaded yet."""
+    ch = await _channel(request)
+    g = getattr(request.app.state, "guide", None)
+    try:
+        progs = await g.mem() if g is not None else None
+    except Exception:
+        progs = None
+    return JSONResponse({"l": tvrows.now_list(progs, ch["id"], tvrows._now())}, headers={"Cache-Control": "no-store"})
+
+
 async def live_info(request):
     return JSONResponse(await request.app.state.live.stats((await _channel(request))["uuid"]),
                         headers={"Cache-Control": "no-store"})
@@ -2656,6 +2668,7 @@ app = Starlette(
         Route("/api/live/{cid:int}/release", live_release, methods=["POST"]),
         Route("/api/live/{cid:int}/tracks", live_tracks),
         Route("/api/live/{cid:int}/info", live_info),
+        Route("/api/live/{cid:int}/now", live_now),
         Route("/api/live/{cid:int}/source", live_source),
         Route("/api/live/{cid:int}", live_release, methods=["DELETE"]),
         Route("/api/logo/{lid:int}", logo),

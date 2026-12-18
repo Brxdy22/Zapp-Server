@@ -8,7 +8,7 @@
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
     natSync, activeNp, LNOW,
   } from './player.svelte.js';
-  import { fullBack, nowOf, boxOk } from './livefull.js';
+  import { fullBack, nowOf, boxOk, nowNeed, nowList } from './livefull.js';
   import { mediaAction } from './vodkeys.js';
   import { okAct } from './chanlist.js';
   import { holdFocus } from './backfocus.js';
@@ -410,6 +410,23 @@
     return () => clearInterval(t);
   });
   const np = $derived(mini && LNOW.id === P.ch?.id ? nowOf(LNOW.list, clock) : null);
+  // 1.2.0.1: no Live visit for this channel (Home / search / launcher start) or its list ran out: one small read
+  // of its airing + next programmes (server memory only), at most once a minute per channel, on the 30 s tick
+  let nowAsk = null;
+  $effect(() => {
+    if (!mini) return;
+    const id = P.ch?.id;
+    const t = clock;
+    if (!untrack(() => nowNeed(LNOW, id, t, nowAsk))) return;
+    nowAsk = { id, at: t };
+    fetch(`/api/live/${id}/now`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const l = j && nowList(j);
+        if (l?.length && P.ch?.id === id) (LNOW.id = id), (LNOW.list = l);
+      })
+      .catch(() => {});
+  });
   // dev143: no control bar on the mini card (a bar left up from the dock goes); a click / OK on it = full screen
   $effect(() => {
     if (TV && !P.full && bar) untrack(hideBar); // dev144: dock too
