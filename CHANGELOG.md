@@ -2,9 +2,9 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## 1.1.4-dev1 (2026-12-17, dev build)
+## 1.1.4 (2026-12-18)
 
-TV barebones, phase 1: Zapp web is the control center, the TV gets a lean, player-first UI. Server only (no new TV app needed). Server and ADB helper 1.1.4-dev1.
+TV barebones, phase 1: Zapp web is the control center, the TV gets a lean, player-first UI. Server only (no new TV app needed). Server and ADB helper 1.1.4.
 
 ### TV
 - A TV is never an admin in the UI any more. Its device token got `{"enabled": false, "device": true}` from `/api/auth/status`, which the web read as "login off = admin": admin cards showed on the TV and the server then refused them (403). `device: true` and TV mode (`html.tv`) now both mean "not an admin".
