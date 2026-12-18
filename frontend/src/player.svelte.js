@@ -22,7 +22,7 @@ import { aoStart, aoRegister } from './audioonly.svelte.js';
 import { srcOf, sameSrc } from './srcline.js';
 import { liveTarget, seekAct } from './liveseek.js';
 import { castKind, castAlt } from './cast.svelte.js';
-import { natOk } from './livegate.js';
+import { natOk, engineStep, afterPaint } from './livegate.js';
 
 let Hls = null;
 let hlsP = null;
@@ -93,7 +93,16 @@ export const P = $state({
   off: true, // no dock/preview until a channel starts or is exited: guide takes the whole Live tab (not saved)
   full: false, // TV mode: the live player fills the screen (CSS, not the Fullscreen API; Player.svelte)
   ctl: 0, // TV mode: bump to bring up the live control bar (Guide: OK on the playing channel)
+  fullFrom: null, // dev142: TV full screen opened by a #/live/<ch>/full route: the hash before it (Back goes there, livefull.js fullBack)
 });
+
+// dev142: the airing programme (and the next few) of the live channel, kept by the guide when it unmounts, for the
+// TV mini player caption (Player.svelte) on other pages: [{t, s, e}] (ms). id = its channel. No fetch.
+class LiveNow {
+  id = $state(null);
+  list = $state.raw([]);
+}
+export const LNOW = new LiveNow();
 
 // Channel up/down (TV remote: CH+/-, Up/Down in full screen). The Live page lends its step function
 // (next / previous channel of its current group or search); null on other pages.
@@ -645,7 +654,16 @@ export function natSync() {
   const ch = T[i].ch;
   const r = R[i];
   if (!TV || !ch || P.off || T[i].error || r.pend) return;
-  if (natOk({ tv: TV, full: P.full, i, active: i, tiles: T, cc: liveCc(ch.id), web: NWEB.has(ch.id), app: window.ZappApp }) !== !!r.nv) playIn(i, ch, true);
+  const step = engineStep(natOk({ tv: TV, full: P.full, i, active: i, tiles: T, cc: liveCc(ch.id), web: NWEB.has(ch.id), app: window.ZappApp }), r.nv);
+  if (step === 'native') return playIn(i, ch, true);
+  if (step !== 'web') return;
+  // dev142: Back out of native full screen. The app stops now (the page shows again in this frame, focus can land),
+  // hls.js starts after that frame painted (its cold start used to hold the Back frame on a slow stick); the dock's
+  // start screen (logo) covers the gap instead of a black box. A newer start (full screen again, a zap) wins (token).
+  NL.off(i);
+  T[i].load = true;
+  const tok = r.token;
+  afterPaint(() => r.token === tok && !r.nv && T[i].ch === ch && !P.off && !T[i].error && !r.hls && playIn(i, ch, true));
 }
 export const activeNp = () => R[P.active].nv; // Toolbox native rows (live)
 

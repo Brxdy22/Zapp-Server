@@ -2484,6 +2484,7 @@
     "nextEp": "Next episode",
     "untitled": "Untitled",
     "empty": "Nothing here yet.",
-    "openLive": "Open Live TV"
+    "openLive": "Open Live TV",
+    "loading": "Loading Home"
   }
 }

@@ -22,6 +22,16 @@ export const infoHref = (c) =>
   c.kind === 'movie' ? `#/vod/movie/${c.id}` : c.kind === 'series' ? `#/vod/series/${c.id}` : c.sid ? `#/vod/series/${c.sid}` : null;
 /** Tile-size backdrop (512 px, disk-cached) instead of the 1280 px billboard file. */
 export const thumbOf = (u) => (u ? u.replace('/api/vod/image/backdrop/', '/api/vod/image/card/') : null);
+/** Poster src of a card: the grid / row endpoints (/api/vod/movies|series[/row]) send the local poster id (an
+ *  int, catalog.list), shelf / playback cards send a ready URL. -> URL or null. */
+export const posterSrc = (p) =>
+  typeof p === 'number' || (typeof p === 'string' && /^\d+$/.test(p))
+    ? +p > 0
+      ? `/api/vod/poster/${+p}`
+      : null
+    : typeof p === 'string' && p
+      ? p
+      : null;
 /** Channel number as shown: 5, 5.1 ('' for none). */
 export const chNum = (n) => (n == null ? '' : String(Number.isInteger(n) ? n : +n.toFixed(1)));
 /** Link of a recent / now playing entry ({kind, id}): channel, movie or series page; null when unknown. */
@@ -132,7 +142,7 @@ function titleCard(c, kind) {
   return {
     key: `${k}:${c.id}`,
     href: infoHref({ kind: k, id: c.id }),
-    img: c.poster || thumbOf(c.backdrop) || null,
+    img: posterSrc(c.poster) || thumbOf(c.backdrop) || null, // Recently added rows: poster is an id, not a URL
     name: c.name || '',
     label: c.year ? String(c.year) : '',
   };

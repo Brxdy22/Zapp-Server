@@ -82,7 +82,8 @@
     history.replaceState(null, '', bootList[0]);
     history.pushState(null, '', bootList[1]);
   }
-  let route = $state(bootList ? boot0.r : parse());
+  // dev142: a /full route carries the page under it (from): Back out of that full screen goes there (livefull.js fullBack)
+  let route = $state(bootList ? { ...boot0.r, from: bootList[0] } : parse());
   let hash = location.hash;
 
   // Phase 2: the Live guide and the live player are lazy chunks (first paint of Home / Movies / Settings never
@@ -145,6 +146,7 @@
     const on = () => {
       nav.prev = hash;
       const r = parse();
+      if (r.full) r.from = hash || '#/dashboard'; // dev142: the page the full screen opened from
       // scroll restore on Back: keep the left page's positions, then put
       // back the ones of the entry we return to once it renders
       const fresh = SK.leave(mainEl, route.page === 'live');

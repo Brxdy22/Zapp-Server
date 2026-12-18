@@ -169,9 +169,16 @@
 <div class="tvhome" bind:this={root} data-nav-wait={d ? undefined : ''}>
   <div class="srch"><CatSearch /></div>
   {#if d && !rows.length}
-    <p class="empty">{t('tvhome.empty')} <a href="#/live">{t('tvhome.openLive')}</a></p>
+    <div class="empty">
+      <p>{t('tvhome.empty')}</p>
+      <a href="#/live">{t('tvhome.openLive')}</a>
+    </div>
   {:else if !d}
-    <div class="skel" aria-busy="true"><span></span><span></span><span></span><span></span></div>
+    <!-- quiet, static placeholder (no shimmer); fades in only when the read is slow, so a fast open never flashes -->
+    <div class="wait" aria-busy="true" aria-label={t('tvhome.loading')}>
+      <span class="wt"></span>
+      <div class="wr"><span></span><span></span><span></span><span></span><span></span></div>
+    </div>
   {/if}
   <div class="rows" data-nav-list>
     {#each rows as r, ri (r.key)}
@@ -189,8 +196,10 @@
               onclick={c.rec ? recClick(c) : undefined}
               aria-label={[c.name, c.label].filter(Boolean).join(', ')}
             >
-              <div class="art lift-art" class:logo={!c.img}>
+              <div class="art lift-art" class:logo={!c.img && c.logo}>
                 {#if c.img}
+                  <!-- the name sits under the picture: shows while it loads and stays if it fails -->
+                  <span class="ph" aria-hidden="true">{c.name}</span>
                   <img src={c.img} alt="" loading="lazy" decoding="async" onerror={hide} />
                 {:else if c.logo}
                   <img class="lg" src={c.logo} alt="" loading="lazy" decoding="async" onerror={hide} />
@@ -211,36 +220,42 @@
 
 <style>
   /* Old WebView safe (Fire TV 118): no :has, inset, aspect-ratio or container queries; fixed card boxes in rem
-     (TV text size scales them), one layer per card at most (no will-change) */
+     (TV text size scales them, so the 2:3 / 16:9 sizes hold), one layer per card at most (no will-change), no
+     shadows / filters / blur on cards. Focus look (ring + small scale) lives in tv.css (.tvhome rules). */
   .tvhome {
-    padding: 4px 0 24px;
+    padding: 0.25rem 0 2rem;
   }
   .srch {
-    max-width: 40rem;
-    margin: 0 0 6px;
+    max-width: 36rem;
+    margin: 0 0 0.75rem;
   }
   .rows {
     display: block;
   }
   .tvrow {
-    margin: 0 0 6px;
+    margin: 0 0 1rem;
     content-visibility: auto;
-    contain-intrinsic-size: auto 15rem;
+    contain-intrinsic-size: auto 19rem;
   }
   .tvrow.wide {
-    contain-intrinsic-size: auto 13rem;
+    contain-intrinsic-size: auto 14.5rem;
   }
   h2 {
-    margin: 10px 0 2px;
-    font-size: 1.15rem;
-    font-weight: 700;
+    margin: 0 0 0.1rem;
+    padding: 0 0.1rem;
+    font-size: 1.3rem;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    color: var(--text);
   }
+  /* room on every side for the ring + the 1.04 focus scale (nothing clips, nothing shifts) */
   .sc {
     display: flex;
     overflow-x: auto;
     overflow-y: hidden;
-    padding: 8px 6px 10px;
-    margin: 0 -6px;
+    padding: 0.6rem 0.5rem 0.5rem;
+    margin: 0 -0.5rem;
     scrollbar-width: none;
   }
   .sc::-webkit-scrollbar {
@@ -250,7 +265,7 @@
     flex: none;
     display: block;
     width: 8.5rem;
-    margin-right: 14px;
+    margin-right: 1rem;
     color: inherit;
     text-decoration: none;
   }
@@ -260,9 +275,9 @@
   .art {
     position: relative;
     height: 12.75rem; /* 2:3 */
-    border-radius: 8px;
+    border-radius: 0.5rem;
     overflow: hidden;
-    background: var(--hover, #222);
+    background: var(--hover, #22262d);
   }
   .wide .art {
     height: 8.4375rem; /* 16:9 */
@@ -276,14 +291,15 @@
     max-width: none;
     object-fit: cover;
   }
+  /* channel / recording logos: contained on a calm surface, never cropped */
   .art.logo {
-    background: linear-gradient(135deg, var(--accent), #111);
+    background: var(--surface, #181b20);
   }
   .art img.lg {
-    top: 18%;
-    left: 22%;
-    width: 56%;
-    height: 50%;
+    top: 20%;
+    left: 20%;
+    width: 60%;
+    height: 60%;
     object-fit: contain;
   }
   .ph {
@@ -295,41 +311,44 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 10px;
+    padding: 0.75rem;
     text-align: center;
-    font-weight: 700;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--muted);
     overflow: hidden;
   }
   .pill {
     position: absolute;
-    top: 6px;
-    left: 6px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-size: 0.7rem;
+    top: 0.4rem;
+    left: 0.4rem;
+    padding: 0.05rem 0.35rem;
+    border-radius: 0.25rem;
+    font-size: 0.65rem;
     font-weight: 700;
-    background: var(--accent);
-    color: var(--on-accent, #fff);
+    letter-spacing: 0.04em;
+    background: #d93a3a;
+    color: #fff;
   }
+  /* thin progress line flush with the art's bottom edge */
   .pbar {
     position: absolute;
-    left: 8px;
-    right: 8px;
-    bottom: 6px;
+    left: 0;
+    right: 0;
+    bottom: 0;
     height: 3px;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.3);
-    overflow: hidden;
+    background: rgba(255, 255, 255, 0.22);
   }
   .pbar > div {
     height: 100%;
-    background: #fff;
+    background: var(--accent);
     transform-origin: left;
   }
   .txt {
     display: block;
-    padding: 6px 2px 0;
-    line-height: 1.25;
+    padding: 0.45rem 0.1rem 0;
+    line-height: 1.3;
   }
   .txt b,
   .txt small {
@@ -339,27 +358,68 @@
     text-overflow: ellipsis;
   }
   .txt b {
-    font-size: 0.9rem;
-    font-weight: 600;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--text);
   }
   .txt small {
-    font-size: 0.78rem;
+    margin-top: 0.1rem;
+    font-size: 0.75rem;
     color: var(--muted);
   }
   .empty {
+    margin: 3rem 0;
+    text-align: center;
     color: var(--muted);
-    margin: 24px 0;
   }
-  .skel {
+  .empty p {
+    margin: 0 0 1rem;
+    font-size: 1.05rem;
+  }
+  .empty a {
+    display: inline-block;
+    padding: 0.5rem 1.25rem;
+    border-radius: 999px;
+    background: var(--hover, #22262d);
+    color: var(--text);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  /* loading: static blocks, hidden for the first 0.6 s (one opacity step, no loop) */
+  .wait {
+    padding: 0.6rem 0 0;
+    opacity: 0;
+    animation: tvh-in 0.3s ease 0.6s forwards;
+  }
+  .wt {
+    display: block;
+    width: 11rem;
+    height: 1.1rem;
+    margin: 0 0 1rem;
+    border-radius: 0.3rem;
+    background: var(--hover, #22262d);
+  }
+  .wr {
     display: flex;
-    padding: 40px 0 0;
+    overflow: hidden;
   }
-  .skel span {
+  .wr span {
     flex: none;
     width: 15rem;
     height: 8.4375rem;
-    margin-right: 14px;
-    border-radius: 8px;
-    background: var(--hover, #222);
+    margin-right: 1rem;
+    border-radius: 0.5rem;
+    background: var(--surface, #181b20);
+  }
+  @keyframes tvh-in {
+    to {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wait {
+      animation: none;
+      opacity: 1;
+    }
   }
 </style>

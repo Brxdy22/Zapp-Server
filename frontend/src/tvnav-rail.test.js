@@ -74,7 +74,7 @@ test('cold start into a full-screen deep link: Home goes under it (Back lands Ho
   // App.svelte: TV only, at start only, replace then push (no hashchange), route = that full route (fullSeen once)
   assert.match(app, /const bootList = TV && guardRoute\(boot0\.r, KIDPAGES\)\.to == null \? bootStack\(boot0\.r, boot0\.to, KIDPAGES\) : null;/);
   assert.match(app, /history\.replaceState\(null, '', bootList\[0\]\);\s*history\.pushState\(null, '', bootList\[1\]\);/);
-  assert.match(app, /let route = \$state\(bootList \? boot0\.r : parse\(\)\);/);
+  assert.match(app, /let route = \$state\(bootList \? \{ \.\.\.boot0\.r, from: bootList\[0\] \} : parse\(\)\);/);
 });
 
 test('TV rail: Home Live Movies Series Settings (5), Recordings as 6th only when one exists', () => {

@@ -12,6 +12,7 @@ import {
   chanHref,
   tileOf,
   liveHref,
+  posterSrc,
   ROWS_MAX,
   CARDS_MAX,
 } from './homerows.js';
@@ -192,4 +193,37 @@ test('shared helpers', () => {
   assert.equal(tileOf({ kind: 'series', id: 2, name: 'S', backdrop: '/api/vod/image/backdrop/b' }).href, '#/vod/series/2');
   assert.equal(liveHref(4, true), '#/live/4/full');
   assert.equal(liveHref(4, false), '#/live/4');
+});
+
+// Bug (1.1.5-dev1): Recently added rows had no posters. /api/vod/movies|series/row (catalog.arow -> catalog.list)
+// sends the local poster id as an int (no kind, no URL), and the card used it as the img src ("4321": a 404).
+test('recently added rows: poster id from the grid row endpoints -> /api/vod/poster/<id>', () => {
+  const movies = {
+    count: 1834,
+    index: true,
+    items: [
+      { id: 501, uuid: 'a1b2c3d4-0000-4000-8000-000000000501', name: 'Big Film', year: 2026, rating: 7.4, tmdb_id: 9001, poster: 4321, duration: 6840, nw: 1 },
+      { id: 502, uuid: 'a1b2c3d4-0000-4000-8000-000000000502', name: 'No Art', year: 2025, rating: null, tmdb_id: null, poster: null, duration: null },
+    ],
+  };
+  const series = {
+    count: 412,
+    index: true,
+    items: [{ id: 77, uuid: 'b1b2c3d4-0000-4000-8000-000000000077', name: 'Show', year: 2024, rating: 8.1, tmdb_id: 1399, poster: 88, episodes: 24 }],
+  };
+  const mylist = { items: [{ kind: 'movie', id: 13, name: 'Later', poster: '/api/vod/poster/13' }] };
+  const rows = buildRows({ movies, series, mylist }, { t });
+  const by = Object.fromEntries(rows.map((r) => [r.key, r]));
+  assert.equal(by.movies.cards[0].img, '/api/vod/poster/4321');
+  assert.equal(by.movies.cards[0].href, '#/vod/movie/501');
+  assert.equal(by.movies.cards[0].label, '2026');
+  assert.equal(by.movies.cards[1].img, null);
+  assert.equal(by.series.cards[0].img, '/api/vod/poster/88');
+  assert.equal(by.series.cards[0].href, '#/vod/series/77');
+  assert.equal(by.mylist.cards[0].img, '/api/vod/poster/13'); // shelf cards: a ready URL, kept as is
+  assert.equal(posterSrc('15'), '/api/vod/poster/15');
+  assert.equal(posterSrc(0), null);
+  assert.equal(posterSrc(''), null);
+  assert.equal(posterSrc(undefined), null);
+  assert.equal(posterSrc('https://image.tmdb.org/t/p/w342/x.jpg'), 'https://image.tmdb.org/t/p/w342/x.jpg');
 });

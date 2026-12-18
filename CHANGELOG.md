@@ -2,6 +2,13 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.1.5-dev2 (2026-12-18)
+
+- TV Home: cleaner design (fixed card sizes, quiet focus, thin progress bar, no shimmer).
+- Fix: Recently added rows had no thumbnails (poster id was used as the image URL).
+- Back from full screen is quicker: leaves native at once, starts the web player after paint; Back from a Home live card returns to Home.
+- TV mini player is now a floating rounded card with logo, channel, airing title, LIVE badge and progress.
+
 ## 1.1.5-dev1 (2026-12-18)
 
 TV barebones, phase 2 (dev build, not released): TV Home, a 5-item rail and a lighter TV start. Server only (no new TV app needed). Server and ADB helper 1.1.5-dev1.

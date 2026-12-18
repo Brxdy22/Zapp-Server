@@ -99,7 +99,7 @@ test('sync URL gets sp=1 only while a surface is open (or alerts on) and the tab
   assert.match(s, /export const spQuery = \(\) => spUrl\(want\(\)\);/);
   assert.match(s, /spWant\(\{ open, alerts: alerts\(\), visible: visible\(\) \}\)/);
   // surfaces: guide, TV channel list, Live now view (refcount, closed on unmount)
-  assert.match(src('Guide.svelte'), /\$effect\(\(\) => \{\s+if \(!P\.full\) return untrack\(spOpen\);/);
+  assert.match(src('Guide.svelte'), /\$effect\(\(\) => \{\s+if \(P\.full\) return void \(spLate = true\);\s+if \(!spLate\) return untrack\(spOpen\);[\s\S]*?setTimeout\(\(\) => \(close = spOpen\(\)\), 1500\);\s+return \(\) => \(clearTimeout\(t\), close\?\.\(\)\);/);
   assert.match(src('ChanList.svelte'), /const spOff = spOpen\(\);[\s\S]*?spOff\(\);/);
   assert.match(src('LiveNow.svelte'), /const off = spOpen\(\);[\s\S]*?return off;/);
 });

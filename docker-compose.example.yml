@@ -2,7 +2,7 @@
 # No ports are published: put Zapp behind a reverse proxy on a shared network (README: Reverse proxy and HTTPS).
 services:
   zapp:
-    image: brxdy22/zapp:1.1.5-dev1
+    image: brxdy22/zapp:1.1.5-dev2
     # To build from source instead, replace the line above with: build: .
     container_name: zapp
     restart: unless-stopped

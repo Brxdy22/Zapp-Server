@@ -13,7 +13,7 @@
 <script>
   import { untrack, tick } from 'svelte';
   import {
-    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo, MV, mvHook,
+    P, T, play, dockTarget, setDockH, dockLimits, setLayout, savedTiles, resumeOthers, maxTiles, fitTiles, zap, activeVideo, MV, mvHook, LNOW,
   } from './player.svelte.js';
   import { openActs } from './watch.svelte.js';
   import { reportItem } from './reportopen.svelte.js';
@@ -714,11 +714,19 @@
 
   let asked = null; // TV: channel OK just started (P.ch follows on the route change)
   let fullFor = $state(null);
+  let fromFor = null; // dev142: fullFor set by a /full route: the hash before it (P.fullFrom once full screen is on)
   // dev140: the guide is a sports surface (status poll asks '?sp=1', chips + Live now pill); Live now view = a
   // lazy dialog (LiveNow.svelte, strings 'sports') opened by the pill; OK there plays like a guide OK
   // (not while the player is full screen over it: the TV channel list is its own surface then)
+  // dev142: back from full screen the surface opens again 1.5 s later (its pull + chip re-render stay out of the
+  // Back frame); the first open (page mount) is at once
+  let spLate = false;
   $effect(() => {
-    if (!P.full) return untrack(spOpen);
+    if (P.full) return void (spLate = true);
+    if (!spLate) return untrack(spOpen);
+    let close = null;
+    const t = setTimeout(() => (close = spOpen()), 1500);
+    return () => (clearTimeout(t), close?.());
   });
   let lnOpen = $state(false);
   let lnBtn = $state();
@@ -730,11 +738,12 @@
     if (!P.off && P.ch?.id === ch.id) return (P.full = true);
     playRow({ ch });
     fullFor = ch.id; // TV: full screen (native player) once it is on
+    fromFor = null;
   }
   $effect(() => {
     if (fullFor == null) return;
-    if (P.ch?.id === fullFor && !P.off) P.full = true;
-    if (P.ch?.id === fullFor || asked !== fullFor) fullFor = null;
+    if (P.ch?.id === fullFor && !P.off) (P.fullFrom = fromFor), (P.full = true);
+    if (P.ch?.id === fullFor || asked !== fullFor) (fullFor = null), (fromFor = null);
   });
   function playRow(r) {
     if (!r) return;
@@ -762,8 +771,21 @@
       zap.group = () => gsel;
       zap.setGroup = (g) => ((query = ''), (group = g));
     }
-    return () => (zap.group = zap.setGroup = zap.now = null);
+    return () => (keepNow(), (zap.group = zap.setGroup = zap.now = null));
   });
+
+  // dev142: leaving the Live page: the playing channel's airing + next programmes for the TV mini player caption
+  // (Player.svelte; other pages have no guide data). Today view only, at most 4, no fetch.
+  function keepNow() {
+    const id = P.ch?.id;
+    const l = [];
+    if (TV && id != null && view == null && win) {
+      const t = Date.now();
+      for (const p of parsed.get(id)) if (p.e > t && !p.none && (l.push({ t: p.title || '', s: p.s, e: p.e }), l.length >= 4)) break;
+    }
+    LNOW.id = l.length ? id : null;
+    LNOW.list = l;
+  }
 
   // dev110: web channel number entry (same state machine as the TV, numentry.js): digits on the Live page
   // gather top right with the matching channel, 1.5 s after the last one (or Enter) it plays; Esc cancels. Not
@@ -843,10 +865,11 @@
       fullSeen = full;
       untrack(() => {
         P.handled = id;
-        if (!P.off && P.ch?.id === id) return void (P.full = true);
+        if (!P.off && P.ch?.id === id) return void ((P.fullFrom = full.from ?? null), (P.full = true));
         asked = id;
         play(ch);
         fullFor = id;
+        fromFor = full.from ?? null;
       });
       return;
     }
@@ -881,10 +904,11 @@
     if (TV && MV.pick) return mvHook.pick?.(row.ch); // multiview pick mode (MvPick.svelte)
     if (TV && !P.off && (P.ch?.id === row.ch.id || asked === row.ch.id)) {
       if (P.ch?.id === row.ch.id) return (P.full = true);
+      fromFor = null;
       return (fullFor = row.ch.id); // still switching: full screen once it is on
     }
     playRow(row);
-    if (TV && okFull()) fullFor = row.ch.id; // full screen once it is on
+    if (TV && okFull()) (fullFor = row.ch.id), (fromFor = null); // full screen once it is on
   }
   // Action menu of a channel / programme (TV: hold OK on the grid, desktop: right-click a cell). ActMenu sits at
   // the cell; on TV focus goes back to the grid. Short OK is unchanged (okRow).
@@ -899,6 +923,7 @@
         if (on) return (P.full = true);
         playRow(row);
         fullFor = ch.id;
+        fromFor = null;
       } else {
         playRow(row);
         activeVideo()?.requestFullscreen?.().catch(() => {}); // still inside the click (user gesture)

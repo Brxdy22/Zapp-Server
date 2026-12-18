@@ -21,10 +21,10 @@ test('guide okRow: okFull -> first OK plays and goes full (lnPlay path), two-ste
   const ok = g.slice(g.indexOf('function okRow('), g.indexOf('function rowActs('));
   assert.ok(ok.indexOf('MV.pick') < ok.indexOf('okFull()'), 'multiview pick first');
   assert.match(ok, /if \(P\.ch\?\.id === row\.ch\.id\) return \(P\.full = true\)/); // already on: full only, no restart
-  assert.match(ok, /playRow\(row\);\s*if \(TV && okFull\(\)\) fullFor = row\.ch\.id;/);
+  assert.match(ok, /playRow\(row\);\s*if \(TV && okFull\(\)\) \(fullFor = row\.ch\.id\), \(fromFor = null\);/);
   const ln = g.slice(g.indexOf('function lnPlay('), g.indexOf('function playRow('));
   assert.match(ln, /playRow\(\{ ch \}\);\s*fullFor = ch\.id;/); // same path
-  assert.match(ln, /if \(P\.ch\?\.id === fullFor && !P\.off\) P\.full = true;/);
+  assert.match(ln, /if \(P\.ch\?\.id === fullFor && !P\.off\) \(P\.fullFrom = fromFor\), \(P\.full = true\);/);
   // tvnum digits stay a plain tune (no forced full screen)
   assert.match(g, /go: \(c\) => playRow\(\{ ch: c \}\)/);
 });

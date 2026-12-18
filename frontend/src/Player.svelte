@@ -6,8 +6,9 @@
   import {
     P, T, host, attach, save, tryPlay, togglePlay, retry, setMuted, setVolume, close,
     setActive, closeTile, suspendOthers, resumeOthers, unmuteAuto, activeVideo, activeHls, exit, toggleSpotlight, zap, mvHook, MV,
-    natSync, activeNp,
+    natSync, activeNp, LNOW,
   } from './player.svelte.js';
+  import { fullBack, nowOf } from './livefull.js';
   import { mediaAction } from './vodkeys.js';
   import { okAct } from './chanlist.js';
   import { holdFocus } from './backfocus.js';
@@ -155,6 +156,23 @@
     if (on && !barEl?.contains(document.activeElement)) keep();
     P.full = on;
   }
+  // dev142: Back out of full screen. A full screen the #/live/<ch>/full route opened (TV Home card, launcher)
+  // goes back to where it came from: Home = one history step only (Home stops live: no guide paint, no web player
+  // start in between, the picture stays until Home is up); another page = leave + step (the side spot plays on).
+  let homeT = 0;
+  function leaveFull() {
+    const how = fullBack(P.fullFrom);
+    P.fullFrom = null;
+    if (how === 'home') {
+      const h = location.hash;
+      history.back();
+      clearTimeout(homeT); // no history step came (nothing under it): leave onto the guide
+      homeT = setTimeout(() => P.full && location.hash === h && toFull(false), 400);
+      return;
+    }
+    toFull(false);
+    if (how === 'back') history.back();
+  }
   // Guide: OK on the playing channel = control bar
   let ctl0 = P.ctl;
   $effect(() => {
@@ -176,8 +194,12 @@
       if (on) {
         keep(); // set from the guide (OK on the playing channel): Back returns there
         if (!mvOn) barFor(3000); // multiview: its own channel names
+      } else {
+        clearTimeout(homeT);
+        P.fullFrom = null;
+        hideBar();
+        if (P.off) return; // stopped (Back to Home): the page restore (tvnav.js) owns the focus, no player spot
       }
-      else hideBar();
       queueMicrotask(() => (on ? focus(stage()) : backTo()));
     });
   });
@@ -311,7 +333,7 @@
     if (k === 'Escape') {
       // the bar with focus on it: Back hides it; the banner only (entering full screen, a zap): Back leaves at once
       if (bar && (onBar || !P.full)) hideBar();
-      else if (P.full) toFull(false);
+      else if (P.full) leaveFull();
       else if (docked && !P.floating) {
         // Live dock: Back = the guide grid (not the rail)
         const g = document.querySelector('.guide .grid');
@@ -368,6 +390,20 @@
   async function stopThen(i, id) {
     if ((await stopRec(id)) === 'ok') setTimeout(() => retry(i), 1500); // the recording's client leaves first
   }
+
+  // dev142 TV mini player (side spot on other pages): a floating card bottom right, caption strip under the video
+  // (logo, channel, airing programme from the guide's snapshot LNOW, thin progress bar, live badge). The clock
+  // ticks every 30 s only while the card shows (the bar is one transform).
+  const mini = $derived(TV && show && !docked && !P.full && !!P.ch && !P.off);
+  let clock = $state(Date.now());
+  $effect(() => {
+    if (!mini) return;
+    clock = Date.now();
+    const t = setInterval(() => (clock = Date.now()), 30000);
+    return () => clearInterval(t);
+  });
+  const np = $derived(mini && LNOW.id === P.ch?.id ? nowOf(LNOW.list, clock) : null);
+  let logoBad = $state(null); // logo id that failed to load
 
   const multi = $derived(!TV && docked && P.layout > 1); // TV: mvOn, MvTv.svelte
   // Spotlight tile (-1 none): only classes change, the videos stay put
@@ -457,6 +493,7 @@
   class:docked
   class:floating={!docked}
   class:tvfs={TV && P.full}
+  class:tvmini={mini}
   data-nav-trap={TV && P.full ? '' : undefined}
   hidden={!show}
   style={docked || TV ? '' : `left:${pos.x}px;top:${pos.y}px;width:${pos.w}px`}
@@ -634,6 +671,15 @@
       </div>
     {/each}
   </div>
+  {#if mini}
+    <!-- dev142: caption strip of the TV mini card (fixed height: the video never moves when a title comes or goes) -->
+    <div class="mcap" class:barup={bar} aria-hidden="true">
+      {#if P.ch.logo_id && logoBad !== P.ch.logo_id}<img class="mlogo" src={`/api/logo/${P.ch.logo_id}`} alt="" decoding="async" onerror={() => (logoBad = P.ch?.logo_id)} />{/if}
+      <span class="mtxt"><b>{P.ch.name}</b>{#if np?.t}<small>{np.t}</small>{/if}</span>
+      <span class="mlive">{tt('player.seek.live')}</span>
+      <i class="mbar"><i style:transform={`scaleX(${np ? np.f : 0})`}></i></i>
+    </div>
+  {/if}
   {#if mvOn}
     {#await lazy(import('./MvTv.svelte'), 'mv') then M}<M.default host={tilesEl} {stages} full={P.full} onbar={showBar} onfull={toFull} refocus={() => P.full && focus(stages[P.active])} />{/await}
   {/if}
@@ -1096,6 +1142,128 @@
     .spot4 .screen.sp {
       grid-column: 1 / -1;
       grid-row: 1;
+    }
+  }
+  /* dev142 TV mini card (side spot on other pages). Bottom right inside the page gutter (main.tvside), so it never
+     covers a row / rail focus target. The video stays square and unclipped (TV WebViews show video through a hole
+     in the page: no radius / overflow clip / transform / opacity on it); the rounded frame is a ::before behind the
+     tiles, and only it and the caption animate in (opacity / transform, once). Focus: the card's own ring. */
+  :global(html.tv) .player.tvmini {
+    top: auto !important;
+    left: auto !important;
+    right: 20px !important;
+    bottom: 24px !important;
+    width: var(--tvside-w, 320px) !important;
+    box-sizing: border-box;
+    padding: 6px;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+  }
+  :global(html.tv) .player.tvmini::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+    background: #15171c;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+    animation: mframe 0.18s ease-out;
+  }
+  :global(html.tv) .player.tvmini:focus-within::before {
+    border-color: #fff;
+    box-shadow: 0 0 0 4px var(--accent), 0 10px 28px rgba(0, 0, 0, 0.55);
+  }
+  :global(html.tv) .player.tvmini .screen:focus-visible::after {
+    display: none; /* the card rings itself */
+  }
+  .mcap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 52px;
+    padding: 7px 4px 0;
+    color: #fff;
+    animation: mcap 0.22s ease-out;
+  }
+  .mcap.barup {
+    visibility: hidden; /* the control bar (TvBar) sits over it */
+  }
+  .mlogo {
+    flex: none;
+    width: 40px;
+    height: 30px;
+    object-fit: contain;
+  }
+  .mtxt {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25;
+  }
+  .mtxt b,
+  .mtxt small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mtxt b {
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+  .mtxt small {
+    font-size: 0.78rem;
+    color: rgba(255, 255, 255, 0.68);
+  }
+  .mlive {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #fff;
+    background: #d32f2f;
+  }
+  .mbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  .mbar i {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: 0 50%;
+  }
+  @keyframes mframe {
+    from {
+      opacity: 0;
+      transform: scale(0.96);
+    }
+  }
+  @keyframes mcap {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(html.tv) .player.tvmini::before,
+    .mcap {
+      animation: none;
     }
   }
   /* dev113: the Cast / AirPlay button while playing on a remote device */

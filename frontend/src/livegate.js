@@ -16,3 +16,15 @@ export function npLive(app, c = tvc) {
  * channel not moved to the web player this session (web), bridge ok. */
 export const natOk = ({ tv, full, i, active, tiles, cc, web, app }) =>
   !!tv && !!full && i === active && tiles.every((t, k) => k === i || !t.ch) && !cc && !web && npLive(app);
+
+/** dev142: what natSync does for the sound tile. want = natOk now, nv = it plays natively now.
+ * 'native': start the app's player now; 'web': the app stops now, hls.js starts after the next paint
+ * (Back from full screen: the guide shows at once, the dock start screen covers the cold start); null: as is. */
+export const engineStep = (want, nv) => (!!want === !!nv ? null : want ? 'native' : 'web');
+
+/** dev142: fn after the next frame was painted (a rAF, then a task): heavy starts never hold the frame a key
+ * changed. raf / later injectable (tests). */
+export function afterPaint(fn, raf = globalThis.requestAnimationFrame, later = setTimeout) {
+  if (typeof raf !== 'function') return later(fn, 0);
+  raf(() => later(fn, 0));
+}

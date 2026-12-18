@@ -7,3 +7,22 @@ export function liveFull(hash) {
   const id = m ? Number(m[1]) : 0;
   return id > 0 ? id : null;
 }
+
+// dev142: Back out of a full screen the /full route opened. from = the hash before that route (App.svelte).
+// 'home': TV Home (it stops live): one history step, nothing restarts on the way (no guide paint, no web start);
+// 'back': another page: leave full screen, then one history step (live goes on in the side spot);
+// 'guide': a live route or unknown (the guide was under it anyway): leave full screen onto the guide.
+export function fullBack(from) {
+  const h = String(from || '');
+  if (!h) return 'guide';
+  const page = h.replace(/^#\/?/, '').split(/[/?]/)[0];
+  if (page === 'live') return 'guide';
+  return page === '' || page === 'dashboard' ? 'home' : 'back';
+}
+
+/** dev142: TV mini player caption: the programme of list ([{t, s, e}] ms, LNOW) airing at t -> {t: title, f: 0..1
+ * elapsed}, null when none (gap, ended, unknown). */
+export function nowOf(list, t) {
+  for (const p of list || []) if (p.s <= t && t < p.e) return { t: p.t || '', f: Math.min(1, Math.max(0, (t - p.s) / (p.e - p.s))) };
+  return null;
+}
