@@ -2,42 +2,34 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## 1.1.5-dev4 (2026-12-18)
+## 1.2 (2026-12-18)
 
-- Fix: TV Home first card outline no longer clipped on the left (wider left gutter).
-- Fix: OK on the TV mini card goes straight to full screen (no controls).
-- TV Guide: held Up/Down pages 8 rows, held Up (or OK on the Today pill) jumps to top / now, steadier time column.
-- Fix: every focused guide header control (including the selected day pill) shows a clear focus ring; Down from the mini card lands on the selected day pill.
-
-## 1.1.5-dev3 (2026-12-18)
-
-- TV Home in Apple TV style: full-width hero billboard (Play / More info), bigger rounded cards, lift on focus, small search pill.
-- Seamless Back from full screen (needs TV app 1.4, native protocol 9): the native player moves into the mini box without restarting. Older apps keep the previous fallback.
-- TV mini player has no controls: OK or a click brings it back to full screen.
-
-## 1.1.5-dev2 (2026-12-18)
-
-- TV Home: cleaner design (fixed card sizes, quiet focus, thin progress bar, no shimmer).
-- Fix: Recently added rows had no thumbnails (poster id was used as the image URL).
-- Back from full screen is quicker: leaves native at once, starts the web player after paint; Back from a Home live card returns to Home.
-- TV mini player is now a floating rounded card with logo, channel, airing title, LIVE badge and progress.
-
-## 1.1.5-dev1 (2026-12-18)
-
-TV barebones, phase 2 (dev build, not released): TV Home, a 5-item rail and a lighter TV start. Server only (no new TV app needed). Server and ADB helper 1.1.5-dev1.
+TV barebones, phase 2: a new Apple TV style TV Home, a 5-item rail, OK opens full screen, seamless Back to the mini player, better guide navigation and a lighter TV start. Server and ADB helper 1.2. Seamless Back needs TV app 1.4; everything else works with TV app 1.3.
 
 ### TV
-- New TV Home (the start page): search at the top, then rows: Continue watching, Live now, Recently added movies and series, My list, your TV rows, and Recordings only when there are playable recordings. At most 6 rows of 15 cards, drawn as you move.
+- New TV Home (the start page) in Apple TV style: full-width hero billboard (Play / More info), small search pill, then rows: Continue watching, Live now, Recently added movies and series, My list, your TV rows, and Recordings only when there are playable recordings. Bigger rounded cards with fixed sizes, lift and quiet focus, thin progress bar, no shimmer. At most 6 rows of 15 cards, drawn as you move.
 - 5-item rail: Home, Live, Movies, Series, Settings; Recordings shows only when recordings exist.
 - OK on a channel (guide or a Home Live card) opens it full screen at once. Uses the TV setting "OK opens full screen" (`ok_fullscreen`, on by default); off = the old two-step (preview first).
+- Seamless Back from full screen (needs TV app 1.4, native protocol 9): the native player moves into the mini box without restarting. Older TV apps keep the previous fallback.
+- Back from full screen is quicker: it leaves native at once and starts the web player after paint; Back from a Home Live card returns to Home.
+- The TV mini player is a floating rounded card (logo, channel, airing title, LIVE badge, progress) with no controls: OK or a click brings it back to full screen.
+- TV Guide: held Up/Down pages 8 rows, held Up (or OK on the Today pill) jumps to the top / now, steadier time column. Every focused guide header control (including the selected day pill) shows a clear focus ring; Down from the mini card lands on the selected day pill.
+- Settings > TVs and updates > TVs and the Server tab now flag TVs on an app older than 1.4 ("TV app older than server").
+
+### Fixes
+- Recently added rows had no thumbnails (the poster id was used as the image URL).
+- The first TV Home card outline is no longer clipped on the left.
 
 ### Performance
-- Guide and live Player are their own chunks now: Home, Movies or Settings start without parsing them. Their strings load with them.
-- hls.js stays out of a TV's first paint: it preloads 5 s after load (when the TV is idle) or as soon as focus lands on a live channel card, instead of after the guide paint.
+- Guide and live Player are their own chunks: Home, Movies or Settings start without parsing them. Their strings load with them.
+- hls.js stays out of a TV's first paint: it preloads 5 s after load (when the TV is idle) or as soon as focus lands on a live channel card.
 - A TV that starts on Home preloads the Home chunk and its strings together with the main bundle (one round trip less).
 - Starting a channel from another page before the player is ready (first seconds after start) no longer does nothing: the start waits and runs once the player is mounted.
 - Bundle budgets checked by `npm run size`: main bundle at most 70 KB gzip / 190 KB raw, no hls.js in it, TV first load at most 330 KB.
 - `?perf=1` logs start, Home paint, first focus and guide paint times to the browser console (developer aid; nothing is sent).
+
+### Notes
+- Kid profiles have no TV Home yet; TV Home shows at most 6 rows.
 
 ## 1.1.4 (2026-12-18)
 

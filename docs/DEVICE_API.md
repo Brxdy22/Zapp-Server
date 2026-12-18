@@ -70,8 +70,8 @@ the public name.
 Send `X-Zapp-App: ZappTV/<versionName>` (e.g. `ZappTV/0.6.0`) on native requests; a WebView app may also end
 its user agent with `ZappTV/<versionName>` (the header wins). The server stores the last version per device
 (`devices.app`) and shows it in Settings > TVs and updates > TVs and on the Server tab, with a "TV app older than server" hint
-when it is below the app version built with that server (`zapp.TV_APP`, 0.9.3 since 0.6-dev126). `GET /api/devices`
-gives `{"devices": [{..., "app": "0.9.3" | null, "old": bool}], "tv_app": "0.9.3"}`.
+when it is below the app version built with that server (`zapp.TV_APP`, 1.4 since 1.2). `GET /api/devices`
+gives `{"devices": [{..., "app": "1.4" | null, "old": bool}], "tv_app": "1.4"}`.
 
 ## TV app update (1.1-dev4)
 

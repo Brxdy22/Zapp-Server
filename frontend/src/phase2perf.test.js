@@ -1,4 +1,4 @@
-// node --test frontend/src/phase2perf.test.js (1.1.5-dev4 Phase 2 chunk E: TV start weight, play queue, lazy strings)
+// node --test frontend/src/phase2perf.test.js (1.1.5-dev4 Phase 2 chunk E, released in 1.2: TV start weight, play queue, lazy strings)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
