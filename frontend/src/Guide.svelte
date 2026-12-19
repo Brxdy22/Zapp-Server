@@ -355,10 +355,14 @@
     addEventListener('keydown', on);
     return () => removeEventListener('keydown', on);
   });
+  let daysEl = $state(null);
   function searchKey(e) {
     if (e.key === 'ArrowDown' && hits.length && hitsEl) {
       e.preventDefault(); // dev93: into the programme hits first
       hitsEl.querySelector('button')?.focus();
+    } else if (TV && e.key === 'ArrowDown' && (daysEl?.querySelector('.on') || daysEl?.querySelector('button'))) {
+      e.preventDefault(); // dev146: TV: search Down = the day pills first (the row right under it)
+      (daysEl.querySelector('.on') || daysEl.querySelector('button')).focus();
     } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
       e.preventDefault();
       sel = { r: 0, p: -1 };
@@ -1091,7 +1095,7 @@
 
 {#snippet days()}
   <!-- Day pills: OK / click loads that day (cached), Left / Right between them on TV, Down to the grid -->
-  <div class="days" data-nav-row role="group" aria-label={tt('guide.daysAria')}>
+  <div class="days" data-nav-row bind:this={daysEl} role="group" aria-label={tt('guide.daysAria')}>
     {#each pills as d, i (d.day)}
       {@const on = (view ?? today) === d.day}
       <button
@@ -1197,8 +1201,9 @@
     title={tt('guide.nowTitle')}
     onclick={jumpNow}>{tt('guide.now')}</button
   >
-  {#if TV}{@render days()}{/if}
   </div>
+  <!-- dev146: TV day pills get their own row under search (was inside .filters beside the search box: Down from search skipped it) -->
+  {#if TV}{@render days()}{/if}
   <!-- groups: own row under search + Live now (web + TV) -->
   <div class="chips" data-nav-row>
     <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>

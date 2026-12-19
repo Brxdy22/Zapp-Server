@@ -526,3 +526,13 @@ test('tv.css: rail fits the screen height (one-line labels, height-driven paddin
   assert.ok(!/overflow\s*:/.test(rail), 'no overflow clip on the rail (profile menu)');
   assert.ok(!/:has\(|\binset:|aspect-ratio|@container/.test(rail));
 });
+
+test('dev146: TV day pills sit in their own row outside .filters; search Down enters them', () => {
+  const g = readFileSync(new URL('./Guide.svelte', import.meta.url), 'utf8');
+  const f = g.slice(g.indexOf('<div class="filters">'));
+  const filtersEnd = f.indexOf('</div>');
+  assert.ok(!f.slice(0, filtersEnd).includes('@render days()'), 'days not inside .filters');
+  assert.match(g, /\{#if TV\}\{@render days\(\)\}\{\/if\}/);
+  assert.match(g, /TV && e\.key === 'ArrowDown' && \(daysEl/);
+  assert.match(g, /class="days" data-nav-row bind:this=\{daysEl\}/);
+});

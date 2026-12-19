@@ -167,7 +167,7 @@ html.tv .guide .hits .hit.tvin:focus-visible {
   outline-offset: -3px !important;
   transform: none;
 }
-html.tv .guide .filters .days {
+html.tv .guide .days {
   padding: 8px;
   margin: -8px;
 }

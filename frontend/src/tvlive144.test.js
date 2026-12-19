@@ -141,6 +141,6 @@ test('tv.css: guide header focus = white ring + scale (visible on the filled pil
   assert.match(blk, /\.guide \.filters :is\(button, input\):focus-visible,\s*html\.tv \.guide \.hits \.hit:focus-visible \{\s*outline: 3px solid #fff !important;/);
   assert.match(blk, /transform: scale\(1\.06\)/);
   assert.match(blk, /\.tvin:focus-visible[^{]*\{\s*outline-offset: -3px !important;/);
-  assert.match(blk, /\.filters \.days \{\s*padding: 8px;\s*margin: -8px;/);
+  assert.match(blk, /\.guide \.days \{\s*padding: 8px;\s*margin: -8px;/);
   assert.ok(!/:has\(|inset:|aspect-ratio|transition/.test(blk));
 });
