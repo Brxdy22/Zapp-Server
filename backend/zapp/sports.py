@@ -73,6 +73,8 @@ CLOSE = {"basketball": 6, "football": 8, "hockey": 1, "soccer": 1, "baseball": 2
 # regulation periods (last one = "late"); college men's basketball plays halves
 REG = {"basketball": 4, "football": 4, "hockey": 3, "soccer": 2, "baseball": 9, "softball": 7, "lacrosse": 4}
 PER = {"basketball": "Q", "football": "Q", "hockey": "P", "lacrosse": "Q"}
+# minutes per period (displayClock counts down); college men's basketball plays two 20 min halves
+PLEN = {"basketball": 12, "football": 15, "hockey": 20, "lacrosse": 15}
 _ABBR = re.compile(r"^[A-Za-z0-9&.'-]{1,12}$")
 FOLLOW = re.compile(r"^[a-z0-9-]{1,20}:[a-z0-9.-]{1,60}:[A-Za-z0-9&.'-]{1,12}$")
 FOLLOW_MAX = 50
@@ -181,6 +183,33 @@ def _clock(sport, league, st, p, disp, name, short):
     return f"{tag} {disp}".strip()[:14] if disp else tag
 
 
+def _progress(sport, league, st, p, disp, name):
+    """How far a live game is, 0-100 (None = unknown, caller falls back to the clock): period + clock."""
+    if st != "in":
+        return None
+    if name == "STATUS_HALFTIME":
+        return 50
+    reg = 2 if league == "mens-college-basketball" else REG.get(sport)
+    if reg is None or p is None or p < 1:
+        return None
+    if p > reg:
+        return 100
+    if sport == "soccer":
+        m = re.match(r"\s*(\d+)", disp or "")
+        return min(100, int(m.group(1)) * 100 // 90) if m else (p - 1) * 50 + 25
+    if sport in ("baseball", "softball"):
+        return min(100, int((p - 0.5) * 100 / reg))
+    ln = 20 if reg == 2 and sport == "basketball" else 10 if league in ("wnba", "womens-college-basketball") else PLEN.get(sport)
+    left = None
+    m = re.match(r"\s*(\d+):(\d+)", disp or "")
+    if m and ln:
+        left = min(1.0, (int(m.group(1)) * 60 + int(m.group(2))) / (ln * 60))
+    elif ln and disp:
+        left = 0.0 if name == "STATUS_END_PERIOD" else None
+    done = (p - 1) + (1 - left if left is not None else 0.5)
+    return max(0, min(100, int(done * 100 / reg)))
+
+
 def parse_scoreboard(js, league="", sport="") -> dict:
     """ESPN scoreboard -> {event id: {as, hs, st, clk, late, close, aa, ha, an, hn}}; unknown shapes skipped."""
     out = {}
@@ -212,6 +241,7 @@ def parse_scoreboard(js, league="", sport="") -> dict:
                         "clk": _clock(sport, league, st, p, _s(stat.get("displayClock"), 10), name,
                                       _s(ty.get("shortDetail"), 30)),
                         "late": bool(late), "close": bool(close),
+                        "pg": _progress(sport, league, st, p, _s(stat.get("displayClock"), 10), name),
                         "aa": _abbr((a.get("team") or {}).get("abbreviation")),
                         "ha": _abbr((h.get("team") or {}).get("abbreviation"))}
         except (KeyError, TypeError, AttributeError, IndexError):
@@ -358,8 +388,18 @@ class Sports:
                 continue
             out.append(self._ev(c, r, ph[0], ph[1], now))
         rank = {"in": 0, "": 1, "pre": 1, "post": 2}
-        out.sort(key=lambda e: (rank[e["st"]], not e["close"], e["t"] or 0, e["num"] if e["num"] is not None else 1e9))
+        out.sort(key=lambda e: (rank[e["st"]], -(e["pg"] or 0), not e["close"], e["t"] or 0, e["num"] if e["num"] is not None else 1e9))
         return out
+
+    @staticmethod
+    def _pg(r, s, st, now):
+        """Game progress 0-100 in steps of 5 (ESPN period + clock, else minutes since start); None unless live."""
+        if st != "in":
+            return None
+        v = s.get("pg")
+        if v is None and r.get("t") and now >= r["t"]:
+            v = min(95, int((now - r["t"]) * 100 / DUR.get(r.get("sport"), DUR_DEF)))
+        return None if v is None else v // 5 * 5
 
     @staticmethod
     def _ev(c, r, st, s, now):
@@ -372,7 +412,7 @@ class Sports:
                 "a": r.get("a", ""), "h": r.get("h", ""), "aa": aa, "ha": ha,
                 "as": s.get("as"), "hs": s.get("hs"), "st": st, "clk": s.get("clk", "") if st != "pre" else "",
                 "t": r.get("t", 0), "close": bool(s.get("close")) and st == "in", "fin": int(s.get("fin") or 0),
-                "late": bool(s.get("late")) and st == "in",
+                "late": bool(s.get("late")) and st == "in", "pg": Sports._pg(r, s, st, now),
                 "ka": f"{prov}:{lg}:{aa}" if aa and lg else "", "kh": f"{prov}:{lg}:{ha}" if ha and lg else ""}
 
     def listing(self, view):

@@ -71,5 +71,18 @@ test('Live now: unique card keys when one channel has two games', () => {
     { cid: 5 },
   ]).map(([x]) => x);
   assert.equal(new Set(k).size, 4);
-  assert.match(read('./LiveNow.svelte'), /\{#each list as \[k, e\] \(k\)\}/);
+  assert.match(read('./LiveNow.svelte'), /\{#each g.items as \[k, e\] \(k\)\}/);
+});
+
+test('Live now: stripe stage (white new, blue half, orange late, red late+close, fin) + league groups', async () => {
+  const { stage, leagueGroups } = await import('./sports-core.js');
+  assert.equal(stage({ st: 'pre' }), 'pre');
+  assert.equal(stage({ st: 'in', pg: 10 }), 'white');
+  assert.equal(stage({ st: 'in', pg: 50 }), 'blue');
+  assert.equal(stage({ st: 'in', pg: 80 }), 'orange');
+  assert.equal(stage({ st: 'in', late: true, pg: 70, close: true }), 'red');
+  assert.equal(stage({ st: 'in', pg: 40, close: true }), 'blue');
+  assert.equal(stage({ st: 'post', close: true }), 'fin');
+  const g = leagueGroups([['a', { league: 'nba', lg: 'NBA', st: 'in' }], ['b', { league: 'nfl', lg: 'NFL', st: 'post' }], ['c', { league: 'nba', lg: 'NBA', st: 'pre' }]]);
+  assert.deepEqual(g.map((x) => [x.id, x.items.length, x.n]), [['nba', 2, 2], ['nfl', 1, 0]]);
 });

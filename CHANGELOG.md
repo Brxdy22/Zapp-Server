@@ -2,6 +2,19 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.3.2 (2026-12-19)
+
+Live now gets sections, clearer colors and a time-left sort; the Guide group chips move to their own row.
+
+### Live now
+- League chips under the title (All plus one per league, with counts) filter the view; All shows the games under league headings.
+- Card stripe colors are consistent: white = just started, blue = about halfway (late 1st half to early 2nd half), orange = late in the game, red = late and close, grey = final. Games not started yet get a plain border.
+- Games are sorted by time left: the game closest to the end first, then games not started, then finals.
+- The server list carries a game progress value (`pg`, 0-100, from period and clock; falls back to time since start).
+
+### Guide
+- Channel group chips sit on their own row under the search box and the Live now pill, on web and on TV (the TV group dropdown is replaced by the same chip row).
+
 ## 1.3 (2026-12-18)
 
 TV barebones, phases 3 and 4 plus the 1.2 leftovers. Server 1.3 pairs with TV app 1.5: passthrough, frame-rate match and subtitle look from Zapp, the warm player and native first-picture numbers need TV app 1.5 (native bridge 10). Everything else works with TV app 1.3 and 1.4 as before. Contains the local builds 1.2.0.1-dev1, 1.2.1-dev1 and 1.2.1-dev2.

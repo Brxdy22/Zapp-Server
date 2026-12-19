@@ -1182,23 +1182,6 @@
       ><i aria-hidden="true"></i>{tt('guide.liveNow')} <b>{SP.n}</b></button
     >
   {/if}
-  {#if TV}
-    {#await import('./GroupPick.svelte') then M}<M.default items={groupItems} value={gsel} label={tt('guide.groupAria')} onpick={(id) => (group = id)} />{/await}
-  {:else}
-  <div class="chips" data-nav-row>
-    <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
-    <button class="chip" class:on={gsel === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
-    {#each D.colls as c (c.id)}
-      {@const k = `c:${c.id}`}
-      <button class="chip coll" class:on={gsel === k} onclick={() => (group = k)} title={tt('guide.coll.pill')}
-        ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" /></svg>{c.name}</button
-      >
-    {/each}
-    {#each chipSet.chips as g (g.id)}
-      <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
-    {/each}
-  </div>
-  {/if}
   <!-- dev110: sort Number (default / custom order) <-> Last watched (this browser's seen times) -->
   <button
     class="mode sortb"
@@ -1215,6 +1198,20 @@
     onclick={jumpNow}>{tt('guide.now')}</button
   >
   {#if TV}{@render days()}{/if}
+  </div>
+  <!-- groups: own row under search + Live now (web + TV) -->
+  <div class="chips" data-nav-row>
+    <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
+    <button class="chip" class:on={gsel === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
+    {#each D.colls as c (c.id)}
+      {@const k = `c:${c.id}`}
+      <button class="chip coll" class:on={gsel === k} onclick={() => (group = k)} title={tt('guide.coll.pill')}
+        ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" /></svg>{c.name}</button
+      >
+    {/each}
+    {#each chipSet.chips as g (g.id)}
+      <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
+    {/each}
   </div>
   {#if hits.length}
     <!-- dev93: programme title hits (this guide window); one row, D-pad Left / Right, Down = the grid -->
@@ -1655,7 +1652,7 @@
     border-radius: 999px;
   }
   .chips {
-    flex: 1;
+    flex: none;
     min-width: 0;
     display: flex;
     gap: 6px;
@@ -1728,6 +1725,9 @@
     min-width: 0;
     overflow-x: auto;
     padding-bottom: 2px;
+  }
+  .filters .sortb {
+    margin-left: auto;
   }
   .filters .days {
     flex: 0 1 auto;

@@ -40,7 +40,7 @@ export function chipMap(evs, finalLabel) {
 }
 
 const RANK = { in: 0, '': 1, pre: 1, post: 2 };
-/** Live now list: in progress (close first, then by start), then pre / unknown by start, finals last (when
+/** Live now list: in progress (least time left first = highest pg, then close, then by start), then pre / unknown by start, finals last (when
  *  finals) and dimmed by the view. Stable for ties (server order). */
 export function liveList(evs, { finals = true } = {}) {
   const l = (evs || []).filter((e) => e && e.cid != null && (e.st in RANK) && (finals || e.st !== 'post'));
@@ -50,7 +50,11 @@ export function liveList(evs, { finals = true } = {}) {
     .sort(([a, i], [b, j]) => {
       const ra = RANK[a.st], rb = RANK[b.st];
       if (ra !== rb) return ra - rb;
-      if (ra === 0 && !!a.close !== !!b.close) return a.close ? -1 : 1;
+      if (ra === 0) {
+        const d = (typeof b.pg === 'number' ? b.pg : -1) - (typeof a.pg === 'number' ? a.pg : -1); // least time left first
+        if (d) return d;
+        if (!!a.close !== !!b.close) return a.close ? -1 : 1;
+      }
       if (ra === 2) return (b.fin || 0) - (a.fin || 0) || i - j; // newest final first
       return start(a) - start(b) || i - j;
     })
@@ -65,6 +69,29 @@ export function cardKeys(l) {
     n.set(b, c + 1);
     return [c ? `${b}#${c}` : b, e];
   });
+}
+/** Card stripe stage: pre | white (just started) | blue (about halfway) | orange (late) | red (late and close) | fin.
+ *  e.pg = server progress 0-100; unknown on a live game = white. */
+export function stage(e) {
+  if (!e) return 'pre';
+  if (e.st === 'post') return 'fin';
+  if (e.st !== 'in') return 'pre';
+  const pg = typeof e.pg === 'number' ? e.pg : 0;
+  const late = !!e.late || pg >= 65;
+  if (late) return e.close ? 'red' : 'orange';
+  return pg >= 30 ? 'blue' : 'white';
+}
+/** Sections for the Live now view: [{id, lg, n, items}] per league, in first-seen order (list order). */
+export function leagueGroups(l) {
+  const m = new Map();
+  for (const [k, e] of l || []) {
+    const id = e.league || e.lg || '';
+    let g = m.get(id);
+    if (!g) m.set(id, (g = { id, lg: e.lg || e.league || '', sport: e.sport || '', n: 0, items: [] }));
+    g.items.push([k, e]);
+    if (e.st !== 'post') g.n++;
+  }
+  return [...m.values()];
 }
 /** Live now pill count: events not final. */
 export const liveCount = (evs) => (evs || []).reduce((n, e) => n + (e && e.st !== 'post' ? 1 : 0), 0);

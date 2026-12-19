@@ -2438,6 +2438,8 @@
     }
   },
   "sports": {
+    "all": "All",
+    "leagues": "Leagues",
     "title": "Sports",
     "follow": "Follow teams",
     "off": "Off",

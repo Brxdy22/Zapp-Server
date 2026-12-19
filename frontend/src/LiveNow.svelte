@@ -7,13 +7,19 @@
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { SP, spOpen } from './spstate.svelte.js';
-  import { liveList, matchup, scoreLine, cardKeys } from './sports-core.js';
+  import { liveList, matchup, scoreLine, cardKeys, stage, leagueGroups } from './sports-core.js';
   import { time } from './time.js';
   import { TV } from './tv.js';
 
   let { onplay, onclose } = $props();
   let box = $state();
   const list = $derived(cardKeys(liveList(SP.ev)));
+  const groups = $derived(leagueGroups(list));
+  let sel = $state(''); // '' = all leagues
+  const shown = $derived(sel ? groups.filter((g) => g.id === sel) : groups);
+  $effect(() => {
+    if (sel && !groups.some((g) => g.id === sel)) sel = ''; // that league's games are gone
+  });
 
   onMount(() => {
     const off = spOpen();
@@ -36,7 +42,7 @@
     }
     const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!d) return;
-    const els = [...box.querySelectorAll('.card, .x')];
+    const els = [...box.querySelectorAll('.card, .x, .fl')];
     const i = els.indexOf(document.activeElement);
     const j = Math.max(0, Math.min(els.length - 1, i + d));
     e.preventDefault();
@@ -55,14 +61,24 @@
       <h2 id="ln-h"><i aria-hidden="true"></i>{t('guide.liveNow')}</h2>
       <button type="button" class="x" onclick={() => onclose?.()} aria-label={t('sports.closeView')}>{TV ? t('sports.closeView') : '×'}</button>
     </div>
+    {#if groups.length > 1}
+      <div class="fls" role="group" aria-label={t('sports.leagues')}>
+        <button type="button" class="fl" class:on={!sel} aria-pressed={!sel} onclick={() => (sel = '')}>{t('sports.all')} <b>{list.length}</b></button>
+        {#each groups as g (g.id)}
+          <button type="button" class="fl" class:on={sel === g.id} aria-pressed={sel === g.id} onclick={() => (sel = g.id)}>{g.lg} <b>{g.items.length}</b></button>
+        {/each}
+      </div>
+    {/if}
     {#if !SP.ok}<p class="note">{t('sports.noScores')}</p>{/if}
     {#if !list.length}
       <p class="note">{t('sports.empty')}</p>
     {:else}
+      {#each shown as g (g.id)}
+      {#if groups.length > 1 && !sel}<h3 class="gh">{g.lg}</h3>{/if}
       <div class="cards">
-        {#each list as [k, e] (k)}
+        {#each g.items as [k, e] (k)}
           {@const sc = scoreLine(e)}
-          <button type="button" class="card" class:fin={e.st === 'post'} class:close={e.close && e.st === 'in'} onclick={() => onplay?.(e.cid)}>
+          <button type="button" class="card s-{stage(e)}" class:fin={e.st === 'post'} onclick={() => onplay?.(e.cid)}>
             <span class="top">
               {#if e.lg}<span class="lg">{e.lg}</span>{/if}
               <span class="clk" class:on={e.st === 'in'}>{when(e)}</span>
@@ -75,6 +91,7 @@
           </button>
         {/each}
       </div>
+      {/each}
     {/if}
   </div>
 </div>
@@ -154,8 +171,61 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-  .card.close {
+  /* stripe: white = just started, blue = about halfway, orange = late, red = late and close, grey = final */
+  .card.s-pre {
+    border-left-color: var(--border);
+  }
+  .card.s-white {
+    border-left-color: #f5f5f5;
+  }
+  .card.s-blue {
+    border-left-color: #2f80ed;
+  }
+  .card.s-orange {
+    border-left-color: #fb8c00;
+  }
+  .card.s-red {
     border-left-color: #e53935;
+  }
+  .fls {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 0 0 8px;
+    scrollbar-width: none;
+  }
+  .fl {
+    flex: none;
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .fl b {
+    font-weight: 700;
+    opacity: 0.7;
+  }
+  .fl.on {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+  .fl:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .gh {
+    margin: 10px 0 6px;
+    font-size: 0.78rem;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .gh:first-of-type {
+    margin-top: 2px;
   }
   .card.fin {
     opacity: 0.6;
@@ -232,6 +302,10 @@
   .tv .bot {
     font-size: 0.95rem;
   }
+  .tv .fl {
+    font-size: 0.95rem;
+  }
+  .tv .fl:focus,
   .tv .card:focus,
   .tv .x:focus {
     outline: 3px solid var(--accent);
