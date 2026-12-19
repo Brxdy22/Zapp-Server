@@ -178,6 +178,13 @@ html.tv .guide .days .chip.day:focus-visible {
   outline-offset: 2px;
   transform: scale(1.06);
 }
+/* dev147: day pills ring by an INSET box-shadow on :focus (no outline: no clip, no offset, no :focus-visible
+   dependence, a stale .tvin cannot move it); white + dark inner line reads on the accent fill and on plain pills */
+html.tv .guide .days .chip.day:focus {
+  outline: none !important;
+  transform: none;
+  box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 5px #000 !important;
+}
 /* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
 html.tv .grid .sel {
   transition: none;
