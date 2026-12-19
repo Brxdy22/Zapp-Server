@@ -13,7 +13,8 @@
   // title page asked "Play from start" (FS); a mode switch keeps the current spot.
   import { untrack } from 'svelte';
   import { innerWidth, innerHeight } from 'svelte/reactivity/window';
-  import { TV, zoom, NOPOSTER } from './tv.js';
+  import { TV, zoom, NOPOSTER, rectScale } from './tv.js';
+  import { afterPaint, rectLive } from './livegate.js';
   import { vodBuf } from './tvbuf.js';
   import { keepsLevel } from './tvvol.js';
   import { openActs, muted } from './watch.svelte.js';
@@ -348,6 +349,7 @@
     tr.native(); // web lists again (native direct may have listed bitmap / Exo tracks)
     hls?.destroy();
     hls = null;
+    unwatch();
     if (nv) nv.stop(); // the app's player stops + releases, the page background comes back
     nv = null;
     video = vel;
@@ -541,9 +543,24 @@
     const my = token;
     release(false).then(() => my === token && start(mode));
   }
-  // npVer 1 native is full screen only: leaving it (Back -> mini) moves the title to hls.js at the same spot
+  // dev144 (npVer 9, like the live player): the native picture follows the page: full screen, or the box of the
+  // <video> in the mini player. Nothing stops, no black. Older app (npVer 1-8): native is full screen only, so
+  // leaving it (Back -> mini) moves the title to hls.js at the same spot.
+  let ro = null;
+  const unwatch = () => (ro?.disconnect(), (ro = null));
+  function place() {
+    if (!nv || !vel || !rectLive(window.ZappApp)) return;
+    if (full) return unwatch(), nv.view(null);
+    nv.view(vel.getBoundingClientRect(), rectScale(), innerWidth, innerHeight, TV ? 9 : 6);
+    if (!ro && typeof ResizeObserver === 'function') (ro = new ResizeObserver(() => afterPaint(place))).observe(vel);
+  }
   $effect(() => {
-    if (!full) untrack(() => toWeb(false, 'full'));
+    full;
+    untrack(() => {
+      if (!nv) return;
+      if (rectLive(window.ZappApp)) afterPaint(place);
+      else if (!full) toWeb(false, 'full');
+    });
   });
   // dev120: audio only on native = the app's video track off (npVer 2); an older APK: the web engine (npVer 1 rule)
   $effect(() => {
@@ -1425,6 +1442,30 @@
   }
   .mini .stage {
     aspect-ratio: 16 / 9;
+  }
+  /* dev144 native mini (html.npm): the app draws under the page, seen through the hole (nativeplay.js .nphole).
+     Card + stage go see-through over the picture; a ring in the card colour (radius 9 TV / 6 else) keeps the
+     card opaque around it. Header, controls, progress, caption keep their own backgrounds. */
+  :global(html.npm) .vp.mini,
+  :global(html.npm) .mini .stage {
+    background: transparent;
+  }
+  :global(html.npm) .vp.mini {
+    background: transparent;
+  }
+  :global(html.npm) .mini .stage::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+    box-shadow: 0 0 0 5px var(--surface);
+    pointer-events: none;
+  }
+  :global(html.npm.tv) .mini .stage::after {
+    border-radius: 9px;
+  }
+  :global(html.npm) .mini video {
+    opacity: 0;
   }
   video {
     width: 100%;

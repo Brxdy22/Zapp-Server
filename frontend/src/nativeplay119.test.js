@@ -213,7 +213,7 @@ test('VodPlayer: gate, cap on /info + /play, path only, fallback rules', () => {
   assert.match(s, /if \(h === 503\) return onBusy\(\);/);
   assert.match(s, /e\.code === 'disabled' \|\| e\.code === 'origin' \|\| \(h !== 502 && \(e\.first \|\| !startMs\)\)\) return toWeb\(true, /);
   assert.match(s, /video === nv \? toWeb\(true, 'err', 'start'\) : fail\('net'/); // start watchdog
-  assert.match(s, /if \(!full\) untrack\(\(\) => toWeb\(false, 'full'\)\)/);
+  assert.match(s, /else if \(!full\) toWeb\(false, 'full'\)/); // dev144: only when not rectLive
   assert.match(s, /if \(toast\) showNote\(tt\('vod\.npWeb'\)\)/);
   assert.match(src('./locales/en.json'), /"npWeb": "Web player used"/);
   // web path unchanged: same element handlers, now named
