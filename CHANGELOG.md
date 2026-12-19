@@ -2,7 +2,7 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## 1.3.2 (2026-12-19)
+## 1.3.1 (2026-12-19)
 
 Live now gets sections, clearer colors and a time-left sort; the Guide group chips move to their own row.
 
