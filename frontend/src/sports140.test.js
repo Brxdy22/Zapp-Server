@@ -206,7 +206,7 @@ test('follow list: valid keys only, unique, max 50; teams grouped by league', ()
 });
 
 test('strings: pill + Final in the shell (guide), the rest lazy (sports)', () => {
-  assert.equal(en.guide.liveNow, 'Live now');
+  assert.equal(en.guide.liveNow, 'Live Now');
   assert.equal(en.guide.final, 'Final');
   for (const k of ['title', 'follow', 'hint', 'started', 'close', 'toastText', 'empty', 'at', 'live', 'noScores', 'closeView', 'off', 'offHint', 'noTeams', 'err', 'other'])
     assert.ok(en.sports[k], k);

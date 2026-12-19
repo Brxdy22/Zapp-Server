@@ -171,6 +171,13 @@ html.tv .guide .filters .days {
   padding: 8px;
   margin: -8px;
 }
+/* dev145: the day pills (Today / Tomorrow / ...) get the same white ring, spelled out (never the accent ring) */
+html.tv .guide .filters .days .chip.day:focus-visible,
+html.tv .guide .days .chip.day:focus-visible {
+  outline: 3px solid #fff !important;
+  outline-offset: 2px;
+  transform: scale(1.06);
+}
 /* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
 html.tv .grid .sel {
   transition: none;
