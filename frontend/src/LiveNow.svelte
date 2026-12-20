@@ -79,7 +79,7 @@
       <div class="pk" role="group" aria-label={matchup(pick)}>
         <b class="m">{matchup(pick)}</b>
         {#each pick.fs as f, i (f.cid)}
-          <button type="button" class="card" use:focusMe onclick={() => onplay?.(f.cid)}>{feedText(pick, f, i)}</button>
+          <button type="button" class="card s-{stage(pick)}" class:fin={pick.st === 'post'} use:focusMe onclick={() => onplay?.(f.cid)}>{feedText(pick, f, i)}</button>
         {/each}
         <button type="button" class="bk" onclick={() => (pick = null)}>{t('title.back')}</button>
       </div>
