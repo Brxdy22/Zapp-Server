@@ -7,7 +7,7 @@
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { SP, spOpen } from './spstate.svelte.js';
-  import { liveList, matchup, scoreLine, cardKeys, mergeFeeds, stage, leagueGroups } from './sports-core.js';
+  import { liveList, matchup, scoreLine, cardKeys, mergeFeeds, feedTag, stage, leagueGroups } from './sports-core.js';
   import { time } from './time.js';
   import { TV } from './tv.js';
 
@@ -35,6 +35,11 @@
 
   const when = (e) => (e.st === 'post' ? e.clk || t('guide.final') : e.st === 'in' ? e.clk || t('sports.live') : e.t > 0 ? t('sports.at', { t: time(e.t * 1000) }) : e.clk || '');
   const chText = (e) => [e.num, e.name].filter((x) => x != null && x !== '').join(' ');
+  const feedText = (f, i) => {
+    const tag = feedTag(f, i);
+    const n = chText(f);
+    return n.endsWith(tag) ? n : `${n} ${tag}`.trim();
+  };
 
   function key(e) {
     if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
@@ -76,10 +81,10 @@
     {#if pick}
       <div class="pk" role="group" aria-label={matchup(pick)}>
         <b class="m">{matchup(pick)}</b>
-        {#each pick.fs as f (f.cid)}
-          <button type="button" class="card" use:focusMe onclick={() => onplay?.(f.cid)}>{chText(f)}</button>
+        {#each pick.fs as f, i (f.cid)}
+          <button type="button" class="card" use:focusMe onclick={() => onplay?.(f.cid)}>{feedText(f, i)}</button>
         {/each}
-        <button type="button" class="card" onclick={() => (pick = null)}>{t('sports.closeView')}</button>
+        <button type="button" class="bk" onclick={() => (pick = null)}>{t('title.back')}</button>
       </div>
     {:else}
     {#if !SP.ok}<p class="note">{t('sports.noScores')}</p>{/if}
@@ -116,6 +121,20 @@
     flex-direction: column;
     gap: 8px;
     padding: 8px;
+  }
+  .bk {
+    align-self: flex-start;
+    font: inherit;
+    color: var(--muted);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px 14px;
+    cursor: pointer;
+  }
+  .tv .bk {
+    font-size: 1rem;
+    border-width: 2px;
   }
   .ln {
     position: fixed;
@@ -327,6 +346,7 @@
   }
   .tv .fl:focus,
   .tv .card:focus,
+  .tv .bk:focus,
   .tv .x:focus {
     outline: 3px solid var(--accent);
     outline-offset: 0;

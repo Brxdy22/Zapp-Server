@@ -246,7 +246,7 @@ class Pure(unittest.TestCase):
         progs = {str(i): [prog(f"P{i}.{k}", T0 - 3600 + k * 1800, T0 - 1800 + k * 1800) for k in range(54)]
                  for i in range(1, 3001)}
         sp = sports.Sports(clock=lambda: T0)
-        sp.rows = [{"cid": i, "eid": f"e{i}", "prov": "espn", "league": "nba", "sport": "basketball", "a": "A",
+        sp.rows = [{"cid": i, "eid": f"e{i}", "prov": "espn", "league": "nba", "sport": "basketball", "a": f"A{i}",
                     "h": "H", "aa": "AAA", "ha": "HHH", "t": T0 - 600} for i in range(2000, 2060)]
 
         async def get():

@@ -114,6 +114,20 @@ export function leagueGroups(l) {
 export const liveCount = (evs) => mergeFeeds((evs || []).filter((e) => e && e.st !== 'post')).length;
 
 /** "Away @ Home" (names; falls back to the channel name when the map had no teams). */
+/** Feed label of one channel in a merged game: keeps a trailing '(X Feed)', else '(<team nick> Feed)' from the team named in the
+ *  channel name, else '(Feed n)'. i = feed index. */
+export function feedTag(f, i = 0) {
+  const nm = String(f?.name || '');
+  const m = nm.match(/\(([^()]*Feed)\)\s*$/i);
+  if (m) return `(${m[1]})`;
+  const low = nm.toLowerCase();
+  for (const t of [f?.a, f?.h]) {
+    const w = String(t || '').trim().split(/\s+/);
+    const nick = w[w.length - 1];
+    if (nick && (low.includes(String(t).toLowerCase()) || low.includes(nick.toLowerCase()))) return `(${nick} Feed)`;
+  }
+  return `(Feed ${i + 1})`;
+}
 export const matchup = (e) => (e?.a && e?.h ? `${e.a} @ ${e.h}` : e?.name || '');
 /** Score line for a card ('' = none). */
 export const scoreLine = (e) => (hasScore(e) && (e.st === 'in' || e.st === 'post') ? `${e.as}-${e.hs}` : '');

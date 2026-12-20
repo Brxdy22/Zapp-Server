@@ -10,6 +10,7 @@ import {
   liveList,
   liveCount,
   mergeFeeds,
+  feedTag,
   matchup,
   scoreLine,
   spWant,
@@ -88,6 +89,13 @@ test('Live now list: in (close first, then start), pre / unknown by start, final
   assert.equal(matchup(ev({ a: '', h: '' })), 'ESPN+ 01'); // ok:false fallback: channel name
   assert.equal(scoreLine(ev({ st: 'in', as: 7, hs: 3 })), '7-3');
   assert.equal(scoreLine(ev({ st: 'pre', as: 0, hs: 0 })), '');
+});
+
+test('feedTag: keeps (X Feed), derives from team in name, else numbered', () => {
+  assert.equal(feedTag({ name: 'NBA | 2:00 PM CST WSH/BKN (Nets Feed)' }), '(Nets Feed)');
+  assert.equal(feedTag({ name: 'NBA | Rockets stream', a: 'Boston Celtics', h: 'Houston Rockets' }, 1), '(Rockets Feed)');
+  assert.equal(feedTag({ name: 'NBA | game', a: 'Boston Celtics', h: 'Houston Rockets' }, 1), '(Feed 2)');
+  assert.equal(feedTag({}), '(Feed 1)');
 });
 
 test('sync URL gets sp=1 only while a surface is open (or alerts on) and the tab is visible', () => {
