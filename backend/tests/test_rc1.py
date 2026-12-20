@@ -10,8 +10,8 @@ from zapp import TV_APP, __version__, devices, sports
 
 class VersionTest(unittest.TestCase):
     def test_versions(self):
-        self.assertEqual(__version__, "1.4")
-        self.assertEqual(TV_APP, "1.6")
+        self.assertEqual(__version__, "1.4.0.1")
+        self.assertEqual(TV_APP, "1.5.1")
 
     def test_prerelease_order(self):
         o = devices.older
