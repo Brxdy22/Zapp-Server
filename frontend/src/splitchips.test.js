@@ -4,7 +4,7 @@ import { mergeGroups, splitChips } from './livechips.js';
 
 test('mergeGroups keeps the ta flag (also when merged)', () => {
   const { chips } = mergeGroups([{ id: 1, name: 'News' }, { id: 2, name: 'NBA', ta: true }, { id: 3, name: 'nba', ta: true }]);
-  assert.deepEqual(chips.map((c) => [c.name, !!c.ta]), [['News', false], ['NBA', true]]);
+  assert.deepEqual(chips.map((c) => [c.id, !!c.ta]), [[1, false], [2, true]]);
 });
 
 test('splitChips: normal row, Teamarr row, order kept', () => {

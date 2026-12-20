@@ -75,7 +75,7 @@ test('guide: collection filter is an in-memory Set (no request), pills after Fav
   assert.doesNotMatch(guide, /fetch\('\/api\/chancolls/); // all requests live in data.svelte.js
   const chips = guide.slice(guide.indexOf('<div class="chips"'));
   assert.ok(chips.indexOf("tt('guide.favs')") < chips.indexOf('{#each D.colls as c'));
-  assert.ok(chips.indexOf('{#each D.colls as c') < chips.indexOf('{#each chipSet.chips'));
+  assert.ok(chips.indexOf('{#each D.colls as c') < chips.indexOf('{#each chipRows.main'));
   const items = guide.slice(guide.indexOf('const groupItems'), guide.indexOf('const playingRow'));
   assert.ok(items.indexOf("id: FAV") < items.indexOf('...collItems(D.colls)'));
   assert.ok(items.indexOf('...collItems(D.colls)') < items.indexOf('chipSet.chips'));
