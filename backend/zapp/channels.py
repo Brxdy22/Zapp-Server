@@ -10,6 +10,7 @@ from . import db as dbm
 from .search import unaccent
 
 TTL = 300
+ORD = 1  # group-order version stamped on every saved list (bump when the order rule changes)
 KEY = "channels.v2"  # the full list (channelProfile "all"); a picked profile caches under cache_key(pid)
 PROFILES = "/api/channels/profiles/"
 log = logging.getLogger("zapp.channels")
@@ -156,7 +157,10 @@ class Channels:
 
     def _load(self):
         row = self.conn.execute("SELECT value, fetched FROM cache WHERE key=?", (cache_key(self.profile),)).fetchone()
-        return (json.loads(row[0]), row[1]) if row else (None, 0.0)
+        d = json.loads(row[0]) if row else None
+        if d is not None and d.get("ord") != ORD:
+            return None, 0.0  # 1.3.2.3-dev2: a list saved before the Teamarr-first group order is never served (fetch at once)
+        return (d, row[1]) if d is not None else (None, 0.0)
 
     async def _fetch(self):
         chans = await self.dc.get_json("/api/channels/channels/")
@@ -186,7 +190,7 @@ class Channels:
             ({"id": g["id"], "name": g["name"]} for g in groups if g["id"] in used),
             key=lambda g: (g["id"] not in ta, unaccent(g["name"])),  # accents ignored: "Émissions" with E
         )
-        return {"channels": out, "groups": grp}
+        return {"channels": out, "groups": grp, "ord": ORD}
 
     async def _filter(self, data, profile):
         """1.1: keep only the channels of Dispatcharr channel profile `profile` (groups only if still used). The
@@ -208,7 +212,7 @@ class Channels:
             log.warning("channel profile %s has no channels, showing all channels", profile)
             return data
         used = {c["group_id"] for c in chans}
-        return {"channels": chans, "groups": [g for g in data["groups"] if g["id"] in used]}
+        return {"channels": chans, "groups": [g for g in data["groups"] if g["id"] in used], "ord": ORD}
 
     def _has(self, t) -> bool:
         return bool(self.conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone())

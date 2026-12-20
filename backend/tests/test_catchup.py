@@ -69,7 +69,7 @@ class Refresh(unittest.TestCase):
 
     def test_old_cache_counts_zero(self):
         # dev41 cache row (no flags): load works, count 0 until the next refresh
-        data = {"channels": [{"id": 1, "uuid": "u1", "name": "A"}], "groups": []}
+        data = {"channels": [{"id": 1, "uuid": "u1", "name": "A"}], "groups": [], "ord": 1}
         self.conn.execute("INSERT INTO cache (key, value, fetched) VALUES (?, ?, ?)",
                           (KEY, json.dumps(data), 9e12))
         self.conn.commit()

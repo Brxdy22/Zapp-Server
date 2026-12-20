@@ -1,8 +1,10 @@
 """1.3.2.3 Teamarr groups (channels with tvg_id teamarr-event-*) sort first, alphabetical inside, rest alphabetical."""
 import asyncio
+import json
+import sqlite3
 import unittest
 
-from zapp.channels import Channels
+from zapp.channels import KEY, ORD, Channels
 
 CH = "/api/channels/channels/"
 GR = "/api/channels/groups/"
@@ -40,3 +42,27 @@ class T(unittest.TestCase):
 
     def test_none(self):
         self.assertEqual(run([ch(1, 3), ch(2, 1)], G), ["Alpha", "Beta"])
+
+
+class Cache(unittest.TestCase):
+    """dev2: a list cached before the order rule (no "ord") is dropped, not served for up to TTL."""
+
+    def mk(self, d):
+        c = Channels.__new__(Channels)
+        c.profile = "all"
+        c.conn = sqlite3.connect(":memory:")
+        c.conn.execute("CREATE TABLE cache (key TEXT PRIMARY KEY, value TEXT, fetched REAL)")
+        c.conn.execute("INSERT INTO cache VALUES (?, ?, 1)", (KEY, json.dumps(d)))
+        return c
+
+    def test_old_cache_dropped(self):
+        self.assertEqual(self.mk({"channels": [], "groups": []})._load(), (None, 0.0))
+
+    def test_new_cache_kept(self):
+        d = {"channels": [], "groups": [], "ord": ORD}
+        self.assertEqual(self.mk(d)._load(), (d, 1))
+
+    def test_fetch_stamps(self):
+        c = Channels.__new__(Channels)
+        c.dc = DC([ch(1, 1)], G)
+        self.assertEqual(asyncio.run(Channels._fetch(c))["ord"], ORD)
