@@ -60,6 +60,23 @@ export function liveList(evs, { finals = true } = {}) {
     })
     .map(([e]) => e);
 }
+/** One card per game: events with the same league + teams + start (Teamarr makes one channel per team feed) merge into the first;
+ *  its `fs` lists every feed (event objects). Events without both teams stay alone. */
+export function mergeFeeds(l) {
+  const m = new Map();
+  const out = [];
+  for (const e of l || []) {
+    const k = e.a && e.h ? `${e.league || e.lg || ''}|${e.a}|${e.h}|${e.t || 0}` : '';
+    const f = k && m.get(k);
+    if (f) f.fs.push(e);
+    else {
+      const r = { ...e, fs: [e] };
+      if (k) m.set(k, r);
+      out.push(r);
+    }
+  }
+  return out;
+}
 /** [key, event] per card: unique even when one channel carries two games (a final and the next one). */
 export function cardKeys(l) {
   const n = new Map();
@@ -94,7 +111,7 @@ export function leagueGroups(l) {
   return [...m.values()];
 }
 /** Live now pill count: events not final. */
-export const liveCount = (evs) => (evs || []).reduce((n, e) => n + (e && e.st !== 'post' ? 1 : 0), 0);
+export const liveCount = (evs) => mergeFeeds((evs || []).filter((e) => e && e.st !== 'post')).length;
 
 /** "Away @ Home" (names; falls back to the channel name when the map had no teams). */
 export const matchup = (e) => (e?.a && e?.h ? `${e.a} @ ${e.h}` : e?.name || '');

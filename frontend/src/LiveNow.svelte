@@ -7,14 +7,16 @@
   import { onMount, tick } from 'svelte';
   import { t } from './i18n.svelte.js';
   import { SP, spOpen } from './spstate.svelte.js';
-  import { liveList, matchup, scoreLine, cardKeys, stage, leagueGroups } from './sports-core.js';
+  import { liveList, matchup, scoreLine, cardKeys, mergeFeeds, stage, leagueGroups } from './sports-core.js';
   import { time } from './time.js';
   import { TV } from './tv.js';
 
   let { onplay, onclose } = $props();
   let box = $state();
-  const list = $derived(cardKeys(liveList(SP.ev)));
+  const list = $derived(cardKeys(mergeFeeds(liveList(SP.ev))));
   const groups = $derived(leagueGroups(list));
+  let pick = $state(null); // game with 2+ feeds: choose a version
+  const go = (e) => (e.fs && e.fs.length > 1 ? (pick = e) : onplay?.(e.cid));
   let sel = $state(''); // '' = all leagues
   const shown = $derived(sel ? groups.filter((g) => g.id === sel) : groups);
   $effect(() => {
@@ -38,17 +40,19 @@
     if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
       e.preventDefault();
       e.stopPropagation();
+      if (pick) return (pick = null);
       return onclose?.();
     }
     const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!d) return;
-    const els = [...box.querySelectorAll('.card, .x, .fl')];
+    const els = [...box.querySelectorAll(pick ? '.pk button' : '.card, .x, .fl')];
     const i = els.indexOf(document.activeElement);
     const j = Math.max(0, Math.min(els.length - 1, i + d));
     e.preventDefault();
     e.stopPropagation();
     els[j]?.focus({ preventScroll: false });
   }
+  const focusMe = (n) => n.focus({ preventScroll: true });
   const outside = (e) => box && !box.contains(e.target) && onclose?.();
 </script>
 
@@ -69,6 +73,15 @@
         {/each}
       </div>
     {/if}
+    {#if pick}
+      <div class="pk" role="group" aria-label={matchup(pick)}>
+        <b class="m">{matchup(pick)}</b>
+        {#each pick.fs as f (f.cid)}
+          <button type="button" class="card" use:focusMe onclick={() => onplay?.(f.cid)}>{chText(f)}</button>
+        {/each}
+        <button type="button" class="card" onclick={() => (pick = null)}>{t('sports.closeView')}</button>
+      </div>
+    {:else}
     {#if !SP.ok}<p class="note">{t('sports.noScores')}</p>{/if}
     {#if !list.length}
       <p class="note">{t('sports.empty')}</p>
@@ -78,7 +91,7 @@
       <div class="cards">
         {#each g.items as [k, e] (k)}
           {@const sc = scoreLine(e)}
-          <button type="button" class="card s-{stage(e)}" class:fin={e.st === 'post'} onclick={() => onplay?.(e.cid)}>
+          <button type="button" class="card s-{stage(e)}" class:fin={e.st === 'post'} onclick={() => go(e)}>
             <span class="top">
               {#if e.lg}<span class="lg">{e.lg}</span>{/if}
               <span class="clk" class:on={e.st === 'in'}>{when(e)}</span>
@@ -86,17 +99,24 @@
             <b class="m">{matchup(e)}</b>
             <span class="bot">
               {#if sc}<span class="sc">{sc}</span>{/if}
-              <span class="ch">{chText(e)}</span>
+              <span class="ch">{e.fs && e.fs.length > 1 ? `${e.fs.length} feeds` : chText(e)}</span>
             </span>
           </button>
         {/each}
       </div>
       {/each}
     {/if}
+    {/if}
   </div>
 </div>
 
 <style>
+  .pk {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
   .ln {
     position: fixed;
     inset: 0;

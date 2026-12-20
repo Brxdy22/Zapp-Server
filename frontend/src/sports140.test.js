@@ -9,6 +9,7 @@ import {
   chipMap,
   liveList,
   liveCount,
+  mergeFeeds,
   matchup,
   scoreLine,
   spWant,
@@ -77,7 +78,11 @@ test('Live now list: in (close first, then start), pre / unknown by start, final
   ]);
   assert.deepEqual(l.map((e) => e.cid), [4, 7, 3, 6, 2, 5, 8, 1]);
   assert.deepEqual(liveList([ev({ cid: 1, st: 'post' }), ev({ cid: 2, st: 'in' })], { finals: false }).map((e) => e.cid), [2]);
-  assert.equal(liveCount([ev({ st: 'post' }), ev({ st: 'in' }), ev({ st: 'pre' }), ev({ st: '' })]), 3);
+  assert.equal(liveCount([ev({ st: 'post' }), ev({ st: 'in', h: 'A' }), ev({ st: 'pre', h: 'B' }), ev({ st: '', h: 'C' })]), 3);
+  assert.equal(liveCount([ev({ cid: 1 }), ev({ cid: 2 })]), 1); // two feeds of one game = 1
+  const m = mergeFeeds([ev({ cid: 1 }), ev({ cid: 2 })]);
+  assert.equal(m.length, 1);
+  assert.deepEqual(m[0].fs.map((f) => f.cid), [1, 2]);
   assert.equal(liveCount(undefined), 0);
   assert.equal(matchup(ev()), 'Boston Celtics @ New York Knicks');
   assert.equal(matchup(ev({ a: '', h: '' })), 'ESPN+ 01'); // ok:false fallback: channel name

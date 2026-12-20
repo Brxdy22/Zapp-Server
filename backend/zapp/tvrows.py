@@ -303,12 +303,18 @@ def _live(state, vis, by, ctx):
         log.debug("live row: %r", e)
         return []
     out = []
+    seen = set()
     for st in ("in", "pre"):
         for e in ev:
             if e.get("st") != st:
                 continue
             c = by.get(e.get("cid"))
             if c is not None:
+                if e.get("a") and e.get("h"):  # one row item per game (Teamarr: one channel per team feed)
+                    k = (e.get("league"), e["a"], e["h"], e.get("t"))
+                    if k in seen:
+                        continue
+                    seen.add(k)
                 out.append(_live_item(ctx, e, c))
                 if len(out) >= ROW_MAX:
                     return out
