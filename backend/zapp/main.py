@@ -1484,15 +1484,19 @@ async def vod_info(request):
     except SourceBusy as e:
         return _busy(e.account, e.rec, request)
     except UpstreamDown as e:
-        return _held(e)
+        info = _stale_info(request.app.state.vod, mid)
+        if info is None:
+            return _held(e)
     except Exception as e:
         if is404(e):
             return await _gone(request, mid)
         b = _upstream_busy(request.app.state.vod, mid, _vid(request))
         if b is not None:
             return _busy(b)  # every source refused: no free connection (not a broken title)
-        _log.warning("vod info %s failed", mid, exc_info=True)
-        return JSONResponse({"error": "upstream error"}, status_code=502)
+        info = _stale_info(request.app.state.vod, mid) if _is5xx(e) else None
+        if info is None:
+            _log.warning("vod info %s failed: %r", mid, e, exc_info=not _is5xx(e))
+            return _down_json(_is5xx(e)) if _is5xx(e) else JSONResponse({"error": "upstream error"}, status_code=502)
     ep = isinstance(mid, str)
     res = await asyncio.to_thread(request.app.state.playback.resume_of, "episode" if ep else "movie",
                                   int(mid[1:]) if ep else mid, _pid(request))
@@ -1787,12 +1791,37 @@ def _vid(request) -> str:
     return ok_viewer(request.query_params.get("v"))
 
 
+PROVIDER_DOWN = "Provider is down, try another source or later"
+
+
+def _is5xx(e) -> int:
+    """HTTP status (500+) of an upstream error, else 0."""
+    st = getattr(getattr(e, "response", None), "status_code", None)
+    return st if isinstance(st, int) and st >= 500 else 0
+
+
+def _down_json(st: int):
+    """Structured provider-down answer (no stack trace). 502 + reason upstream: the player already retries on it."""
+    return JSONResponse({"error": "provider error", "reason": "upstream", "status": st, "retry": 5, "tries": 1,
+                         "code": "provider_down", "message": PROVIDER_DOWN}, status_code=502,
+                        headers={"Cache-Control": "no-store", "Retry-After": "5"})
+
+
+def _stale_info(vod, mid):
+    """Last-good probe of this title (kept in the cache table), served while the provider is down."""
+    try:
+        h = vod._cached_info(mid)
+    except Exception:
+        return None
+    return {**h, "stale": True} if h and "tracks" in h else None
+
+
 def _held(e):
     """502 while the title's source is held after an upstream 5xx: nothing opened upstream; the player waits
     Retry-After (2, 5, 15, 30 s), then the same or the next source."""
     w = max(1, int(-(-e.wait // 1)))  # whole seconds, rounded up
     return JSONResponse({"error": "provider error", "reason": "upstream", "status": e.status, "retry": w,
-                         "tries": e.fails}, status_code=502,
+                         "tries": e.fails, "code": "provider_down", "message": PROVIDER_DOWN}, status_code=502,
                         headers={"Cache-Control": "no-store", "Retry-After": str(w)})
 
 
@@ -1950,7 +1979,8 @@ PAGE_CC = "private, max-age=300"
 def _down(cat, cid):
     """502 when Dispatcharr fails: the index card (name, year, poster) rides along so the page still
     shows the title and Play."""
-    return JSONResponse({"error": "dispatcharr unavailable", "basic": cat.card(cid)}, status_code=502)
+    return JSONResponse({"error": "dispatcharr unavailable", "basic": cat.card(cid), "code": "provider_down",
+                         "message": PROVIDER_DOWN}, status_code=502)
 
 
 async def _details(request, kind, i, get, cat):
@@ -2069,6 +2099,9 @@ async def vod_play(request):
         b = _upstream_busy(vod, mid, _vid(request))
         if b is not None:
             return _busy(b)
+        if _is5xx(e):
+            _log.warning("vod info %s failed: %r", mid, e)
+            return _down_json(_is5xx(e))
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
     # dev118: native plan for a valid ?cap= (none / bad cap = None: every answer below byte for byte as before)
