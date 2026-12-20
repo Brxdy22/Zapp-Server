@@ -42,12 +42,13 @@ export function mergeGroups(groups) {
     const k = groupKey(g.name) || `#${g.id}`; // an empty / symbol-only name never merges
     let c = byKey.get(k);
     if (!c) {
-      c = { id: g.id, name: g.name, ids: [g.id] };
+      c = { id: g.id, name: g.name, ids: [g.id], ta: !!g.ta };
       byKey.set(k, c);
       chips.push(c);
       continue;
     }
     c.ids.push(g.id);
+    if (g.ta) c.ta = true;
     of.set(g.id, c.id);
     if (shouty(c.name) && !shouty(g.name)) c.name = g.name;
   }
@@ -57,3 +58,11 @@ export function mergeGroups(groups) {
 
 /** Chip id a channel belongs to (its group's chip). */
 export const chipOf = (of, gid) => (gid == null ? null : (of.get(gid) ?? gid));
+
+/** dev3: chips split into the normal groups (row 1) and the Teamarr groups (row 2); server order kept in each. */
+export function splitChips(chips) {
+  const main = [];
+  const ta = [];
+  for (const c of chips || []) (c.ta ? ta : main).push(c);
+  return { main, ta };
+}

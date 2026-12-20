@@ -38,7 +38,7 @@
   import { H as HOUR, dayStart, dayQuery, dayPills, nextTarget, todayHours, DayCache, emptyGuide } from './epgwin.js';
   import { TV, zoom, unzoom } from './tv.js';
   import { okFull } from './tvcfg.js';
-  import { mergeGroups, chipOf } from './livechips.js';
+  import { mergeGroups, chipOf, splitChips } from './livechips.js';
   import { foldName } from './searchq.js';
   import { progIndex, progSearch, PQ_MIN, PQ_WAIT } from './guidesearch.js';
   import { progState, shortDur, firstLine } from './guideinfo.js';
@@ -377,6 +377,7 @@
 
   // Group chips: near-duplicate names merged into one chip (livechips.js), once per group list
   const chipSet = $derived(mergeGroups(D.groups));
+  const chipRows = $derived(splitChips(chipSet.chips)); // dev3: Teamarr groups on their own row below
   // The selected chip (a restored id of a group merged into another chip selects that chip)
   // Channel collections (chancoll.js): one uuid Set each, once per collections change; a deleted one -> All
   const collMap = $derived(collSets(D.colls));
@@ -1214,10 +1215,17 @@
         ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9" /></svg>{c.name}</button
       >
     {/each}
-    {#each chipSet.chips as g (g.id)}
+    {#each chipRows.main as g (g.id)}
       <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
   </div>
+  {#if chipRows.ta.length}
+    <div class="chips" data-nav-row>
+      {#each chipRows.ta as g (g.id)}
+        <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
+      {/each}
+    </div>
+  {/if}
   {#if hits.length}
     <!-- dev93: programme title hits (this guide window); one row, D-pad Left / Right, Down = the grid -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
