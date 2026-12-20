@@ -181,9 +181,10 @@ class Channels:
             out.append(row)
         out.sort(key=lambda c: (c["number"] is None, c["number"] or 0, c["name"]))
         used = {c["group_id"] for c in out}
+        ta = {c["group_id"] for c in out if str(c.get("tvg_id") or "").startswith("teamarr-event-")}  # 1.3.2.3: Teamarr groups first
         grp = sorted(
             ({"id": g["id"], "name": g["name"]} for g in groups if g["id"] in used),
-            key=lambda g: unaccent(g["name"]),  # accents ignored: "Émissions" with E
+            key=lambda g: (g["id"] not in ta, unaccent(g["name"])),  # accents ignored: "Émissions" with E
         )
         return {"channels": out, "groups": grp}
 
