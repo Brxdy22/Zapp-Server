@@ -45,7 +45,7 @@ class StaleBoot(unittest.TestCase):
 
     def cache(self, chans, age):
         self.conn.execute("INSERT OR REPLACE INTO cache (key, value, fetched) VALUES (?, ?, ?)",
-                          (KEY, json.dumps({"channels": chans, "groups": [], "ord": 1}), time.time() - age))
+                          (KEY, json.dumps({"channels": chans, "groups": [], "ord": 2}), time.time() - age))
         self.conn.commit()
 
     def test_stale_copy_served_without_waiting(self):

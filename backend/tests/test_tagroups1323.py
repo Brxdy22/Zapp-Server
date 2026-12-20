@@ -38,7 +38,7 @@ class T(unittest.TestCase):
 
     def test_mixed_group_counts(self):
         n = run([ch(1, 1, "x"), ch(2, 1, "teamarr-event-2"), ch(3, 3)], G)
-        self.assertEqual(n, ["Alpha", "Beta"])
+        self.assertEqual(n, ["Beta", "Alpha"])
 
     def test_flag(self):
         c = Channels.__new__(Channels)
