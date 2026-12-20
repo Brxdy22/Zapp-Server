@@ -35,11 +35,7 @@
 
   const when = (e) => (e.st === 'post' ? e.clk || t('guide.final') : e.st === 'in' ? e.clk || t('sports.live') : e.t > 0 ? t('sports.at', { t: time(e.t * 1000) }) : e.clk || '');
   const chText = (e) => [e.num, e.name].filter((x) => x != null && x !== '').join(' ');
-  const feedText = (f, i) => {
-    const tag = feedTag(f, i);
-    const n = chText(f);
-    return n.endsWith(tag) ? n : `${n} ${tag}`.trim();
-  };
+  const feedText = (e, f, i) => `${matchup(e)} ${feedTag(f, i)}`.trim();
 
   function key(e) {
     if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
@@ -82,7 +78,7 @@
       <div class="pk" role="group" aria-label={matchup(pick)}>
         <b class="m">{matchup(pick)}</b>
         {#each pick.fs as f, i (f.cid)}
-          <button type="button" class="card" use:focusMe onclick={() => onplay?.(f.cid)}>{feedText(f, i)}</button>
+          <button type="button" class="card" use:focusMe onclick={() => onplay?.(f.cid)}>{feedText(pick, f, i)}</button>
         {/each}
         <button type="button" class="bk" onclick={() => (pick = null)}>{t('title.back')}</button>
       </div>

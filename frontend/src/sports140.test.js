@@ -225,3 +225,9 @@ test('strings: pill + Final in the shell (guide), the rest lazy (sports)', () =>
     assert.ok(en.sports[k], k);
   assert.ok(en.sports.following.one && en.sports.following.other);
 });
+
+test('LiveNow picker row reads "<matchup> (<Team> Feed)"', () => {
+  const s = src('LiveNow.svelte');
+  assert.match(s, /const feedText = \(e, f, i\) => `\$\{matchup\(e\)\} \$\{feedTag\(f, i\)\}`/);
+  assert.match(s, /\{feedText\(pick, f, i\)\}/);
+});
