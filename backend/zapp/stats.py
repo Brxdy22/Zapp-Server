@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from . import TV_APP, __version__
+from . import TV_APP, __version__, health
 from .devices import STALE_DAYS
 from . import db as dbm
 from .profiles import DEFAULT
@@ -553,6 +553,7 @@ class Stats:
             "usage_profile": scope,
             "tv": self._tv(),
             "setup": self._setup(dc, catalog["channels"]),
+            "reliability": health.COUNTERS.snapshot(),  # dev149 Server tab
             "introdb": self._introdb(),  # 1.1.3 IntroDB dump status (Server tab, About)
         }
         body = json.dumps(out, separators=(",", ":")).encode()

@@ -21,6 +21,7 @@ from starlette.routing import Route
 from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows
 from . import tvsched
 from . import skipdb
+from . import health as zhealth
 from . import helper as zhelper
 from .certs import Certs
 from .profiles import DEFAULT, of as _pid
@@ -70,6 +71,33 @@ async def health(request):
         await dc.probe()
     up = "down" if dc is not None and dc.down_since is not None else "ok"
     return JSONResponse({"ok": True, "name": "zapp", "upstream": up}, headers={"Cache-Control": "no-store"})
+
+
+async def health_deep(request):
+    """dev149 container HEALTHCHECK: 200 when Dispatcharr answers (cached state, no new request) and, while a live
+    channel runs, a segment was written in the last 60 s; else 503 {"ok": false, "why": [...]}. Cheap: stat only."""
+    st = request.app.state
+    why = []
+    dc = getattr(st, "dc", None)
+    if dc is not None and dc.down_since is not None:
+        await dc.probe()
+        if dc.down_since is not None:
+            why.append("upstream")
+    lv = getattr(st, "live", None)
+    if lv is not None and any(j.alive and j.proc is not None for j in lv.jobs.values()):
+        age = zhealth.newest_segment_age(lv.root)
+        if age is None or age > 60:
+            why.append("segments")
+    return JSONResponse({"ok": not why, "why": why}, status_code=503 if why else 200,
+                        headers={"Cache-Control": "no-store"})
+
+
+async def live_decode_error(request):
+    """dev149: a player reports a decode error on this channel (TV contract). After LIVE_TRANSCODE_AFTER of them
+    (0 = off, default) its video is re-encoded: {"transcode": bool, "restart": bool}."""
+    ch = await _channel(request)
+    out = await request.app.state.live.decode_error(ch["uuid"])
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
 
 async def stats(request):
@@ -1800,10 +1828,27 @@ def _is5xx(e) -> int:
     return st if isinstance(st, int) and st >= 500 else 0
 
 
-def _down_json(st: int):
+async def _alts(request, mid) -> dict | None:
+    """dev149: VOD title with an explicit source pick that failed: {"code": "try_another", "sources": [...]} lists
+    the other working sources so the player can ASK the user (never a silent switch). None = no pick / no other."""
+    try:
+        src = request.app.state.sources
+        if not await src._pick(mid):
+            return None
+        st = await asyncio.wait_for(src.state(mid), 1.5)
+    except Exception:
+        return None
+    cur = st.get("pick")
+    out = [{"account": s["account"], "name": s["name"], "quality": s["quality"]}
+           for s in st.get("sources", []) if s["account"] != cur and not s["failed"]]
+    return {"code": "try_another", "sources": out} if out else None
+
+
+def _down_json(st: int, hint=None):
+    zhealth.COUNTERS.inc("provider_down")
     """Structured provider-down answer (no stack trace). 502 + reason upstream: the player already retries on it."""
     return JSONResponse({"error": "provider error", "reason": "upstream", "status": st, "retry": 5, "tries": 1,
-                         "code": "provider_down", "message": PROVIDER_DOWN}, status_code=502,
+                         "code": "provider_down", "message": PROVIDER_DOWN, **({"hint": hint} if hint else {})}, status_code=502,
                         headers={"Cache-Control": "no-store", "Retry-After": "5"})
 
 
@@ -1816,12 +1861,14 @@ def _stale_info(vod, mid):
     return {**h, "stale": True} if h and "tracks" in h else None
 
 
-def _held(e):
+def _held(e, hint=None):
+    zhealth.COUNTERS.inc("provider_down")
     """502 while the title's source is held after an upstream 5xx: nothing opened upstream; the player waits
     Retry-After (2, 5, 15, 30 s), then the same or the next source."""
     w = max(1, int(-(-e.wait // 1)))  # whole seconds, rounded up
     return JSONResponse({"error": "provider error", "reason": "upstream", "status": e.status, "retry": w,
-                         "tries": e.fails, "code": "provider_down", "message": PROVIDER_DOWN}, status_code=502,
+                         "tries": e.fails, "code": "provider_down", "message": PROVIDER_DOWN,
+                         **({"hint": hint} if hint else {})}, status_code=502,
                         headers={"Cache-Control": "no-store", "Retry-After": str(w)})
 
 
@@ -2092,7 +2139,7 @@ async def vod_play(request):
     except SourceBusy as e:
         return _busy(e.account, e.rec, request)
     except UpstreamDown as e:
-        return _held(e)
+        return _held(e, await _alts(request, mid))
     except Exception as e:
         if is404(e):
             return await _gone(request, mid)
@@ -2101,7 +2148,7 @@ async def vod_play(request):
             return _busy(b)
         if _is5xx(e):
             _log.warning("vod info %s failed: %r", mid, e)
-            return _down_json(_is5xx(e))
+            return _down_json(_is5xx(e), await _alts(request, mid))
         _log.warning("vod info %s failed", mid, exc_info=True)
         return JSONResponse({"error": "upstream error"}, status_code=502)
     # dev118: native plan for a valid ?cap= (none / bad cap = None: every answer below byte for byte as before)
@@ -2130,7 +2177,7 @@ async def vod_play(request):
     except Overloaded as e:
         return _overloaded(e)
     except UpstreamDown as e:
-        return _held(e)
+        return _held(e, await _alts(request, mid))
     except Exception:
         b = _upstream_busy(vod, mid, v)
         if b is not None:
@@ -2359,6 +2406,7 @@ async def lifespan(app):
     app.state.channels.on_remap = lambda: (app.state.hidden.reload(), app.state.chancolls.reload())
     app.state.guide = Guide(app.state.dc, app.state.channels, app.state.db)
     app.state.live = Live(app.state.dc, cfg.live_tmp)
+    zhealth.COUNTERS.attach(cfg.data_dir)  # dev149 persistent reliability counters
     app.state.srcinfo = srcinfo.SrcInfo(app.state.dc)
     app.state.reports = reports.Reports(app.state.db)  # dev139 problem reports (prunes > 90 days)
     app.state.sports = sports.Sports(app.state.channels, app.state.hidden)  # dev140 Live now + scores (memory only)
@@ -2451,6 +2499,7 @@ async def lifespan(app):
         yield
     finally:
         dbkeep.cancel()
+        zhealth.COUNTERS.flush()
         logo_boot.cancel()
         await app.state.tvfetch.close()
         await app.state.tvsched.close()
@@ -2640,6 +2689,8 @@ async def settings_action(request):
 app = Starlette(
     routes=[
         Route("/api/health", health),
+        Route("/api/health/deep", health_deep),
+        Route("/api/live/{cid:int}/decode-error", live_decode_error, methods=["POST"]),
         *(Route(p, f, methods=m) for p, f, m in auth.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in devices.ROUTES),
         *(Route(p, f, methods=m) for p, f, m in tvapp.ROUTES),
@@ -2786,7 +2837,7 @@ async def app(scope, receive, send):  # noqa: F811
     send = edge.secure_send(send, _csp, media)
     if path.startswith("/api/"):
         w = getattr(_inner.state, "dwatch", None)
-        if w is not None and path != "/api/health":
+        if w is not None and not path.startswith("/api/health"):
             w.touch()  # someone uses Zapp: the Dispatcharr change watch runs (dwatch.py)
         # Device token (Bearer, or ?dt= on media URLs): sha256 + dict lookup, works with the lock on or off.
         # WebView apps send it as cookie zapp_dt: a bad cookie is dropped and the web login path runs instead.
@@ -2915,6 +2966,7 @@ def run():
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    zhealth.setup_file_log(cfg.data_dir)  # dev149: rotating zapp.log on the data volume
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").addFilter(_NoLiveAccess())
     logging.getLogger("uvicorn.error").addFilter(_NoCutNoise())

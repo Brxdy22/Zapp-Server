@@ -210,7 +210,8 @@ class Table(unittest.TestCase):
                 self.assertIsNotNone((await lv.playlist("a", "p2"))[0])  # same channel, 2nd tile: one upstream
                 body, why = await lv.playlist("c", "p3")
                 self.assertIsNone(body)
-                self.assertEqual(why, {"reason": "limit", "max": 2, "detail": ""})
+                self.assertEqual({k: why[k] for k in ("reason", "max", "detail")}, {"reason": "limit", "max": 2, "detail": ""})
+                self.assertEqual(sorted(h["uuid"] for h in why["holders"]), ["a", "b"])  # dev149: who holds the slots
                 self.assertEqual(sorted(lv.jobs), ["a", "b"])  # nothing running was stopped
                 # tile p1 zaps b -> c: its own old channel makes room (released, stopped before the new one)
                 body, _ = await lv.playlist("c", "p1")

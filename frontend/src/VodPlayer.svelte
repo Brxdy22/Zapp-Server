@@ -79,6 +79,7 @@
   let mode = $state('auto'); // requested
   let used = $state(''); // mode actually playing
   let status = $state(tt('vod.probing'));
+  let alt = $state(null); // dev149: {account, name} another source offered after a picked one failed (asks, never switches alone)
   let error = $state(''); // plain-language message (translated when it happens)
   let errDetail = $state(''); // technical detail, small print under it
   let paused = $state(true);
@@ -600,6 +601,7 @@
     if (!pk && d.act === 'retry') return later(d.delay);
     if (!pk && d.act === 'round') return round(d.delay, d.n);
     retrying = false; // hard error: say it at once, no loop
+    alt = pk ? otherSrc() : null;
     status = '';
     buffering = false;
     error = pk ? tt('vod.err.pick', { name: pk }) : d.up ? tt('vod.err.provider', { status: d.up }) : d.nosrc ? tt('vod.err.nosrc') : msg || tt('vod.err.generic');
@@ -825,6 +827,19 @@
     const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
     if (st?.pick == null || (info?.acct != null && info.acct !== st.pick)) return '';
     return sm.nameOf(base, st.pick) || `#${st.pick}`;
+  }
+  // dev149: first other source not marked failed (names cached by pickedFail); null = none
+  function otherSrc() {
+    const st = sm0?.peek(base);
+    const s = st?.sources?.find((x) => x.account !== st.pick && !x.failed);
+    return s ? { account: s.account, name: s.name || `#${s.account}` } : null;
+  }
+  async function tryAlt() {
+    const a = alt;
+    alt = null;
+    if (!a) return;
+    await sm0.pick(base, a.account).catch(() => null);
+    retry();
   }
   // true: handled (switching, or a stale report); false: no other source to try
   async function srcFail() {
@@ -1292,6 +1307,7 @@
         {#if errDetail && full}<small class="detail">{errDetail}</small>{/if}
         <div>
           <button class="primary" onclick={retry}>{tt('player.retry')}</button>
+          {#if alt}<button onclick={tryAlt}>{tt('vod.tryAnother', { name: alt.name })}</button>{/if}
           {#if full && !info?.live && !(rec && !info)}
             <!-- a recording refused at /info (no file, failed, kids) has no mode to try -->
             {#each ['remux', 'transcode'] as m}

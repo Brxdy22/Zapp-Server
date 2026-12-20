@@ -63,13 +63,18 @@ FAILS_CHANS = 300  # channels with failures kept (oldest dropped past this)
 # is stopping" answer is retried too. Waits LADDER (s), floored by the answer's Retry-After (1-3 s).
 LADDER = (1, 2, 4, 8)
 RECONNECTS = len(LADDER)  # upstream reconnect tries inside one job (reset after 30 s of steady data)
-SILENCE_FIRST = 20  # s without a byte on a fresh connection before any data (cold start, a switched stream)
+SILENCE_FIRST = 8  # s without a byte on a fresh connection before any data (cold start, a switched stream)
 SILENCE = 12  # s without a byte once data flowed
 # Admin (Dispatcharr next_stream, IsAdmin): after NEXT_AFTER s of silence the channel's next stream is asked for,
 # keeping our connection. Later than a typical external VPN/failover watcher window (30 s) so the two never act on
 # the same stall at once; once per outage. LIVE_NEXT_STREAM=0 turns it off.
 NEXT_AFTER = 35
 NEXT_STREAM = os.environ.get("LIVE_NEXT_STREAM", "1") != "0"
+# Cold-start race: no first byte after RACE_AFTER s -> ask Dispatcharr for the channel's next stream at once (same
+# client connection, so no extra provider slot is held by Zapp; the dead first source is dropped by Dispatcharr).
+# Admin only, once per job; LIVE_RACE=0 turns it off.
+RACE_AFTER = 4
+RACE = os.environ.get("LIVE_RACE", "1") != "0"
 POLL = 1  # s between silence checks
 PROBE_BYTES = 1 << 19  # bytes read to find the audio codec in the TS PMT
 PROBE_SECS = 3
@@ -88,6 +93,7 @@ COLD_FAILS = 2
 COLD_BASE = 30
 COLD_CAP = 600
 COLD_KEEP = 3600  # forget a start's record this long after its last job
+from .health import COUNTERS, TRANSCODE_AFTER
 log = logging.getLogger("zapp.live")
 
 # PMT stream types / DVB descriptor tags
@@ -251,6 +257,7 @@ class Remux:
         self.switched = False  # next_stream already asked in this outage
         self.can_next = True  # until Dispatcharr says we are no admin
         self.reconnecting = False  # between a lost upstream and its next byte (clients show "Reconnecting")
+        self.vtrans = False  # dev149: video re-encoded (channel flagged after repeated client decode errors)
         self.acopy = None  # audio passed through (AAC) or encoded to AAC, set at spawn
         # Each upstream reconnect after data starts a new ffmpeg run (its own playlist file) numbered on from the
         # last segment: the new stream's timestamps never enter the old run, the served playlist gets an
@@ -278,7 +285,8 @@ class Remux:
             "-probesize", "1M", "-analyzeduration", "1M",
             "-fflags", "+genpts", "-i", "pipe:0",
             "-map", "0:v:0", "-map", f"0:a:{self.audio or 0}?",
-            "-c:v", "copy", *audio,
+            *(["-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "23", "-g", "50",
+               "-sc_threshold", "0", "-pix_fmt", "yuv420p"] if self.vtrans else ["-c:v", "copy"]), *audio,
             "-f", "hls", "-hls_time", "2", "-hls_list_size", str(LIST_SIZE),
             "-start_number", str(self.next_seq),
             "-hls_flags", "delete_segments+omit_endlist+program_date_time+discont_start",
@@ -343,6 +351,7 @@ class Remux:
                         await self._next_stream(quiet)
                     elif act == "reconnect":
                         log.warning("%s: upstream silent %.0f s, reconnecting", self.name, now - max(opened, self.last_byte))
+                        COUNTERS.inc("stalls")
                         self.quiet_since = self.quiet_since or max(opened, self.last_byte)
                         # our silent client never gets a write that would end it; but when it is the channel's only
                         # client, stopping it tears the Dispatcharr channel down (next open = fresh channel, often
@@ -370,6 +379,7 @@ class Remux:
     async def _next_stream(self, quiet: float):
         """Admin: Dispatcharr moves the channel to its next stream (same client connection). 403: not an admin,
         never asked again for this job; 404: no other stream."""
+        COUNTERS.inc("failovers")
         try:
             r = await self.dc.post(f"/proxy/ts/next_stream/{self.uuid}", timeout=10)
             if r.status_code in (401, 403):
@@ -402,12 +412,24 @@ class Remux:
                             buf = bytearray()
                             t0 = time.time()
                             tracks = None
+                            raced = not (RACE and NEXT_STREAM and self.can_next and not self.switched and RACE_AFTER < SILENCE_FIRST)
                             while True:  # a silent first ingest is a stall too (reconnect, never hang)
+                                nxt = asyncio.ensure_future(it.__anext__())
                                 try:
-                                    chunk = await asyncio.wait_for(it.__anext__(), SILENCE_FIRST)
+                                    if not raced and not buf:
+                                        try:
+                                            chunk = await asyncio.wait_for(asyncio.shield(nxt), RACE_AFTER)
+                                        except asyncio.TimeoutError:
+                                            raced = self.switched = True
+                                            log.warning("%s: no first byte in %d s, trying next source", self.name, RACE_AFTER)
+                                            await self._next_stream(RACE_AFTER)
+                                            chunk = await asyncio.wait_for(asyncio.shield(nxt), max(0.1, SILENCE_FIRST - RACE_AFTER))
+                                    else:
+                                        chunk = await asyncio.wait_for(asyncio.shield(nxt), SILENCE_FIRST)
                                 except StopAsyncIteration:
                                     break
                                 except asyncio.TimeoutError:
+                                    nxt.cancel()
                                     log.warning("%s: no first byte in %d s", self.name, SILENCE_FIRST)
                                     break
                                 buf += chunk
@@ -424,6 +446,7 @@ class Remux:
                             log.info("%s: started (audio %s)", self.name, ("copy" if copy else f"aac from 0x{kind or 0:02x}") + f" #{self.audio}")
                             await self._write(bytes(buf))
                             got_data = True
+                            COUNTERS.start_time(time.time() - self.started)
                         t_ok = time.time()
                         if await self._read(it, got_data, lambda: tries and time.time() - t_ok > 30):
                             tries = 0  # data flowed: the ladder starts over next time
@@ -733,6 +756,8 @@ class Live:
         self.cold: dict[tuple[str, str], tuple[int, float, float]] = {}  # (uuid, start key) -> (misses, held until, at)
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()
+        self.trans = set()  # dev149: channels whose video is re-encoded (decode-error fallback), memory only
+        self.decerr = {}  # uuid -> decode errors reported
         try:
             total = shutil.disk_usage(self.root).total
         except OSError:
@@ -837,7 +862,11 @@ class Live:
         held = [j for j in others if not self._leaving(j, now)]
         if len(held) >= MAX_LIVE:
             log.warning("live limit %d reached: %s refused (%s)", MAX_LIVE, uuid, ", ".join(j.name for j in held))
-            return {"reason": "limit", "max": MAX_LIVE, "detail": ""}
+            COUNTERS.inc("limit_refused")
+            # dev149: say which channels hold the slots (idle ones first) so the player can ask which to drop
+            hold = sorted(held, key=lambda j: (len(j.viewers), getattr(j, "last_byte", 0)))
+            return {"reason": "limit", "max": MAX_LIVE, "detail": "",
+                    "holders": [{"uuid": j.uuid, "name": j.name, "viewers": len(j.viewers)} for j in hold]}
         leaving = [j for j in others if self._leaving(j, now)]
         if leaving and len(held) + len(leaving) >= MAX_LIVE:
             await asyncio.wait({self._drop(j) for j in leaving}, timeout=2)
@@ -848,6 +877,26 @@ class Live:
         for j in list(self.jobs.values()):
             if j.uuid != uuid and vid in j.viewers:
                 self.release(j.uuid, vid)
+
+    async def decode_error(self, uuid: str) -> dict:
+        """dev149: a player reports a decode error on this channel. After LIVE_TRANSCODE_AFTER (0 = off, default)
+        of them the channel's video is re-encoded from the next start; the running job restarts once."""
+        COUNTERS.inc("decode_errors")
+        if not TRANSCODE_AFTER or uuid in self.trans:
+            return {"transcode": uuid in self.trans, "after": TRANSCODE_AFTER}
+        n = self.decerr[uuid] = self.decerr.get(uuid, 0) + 1
+        if len(self.decerr) > 300:
+            self.decerr.pop(next(iter(self.decerr)))
+        if n < TRANSCODE_AFTER:
+            return {"transcode": False, "errors": n, "after": TRANSCODE_AFTER}
+        self.trans.add(uuid)
+        COUNTERS.inc("transcodes")
+        log.warning("%s: %d decode errors, video transcode on", uuid, n)
+        async with self.lock:
+            job = self.jobs.pop(uuid, None)
+        if job:
+            await job.stop()
+        return {"transcode": True, "restart": True, "after": TRANSCODE_AFTER}
 
     async def job(self, uuid: str, name: str = "", audio: int | None = None, lang: str = "",
                   guard: bool = False) -> Remux | dict:
@@ -871,6 +920,7 @@ class Live:
                     if why:
                         return why
                 job = Remux(self.dc, uuid, self.root, name, audio, lang)
+                job.vtrans = uuid in self.trans
                 await job.start()
                 self.jobs[uuid] = job
             return job

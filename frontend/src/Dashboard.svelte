@@ -471,6 +471,9 @@
         <div><b>{dur(s.uptime)}</b><span>{t('dash.kUptime')}</span></div>
       </div>
       <p class="muted small">{t('dash.started', { date: new Date((s.now - s.uptime) * 1000).toLocaleString() })}</p>
+      {#if s.reliability}
+        <p class="muted small">{t('dash.reliab', { stalls: s.reliability.stalls, fo: s.reliability.failovers, pd: s.reliability.provider_down, p50: s.reliability.start_p50 ?? '–', p95: s.reliability.start_p95 ?? '–', n: s.reliability.starts })}</p>
+      {/if}
       <!-- 1.1.3: IntroDB dump status (backend skipdb.py) + the ODbL credit -->
       {#if s.introdb}
         <p class="muted small">

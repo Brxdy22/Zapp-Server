@@ -26,7 +26,7 @@ class Pure(unittest.TestCase):
     def test_silence(self):
         self.assertEqual(silence_act(5, 5, False, True, False), "wait")
         self.assertEqual(silence_act(SILENCE, SILENCE, False, True, False), "reconnect")
-        self.assertEqual(silence_act(SILENCE, SILENCE, True, True, False), "wait")  # fresh: longer
+        self.assertEqual(silence_act(SILENCE_FIRST - 1, SILENCE_FIRST - 1, True, True, False), "wait")  # fresh: own window
         self.assertEqual(silence_act(SILENCE_FIRST, SILENCE_FIRST, True, True, False), "reconnect")
 
     def test_next_after_watcher_window(self):
