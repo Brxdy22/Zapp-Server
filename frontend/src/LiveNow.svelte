@@ -18,9 +18,10 @@
   let pick = $state(null); // game with 2+ feeds: choose a version
   const go = (e) => (e.fs && e.fs.length > 1 ? (pick = e) : onplay?.(e.cid));
   let sel = $state(''); // '' = all leagues
+  const setSel = (v) => ((sel = v), (pick = null)); // any chip click closes the feed picker
   const shown = $derived(sel ? groups.filter((g) => g.id === sel) : groups);
   $effect(() => {
-    if (sel && !groups.some((g) => g.id === sel)) sel = ''; // that league's games are gone
+    if (sel && !groups.some((g) => g.id === sel)) setSel(''); // that league's games are gone
   });
 
   onMount(() => {
@@ -46,7 +47,7 @@
     }
     const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!d) return;
-    const els = [...box.querySelectorAll(pick ? '.pk button' : '.card, .x, .fl')];
+    const els = [...box.querySelectorAll(pick ? '.pk button, .fl' : '.card, .x, .fl')];
     const i = els.indexOf(document.activeElement);
     const j = Math.max(0, Math.min(els.length - 1, i + d));
     e.preventDefault();
@@ -68,9 +69,9 @@
     </div>
     {#if groups.length > 1}
       <div class="fls" role="group" aria-label={t('sports.leagues')}>
-        <button type="button" class="fl" class:on={!sel} aria-pressed={!sel} onclick={() => (sel = '')}>{t('sports.all')} <b>{list.length}</b></button>
+        <button type="button" class="fl" class:on={!sel} aria-pressed={!sel} onclick={() => setSel('')}>{t('sports.all')} <b>{list.length}</b></button>
         {#each groups as g (g.id)}
-          <button type="button" class="fl" class:on={sel === g.id} aria-pressed={sel === g.id} onclick={() => (sel = g.id)}>{g.lg} <b>{g.items.length}</b></button>
+          <button type="button" class="fl" class:on={sel === g.id} aria-pressed={sel === g.id} onclick={() => setSel(g.id)}>{g.lg} <b>{g.items.length}</b></button>
         {/each}
       </div>
     {/if}
