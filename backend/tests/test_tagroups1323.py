@@ -1,4 +1,4 @@
-"""1.3.2.3-dev3 Teamarr groups (channels with tvg_id teamarr-event-*) carry ta:true and sort after the normal groups, alphabetical inside each block."""
+"""1.3.2.3-dev4 Teamarr groups (channels with tvg_id teamarr-event-*) carry ta:true and sort BEFORE the normal groups, alphabetical inside each block."""
 import asyncio
 import json
 import sqlite3
@@ -34,17 +34,17 @@ G = [{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Zeta Sports"}, {"id": 3, "na
 class T(unittest.TestCase):
     def test_teamarr_first(self):
         n = run([ch(1, 1), ch(2, 2, "teamarr-event-9"), ch(3, 3), ch(4, 4, "teamarr-event-1")], G)
-        self.assertEqual(n, ["Alpha", "Beta", "Mid Sports", "Zeta Sports"])
+        self.assertEqual(n, ["Mid Sports", "Zeta Sports", "Alpha", "Beta"])
 
     def test_mixed_group_counts(self):
         n = run([ch(1, 1, "x"), ch(2, 1, "teamarr-event-2"), ch(3, 3)], G)
-        self.assertEqual(n, ["Beta", "Alpha"])
+        self.assertEqual(n, ["Alpha", "Beta"])
 
     def test_flag(self):
         c = Channels.__new__(Channels)
         c.dc = DC([ch(1, 1), ch(2, 2, "teamarr-event-9")], G)
         g = asyncio.run(Channels._fetch(c))["groups"]
-        self.assertEqual(g, [{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Zeta Sports", "ta": True}])
+        self.assertEqual(g, [{"id": 2, "name": "Zeta Sports", "ta": True}, {"id": 1, "name": "Alpha"}])
 
     def test_none(self):
         self.assertEqual(run([ch(1, 3), ch(2, 1)], G), ["Alpha", "Beta"])

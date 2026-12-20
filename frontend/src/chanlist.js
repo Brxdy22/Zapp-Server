@@ -3,7 +3,7 @@
 // screen render, a 1 GB TV stick never builds a 1500-row DOM), moves, number jump, idle timer.
 // The list reuses D.channels (already kid-filtered by the server) and the guide's parsed EPG through
 // zap.now (Guide.svelte); no network per key.
-import { mergeGroups, chipOf } from './livechips.js';
+import { mergeGroups, chipOf, splitChips } from './livechips.js';
 import { collSets, collItems, isColl } from './chancoll.js';
 import { arrange } from './chorder.js';
 
@@ -24,12 +24,14 @@ export const CL = { open: false, close: null };
  * [{id, name, coll?}]. groups = D.groups, colls = D.colls, L = {all, favs, recent} labels.
  */
 export function groupItems(groups, colls, L, chips = mergeGroups(groups).chips) {
+  const { main, ta } = splitChips(chips); // dev4: Teamarr groups right after the built-ins, before the normal groups
   return [
     { id: null, name: L.all },
     { id: FAV, name: L.favs },
     { id: REC, name: L.recent },
     ...collItems(colls),
-    ...chips.map((g) => ({ id: g.id, name: g.name })),
+    ...ta.map((g) => ({ id: g.id, name: g.name })),
+    ...main.map((g) => ({ id: g.id, name: g.name })),
   ];
 }
 

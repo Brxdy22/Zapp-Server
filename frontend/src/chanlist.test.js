@@ -25,6 +25,11 @@ test('group entries: All, Favourites, Recent, collections, merged chips', () => 
   assert.equal(it[3].coll, true);
 });
 
+test('group entries: Teamarr groups after the built-ins, before the normal groups', () => {
+  const g = [{ id: 1, name: 'News' }, { id: 5, name: 'NBA', ta: true }, { id: 6, name: 'NFL', ta: true }];
+  assert.deepEqual(groupItems(g, colls, L).map((x) => x.id), [null, FAV, REC, 'c:7', 5, 6, 1]);
+});
+
 test('listOf filters like the guide chips; Recent newest first, gone ones dropped', () => {
   assert.equal(listOf(null, ctx).length, 40);
   assert.deepEqual(listOf(FAV, ctx).map((c) => c.id), [101, 103]);

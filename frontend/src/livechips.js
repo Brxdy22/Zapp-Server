@@ -59,7 +59,7 @@ export function mergeGroups(groups) {
 /** Chip id a channel belongs to (its group's chip). */
 export const chipOf = (of, gid) => (gid == null ? null : (of.get(gid) ?? gid));
 
-/** dev3: chips split into the normal groups (row 1) and the Teamarr groups (row 2); server order kept in each. */
+/** dev4: chips split into the Teamarr groups (beside search + Live now) and the normal chip row; server order kept in each. */
 export function splitChips(chips) {
   const main = [];
   const ta = [];

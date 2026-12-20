@@ -377,7 +377,7 @@
 
   // Group chips: near-duplicate names merged into one chip (livechips.js), once per group list
   const chipSet = $derived(mergeGroups(D.groups));
-  const chipRows = $derived(splitChips(chipSet.chips)); // dev3: Teamarr groups on their own row below
+  const chipRows = $derived(splitChips(chipSet.chips)); // dev4: Teamarr groups beside search + Live now
   // The selected chip (a restored id of a group merged into another chip selects that chip)
   // Channel collections (chancoll.js): one uuid Set each, once per collections change; a deleted one -> All
   const collMap = $derived(collSets(D.colls));
@@ -1187,6 +1187,9 @@
       ><i aria-hidden="true"></i>{tt('guide.liveNow')} <b>{SP.n}</b></button
     >
   {/if}
+  {#each chipRows.ta as g (g.id)}<!-- dev4: Teamarr groups beside search + Live now -->
+    <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
+  {/each}
   <!-- dev110: sort Number (default / custom order) <-> Last watched (this browser's seen times) -->
   <button
     class="mode sortb"
@@ -1219,13 +1222,6 @@
       <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
   </div>
-  {#if chipRows.ta.length}
-    <div class="chips" data-nav-row>
-      {#each chipRows.ta as g (g.id)}
-        <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
-      {/each}
-    </div>
-  {/if}
   {#if hits.length}
     <!-- dev93: programme title hits (this guide window); one row, D-pad Left / Right, Down = the grid -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -1615,6 +1611,7 @@
   .filters {
     flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     min-width: 0;

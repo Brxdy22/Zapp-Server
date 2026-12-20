@@ -85,7 +85,7 @@ class ChanRemap(Base):
 
     def test_seeds_names_from_cached_list(self):
         self.c.execute("INSERT INTO cache (key, value, fetched) VALUES ('channels.v2', ?, 1)",
-                       (json.dumps({"channels": [], "groups": [{"id": 10, "name": "Movies"}], "ord": 2}),))
+                       (json.dumps({"channels": [], "groups": [{"id": 10, "name": "Movies"}], "ord": 3}),))
         self.c.execute("INSERT INTO hidden_groups VALUES (1, 10)")
         cs = self.make()
         cs._remap([ch(1, "u1", 40)], [{"id": 40, "name": "Movies"}])

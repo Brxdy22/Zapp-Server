@@ -10,7 +10,7 @@ from . import db as dbm
 from .search import unaccent
 
 TTL = 300
-ORD = 2  # group-order version stamped on every saved list (bump when the order rule changes)
+ORD = 3  # group-order version stamped on every saved list (bump when the order rule changes)
 KEY = "channels.v2"  # the full list (channelProfile "all"); a picked profile caches under cache_key(pid)
 PROFILES = "/api/channels/profiles/"
 log = logging.getLogger("zapp.channels")
@@ -188,7 +188,7 @@ class Channels:
         ta = {c["group_id"] for c in out if str(c.get("tvg_id") or "").startswith("teamarr-event-")}  # 1.3.2.3: Teamarr groups flagged ta, own block after the rest
         grp = sorted(
             ({"id": g["id"], "name": g["name"], **({"ta": True} if g["id"] in ta else {})} for g in groups if g["id"] in used),
-            key=lambda g: (bool(g.get("ta")), unaccent(g["name"])),  # normal groups first, Teamarr block after; accents ignored: "Émissions" with E
+            key=lambda g: (not g.get("ta"), unaccent(g["name"])),  # dev4: Teamarr block first, normal groups after; accents ignored: "Émissions" with E
         )
         return {"channels": out, "groups": grp, "ord": ORD}
 
