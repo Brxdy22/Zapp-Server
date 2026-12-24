@@ -2,6 +2,12 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.3.3.1 (2026-12-24)
+
+### TV Guide
+- The focus ring is now one clean white outline on every header row: the Teamarr row, the channel categories and the EPG day jump pills (the Today pill shows it too).
+- The TV channel categories moved above the EPG day jump pills. Remote navigation follows the new order (search Down goes to the categories).
+
 ## 1.3.3 (2026-12-24)
 
 ### Live now
