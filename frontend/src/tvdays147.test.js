@@ -4,15 +4,18 @@ import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('./tv.css', import.meta.url), 'utf8');
 
-test('1.3.3.1: focused day pill turns solid white with dark text on :focus (selected one too)', () => {
-  const m = css.match(/html\.tv \.guide \.days \.chip\.day:focus,\s*html\.tv \.guide \.days \.chip\.day\.on:focus \{([^}]*)\}/);
-  assert.ok(m, 'rule exists');
-  assert.match(m[1], /outline:\s*none\s*!important/);
-  assert.match(m[1], /background:\s*#fff\s*!important/);
-  assert.match(m[1], /color:\s*#000\s*!important/);
-  assert.match(m[1], /opacity:\s*1\s*!important/);
+test('1.3.3.1-dev2: top row, categories and day pills share one white ring + scale rule', () => {
+  const m = css.match(/html\.tv \.guide \.filters :is\(button, input\):focus-visible,\s*html\.tv \.guide \.chips \.chip:focus-visible,\s*html\.tv \.guide \.days \.chip\.day:focus-visible,[^{]*\{([^}]*)\}/);
+  assert.ok(m, 'shared rule');
+  assert.match(m[1], /outline:\s*3px solid #fff\s*!important/);
+  assert.match(m[1], /transform:\s*scale\(1\.06\)/);
 });
 
-test('dev147: days row keeps room (padding + negative margin)', () => {
-  assert.match(css, /html\.tv \.guide \.days \{\s*padding: 8px;\s*margin: -8px;/);
+test('1.3.3.1-dev2: no fill swap / inset ring left on day pills', () => {
+  assert.doesNotMatch(css, /\.chip\.day(\.on)?:focus \{/);
+  assert.doesNotMatch(css, /background:\s*#fff\s*!important/);
+});
+
+test('1.3.3.1-dev2: both scroll rows keep room for the scaled ring', () => {
+  assert.match(css, /html\.tv \.guide \.chips,\s*html\.tv \.guide \.days \{\s*padding: 8px 16px;\s*margin: -8px -16px;/);
 });

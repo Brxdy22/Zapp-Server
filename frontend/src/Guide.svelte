@@ -356,13 +356,14 @@
     return () => removeEventListener('keydown', on);
   });
   let daysEl = $state(null);
+  let chipsEl = $state(null);
   function searchKey(e) {
     if (e.key === 'ArrowDown' && hits.length && hitsEl) {
       e.preventDefault(); // dev93: into the programme hits first
       hitsEl.querySelector('button')?.focus();
-    } else if (TV && e.key === 'ArrowDown' && (daysEl?.querySelector('.on') || daysEl?.querySelector('button'))) {
-      e.preventDefault(); // dev146: TV: search Down = the day pills first (the row right under it)
-      (daysEl.querySelector('.on') || daysEl.querySelector('button')).focus();
+    } else if (TV && e.key === 'ArrowDown' && (chipsEl?.querySelector('.on') || chipsEl?.querySelector('button'))) {
+      e.preventDefault(); // 1.3.3.1-dev2: TV: search Down = the channel categories (the row right under it; day pills below)
+      (chipsEl.querySelector('.on') || chipsEl.querySelector('button')).focus();
     } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
       e.preventDefault();
       sel = { r: 0, p: -1 };
@@ -1206,10 +1207,8 @@
     onclick={jumpNow}>{tt('guide.now')}</button
   >
   </div>
-  <!-- dev146: TV day pills get their own row under search (was inside .filters beside the search box: Down from search skipped it) -->
-  {#if TV}{@render days()}{/if}
   <!-- groups: own row under search + Live now (web + TV) -->
-  <div class="chips" data-nav-row>
+  <div class="chips" data-nav-row bind:this={chipsEl}>
     <button class="chip" class:on={gsel === null} onclick={() => (group = null)}>{tt('guide.all')}</button>
     <button class="chip" class:on={gsel === FAV} onclick={() => (group = FAV)}>{tt('guide.favs')}</button>
     {#each D.colls as c (c.id)}
@@ -1222,6 +1221,8 @@
       <button class="chip" class:on={gsel === g.id} onclick={() => (group = g.id)}>{g.name}</button>
     {/each}
   </div>
+  <!-- 1.3.3.1-dev2: TV day pills sit under the channel categories (own row; dev146 gave them a row of their own) -->
+  {#if TV}{@render days()}{/if}
   {#if hits.length}
     <!-- dev93: programme title hits (this guide window); one row, D-pad Left / Right, Down = the grid -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

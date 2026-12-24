@@ -138,9 +138,9 @@ test('rowPick: from a player box the selected chip wins, else last / selected / 
 test('tv.css: guide header focus = white ring + scale (visible on the filled pill), room in the day row, no :has', () => {
   const css = src('./tv.css');
   const blk = css.slice(css.indexOf('dev144: Live guide header'), css.indexOf('One ring, drawn at once'));
-  assert.match(blk, /\.guide \.filters :is\(button, input\):focus-visible,\s*html\.tv \.guide \.hits \.hit:focus-visible \{\s*outline: 3px solid #fff !important;/);
+  assert.match(blk, /\.guide \.filters :is\(button, input\):focus-visible,[^{]*html\.tv \.guide \.hits \.hit:focus-visible \{\s*outline: 3px solid #fff !important;/);
   assert.match(blk, /transform: scale\(1\.06\)/);
   assert.match(blk, /\.tvin:focus-visible[^{]*\{\s*outline-offset: -3px !important;/);
-  assert.match(blk, /\.guide \.days \{\s*padding: 8px;\s*margin: -8px;/);
+  assert.match(blk, /\.guide \.days \{\s*padding: 8px 16px;\s*margin: -8px -16px;/);
   assert.ok(!/:has\(|inset:|aspect-ratio|transition/.test(blk));
 });

@@ -157,40 +157,28 @@ html.tv .grid:focus-visible:not(:has(.sel)) {
    scale, clear on the accent-filled (selected) ones too (the accent ring vanished into the blue fill, and
    inside the day row's scroll clip it was drawn inside). The day row gets room so the ring stays outside. */
 html.tv .guide .filters :is(button, input):focus-visible,
+html.tv .guide .chips .chip:focus-visible,
+html.tv .guide .days .chip.day:focus-visible,
 html.tv .guide .hits .hit:focus-visible {
   outline: 3px solid #fff !important;
-  outline-offset: 2px;
+  outline-offset: 2px !important;
+  box-shadow: none !important;
   transform: scale(1.06);
 }
 html.tv .guide .filters .tvin:focus-visible,
+html.tv .guide .chips .chip.tvin:focus-visible,
+html.tv .guide .days .chip.day.tvin:focus-visible,
 html.tv .guide .hits .hit.tvin:focus-visible {
   outline-offset: -3px !important;
   transform: none;
 }
+/* 1.3.3.1-dev2: one look for all three header rows (Teamarr row, channel categories, day pills) = the top row's
+   white ring + scale. The two scroll rows get room on every side so the scaled ring (first pill too, the blue
+   Today one) stays outside and fit() never needs .tvin. */
+html.tv .guide .chips,
 html.tv .guide .days {
-  padding: 8px;
-  margin: -8px;
-}
-/* dev145: the day pills (Today / Tomorrow / ...) get the same white ring, spelled out (never the accent ring) */
-html.tv .guide .filters .days .chip.day:focus-visible,
-html.tv .guide .days .chip.day:focus-visible {
-  outline: 3px solid #fff !important;
-  outline-offset: 2px;
-  transform: scale(1.06);
-}
-/* 1.3.3.1: the focused day pill turns SOLID WHITE with dark text (+ the inset ring). Headless Chromium 117/130
-   at TV zoom proved focus lands and the dev147 inset ring paints, but a thin ring inside a pill (on the blue
-   Today fill most of all) did not read from the couch. A fill swap cannot be clipped by the row's scroll box,
-   needs no :focus-visible, and a stale .tvin cannot move it. */
-html.tv .guide .days .chip.day:focus,
-html.tv .guide .days .chip.day.on:focus {
-  outline: none !important;
-  transform: none;
-  background: #fff !important;
-  border-color: #fff !important;
-  color: #000 !important;
-  box-shadow: inset 0 0 0 2px #000, 0 0 0 3px var(--accent) !important;
-  opacity: 1 !important;
+  padding: 8px 16px;
+  margin: -8px -16px;
 }
 /* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
 html.tv .grid .sel {

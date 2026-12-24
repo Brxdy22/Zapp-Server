@@ -527,12 +527,14 @@ test('tv.css: rail fits the screen height (one-line labels, height-driven paddin
   assert.ok(!/:has\(|\binset:|aspect-ratio|@container/.test(rail));
 });
 
-test('dev146: TV day pills sit in their own row outside .filters; search Down enters them', () => {
+test('dev146/1.3.3.1-dev2: TV day pills own row under categories; search Down enters categories', () => {
   const g = readFileSync(new URL('./Guide.svelte', import.meta.url), 'utf8');
   const f = g.slice(g.indexOf('<div class="filters">'));
   const filtersEnd = f.indexOf('</div>');
   assert.ok(!f.slice(0, filtersEnd).includes('@render days()'), 'days not inside .filters');
   assert.match(g, /\{#if TV\}\{@render days\(\)\}\{\/if\}/);
-  assert.match(g, /TV && e\.key === 'ArrowDown' && \(daysEl/);
+  assert.match(g, /TV && e\.key === 'ArrowDown' && \(chipsEl/);
+  // 1.3.3.1-dev2: TV day pills render after the channel categories row
+  assert.ok(g.indexOf('{#if TV}{@render days()}{/if}') > g.indexOf('<div class="chips" data-nav-row'), 'days under categories');
   assert.match(g, /class="days" data-nav-row bind:this=\{daysEl\}/);
 });
