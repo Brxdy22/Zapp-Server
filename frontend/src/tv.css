@@ -178,12 +178,19 @@ html.tv .guide .days .chip.day:focus-visible {
   outline-offset: 2px;
   transform: scale(1.06);
 }
-/* dev147: day pills ring by an INSET box-shadow on :focus (no outline: no clip, no offset, no :focus-visible
-   dependence, a stale .tvin cannot move it); white + dark inner line reads on the accent fill and on plain pills */
-html.tv .guide .days .chip.day:focus {
+/* 1.3.3.1: the focused day pill turns SOLID WHITE with dark text (+ the inset ring). Headless Chromium 117/130
+   at TV zoom proved focus lands and the dev147 inset ring paints, but a thin ring inside a pill (on the blue
+   Today fill most of all) did not read from the couch. A fill swap cannot be clipped by the row's scroll box,
+   needs no :focus-visible, and a stale .tvin cannot move it. */
+html.tv .guide .days .chip.day:focus,
+html.tv .guide .days .chip.day.on:focus {
   outline: none !important;
   transform: none;
-  box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 5px #000 !important;
+  background: #fff !important;
+  border-color: #fff !important;
+  color: #000 !important;
+  box-shadow: inset 0 0 0 2px #000, 0 0 0 3px var(--accent) !important;
+  opacity: 1 !important;
 }
 /* One ring, drawn at once: no transition on the cells (a fade between the old and new cell read as a flash) */
 html.tv .grid .sel {
