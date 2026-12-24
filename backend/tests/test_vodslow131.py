@@ -11,6 +11,16 @@ from zapp.vod import SourceMoved
 from test_vodmulti import setup
 from test_vodstall78 import R, drain
 
+_SW = zvod.SLOW_SWITCH
+
+
+def setUpModule():  # 1.3.2.5: the mid-play slow move is off by default (VOD_SLOW_SWITCH=1); these test the old path
+    zvod.SLOW_SWITCH = True
+
+
+def tearDownModule():
+    zvod.SLOW_SWITCH = _SW
+
 
 class Slow(R):
     """Fake upstream: each part after a small delay (a slow feed)."""
@@ -229,3 +239,36 @@ class Moved(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoSwitchDefault(unittest.TestCase):
+    """1.3.2.5: default (VOD_SLOW_SWITCH unset): a slow source is logged, never moved mid-play."""
+
+    def test_default_off(self):
+        self.assertFalse(_SW)
+
+    def test_slow_hit_stays(self):
+        called = []
+
+        async def slowed(*a):
+            called.append(a)
+
+        class S:
+            slow = False
+            closed = False
+            account = 1
+
+        v = zvod.Vod.__new__(zvod.Vod)
+        v.slowed = slowed
+        src = S()
+        zvod.SLOW_SWITCH = False
+        try:
+            asyncio.run(self._hit(v, src))
+        finally:
+            zvod.SLOW_SWITCH = True
+        self.assertEqual(called, [])
+        self.assertTrue(src.slow)
+
+    async def _hit(self, v, src):
+        v._slow_hit(5, src, "test")
+        await asyncio.sleep(0)

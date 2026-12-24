@@ -91,11 +91,18 @@ test('Live now list: in (close first, then start), pre / unknown by start, final
   assert.equal(scoreLine(ev({ st: 'pre', as: 0, hs: 0 })), '');
 });
 
-test('feedTag: keeps (X Feed), derives from team in name, else numbered', () => {
+test('feedTag: Teamarr tag as named, untagged = National Feed (numbered from the 2nd)', () => {
   assert.equal(feedTag({ name: 'NBA | 2:00 PM CST WSH/BKN (Nets Feed)' }), '(Nets Feed)');
-  assert.equal(feedTag({ name: 'NBA | Rockets stream', a: 'Boston Celtics', h: 'Houston Rockets' }, 1), '(Rockets Feed)');
-  assert.equal(feedTag({ name: 'NBA | game', a: 'Boston Celtics', h: 'Houston Rockets' }, 1), '(Feed 2)');
-  assert.equal(feedTag({}), '(Feed 1)');
+  assert.equal(feedTag({ name: 'NBA | GS/LAC (Warriors Feed)' }), '(Warriors Feed)');
+  assert.equal(feedTag({ name: 'NFL | HOU/PHI (Spanish)' }), '(Spanish)');
+  const nat = { name: 'NBA | GS/LAC', a: 'Golden State Warriors', h: 'LA Clippers' };
+  const nat2 = { name: 'NBA | GS/LAC' };
+  const tm = { name: 'NBA | GS/LAC (Clippers Feed)' };
+  assert.equal(feedTag(nat, [tm, nat, nat2]), '(National Feed)');
+  assert.equal(feedTag(nat2, [tm, nat, nat2]), '(National Feed 2)');
+  assert.equal(feedTag({ name: 'NBA | Warriors stream', a: 'Golden State Warriors', h: 'LA Clippers' }), '(National Feed)');
+  assert.equal(feedTag({ name: 'x ( )' }), '(National Feed)');
+  assert.equal(feedTag({}), '(National Feed)');
 });
 
 test('sync URL gets sp=1 only while a surface is open (or alerts on) and the tab is visible', () => {
@@ -228,6 +235,15 @@ test('strings: pill + Final in the shell (guide), the rest lazy (sports)', () =>
 
 test('LiveNow picker row reads "<matchup> (<Team> Feed)"', () => {
   const s = src('LiveNow.svelte');
-  assert.match(s, /const feedText = \(e, f, i\) => `\$\{matchup\(e\)\} \$\{feedTag\(f, i\)\}`/);
-  assert.match(s, /\{feedText\(pick, f, i\)\}/);
+  assert.match(s, /const feedText = \(e, f\) => `\$\{matchup\(e\)\} \$\{feedTag\(f, e\.fs\)\}`/);
+  assert.match(s, /\{feedText\(pick, f\)\}/);
+});
+
+test('LiveNow Back: window capture handler, picker -> games -> close, focus back to the game card', () => {
+  const s = src('LiveNow.svelte');
+  assert.match(s, /addEventListener\('keydown', winKey, true\)/);
+  assert.match(s, /removeEventListener\('keydown', winKey, true\)/);
+  assert.match(s, /if \(pick\) unpick\(\);\s*else onclose\?\.\(\);/);
+  assert.match(s, /function unpick\(\) \{[\s\S]*?tick\(\)\.then\([\s\S]*?\.focus\(/);
+  assert.match(s, /use:focusMe=\{i === 0\}/);
 });

@@ -16,7 +16,17 @@
   const list = $derived(cardKeys(mergeFeeds(liveList(SP.ev))));
   const groups = $derived(leagueGroups(list));
   let pick = $state(null); // game with 2+ feeds: choose a version
-  const go = (e) => (e.fs && e.fs.length > 1 ? (pick = e) : onplay?.(e.cid));
+  let pickAt = 0; // index of the game card that opened the picker (focus goes back to it)
+  const go = (e, el) => {
+    if (!(e.fs && e.fs.length > 1)) return onplay?.(e.cid);
+    pickAt = Math.max(0, [...(box?.querySelectorAll('.cards .card') || [])].indexOf(el));
+    pick = e;
+  };
+  // feed picker -> its game card (the old card is gone: a lost focus would let the next Back leave the app)
+  function unpick() {
+    pick = null;
+    tick().then(() => (box?.querySelectorAll('.cards .card')[pickAt] || box?.querySelector('.card') || box)?.focus({ preventScroll: false }));
+  }
   let sel = $state(''); // '' = all leagues
   const setSel = (v) => ((sel = v), (pick = null)); // any chip click closes the feed picker
   const shown = $derived(sel ? groups.filter((g) => g.id === sel) : groups);
@@ -36,15 +46,9 @@
 
   const when = (e) => (e.st === 'post' ? e.clk || t('guide.final') : e.st === 'in' ? e.clk || t('sports.live') : e.t > 0 ? t('sports.at', { t: time(e.t * 1000) }) : e.clk || '');
   const chText = (e) => [e.num, e.name].filter((x) => x != null && x !== '').join(' ');
-  const feedText = (e, f, i) => `${matchup(e)} ${feedTag(f, i)}`.trim();
+  const feedText = (e, f) => `${matchup(e)} ${feedTag(f, e.fs)}`.trim();
 
   function key(e) {
-    if (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (pick) return (pick = null);
-      return onclose?.();
-    }
     const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!d) return;
     const els = [...box.querySelectorAll(pick ? '.pk button, .fl' : '.card, .x, .fl')];
@@ -54,7 +58,23 @@
     e.stopPropagation();
     els[j]?.focus({ preventScroll: false });
   }
-  const focusMe = (n) => n.focus({ preventScroll: true });
+  const focusMe = (n, on = true) => on && n.focus({ preventScroll: true });
+  // Back (TV remote: tvnav back() sends Escape to the focused element; Esc on the web): one level per press,
+  // feed picker -> games -> closed. On the window (capture) so it works wherever the focus sits (body after a
+  // re-render); never reaches the page under the dialog, so the APK never goes back in history or exits.
+  function winKey(e) {
+    if (e.key !== 'Escape' && e.key !== 'GoBack' && e.key !== 'BrowserBack') return;
+    const a = document.activeElement;
+    if (a && a !== document.body && box && !box.contains(a)) return; // a menu over it (hold-Back) closes first
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (pick) unpick();
+    else onclose?.();
+  }
+  $effect(() => {
+    addEventListener('keydown', winKey, true);
+    return () => removeEventListener('keydown', winKey, true);
+  });
   const outside = (e) => box && !box.contains(e.target) && onclose?.();
 </script>
 
@@ -79,9 +99,9 @@
       <div class="pk" role="group" aria-label={matchup(pick)}>
         <b class="m">{matchup(pick)}</b>
         {#each pick.fs as f, i (f.cid)}
-          <button type="button" class="card s-{stage(pick)}" class:fin={pick.st === 'post'} use:focusMe onclick={() => onplay?.(f.cid)}>{feedText(pick, f, i)}</button>
+          <button type="button" class="card s-{stage(pick)}" class:fin={pick.st === 'post'} use:focusMe={i === 0} onclick={() => onplay?.(f.cid)}>{feedText(pick, f)}</button>
         {/each}
-        <button type="button" class="bk" onclick={() => (pick = null)}>{t('title.back')}</button>
+        <button type="button" class="bk" onclick={unpick}>{t('title.back')}</button>
       </div>
     {:else}
     {#if !SP.ok}<p class="note">{t('sports.noScores')}</p>{/if}
@@ -93,7 +113,7 @@
       <div class="cards">
         {#each g.items as [k, e] (k)}
           {@const sc = scoreLine(e)}
-          <button type="button" class="card s-{stage(e)}" class:fin={e.st === 'post'} onclick={() => go(e)}>
+          <button type="button" class="card s-{stage(e)}" class:fin={e.st === 'post'} onclick={(ev) => go(e, ev.currentTarget)}>
             <span class="top">
               {#if e.lg}<span class="lg">{e.lg}</span>{/if}
               <span class="clk" class:on={e.st === 'in'}>{when(e)}</span>

@@ -118,6 +118,10 @@ SLOW_STALLS = 2
 SLOW_STALL_WIN = 120
 SLOW_WIN = 30
 SLOW_FRAC = 0.6
+# 1.3.2.5: the slow-source move above is OFF by default: a playing VOD never changes provider because another one
+# looks faster (playback is never cut without cause). Slow = logged only; a real failure still moves it through the
+# player retry loop (same source first, then the next). VOD_SLOW_SWITCH=1 brings the old mid-play move back.
+SLOW_SWITCH = os.environ.get("VOD_SLOW_SWITCH", "0") == "1"
 MOVED_KEEP = 120  # s a "your source moved" mark waits for that viewer's next request (409 -> player re-sources)
 PROBE_TIMEOUT = 45
 # dev135 quick start: a Matroska source is probed and remuxed / transcoded from the start as a plain stream
@@ -1048,6 +1052,9 @@ class Vod:
         if src.slow or src.closed or self.slowed is None or src.account is None:
             return
         src.slow = True
+        if not SLOW_SWITCH:
+            log.info("%s: source %s slow (%s), staying on it (no mid-play switch)", mid, src.account, why)
+            return
         t = asyncio.get_running_loop().create_task(self._slow_go(mid, src.account, why))
         _TASKS.add(t)
         t.add_done_callback(_TASKS.discard)
