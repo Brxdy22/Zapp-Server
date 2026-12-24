@@ -247,3 +247,12 @@ test('LiveNow Back: window capture handler, picker -> games -> close, focus back
   assert.match(s, /function unpick\(\) \{[\s\S]*?tick\(\)\.then\([\s\S]*?\.focus\(/);
   assert.match(s, /use:focusMe=\{i === 0\}/);
 });
+
+test('fight card: Prelims / Main Card feed tags, "Home vs Away" matchup', () => {
+  const main = { name: 'Boxing' }, pre = { name: 'Boxing Prelims' };
+  assert.equal(feedTag(pre, [main, pre]), '(Prelims)');
+  assert.equal(feedTag(main, [main, pre]), '(Main Card)');
+  assert.equal(feedTag({ name: 'UFC Early Prelims' }), '(Early Prelims)');
+  assert.equal(matchup({ sport: 'boxing', a: 'B Fighter', h: 'A Fighter' }), 'A Fighter vs B Fighter');
+  assert.equal(matchup({ sport: 'basketball', a: 'GS', h: 'LAC' }), 'GS @ LAC');
+});

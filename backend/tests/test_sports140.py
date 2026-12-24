@@ -56,6 +56,9 @@ class FakeHttp:
         self.live = self.peak = 0
 
     async def get(self, url, params=None, timeout=None):
+        if url.endswith("/api/v1/settings/durations"):  # side read, kept out of the call log
+            self.dur_calls = getattr(self, "dur_calls", 0) + 1
+            return Resp(200, getattr(self, "durs", {}))
         self.calls.append((url, dict(params or {})))
         self.live += 1
         self.peak = max(self.peak, self.live)
@@ -479,3 +482,34 @@ class RouteTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoxingLive(unittest.TestCase):
+    """1.3.2.5-dev3: an unscored fight card stays in Live now for Teamarr's block length (5 h), not 3 h."""
+
+    def tearDown(self):
+        sports.TDUR.clear()
+
+    def test_parse_durations(self):
+        d = sports.parse_durations({"default": 3.0, "boxing": 5.0, "golf": "6", "bad": "x", "huge": 40})
+        self.assertEqual(d, {"boxing": 18000.0, "golf": 21600.0})
+        self.assertEqual(sports.parse_durations(None), {})
+
+    def test_boxing_live_past_three_hours(self):
+        r = row(1, "2646698", "boxing", "boxing", T0, "tsdb", "", "")
+        s = sports.Sports(http=FakeHttp({"channels": [r]}), clock=lambda: T0 + 3 * 3600 + 1200, url=TA)
+        run(s.load_map())
+        ev = s.build(view(1), T0 + 3 * 3600 + 1200)
+        self.assertEqual([e["st"] for e in ev], ["in"])
+        self.assertEqual(ev[0]["pg"], 65)  # 3h20 of 5h -> late stripe (orange)
+        self.assertEqual(s.build(view(1), T0 + 5 * 3600 + 60), [])
+
+    def test_teamarr_duration_wins_when_longer(self):
+        http = FakeHttp({"channels": [row(1, "e", "boxing", "boxing", T0, "tsdb", "", "")]})
+        http.durs = {"boxing": 7.0}
+        s = sports.Sports(http=http, clock=lambda: T0, url=TA)
+        run(s.load_map())
+        self.assertEqual(sports.TDUR.get("boxing"), 7 * 3600)
+        self.assertEqual([e["st"] for e in s.build(view(1), T0 + 6 * 3600)], ["in"])
+        run(s.load_map())
+        self.assertEqual(http.dur_calls, 1)  # hourly, not per map read

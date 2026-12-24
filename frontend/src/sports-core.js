@@ -118,13 +118,25 @@ export const liveCount = (evs) => mergeFeeds((evs || []).filter((e) => e && e.st
  *  ('NBA | GS/LAC (Warriors Feed)' -> '(Warriors Feed)'). No tag (a national broadcast) = '(National Feed)',
  *  numbered from the 2nd untagged feed of the game on ('(National Feed 2)'). fs = the game's feeds. */
 const TAG_RE = /\(([^()]*[^()\s][^()]*)\)\s*$/;
+/** Fight-card part in an untagged channel name ('Boxing Prelims' -> 'Prelims'); its sibling without one = 'Main Card'. */
+const SEG_RE = /\b(early prelims|prelims|main card|undercard)\b/i;
+const seg = (x) => {
+  const m = String(x?.name || '').match(SEG_RE);
+  return m ? m[1].toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) : '';
+};
 export function feedTag(f, fs = null) {
   const m = String(f?.name || '').match(TAG_RE);
   if (m) return `(${m[1].trim()})`;
-  const n = (Array.isArray(fs) ? fs : []).filter((x) => !TAG_RE.test(String(x?.name || ''))).indexOf(f);
+  const s = seg(f);
+  if (s) return `(${s})`;
+  const all = Array.isArray(fs) ? fs : [];
+  if (all.some(seg)) return '(Main Card)';
+  const n = all.filter((x) => !TAG_RE.test(String(x?.name || ''))).indexOf(f);
   return n > 0 ? `(National Feed ${n + 1})` : '(National Feed)';
 }
-export const matchup = (e) => (e?.a && e?.h ? `${e.a} @ ${e.h}` : e?.name || '');
+/** Sports where the two sides are fighters: "Home vs Away" as Teamarr names the event, not "Away @ Home". */
+const VS = new Set(['boxing', 'mma', 'fighting', 'wrestling']);
+export const matchup = (e) => (e?.a && e?.h ? (VS.has(e.sport) ? `${e.h} vs ${e.a}` : `${e.a} @ ${e.h}`) : e?.name || '');
 /** Score line for a card ('' = none). */
 export const scoreLine = (e) => (hasScore(e) && (e.st === 'in' || e.st === 'post') ? `${e.as}-${e.hs}` : '');
 

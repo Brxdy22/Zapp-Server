@@ -49,8 +49,24 @@ NS = {"Cache-Control": "no-store"}
 
 DUR = {"football": 3.5 * 3600, "basketball": 2.5 * 3600, "hockey": 2.75 * 3600, "baseball": 3.25 * 3600,
        "soccer": 2 * 3600, "softball": 2.5 * 3600, "lacrosse": 2.5 * 3600, "volleyball": 2.5 * 3600,
-       "rugby": 2 * 3600, "field hockey": 2 * 3600}
+       "rugby": 2 * 3600, "field hockey": 2 * 3600,
+       # no score source: shown live by the clock for this long (Teamarr defaults; Teamarr's own settings win, see TDUR)
+       "boxing": 5 * 3600, "mma": 5 * 3600, "golf": 6 * 3600, "cricket": 4 * 3600}
 DUR_DEF = 3 * 3600
+TDUR = {}  # sport -> s, Teamarr /settings/durations (its EPG block length); read with the map
+
+
+def parse_durations(js) -> dict:
+    """Teamarr durations (hours per sport) -> {sport: s}; bad values skipped, kept within 1-12 h."""
+    out = {}
+    for k, v in (js.items() if isinstance(js, dict) else ()):
+        try:
+            h = float(v)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(k, str) and k != "default" and 1 <= h <= 12:
+            out[k.strip().lower()[:30]] = h * 3600
+    return out
 NO_SCORE = frozenset(("mma", "boxing", "golf", "tennis", "racing", "cricket", "fighting", "wrestling", "motorsport"))
 # Teamarr league code -> ESPN "<sport>/<league>" where it is not "<sport>/<code>" (Teamarr leagues table, 2.28)
 PATHS = {"college-softball": "baseball/college-softball",
@@ -152,7 +168,9 @@ def path_of(r) -> str:
 
 
 def dur(r) -> float:
-    return DUR.get(r["sport"], DUR_DEF)
+    """Event length: the longer of Zapp's and Teamarr's (an unscored event must not drop off while its EPG block runs)."""
+    sp = r.get("sport") or ""
+    return max(DUR.get(sp, DUR_DEF), TDUR.get(sp, 0))
 
 
 def _int(v):
@@ -270,6 +288,7 @@ class Sports:
         self.rows = None  # Teamarr map rows (None = never loaded)
         self.map_at = 0.0  # last good read
         self.map_try = 0.0  # last attempt
+        self.dur_at = -1e9  # last Teamarr durations read
         self.map_err = ""
         self._chans = None  # channel list object the map was read for
         self._map_task = None
@@ -327,6 +346,16 @@ class Sports:
             self.map_err = type(e).__name__
             log.info("teamarr map read failed: %s", self.map_err)
             return False
+        if self.clock() - self.dur_at > 3600:  # Teamarr's per-sport event length, hourly, best effort
+            self.dur_at = self.clock()
+            try:
+                self.calls += 1
+                d = await self._client().get(self.url + "/api/v1/settings/durations", timeout=TIMEOUT)
+                if d.status_code == 200:
+                    TDUR.clear()
+                    TDUR.update(parse_durations(d.json()))
+            except Exception as e:
+                log.info("teamarr durations read failed: %s", type(e).__name__)
         if chans is not None:
             self._chans = chans
         self.map_at, self.map_err = self.clock(), ""
@@ -398,7 +427,7 @@ class Sports:
             return None
         v = s.get("pg")
         if v is None and r.get("t") and now >= r["t"]:
-            v = min(95, int((now - r["t"]) * 100 / DUR.get(r.get("sport"), DUR_DEF)))
+            v = min(95, int((now - r["t"]) * 100 / dur(r)))
         return None if v is None else v // 5 * 5
 
     @staticmethod
