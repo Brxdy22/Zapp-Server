@@ -670,6 +670,7 @@ class Vod:
         self.picked = None  # set by sources.py: async key -> the account picked by hand (None: auto / order)
         self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
         self.slowed = None  # dev131: set by sources.py: async (key, account, why) -> True when it moved the title
+        self.slow_mark = None  # 1.3.2.5: set by sources.py: (key, account) -> played last at the next start (SLOW_TTL)
         self.rates: dict = {}  # dev131: key -> average bytes/s of the file that plays (from its probe)
         self.moved: dict = {}  # dev131: (key, viewer id) -> when its session moved to a faster source
         self.guard = None  # dev106: set by main: dvrslots.Guard (vod_blocker: a slot held for a starting recording)
@@ -1054,6 +1055,8 @@ class Vod:
         src.slow = True
         if not SLOW_SWITCH:
             log.info("%s: source %s slow (%s), staying on it (no mid-play switch)", mid, src.account, why)
+            if self.slow_mark is not None:
+                self.slow_mark(mid, src.account)  # the next start of this title tries another source first
             return
         t = asyncio.get_running_loop().create_task(self._slow_go(mid, src.account, why))
         _TASKS.add(t)

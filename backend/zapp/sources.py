@@ -104,6 +104,7 @@ class Sources:
         vod.limit = self.limit
         vod.reroute = self.reroute
         vod.slowed = self.slow
+        vod.slow_mark = self.mark_slow
         self.hosts: dict = {}  # account id -> provider server host (from accounts())
         self.limits: dict = {}  # account id -> max streams (0 / missing: no limit known)
         self.p2a: dict = {}  # M3U profile id -> account id (dev96 DVR guard: /proxy/ts/status names profiles)
@@ -250,7 +251,8 @@ class Sources:
         if pick is not None:  # picked first, then the usual order
             ranked = [s for s in ranked if s["account"] == pick] + [s for s in ranked if s["account"] != pick]
         cands = [s for s in ranked if s["account"] not in failed]
-        cands = [s for s in cands if s["account"] not in slow] + [s for s in cands if s["account"] in slow]
+        late = slow - {pick}  # a hand pick is never moved back by a slow mark
+        cands = [s for s in cands if s["account"] not in late] + [s for s in cands if s["account"] in late]
         if not cands:  # dev132: every source failed before: a fresh start at the top of the order (never a full
             cands = [s for s in ranked if s["account"] not in avoid]  # one); reroute() never moves to these
         for s in cands:
@@ -308,6 +310,17 @@ class Sources:
         if m is None or m[1].get("account") == acct:
             await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
+
+    def mark_slow(self, key, account):
+        """1.3.2.5 (Vod._slow_hit, mid-play move off): remember the slow source for this title only: the next
+        start (choose) plays it last, a hand pick still first. Nothing that plays changes; expires after SLOW_TTL.
+        A dict write, no I/O."""
+        if account is None:
+            return
+        now = time.time()
+        if len(self.slowed) > 2000:
+            self.slowed = {k: f for k, f in self.slowed.items() if any(now - t <= SLOW_TTL for t in f.values())}
+        self.slowed.setdefault(key, {})[account] = now
 
     async def slow(self, key, account, why="") -> bool:
         """dev131 (Vod._slow_hit): the source that plays key is too slow, or refused mid-play. Auto only (a

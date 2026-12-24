@@ -213,6 +213,56 @@ class Penalty(unittest.TestCase):
         run(f, [])
 
 
+class SlowMemory(unittest.TestCase):
+    """1.3.2.5: switch off: a slow source is only remembered; the next start plays it last (hand pick first)."""
+
+    def test_mark_then_next_start_avoids(self):
+        async def f(v, s, opens):
+            await v.source(5, "web")
+            self.assertIs(v.slow_mark.__func__, zsrc.Sources.mark_slow)
+            v.slow_mark(5, 1)
+            self.assertEqual(v.meta[5][1]["account"], 1)  # what plays is untouched
+            new = await s.choose(5, None, v.meta[5][1])
+            self.assertEqual(new["account"], 2)
+        run(f, [])
+
+    def test_hand_pick_beats_slow_mark(self):
+        async def f(v, s, opens):
+            await v.source(5, "web")
+            s.pick[await s._pkey(5)] = 1
+            s.mark_slow(5, 1)
+            new = await s.choose(5, None, v.meta[5][1])
+            self.assertEqual(new["account"], 1)
+        run(f, [])
+
+    def test_slow_hit_off_marks_only(self):
+        marks = []
+        v = zvod.Vod.__new__(zvod.Vod)
+
+        async def slowed(*a):
+            raise AssertionError("no move")
+
+        v.slowed, v.slow_mark = slowed, lambda k, a: marks.append((k, a))
+
+        class S:
+            slow = closed = False
+            account = 1
+
+        zvod.SLOW_SWITCH = False
+        try:
+            v._slow_hit(5, S(), "test")
+        finally:
+            zvod.SLOW_SWITCH = True
+        self.assertEqual(marks, [(5, 1)])
+
+    def test_mark_expires(self):
+        async def f(v, s, opens):
+            s.mark_slow(5, 1)
+            s.slowed[5][1] -= zsrc.SLOW_TTL + 1
+            self.assertEqual(s._slow(5), set())
+        run(f, [])
+
+
 class Moved(unittest.TestCase):
     def test_segment_says_moved_once(self):
         async def f(v, s, opens):
@@ -259,7 +309,7 @@ class NoSwitchDefault(unittest.TestCase):
             account = 1
 
         v = zvod.Vod.__new__(zvod.Vod)
-        v.slowed = slowed
+        v.slowed, v.slow_mark = slowed, None
         src = S()
         zvod.SLOW_SWITCH = False
         try:
