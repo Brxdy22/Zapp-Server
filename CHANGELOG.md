@@ -2,6 +2,18 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.3.3 (2026-12-24)
+
+### Live now
+- Boxing and MMA events now show up in Live now, with round and clock on fight cards and the same color theming as other games.
+- Live, finished and upcoming come from the ESPN and TheSportsDB status APIs; a duration guess is only a fallback.
+- Feed names match Teamarr; untagged feeds show "National Feed". Fight cards use Main Card / Prelims labels.
+- Back on the TV remote steps back one level inside Live now instead of leaving the app.
+
+### Playback
+- A playing VOD never switches provider mid-play unless the source really fails.
+- A slow source is remembered for 30 minutes and played last at the next start (a hand pick still wins).
+
 ## 1.3.1 (2026-12-19)
 
 Live now gets sections, clearer colors and a time-left sort; the Guide group chips move to their own row.
