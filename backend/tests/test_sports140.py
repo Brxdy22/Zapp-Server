@@ -51,6 +51,7 @@ class FakeHttp:
     def __init__(self, managed=MANAGED):
         self.managed = managed
         self.boards = {}  # "<sport>/<league>" -> (status, data) or {group: data}
+        self.tsdb = {}  # TheSportsDB event id -> lookupevent answer
         self.calls = []
         self.fail = set()
         self.live = self.peak = 0
@@ -68,6 +69,10 @@ class FakeHttp:
                 if "teamarr" in self.fail:
                     raise OSError("down")
                 return Resp(200, self.managed)
+            if url.endswith("/lookupevent.php"):
+                if "tsdb" in self.fail:
+                    raise OSError("down")
+                return Resp(200, self.tsdb.get((params or {}).get("id"), {"events": None}))
             path = url.split("/sports/", 1)[1].rsplit("/scoreboard", 1)[0]
             if path in self.fail:
                 raise OSError("down")
@@ -214,9 +219,11 @@ class CoreTest(unittest.TestCase):
         by = {e["cid"]: e for e in ev}
         self.assertEqual(set(by), {1, 3, 4})  # 2 too far ahead, 5 long over
         self.assertEqual(by[1]["st"], "pre")
-        self.assertEqual(by[3]["st"], "pre")  # started by the clock, ESPN not read yet
+        self.assertEqual(by[3]["st"], "in")  # FALLBACK: started, no API status yet -> by the clock
+        self.assertTrue(by[3]["est"])
+        self.assertFalse(by[1]["est"])
         self.assertEqual(by[4]["st"], "in")  # no score source: by the clock
-        self.assertEqual(ev[0]["cid"], 4)  # in first
+        self.assertEqual(ev[-1]["cid"], 1)  # live first, upcoming last
         self.assertEqual(by[1]["ka"], "espn:nba:AAA")
         self.assertFalse(s.window(s.rows[0], T0))  # 1000 s ahead: PRE is 900
         self.assertTrue(s.window(s.rows[0], T0 + 200))
@@ -277,8 +284,8 @@ class CoreTest(unittest.TestCase):
         self.assertLessEqual(self.http.peak, sports.CONC)
         self.assertEqual(s.build(view(1), self.clk.t - sports.LEASE - 1)[0]["as"], 10)
 
-    def test_no_loop_without_scorable_event(self):
-        s = self.mk([row(1, "e1", "boxing", "boxing", T0 - 60, "tsdb"), row(2, "e2", t=T0 + 7200)])
+    def test_no_loop_without_tracked_event(self):
+        s = self.mk([row(1, "e1", "boxing", "boxing", T0 - 60, "zz"), row(2, "e2", t=T0 + 7200)])
 
         async def go():
             s.touch()
@@ -513,3 +520,109 @@ class BoxingLive(unittest.TestCase):
         self.assertEqual([e["st"] for e in s.build(view(1), T0 + 6 * 3600)], ["in"])
         run(s.load_map())
         self.assertEqual(http.dur_calls, 1)  # hourly, not per map read
+
+
+def card(eid, state, bouts):
+    """ESPN MMA event: bouts = [(state, period, clock)], main event last."""
+    return {"id": eid, "status": {"type": {"state": state, "name": "STATUS_" + state.upper()}},
+            "competitions": [{"status": {"period": p, "displayClock": c, "type": {"state": b}},
+                              "competitors": [{"order": 1}, {"order": 2}]} for b, p, c in bouts]}
+
+
+def tsdb_ev(status="", result="", postponed="no", hs=None, as_=None):
+    return {"events": [{"idEvent": "2646698", "strStatus": status, "strResult": result, "strPostponed": postponed,
+                        "intHomeScore": hs, "intAwayScore": as_}]}
+
+
+class ApiStatus(unittest.TestCase):
+    """1.3.2.5-dev4: live / finished from the API; the clock only as fallback (est)."""
+
+    def tearDown(self):
+        sports.TDUR.clear()
+
+    def mk(self, rows, t=T0):
+        self.clk = Clock(t)
+        self.http = FakeHttp({"channels": rows})
+        s = sports.Sports(http=self.http, clock=self.clk, url=TA)
+        run(s.load_map())
+        return s
+
+    def test_parse_card_round_and_progress(self):
+        js = {"events": [card("u1", "in", [("post", 3, "5:00"), ("post", 1, "2:10"), ("in", 2, "3:14"),
+                                           ("pre", 0, "0:00")]),
+                         card("u2", "post", [("post", 3, "5:00")]), card("u3", "pre", [("pre", 0, "")])]}
+        got = sports.parse_scoreboard(js, "ufc", "mma")
+        self.assertEqual((got["u1"]["st"], got["u1"]["clk"], got["u1"]["pg"], got["u1"]["late"]),
+                         ("in", "R2 3:14", 50, False))
+        self.assertEqual((got["u2"]["st"], got["u2"]["clk"]), ("post", "Final"))
+        self.assertEqual(got["u3"]["st"], "pre")
+        main_on = sports.parse_card({"events": [card("u4", "in", [("post", 3, ""), ("in", 5, "1:00")])]})["u4"]
+        self.assertTrue(main_on["late"])
+        self.assertEqual(sports.parse_card({"events": [{"id": 1}, "x"]}), {"1": {
+            "as": None, "hs": None, "st": "", "clk": "", "late": False, "close": False, "pg": None, "aa": "", "ha": ""}})
+
+    def test_parse_tsdb(self):
+        self.assertIsNone(sports.parse_tsdb(tsdb_ev()))  # boxing today: nothing -> clock
+        self.assertIsNone(sports.parse_tsdb(tsdb_ev("Not Started")))  # pre is no proof
+        self.assertEqual(sports.parse_tsdb(tsdb_ev("", "Paul wins by KO R3"))["st"], "post")
+        self.assertEqual(sports.parse_tsdb(tsdb_ev("Match Finished"))["clk"], "Final")
+        self.assertEqual(sports.parse_tsdb(tsdb_ev(postponed="yes"))["clk"], "Postponed")
+        live = sports.parse_tsdb(tsdb_ev("2H", hs="2", as_="1"), scored=True)
+        self.assertEqual((live["st"], live["clk"], live["as"], live["hs"]), ("in", "2H", 1, 2))
+        self.assertEqual(sports.parse_tsdb(tsdb_ev("67'"))["st"], "in")
+        self.assertIsNone(sports.parse_tsdb({"events": None}))
+        self.assertIsNone(sports.parse_tsdb("garbage"))
+
+    def test_mma_from_espn_not_clock(self):
+        s = self.mk([row(1, "u1", "ufc", "mma", T0 - 600, "espn", "", ""),
+                     row(2, "u1-prelims", "ufc", "mma", T0 - 600, "espn", "", "")])
+        self.http.boards["mma/ufc"] = {"events": [card("u1", "in", [("post", 3, ""), ("in", 1, "4:00"),
+                                                                   ("pre", 0, "")])]}
+        self.assertTrue(run(s.tick()))
+        by = {e["cid"]: e for e in s.build(view(1, 2), T0)}
+        self.assertEqual((by[1]["st"], by[1]["clk"], by[1]["est"], by[1]["pg"]), ("in", "R1 4:00", False, 30))
+        self.assertEqual(by[2]["st"], "in")  # card part follows its event
+        # ESPN says final: gone after KEEP, well before the 5 h guess
+        self.http.boards["mma/ufc"] = {"events": [card("u1", "post", [("post", 3, "")])]}
+        self.clk.t += 3600
+        run(s.tick())
+        self.assertEqual(s.build(view(1), self.clk.t)[0]["st"], "post")
+        self.assertEqual(s.build(view(1), self.clk.t + sports.KEEP + 1), [])
+
+    def test_live_past_guess_kept_while_api_says_in(self):
+        s = self.mk([row(1, "e1", t=T0 - 600)])
+        self.http.boards["basketball/nba"] = {"events": [board("e1")]}
+        run(s.tick())
+        late = T0 + 9 * 3600  # far past start + length + AFTER
+        self.assertTrue(s.window(s.rows[0], late))
+        self.assertEqual(s.build(view(1), late)[0]["st"], "in")
+
+    def test_espn_pre_late_start_not_live(self):
+        s = self.mk([row(1, "e1", t=T0 - 900)])
+        self.http.boards["basketball/nba"] = {"events": [board("e1", "pre", "STATUS_SCHEDULED")]}
+        run(s.tick())
+        e = s.build(view(1), T0)[0]
+        self.assertEqual((e["st"], e["est"]), ("pre", False))
+
+    def test_boxing_tsdb_status_and_rate(self):
+        s = self.mk([row(1, "2646698", "boxing", "boxing", T0 - 3600, "tsdb", "", ""),
+                     row(2, "2646698-prelims", "boxing", "boxing", T0 - 3600, "tsdb", "", "")])
+        self.http.tsdb["2646698"] = tsdb_ev()
+        self.http.calls.clear()
+        run(s.tick())
+        run(s.tick())  # inside TSDB_POLL: no second call
+        self.assertEqual(sum(u.endswith("lookupevent.php") for u, _ in self.http.calls), 1)  # one per event, not per part
+        e = s.build(view(1), T0)[0]
+        self.assertEqual((e["st"], e["est"]), ("in", True))  # TSDB has no status: clock fallback
+        self.http.tsdb["2646698"] = tsdb_ev("", "Paul W KO 3")
+        self.clk.t += sports.TSDB_POLL
+        run(s.tick())
+        self.assertEqual([e["st"] for e in s.build(view(1, 2), self.clk.t)], ["post", "post"])
+        self.assertEqual(s.build(view(1), self.clk.t + sports.KEEP + 1), [])
+
+    def test_tsdb_down_falls_back_to_clock(self):
+        s = self.mk([row(1, "2646698", "boxing", "boxing", T0 - 600, "tsdb", "", "")])
+        self.http.fail.add("tsdb")
+        run(s.tick())
+        self.assertIn("tsdb:2646698", s.fails)
+        self.assertEqual(s.build(view(1), T0)[0]["st"], "in")

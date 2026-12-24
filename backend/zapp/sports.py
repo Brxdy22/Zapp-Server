@@ -13,6 +13,11 @@ POLL s, CONC at a time, TIMEOUT each, backoff per league on errors. Memory only 
 Routes: GET /api/sports/now (list, ETag, 304), GET /api/sports/teams (Settings > Sports follow picker).
 /api/sync status carries "sp" (the list's tag) while the profile has an event to show: clients refetch only on change.
 Parsers fail soft: an unknown ESPN / Teamarr shape = no score / no row, never an error.
+
+1.3.2.5-dev4 status from APIs, not guessed: live / upcoming / finished comes from the event's own status
+(ESPN scoreboard state pre/in/post for team sports AND MMA fight cards (current bout round + clock); TheSportsDB
+lookupevent strStatus / strResult for tsdb events such as boxing, every TSDB_POLL s per event). The start + typical
+length clock is ONLY the fallback for an event no API has a status for (ev "est": true).
 """
 import asyncio
 import hashlib
@@ -31,6 +36,8 @@ log = logging.getLogger("zapp.sports")
 
 TEAMARR_URL = os.environ.get("TEAMARR_URL", "").strip().rstrip("/")  # empty = off (1.0-rc1)
 ESPN = "https://site.api.espn.com/apis/site/v2/sports"
+TSDB = "https://www.thesportsdb.com/api/v1/json/" + (os.environ.get("TSDB_KEY", "").strip() or "123")  # free test key
+TSDB_POLL = 120  # s between TheSportsDB reads of one event (free key: 30 calls/min)
 UA = "curl/8.7.1"  # what Teamarr's ESPN client sends
 MAP_TTL = 600  # s a Teamarr map read is kept
 MAP_RETRY = 60  # s before a failed map read is tried again
@@ -68,6 +75,13 @@ def parse_durations(js) -> dict:
             out[k.strip().lower()[:30]] = h * 3600
     return out
 NO_SCORE = frozenset(("mma", "boxing", "golf", "tennis", "racing", "cricket", "fighting", "wrestling", "motorsport"))
+CARD = frozenset(("mma",))  # ESPN fight cards: event status + live bout round, no team score
+# TheSportsDB strStatus -> state (lower case); anything else = no status (clock fallback)
+T_POST = frozenset(("ft", "aet", "pen", "aot", "ap", "match finished", "finished", "fin", "ended", "final",
+                    "after over time", "after extra time", "after penalties", "completed"))
+T_OFF = frozenset(("pst", "canc", "abd", "susp", "postponed", "cancelled", "canceled", "abandoned", "suspended"))
+T_IN = frozenset(("1h", "2h", "ht", "et", "bt", "p", "live", "in progress", "in play", "inplay", "q1", "q2", "q3",
+                  "q4", "ot", "1st half", "2nd half", "halftime", "break time", "extra time", "penalty in progress"))
 # Teamarr league code -> ESPN "<sport>/<league>" where it is not "<sport>/<code>" (Teamarr leagues table, 2.28)
 PATHS = {"college-softball": "baseball/college-softball",
          "womens-college-field-hockey": "field-hockey/womens-college-field-hockey",
@@ -158,6 +172,20 @@ def scorable(r) -> bool:
     return r["prov"] == "espn" and r["sport"] not in NO_SCORE and bool(r["league"])
 
 
+def tracked(r) -> str:
+    """Status source of an event: "espn" (team scoreboard / fight card), "tsdb" (TheSportsDB), "" = clock only."""
+    if r["prov"] == "espn" and r["league"] and (r["sport"] not in NO_SCORE or r["sport"] in CARD):
+        return "espn"
+    if r["prov"] == "tsdb" and base(r["eid"]).isdigit():
+        return "tsdb"
+    return ""
+
+
+def base(eid: str) -> str:
+    """Provider event id without Teamarr's card part ("2646698-prelims" -> "2646698")."""
+    return str(eid).split("-", 1)[0]
+
+
 def path_of(r) -> str:
     p = PATHS.get(r["league"])
     if p:
@@ -230,6 +258,8 @@ def _progress(sport, league, st, p, disp, name):
 
 def parse_scoreboard(js, league="", sport="") -> dict:
     """ESPN scoreboard -> {event id: {as, hs, st, clk, late, close, aa, ha, an, hn}}; unknown shapes skipped."""
+    if sport in CARD:
+        return parse_card(js)
     out = {}
     evs = js.get("events") if isinstance(js, dict) else None
     for e in evs if isinstance(evs, list) else ():
@@ -267,6 +297,61 @@ def parse_scoreboard(js, league="", sport="") -> dict:
     return out
 
 
+def parse_card(js) -> dict:
+    """ESPN MMA scoreboard -> {event id: {st, clk "R2 3:14", pg (bouts done), late (main event on)}}; no score."""
+    out = {}
+    evs = js.get("events") if isinstance(js, dict) else None
+    for e in evs if isinstance(evs, list) else ():
+        try:
+            eid = str(e["id"])
+            ty = (e.get("status") or {}).get("type") or {}
+            st = ty.get("state") if ty.get("state") in ("pre", "in", "post") else ""
+            bouts = [c for c in e.get("competitions") or () if isinstance(c, dict)]
+            sts = [((c.get("status") or {}).get("type") or {}).get("state") for c in bouts]
+            if st == "pre" and "in" in sts:
+                st = "in"
+            clk, pg, late = "", None, False
+            if st == "in" and bouts:
+                done = sum(x == "post" for x in sts)
+                cur = sts.index("in") if "in" in sts else -1
+                pg = min(95, done * 100 // len(bouts))
+                if cur >= 0:
+                    cs = bouts[cur].get("status") or {}
+                    p = _int(cs.get("period"))
+                    clk = (f"R{p} " + _s(cs.get("displayClock"), 6)).strip() if p and p > 0 else ""
+                    late = cur == len(bouts) - 1  # the main event is the last bout
+            elif st == "post":
+                name = ty.get("name") or ""
+                clk = name[7:].title() if name in ("STATUS_POSTPONED", "STATUS_CANCELED") else "Final"
+            out[eid] = {"as": None, "hs": None, "st": st, "clk": clk[:14], "late": late, "close": False, "pg": pg,
+                        "aa": "", "ha": ""}
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError):
+            continue
+    return out
+
+
+def parse_tsdb(js, scored=False) -> dict:
+    """TheSportsDB lookupevent -> {st, clk, as, hs} or None (no usable status: the clock decides)."""
+    try:
+        e = (js.get("events") or [None])[0]
+        if not isinstance(e, dict):
+            return None
+        raw = _s(e.get("strStatus"), 40)
+        k = raw.lower()
+        if str(e.get("strPostponed") or "").lower() == "yes" or k in T_OFF:
+            st, clk = "post", ("Postponed" if k in ("pst", "postponed") or not k else raw.title())[:14]
+        elif k in T_POST or (not k and _s(e.get("strResult"), 400)):
+            st, clk = "post", "Final"  # boxing: no status, but a result once the card is over
+        elif k in T_IN or re.match(r"^\d{1,3}'?$", k):
+            st, clk = "in", raw[:14]
+        else:
+            return None  # pre / unknown: TSDB often never leaves "Not Started" on fight cards, so pre is no proof
+        sa, sh = (_int(e.get("intAwayScore")), _int(e.get("intHomeScore"))) if scored and st != "pre" else (None, None)
+        return {"as": sa, "hs": sh, "st": st, "clk": clk, "late": False, "close": False, "pg": None, "aa": "", "ha": ""}
+    except (KeyError, TypeError, AttributeError, IndexError):
+        return None
+
+
 def espn_date(t: int) -> str:
     """ESPN scoreboards are per US Eastern day: the event's ET date (fixed -5 h; -4 h would only move 00:00-01:00
     EDT starts, which ESPN lists on the next day either way)."""
@@ -298,6 +383,7 @@ class Sports:
         self._loop = None
         self.fails = {}  # league path -> (n, next try)
         self.grp = {}  # (league, event id) -> NCAA group that had it
+        self.tsdb_at = {}  # TheSportsDB event id -> last read (TSDB_POLL apart)
         self.seen = {}  # follow key -> (name, league label): teams seen in the map since start
         self.calls = 0  # upstream calls (tests / Server debugging)
         self._memo = {}  # id(view) -> (view, rev, bucket, ev, tag)
@@ -376,12 +462,17 @@ class Sports:
         s = self.sc.get((r["league"], r["eid"]))
         if s and s.get("fin"):
             return now - s["fin"] <= KEEP
+        if s and s.get("st") == "in":
+            return True  # the API says live: keep reading until it says final, however long it runs
         t = r["t"]
         return bool(t) and t - PRE <= now <= t + dur(r) + AFTER
 
     def phase(self, r, now):
-        """(st, score dict | None) for Live now / chips, or None = not shown."""
-        s = self.sc.get((r["league"], r["eid"])) if scorable(r) else None
+        """(st, status dict | None) for Live now / chips, or None = not shown. The API status decides; the clock
+        (start + typical length) only when no API has a status for the event (status dict None = estimated)."""
+        s = self.sc.get((r["league"], r["eid"])) if tracked(r) else None
+        if s and s.get("st") not in ("pre", "in", "post"):
+            s = None
         t = r["t"]
         if s:
             if s.get("fin"):
@@ -392,10 +483,10 @@ class Sports:
             return None
         if now < t:
             return ("pre", s) if t - now <= SOON else None
-        if s is None and not scorable(r) and now < t + dur(r):
-            return "in", None  # no score source: by the clock
+        if s is not None:
+            return ("pre", s) if now < t + dur(r) else None  # the API still says pre: a late start
         if now < t + dur(r):
-            return "pre", s  # ESPN still says pre (late start) or not read yet
+            return "in", None  # FALLBACK: no API status, live by the clock (ev "est")
         return None
 
     # ---- list ------------------------------------------------------------------------------------------------
@@ -441,6 +532,7 @@ class Sports:
                 "a": r.get("a", ""), "h": r.get("h", ""), "aa": aa, "ha": ha,
                 "as": s.get("as"), "hs": s.get("hs"), "st": st, "clk": s.get("clk", "") if st != "pre" else "",
                 "t": r.get("t", 0), "close": bool(s.get("close")) and st == "in", "fin": int(s.get("fin") or 0),
+                "est": st == "in" and s.get("st") != "in",
                 "late": bool(s.get("late")) and st == "in", "pg": Sports._pg(r, s, st, now),
                 "ka": f"{prov}:{lg}:{aa}" if aa and lg else "", "kh": f"{prov}:{lg}:{ha}" if ha and lg else ""}
 
@@ -462,11 +554,14 @@ class Sports:
 
     # ---- scores loop -----------------------------------------------------------------------------------------
     def leagues(self, now) -> dict:
-        """{(path, league, sport, date): {event ids}} of scorable events in window."""
+        """{(path, league, sport, date): {event ids}} of tracked events in window (TheSportsDB: ("tsdb:<id>", ...))."""
         out = {}
         for r in self.rows or ():
-            if scorable(r) and self.window(r, now):
-                out.setdefault((path_of(r), r["league"], r["sport"], espn_date(r["t"])), set()).add(r["eid"])
+            src = tracked(r)
+            if src and self.window(r, now):
+                key = (path_of(r), r["league"], r["sport"], espn_date(r["t"])) if src == "espn" else \
+                    ("tsdb:" + base(r["eid"]), r["league"], r["sport"], "")
+                out.setdefault(key, set()).add(base(r["eid"]))
         return out
 
     def touch(self):
@@ -508,6 +603,12 @@ class Sports:
             n, nxt = self.fails.get(key[0], (0, 0))
             if now < nxt:
                 return False
+            if key[0].startswith("tsdb:"):
+                if now - self.tsdb_at.get(key[0], -1e9) < TSDB_POLL:
+                    return False
+                if len(self.tsdb_at) > ROWS_MAX:
+                    self.tsdb_at.clear()
+                self.tsdb_at[key[0]] = now
             async with sem:
                 try:
                     got = await self.fetch(key, eids)
@@ -526,6 +627,10 @@ class Sports:
 
     async def fetch(self, key, eids) -> dict:
         path, league, sport, day = key
+        if path.startswith("tsdb:"):
+            self.calls += 1
+            got = parse_tsdb(await self._get(f"{TSDB}/lookupevent.php", {"id": path[5:]}), sport not in NO_SCORE)
+            return {path[5:]: got} if got else {}
         url = f"{ESPN}/{path}/scoreboard"
         groups = GROUPS.get(league)
         if not groups:
@@ -555,9 +660,12 @@ class Sports:
         """Store the events of the map from one league answer; True when anything shown changed."""
         rows = {r["eid"]: r for r in self.rows or () if r["league"] == league}
         changed = False
-        for eid in rows.keys() & set(got):
+        for eid in rows:
+            g = got.get(eid) or got.get(base(eid))  # a card part ("-prelims") follows its event
+            if not g:
+                continue
             k = (league, eid)
-            new = dict(got[eid])
+            new = dict(g)
             old = self.sc.get(k)
             fin = (old or {}).get("fin") or 0
             if not fin and new["st"] == "post":
