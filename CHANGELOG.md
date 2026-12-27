@@ -2,6 +2,11 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.3.3.2 (2026-12-27)
+
+### Series
+- Series pages now show a newly added episode right away when only a backup account has it, instead of up to a day later.
+
 ## 1.3.3.1 (2026-12-24)
 
 ### TV Guide
