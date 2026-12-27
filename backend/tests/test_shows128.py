@@ -2,6 +2,7 @@
 import asyncio
 import sqlite3
 import unittest
+from unittest import mock
 
 import httpx
 
@@ -22,8 +23,20 @@ REL = {7: {"m3u_account": {"id": 2}, "episodes": {"2": [ep(21, 2, 1, "mp4"), ep(
 class FakeDc:
     def __init__(self):
         self.calls = []
+        self.counts = []  # live episode_count reads
+        self.live = 0  # what Dispatcharr counts now (None: the read fails)
+        self.slow = 0.0  # provider-info delay; the refresh it stands for raises the count to 6
 
     async def get(self, path, params=None, **kw):
+        if not path.endswith("/provider-info/"):
+            self.counts.append(path)
+            if self.live is None:
+                raise httpx.ConnectTimeout("x")
+            return httpx.Response(200, request=httpx.Request("GET", "http://d" + path),
+                                  json={"episode_count": self.live})
+        if self.slow and not (params or {}).get("relation_id"):
+            await asyncio.sleep(self.slow)
+            self.live = 6
         params = dict(params or {})
         self.calls.append((path, params))
         req = httpx.Request("GET", "http://d" + path)
@@ -86,6 +99,28 @@ class Merge(unittest.TestCase):
         self.assertEqual((len(dc.calls), asked), (1, []))
         self.assertEqual(s.eps[21]["account"], 1)
 
+    def test_live_count_beats_old_index(self):
+        s, dc, *_ = mk(3)
+        dc.live = 6
+        info = asyncio.run(s._fetch(5))
+        self.assertIn(22, [e["id"] for e in info["eps"]])
+        self.assertEqual(dc.counts, ["/api/vod/series/5/"])
+
+    def test_live_count_failure_falls_back_to_index(self):
+        s, dc, *_ = mk(3)
+        dc.live = None
+        self.assertEqual(len(asyncio.run(s._fetch(5))["eps"]), 3)
+        s, dc, *_ = mk(6)
+        dc.live = None
+        self.assertEqual(len(asyncio.run(s._fetch(5))["eps"]), 6)
+
+    def test_count_read_again_after_refresh(self):
+        s, dc, *_ = mk(3)
+        dc.live, dc.slow = 3, 0.05
+        with mock.patch("zapp.shows.REFRESHED_S", 0.01):
+            info = asyncio.run(s._fetch(5))
+        self.assertEqual(len(info["eps"]), 6)
+
     def test_unknown_count_or_unwired(self):
         s, dc, asked, _ = mk(None)
         asyncio.run(s._fetch(5))
@@ -93,7 +128,7 @@ class Merge(unittest.TestCase):
         s, dc, asked, _ = mk(9)
         s.rels = None
         asyncio.run(s._fetch(5))
-        self.assertEqual(len(dc.calls), 1)
+        self.assertEqual((len(dc.calls), dc.counts), (1, []))
 
     def test_failed_relation_keeps_top(self):
         s, dc, asked, _ = mk(9)

@@ -36,6 +36,8 @@ ACTIVE_H = 6  # ...or this many for a series airing now (weekly shows: new episo
 ACTIVE_DAYS = 30  # "airing now": an episode aired (or airs) within this many days
 FORCE_GAP = 60  # s between two forced refreshes of one series ("Refresh episodes")
 REL_MAX = 4  # other relations read when the best one lists fewer episodes than the index (dev128)
+COUNT_WAIT = 3  # s for Dispatcharr's live episode count; no answer: the index count alone
+REFRESHED_S = 1.5  # provider-info slower than this refreshed from the provider: read the count again
 AUTO_GAP = 6 * 3600  # s between two automatic completeness refreshes of one series
 FORCE_ANY = 5  # s between two forced refreshes of any series (provider + Dispatcharr rate limits)
 # dev135 quick series pages: an expired episode list answers at once while a new one loads in the background
@@ -202,6 +204,16 @@ class Shows:
             return 0
         return row[0] if row and row[0] else 0
 
+    async def _live(self, sid):
+        """Episode count Dispatcharr holds for the series now, over all relations (0 = unknown). The index
+        count is rebuilt once a day, so a new episode of a backup relation only shows here."""
+        try:
+            x = await self.dc.get(f"/api/vod/series/{sid}/", timeout=COUNT_WAIT)
+            return int(x.json().get("episode_count") or 0) if x.status_code == 200 else 0
+        except Exception as e:
+            log.info("series %s: episode count failed: %s", sid, e)
+            return 0
+
     async def _rel_eps(self, sid, r, params):
         """(account, episodes) of one other relation (relation_id), or None when it fails."""
         try:
@@ -215,8 +227,8 @@ class Shows:
             return None
 
     async def _merge(self, sid, acct, eps, params):
-        """dev128: Dispatcharr's provider-info lists only the best relation's episodes. When the index counts
-        more episodes than that, the other relations (up to REL_MAX, in parallel) add the ones it lacks: same
+        """dev128: Dispatcharr's provider-info lists only the best relation's episodes. When the index or
+        Dispatcharr counts more episodes than that, the other relations (up to REL_MAX, in parallel) add the ones it lacks: same
         episode id first, else same season + episode number; the best relation stays the base. Each episode
         keeps the accounts that list it (play from the first)."""
         try:
@@ -254,18 +266,36 @@ class Shows:
         the background (_bg, page pending)."""
         params = ({"force_refresh": "true"} if force else {"refresh_interval": BLOCK_H} if cold
                   else {"refresh_interval": self._hours(sid)})
-        r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params=params, timeout=120 if force else 90)
-        if r.status_code in (400, 404):
-            return None
-        r.raise_for_status()
+        count = asyncio.ensure_future(self._live(sid)) if self.rels else None  # beside provider-info
+        t0 = time.monotonic()
+        try:
+            r = await self.dc.get(f"/api/vod/series/{sid}/provider-info/", params=params, timeout=120 if force else 90)
+            if r.status_code in (400, 404):
+                return None
+            r.raise_for_status()
+        except BaseException:
+            if count:
+                count.cancel()
+            raise
+        # a slow or forced answer means Dispatcharr asked the provider: the count read beside it may be old
+        refreshed = force or time.monotonic() - t0 > REFRESHED_S
         d = r.json()
         cp = d.get("custom_properties") or {}
         acct = (d.get("m3u_account") or {}).get("id")
         eps = self._eps(d, acct)
         if acct and self.on_eplist:
             self.on_eplist(sid, acct, {e["id"]: e["ext"] for e in eps})
-        if self.rels and len(eps) < self._want(sid):
-            eps = await self._merge(sid, acct, eps, params)
+        if count:
+            want = self._want(sid)
+            if len(eps) < want:
+                count.cancel()  # the index already says merge
+            else:
+                if refreshed:
+                    count.cancel()
+                    count = self._live(sid)
+                want = max(want, await count)
+            if len(eps) < want:
+                eps = await self._merge(sid, acct, eps, params)
         eps.sort(key=lambda e: (e["s"] == 0, e["s"], e["n"], e["id"]))  # specials last
         bd = cp.get("backdrop_path") or []
         out = {
