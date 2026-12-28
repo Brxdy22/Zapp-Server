@@ -361,6 +361,7 @@ class VodCache:
         self.store = store
         self.locks: dict = {}
         self.fetchers: set = set()
+        self.downloads = None  # vodjobs.Downloads (set by main)
 
     def lock(self, rel: dict, mid) -> asyncio.Lock:
         """One first open per file at a time (a second player then rides the first one's fetcher)."""
@@ -485,6 +486,10 @@ class VodCache:
             if f is not None and rd in f.readers:
                 f.readers.remove(rd)
             e.release()
+
+    async def preempt(self, why: str):
+        if self.downloads is not None:
+            await self.downloads.preempt(why)
 
     async def close(self):
         for f in list(self.fetchers):

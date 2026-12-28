@@ -903,6 +903,8 @@ class Vod:
         try:
             # no lock held here: a provider slot wait or a slow lookup never holds up another title
             m, rel = await self._meta(mid)
+            if self.vcache is not None and not self.vcache.complete(rel, mid):
+                await self.vcache.preempt("a title plays")  # downloads are the lowest priority
             w = gap_wait(self.closed_at, rel.get("account"), time.time(), self.same)
             if w > 0:
                 log.info("%s: waiting %.1f s for the provider to free the last slot", m.get("name") or mid, w)

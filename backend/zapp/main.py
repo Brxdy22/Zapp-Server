@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows, vodcache
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows, vodcache, vodjobs
 from . import tvsched
 from . import skipdb
 from . import health as zhealth
@@ -1177,6 +1177,9 @@ async def live_playlist(request):
             return JSONResponse({"reason": "recording", "rec": rb["rec"], "title": tt,
                                  "error": f"Slot used by recording {t}", "detail": ""}, status_code=503,
                                 headers={"Cache-Control": "no-store", "Retry-After": "30"})
+    vc = getattr(getattr(request.app.state, "vod", None), "vcache", None)
+    if vc is not None and ch["uuid"] not in request.app.state.live.jobs:
+        await vc.preempt("live TV starts")  # before the channel opens its slot
     body, why = await request.app.state.live.playlist(ch["uuid"], _vid(request), ch["name"], a, al, s)
     if body is None:
         if why.get("reason") in ("limit", "cooldown"):  # nothing started upstream: no play log row either
@@ -2283,6 +2286,56 @@ async def _rec_src(request, key):
     return StreamingResponse(body, status_code=st, headers=h)
 
 
+def _downloads(request):
+    vc = getattr(request.app.state.vod, "vcache", None)
+    return vc.downloads if vc is not None else None
+
+
+async def vod_downloads(request):
+    """GET: the download-for-later list ({enabled: false} without the cache). Kid profiles: cut to what they may
+    see (kidvod, by each item's kind + id)."""
+    d = _downloads(request)
+    body = {"enabled": d is not None, "items": d.items(_pid(request)) if d is not None else []}
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+async def vod_download(request):
+    """POST / DELETE /api/vod/{movies|episodes}/<id>/download (a kid: only allowed titles, removes only its own)."""
+    d = _downloads(request)
+    if d is None:
+        return JSONResponse({"error": "downloads are off"}, status_code=404)
+    mid = _key(request)
+    pid = _pid(request)
+    if request.method == "DELETE":
+        job = d.jobs.get(str(mid))
+        kd = getattr(request.app.state, "kids", None)
+        if job and kd is not None and kd.is_kid(pid) and job.get("pid") != pid:
+            return JSONResponse({"error": "not yours", "message": "Another profile saved this"}, status_code=403)
+        await d.remove(mid)
+        return Response(status_code=204)
+    m, _ = await request.app.state.vod._meta(mid)
+    kind, i, sid = "movie", mid, None
+    if isinstance(mid, str):
+        kind, i = "episode", int(mid[1:])
+        e = await request.app.state.shows.episode(i)
+        sid = e.get("sid") if e else None
+    try:
+        job = d.add(mid, kind, i, m.get("name") or str(mid), sid, pid)
+    except vodjobs.NoRoom:
+        return JSONResponse({"error": "disk_low", "message": "Not enough room on the disk"}, status_code=409)
+    return JSONResponse({"state": job["state"]})
+
+
+async def vod_cache(request):
+    """Server tab: GET used / free, DELETE clear (admin only, auth.admin_only; kids: kids.DENY)."""
+    vc = getattr(request.app.state.vod, "vcache", None)
+    if vc is None:
+        return JSONResponse({"enabled": False}, headers={"Cache-Control": "no-store"})
+    if request.method == "DELETE":
+        await vc.downloads.clear()
+    return JSONResponse({"enabled": True, **vc.store.stats()}, headers={"Cache-Control": "no-store"})
+
+
 async def vod_release(request):
     await request.app.state.vod.release(_key(request), _vid(request))
     return Response(status_code=204)
@@ -2432,6 +2485,9 @@ async def lifespan(app):
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
     store = vodcache.from_env(cfg.data_dir)  # VOD_CACHE=1: read-ahead to <data>/vod-cache (off by default)
     app.state.vod.vcache = VodCache(store) if store else None
+    downloads = None
+    if store:
+        downloads = app.state.vod.vcache.downloads = vodjobs.Downloads(app.state.vod.vcache, app.state.vod)
     # dev99 recordings: their own VOD pipeline (files from Dispatcharr, no provider) + the in-progress HLS proxy;
     # ffmpeg jobs of both count toward one VOD_MAX_JOBS, segments share the VOD tmpfs
     app.state.recvod = dvrplay.RecVod(app.state.dc, app.state.db, vod_tmp / "rec", cfg.port, app.state.dvr.get)
@@ -2505,6 +2561,8 @@ async def lifespan(app):
                                         app.state.settings, app.state.channels, app.state.srcinfo)
     app.state.vod.guard = app.state.dvrguard  # dev106: new VOD plays respect a slot held for a starting recording
     app.state.vod.idle = lambda: _quiet_rest(app.state)  # dev136: pre-warm only while nothing else plays
+    if downloads is not None:
+        downloads.start()
     app.state.dvrguard.start()  # T-90 s watchdog (dev97: asks / defers; dvrGuard off = dry run log)
     st = app.state.stats
     logo_boot = asyncio.create_task(_logo_boot(app.state.channels))
@@ -2529,6 +2587,8 @@ async def lifespan(app):
         await app.state.themes.close()
         await app.state.catalog.close()
         await app.state.series.close()
+        if downloads is not None:
+            await downloads.close()
         await app.state.vod.close()
         await app.state.recvod.close()
         await app.state.skipdb.close()
@@ -2821,6 +2881,10 @@ app = Starlette(
         Route("/api/vod/episodes/{eid:int}/release", vod_release, methods=["POST"]),
         Route("/api/vod/episodes/{eid:int}", vod_release, methods=["DELETE"]),
         Route("/api/vod/src/{key}", vod_src),
+        Route("/api/vod/downloads", vod_downloads),
+        Route("/api/vod/cache", vod_cache, methods=["GET", "DELETE"]),
+        Route("/api/vod/movies/{mid:int}/download", vod_download, methods=["POST", "DELETE"]),
+        Route("/api/vod/episodes/{eid:int}/download", vod_download, methods=["POST", "DELETE"]),
         Route("/api/vod/resume", vod_resume, methods=["POST"]),
         Route("/api/vod/played", vod_played),
         Route("/api/vod/continue", vod_continue),

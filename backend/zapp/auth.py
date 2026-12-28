@@ -504,7 +504,7 @@ def admin_only(path: str, method: str) -> bool:
         return False
     if path.startswith(_ADMIN_ALL):
         return True
-    return method not in ("GET", "HEAD") and (path in ("/api/settings", "/api/sync/mode", "/api/sync/parts",
+    return method not in ("GET", "HEAD") and (path in ("/api/vod/cache", "/api/settings", "/api/sync/mode", "/api/sync/parts",
                                                         "/api/settings/osubs", "/api/settings/trakt") or path.startswith("/api/profiles"))
 
 
