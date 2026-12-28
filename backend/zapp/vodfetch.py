@@ -176,7 +176,7 @@ class Fetcher:
                         self.reason = "complete"
                         break
                     if not self.bg:
-                        held = vod.held(self.mid)
+                        held = vod.held(self.mid, raw=True)
                         if held is not None:
                             self._fail_now()
                             await self._sleep(min(held.wait, 2))
@@ -374,6 +374,11 @@ class VodCache:
     def complete(self, rel: dict, mid) -> bool:
         e = self.entry(rel, mid)
         return e is not None and e.complete
+
+    def healthy(self, rel: dict, mid) -> bool:
+        """The whole file, or a read-ahead with plenty on disk ahead of the player."""
+        e = self.entry(rel, mid)
+        return e is not None and (e.complete or (e.fetcher is not None and not e.fetcher.low()))
 
     def _fetch(self, vod, e, src, mid, r=None, off: int = 0) -> Fetcher:
         f = Fetcher(self, vod, e, src, mid)

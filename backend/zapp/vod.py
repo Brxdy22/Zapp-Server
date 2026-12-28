@@ -1093,13 +1093,13 @@ class Vod:
             self.down = {a: b for a, b in self.down.items() if now - b[1] <= DOWN_KEEP}
         log.warning("%s: upstream %s (%d in a row), next open in %d s", mid, status, n, w)
 
-    def held(self, mid, now: float | None = None):
+    def held(self, mid, now: float | None = None, raw: bool = False):
         """UpstreamDown while the title's current source is held, else None. A dict lookup (empty: nothing)."""
         if not self.down and not self.stuck:
             return None
         hit = self.meta.get(mid)
-        if self.vcache is not None and hit and self.vcache.complete(hit[1], mid):
-            return None  # the whole file is on disk: no upstream needed
+        if not raw and self.vcache is not None and hit and self.vcache.healthy(hit[1], mid):
+            return None  # enough of it is on disk: play on, the read-ahead keeps its own backoff
         a = hit[1].get("account") if hit else None
         now = time.time() if now is None else now
         if self.stuck.get(a, 0) > now:
@@ -1140,6 +1140,8 @@ class Vod:
         a = m[1].get("account") if m else None
         if not self.is_stuck(a) or self.reroute is None:
             return False
+        if self.vcache is not None and self.vcache.healthy(m[1], mid):
+            return False  # enough on disk: no reason to move
         now = time.time()
         avoid = {b for d in (self.stuck, self.pause5) for b, until in d.items() if until > now}
         try:

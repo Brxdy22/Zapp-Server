@@ -247,6 +247,32 @@ class ReadAhead(unittest.TestCase):
             self.assertIsNone(v.held(5))
         run(f)
 
+    def _slow(self, buf, bps):
+        hits = []
+
+        async def f(v, up, store):
+            up.delay = 0.02
+            v.slowed = lambda *a: None
+            v._slow_hit = lambda mid, src, why: hits.append(why)
+            v.rates[5] = bps
+            old = zvod.SLOW_WIN, vodfetch.BUF_OK
+            zvod.SLOW_WIN, vodfetch.BUF_OK = 0.05, buf
+            try:
+                st, h, body = await v.proxy(5, None, True, "web")
+                await anext(body)
+                await until(lambda: entry(store).present() > 700)
+                await body.aclose()
+            finally:
+                zvod.SLOW_WIN, vodfetch.BUF_OK = old
+        run(f)
+        return hits
+
+    def test_slow_source_with_a_full_buffer_is_kept(self):
+        self.assertEqual(self._slow(buf=0, bps=10**6), [])
+
+    def test_slow_source_with_a_low_buffer_is_reported(self):
+        self.assertTrue(self._slow(buf=60, bps=10**6))
+
 
 if __name__ == "__main__":
     unittest.main()
