@@ -835,7 +835,8 @@
   .retry:hover {
     background: var(--block-hover);
   }
-  .muted {
+  .muted,
+  :global(.play.dl + .muted) {
     color: var(--muted);
   }
   .actions {
@@ -845,7 +846,9 @@
     align-items: center;
     gap: 10px;
   }
-  .play {
+  /* :global(.play.dl) = DlButton.svelte, a lazy child that scoped styles do not reach */
+  .play,
+  :global(.play.dl) {
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -860,10 +863,12 @@
     border-radius: 999px;
     cursor: pointer;
   }
-  .play:hover {
+  .play:hover,
+  :global(.play.dl:hover) {
     filter: brightness(1.1);
   }
-  .play.ghost {
+  .play.ghost,
+  :global(.play.ghost.dl) {
     color: var(--text);
     background: color-mix(in srgb, var(--text) 14%, transparent);
   }
@@ -908,10 +913,12 @@
     stroke-width: 2;
     stroke-linejoin: round;
   }
-  .actions .muted {
+  .actions .muted,
+  .actions :global(.dl + .muted) {
     font-size: 0.85rem;
   }
-  .play svg {
+  .play svg,
+  :global(.play.dl svg) {
     fill: currentColor;
   }
   .play.more svg {
