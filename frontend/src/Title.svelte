@@ -993,7 +993,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  svg {
+  svg,
+  :global(:where(.play.dl) svg) {
     width: 18px;
     height: 18px;
     fill: none;
