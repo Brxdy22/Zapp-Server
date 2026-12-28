@@ -103,6 +103,8 @@ class Sources:
         self.lists: dict = {}  # player key -> (fetched, [sources])
         self.series: dict = {}  # series id -> (fetched, [{account, name, rel}])
         self.eplists: dict = {}  # (series id, account) -> (fetched, {episode id: ext} or None)
+        self.ports: dict = {}  # account id -> local m3u-failover port
+        vod.slot_port = self.ports.get
         vod.choose = self.choose
         vod.fallback = self.fallback
         vod.picked = self._pick
@@ -307,8 +309,8 @@ class Sources:
         m = self.vod.meta.get(key)
         acct = account if account is not None else (m and m[1].get("account"))
         lst = await self.list(key)
-        if acct is None or len(lst) < 2:
-            return False
+        if acct is None or len(lst) < 2 or getattr(self.vod, "stuck", {}).get(acct, 0) > time.time():
+            return False  # a stuck slot is no title failure (Vod.unstick moves it)
         await self._ask_autoswitch()
         others = {s["account"] for s in lst} - self._failed(key) - {acct}
         if others and others <= self._bad(lst) and m is not None and m[1].get("account") == acct:
@@ -345,6 +347,7 @@ class Sources:
         return ({a for a, hit in getattr(self.vod, "refused", {}).items() if now - hit[1] < REFUSED_KEEP}
                 | {k[1] for k, e in getattr(self.vod, "down", {}).items() if e[1] > now}
                 | {a for a, until in getattr(self.vod, "pause5", {}).items() if until > now}
+                | {a for a, until in getattr(self.vod, "stuck", {}).items() if until > now}
                 | {s["account"] for s in lst if s["name"] in names})
 
     async def _busy_accounts(self, lst) -> set:
@@ -480,7 +483,8 @@ class Sources:
                     exts[s["account"]] = hit[1].get(eid) or ""
         return {"sources": [{"account": s["account"], "name": s["name"], "ext": s["ext"] or exts.get(s["account"], ""),
                              "quality": s["quality"], "failed": s["account"] in failed} for s in order],
-                "current": cur, "pick": await self._pick(key), "actual": self._actual(key, cur)}
+                "current": cur, "stuck": getattr(self.vod, "stuck", {}).get(cur, 0) > time.time(),
+                "pick": await self._pick(key), "actual": self._actual(key, cur)}
 
     def _actual(self, key, cur):
         """The account Dispatcharr really streams this title from, when it is not the one Zapp asked for."""
@@ -515,7 +519,16 @@ class Sources:
                 continue
             # VOD comes from Xtream Codes accounts only (Dispatcharr imports no VOD from plain M3U)
             if a.get("id") and a.get("server_url"):
-                self.hosts[a["id"]] = (urlsplit(str(a["server_url"])).hostname or "").lower()
+                u = urlsplit(str(a["server_url"]))
+                self.hosts[a["id"]] = (u.hostname or "").lower()
+                try:
+                    local = u.port if self.hosts[a["id"]] in ("127.0.0.1", "localhost") else None
+                except ValueError:
+                    local = None
+                if local:
+                    self.ports[a["id"]] = local
+                else:
+                    self.ports.pop(a["id"], None)
             if a.get("id"):
                 self.limits[a["id"]] = _slots(a)
                 for p in a.get("profiles") or ():

@@ -111,7 +111,7 @@ class UpDown(unittest.TestCase):
 
     def test_old_hold_starts_over(self):
         v = zvod.Vod.__new__(zvod.Vod)
-        v.down = {}
+        v.down, v.stuck = {}, {}
         v.meta = {5: ({}, {"account": 1})}
         v.note_down(5, 1, 500, now=1000)
         v.note_down(5, 1, 500, now=1003)

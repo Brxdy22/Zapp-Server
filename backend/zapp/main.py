@@ -57,7 +57,8 @@ from .dwatch import DWatch
 from .backstop import Backstop, is404
 from .tmdb import IMG_CC, Tmdb
 from . import vod as zvodmod
-from .vod import BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SourceBusy, SourceMoved, UpstreamDown, Vod, ok_viewer
+from .vod import (BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SlotStuck, SourceBusy, SourceMoved, UpstreamDown, Vod,
+                  ok_viewer)
 
 _log = logging.getLogger("zapp")
 
@@ -1876,6 +1877,8 @@ def _held(e, hint=None):
     w = max(1, int(-(-e.wait // 1)))  # whole seconds, rounded up
     return JSONResponse({"error": "provider error", "reason": "upstream", "status": e.status, "retry": w,
                          "tries": e.fails, "code": "provider_down", "message": PROVIDER_DOWN,
+                         **({"stuck": True, "message": "Provider slot stuck, retry in a minute"}
+                            if isinstance(e, SlotStuck) else {}),
                          **({"hint": hint} if hint else {})}, status_code=502,
                         headers={"Cache-Control": "no-store", "Retry-After": str(w)})
 

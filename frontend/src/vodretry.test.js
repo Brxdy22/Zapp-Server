@@ -195,3 +195,9 @@ test('1.3.3.3-dev3 VodPlayer: a failed hand pick falls back like Auto, with a no
   const en = JSON.parse(src('./locales/en.json'));
   assert.ok(en.vod.err.nosrc && en.providers.failedNext.includes('{name}'));
 });
+
+test('stuck provider slot: its own message, no retry loop', () => {
+  assert.deepEqual(upOf({ reason: 'upstream', status: 460, retry: 60, stuck: true }), { up: 460, stuck: true });
+  assert.match(src('./VodPlayer.svelte'), /opt\.stuck \? \{ act: 'fail', stuck: true \}/);
+  assert.match(src('./VodPlayer.svelte'), /tt\('vod\.err\.stuck'\)/);
+});

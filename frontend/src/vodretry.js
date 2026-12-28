@@ -30,6 +30,7 @@ export const UP_ROUNDS = 3;
 
 // server answer {reason: 'upstream', status: 5xx, retry: s} -> {up: status, wait: ms}, else {}
 export function upOf(d) {
+  if (d?.reason === 'upstream' && d.stuck) return { up: d.status, stuck: true };
   if (!d || d.reason !== 'upstream' || !(d.status >= 500)) return {};
   return { up: d.status, wait: Math.min(60, Math.max(0, +d.retry || 0)) * 1000 };
 }

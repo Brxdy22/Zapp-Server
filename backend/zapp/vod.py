@@ -97,6 +97,14 @@ OPEN_RETRIES = 2
 OPEN_RETRY_S = 2.0
 
 
+# Provider slot still held (upstream 460 / 458: it counts a connection that is gone). Dispatcharr relays both as a
+# plain 500, so a 500 is checked against m3u-failover's /__status for that account (stuck_slot_seconds, set after
+# 20 s of 460 / 458). Such an account is left alone for STUCK_S s: no quick retry, not a title failure.
+STUCK_CODES = (458, 460)
+STUCK_S = 60
+STUCK_ASK = "http://127.0.0.1:%d/__status"
+
+
 def down_wait(fails: int) -> int:
     return DOWN_STEPS[min(max(fails, 1), len(DOWN_STEPS)) - 1]
 
@@ -107,6 +115,13 @@ class UpstreamDown(Exception):
     def __init__(self, status: int, wait: float, fails: int):
         super().__init__(f"upstream {status}, held {wait:.0f} s")
         self.status, self.wait, self.fails = status, wait, fails
+
+
+class SlotStuck(UpstreamDown):
+    """The title's account has a stuck provider slot and no other source can take over."""
+
+    def __init__(self, wait: float):
+        super().__init__(460, wait, 1)
 
 
 SEG_WAIT = 40  # max wait for one segment (cold start incl. upstream open)
@@ -697,6 +712,8 @@ class Vod:
         self.moved: dict = {}  # dev131: (key, viewer id) -> when its session moved to a faster source
         self.guard = None  # dev106: set by main: dvrslots.Guard (vod_blocker: a slot held for a starting recording)
         self.closed_at: dict = {}  # account -> last session close (GAP)
+        self.stuck: dict = {}  # account -> slot stuck until
+        self.slot_port = None  # account -> its m3u-failover port (sources.py)
         self.down: dict = {}  # (title, account) -> [5xx in a row, held until, last status]
         self.lists: dict[str, tuple[float, object]] = {}
         self.lock = asyncio.Lock()
@@ -1055,14 +1072,67 @@ class Vod:
 
     def held(self, mid, now: float | None = None):
         """UpstreamDown while the title's current source is held, else None. A dict lookup (empty: nothing)."""
-        if not self.down:
+        if not self.down and not self.stuck:
             return None
         hit = self.meta.get(mid)
-        e = self.down.get((mid, hit[1].get("account") if hit else None))
+        a = hit[1].get("account") if hit else None
         now = time.time() if now is None else now
+        if self.stuck.get(a, 0) > now:
+            return SlotStuck(self.stuck[a] - now)
+        e = self.down.get((mid, a))
         if e is None or e[1] <= now:
             return None
         return UpstreamDown(e[2], e[1] - now, e[0])
+
+    # ---------- stuck provider slot ----------
+    def is_stuck(self, account) -> bool:
+        return self.stuck.get(account, 0) > time.time()
+
+    async def _slot_stuck(self, account, status: int) -> bool:
+        if account is None:
+            return False
+        if status in STUCK_CODES or self.is_stuck(account):
+            return True
+        port = self.slot_port(account) if status == 500 and self.slot_port else None
+        if not port:
+            return False
+        try:
+            async with httpx.AsyncClient(timeout=1, trust_env=False) as c:
+                return (await c.get(STUCK_ASK % port)).json()["stuck_slot_seconds"] > 0
+        except Exception:
+            return False
+
+    def note_stuck(self, mid, account):
+        if not self.is_stuck(account):
+            log.warning("%s: source %s: provider slot stuck, left alone for %d s", mid, account, STUCK_S)
+            self.note_health(account, "refused", "provider slot stuck")
+        self.stuck[account] = time.time() + STUCK_S
+        self.down.pop((mid, account), None)
+
+    async def unstick(self, mid) -> bool:
+        """The title's account is stuck: move it to another usable source. False: none (or nothing stuck)."""
+        m = self.meta.get(mid)
+        a = m[1].get("account") if m else None
+        if not self.is_stuck(a) or self.reroute is None:
+            return False
+        now = time.time()
+        avoid = {b for d in (self.stuck, self.pause5) for b, until in d.items() if until > now}
+        try:
+            new = await self.reroute(mid, avoid)
+        except Exception as e:
+            log.debug("%s: no other source: %r", mid, e)
+            return False
+        if self.meta.get(mid) is not m:
+            return True  # moved meanwhile
+        b = new.get("account") if new else None
+        if b is None or b in avoid or self.full(b):
+            self.meta[mid] = m
+            return False
+        log.info("%s: source %s slot stuck, switching to %s", mid, a, b)
+        self.mark_moved(mid, a)
+        await self.forget(mid, a)
+        self.meta[mid] = (m[0], new)
+        return True
 
     def note_health(self, account, state: str, error: str = ""):
         """Settings > account health (memory only). error: a short fixed text, never an exception or a URL."""
@@ -1084,7 +1154,7 @@ class Vod:
         opened meanwhile (never cut that one off)."""
         r = await src.open(rng)
         for _ in range(OPEN_RETRIES):
-            if r is None or r.status_code != 500:
+            if r is None or r.status_code != 500 or await self._slot_stuck(src.actual or src.account, 500):
                 break
             await src.done(r)
             opens = src.opens
@@ -1117,6 +1187,13 @@ class Vod:
                 self.slow_mark(mid, src.account)  # the next start of this title tries another source first
             return
         t = asyncio.get_running_loop().create_task(self._slow_go(mid, src, why, report))
+        _TASKS.add(t)
+        t.add_done_callback(_TASKS.discard)
+
+    def _stuck_hit(self, mid, src):
+        """A play got a stuck slot: note it and move off the byte path (a task)."""
+        self.note_stuck(mid, src.actual or src.account)
+        t = asyncio.get_running_loop().create_task(self.unstick(mid))
         _TASKS.add(t)
         t.add_done_callback(_TASKS.discard)
 
@@ -1198,7 +1275,7 @@ class Vod:
         viewer=True (browser direct play) counts as client activity."""
         if viewer and self.moved and self.was_moved(mid, v):
             return 409, {}, None  # dev131: moved to a faster source: the player re-sources at the same spot
-        if self.down and self.held(mid) is not None:
+        if (self.down or self.stuck) and self.held(mid) is not None:
             if viewer:
                 self.touch(mid, v)
             return 502, {}, None  # held after a 5xx: never open the failing upstream again inside the hold
@@ -1217,6 +1294,9 @@ class Vod:
             st = r.status_code
             await src.done(r)
             log.info("%s: upstream %s", src.name, st)
+            if await self._slot_stuck(src.actual or src.account, st):
+                self._stuck_hit(mid, src)
+                return 502, {}, None
             if st not in (404, 416):
                 self.note_health(src.actual or src.account, "refused", f"upstream {st}")
             self._note_refused(src.actual or src.account, st)
@@ -1269,6 +1349,9 @@ class Vod:
                             break
                         if nr.status_code not in (200, 206):
                             await src.done(nr)
+                            if await self._slot_stuck(src.actual or src.account, nr.status_code):
+                                self._stuck_hit(mid, src)
+                                break
                             self._note_refused(src.actual or src.account, nr.status_code)
                             if 500 <= nr.status_code < 600 and nr.status_code not in BUSY:
                                 self.note_down(mid, src.account, nr.status_code)
@@ -1351,6 +1434,8 @@ class Vod:
             else:
                 self.unwarm("another title plays")
         self.touch(mid, v)
+        if self.stuck:
+            await self.unstick(mid)
         await self.room(mid, v)  # a full account: another source for this new play (or SourceBusy)
         if not refresh:
             hit = await self._hit(mid)
@@ -1374,12 +1459,20 @@ class Vod:
                     res = await (self._probe(mid, v) if v else self._probe(mid))
                     break
                 except Exception:
-                    if self.gen.get(mid, 0) != run[0]:
+                    if self.gen.get(mid, 0) != run[0] and not self.is_stuck(acct):
                         raise  # stopped by a source change: not this source's fault, nothing to mark
                     src = self.sources.get(self._sk(mid, v))
                     wk = self.warming
                     if warm and (wk is None or wk["mid"] != mid or not wk["claimed"]):
                         raise  # dev136: a pre-warm alone never moves the title to another source (the play decides)
+                    used = src.actual if src and src.actual is not None else acct
+                    if self.is_stuck(used):  # no title failure: another source, else say so
+                        await self.unstick(mid)
+                        cur = self.meta.get(mid)
+                        if i < 3 and cur and not self.is_stuck(cur[1].get("account")):
+                            run[0] = self.gen.get(mid, 0)
+                            continue
+                        raise SlotStuck(self.stuck[used] - time.time())
                     self.note_health(acct, "refused", "would not start")
                     if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
                         if (src and src.status in BUSY and acct is not None and self.picked
@@ -1593,8 +1686,10 @@ class Vod:
     async def hls_start(self, mid, mode: str, info: dict, k: int = 0, audio: int = 0, v: str = "",
                         ac: str = "aac") -> HlsJob:
         """Job for mode at segment k: reuse the running one when k is close."""
+        if self.stuck:
+            await self.unstick(mid)
         sk = self._sk(mid, v)
-        if self.down:
+        if self.down or self.stuck:
             j = self.jobs.get(sk)
             held = None if j is not None and j.running else self.held(mid)
             if held is not None:

@@ -586,8 +586,10 @@
       const st = await sm.cached(base, true).catch(() => null);
       if (my !== token) return;
       if (st && st.current != null && st.current !== info.acct) return srcMoved();
+      if (st?.stuck) opt = { stuck: true };
     }
-    let d = rt.next(kind, opt);
+    // provider slot stuck and no other source (the server says so): no retry loop, Retry after a minute
+    let d = opt.stuck ? { act: 'fail', stuck: true } : rt.next(kind, opt);
     if (d.act === 'source') {
       status = tt('vod.retrying');
       buffering = false;
@@ -600,7 +602,7 @@
     retrying = false; // hard error: say it at once, no loop
     status = '';
     buffering = false;
-    error = d.up ? tt('vod.err.provider', { status: d.up }) : d.nosrc ? tt('vod.err.nosrc') : msg || tt('vod.err.generic');
+    error = d.stuck ? tt('vod.err.stuck') : d.up ? tt('vod.err.provider', { status: d.up }) : d.nosrc ? tt('vod.err.nosrc') : msg || tt('vod.err.generic');
     errDetail = detail;
   }
   // JSON body of a failed hls.js load (its XHR; segments load as arraybuffer, where responseText throws)
