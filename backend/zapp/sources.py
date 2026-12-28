@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from .reqbody import capped
+from . import vod as zvod
 from .vod import REFUSED_KEEP
 
 log = logging.getLogger("zapp.sources")
@@ -98,6 +99,7 @@ class Sources:
         self.failed: dict = {}  # player key -> {account: failed at}
         self.slowed: dict = {}  # dev131: player key -> {account: too slow at} (memory only, SLOW_TTL)
         self.hops: dict = {}  # player key -> [times of mid-play slow moves]
+        self.asw = (0.0, frozenset())  # (asked at, account names AutoSwitch knows are refusing / blocked)
         self.lists: dict = {}  # player key -> (fetched, [sources])
         self.series: dict = {}  # series id -> (fetched, [{account, name, rel}])
         self.eplists: dict = {}  # (series id, account) -> (fetched, {episode id: ext} or None)
@@ -257,7 +259,7 @@ class Sources:
             ranked = [s for s in ranked if s["account"] == pick] + [s for s in ranked if s["account"] != pick]
         cands = [s for s in ranked if s["account"] not in failed]
         # played last: slow for this title (a hand pick too); refused / held elsewhere (not the hand pick)
-        late = slow | (self._bad() - {pick})
+        late = slow | (self._bad(lst) - {pick})
         cands = [s for s in cands if s["account"] not in late] + [s for s in cands if s["account"] in late]
         if not cands:  # dev132: every source failed before: a fresh start at the top of the order (never a full
             cands = [s for s in ranked if s["account"] not in avoid]  # one); reroute() never moves to these
@@ -300,12 +302,17 @@ class Sources:
 
     async def fallback(self, key, account=None) -> bool:
         """Mark the source that plays key (or `account`) failed and forget the title's stream + choice.
-        True if another source is left to try. A report for a source that no longer plays (the player
+        True if another source is left to try. Every other one known refusing (_bad): nothing changes. A report for a source that no longer plays (the player
         switched away meanwhile) only marks it: the stream and probe of the new source stay."""
         m = self.vod.meta.get(key)
         acct = account if account is not None else (m and m[1].get("account"))
         lst = await self.list(key)
         if acct is None or len(lst) < 2:
+            return False
+        await self._ask_autoswitch()
+        others = {s["account"] for s in lst} - self._failed(key) - {acct}
+        if others and others <= self._bad(lst) and m is not None and m[1].get("account") == acct:
+            log.info("%s: source %s failed, no other source usable: staying", key, acct)
             return False
         self.failed.setdefault(key, {})[acct] = time.time()
         left = [s for s in lst if s["account"] not in self._failed(key)]
@@ -314,11 +321,31 @@ class Sources:
             await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
 
-    def _bad(self) -> set:
-        """Accounts Zapp knows will not serve now: refused upstream lately, or held after a 5xx."""
+    async def _ask_autoswitch(self):
+        """Refresh the accounts AutoSwitch knows are refusing (ASK_TTL cache, failures too). No AutoSwitch,
+        slow or odd answer: none (fail-open)."""
         now = time.time()
+        if now - self.asw[0] < zvod.ASK_TTL:
+            return
+        names = frozenset()
+        self.asw = (now, self.asw[1])  # concurrent callers use the last answer
+        try:
+            async with zvod.httpx.AsyncClient(timeout=zvod.ASK_TIMEOUT, trust_env=False) as c:
+                got = (await c.get(zvod.AUTOSWITCH_ACCOUNTS_URL)).json()["refused"]
+            names = frozenset(str(n)[:80] for n in got)
+        except Exception as e:
+            log.debug("autoswitch accounts unknown: %r", e)
+        self.asw = (now, names)
+
+    def _bad(self, lst=()) -> set:
+        """Accounts Zapp knows will not serve now: refused upstream lately, held or paused after a 5xx, or (of
+        lst) refusing as far as AutoSwitch knows."""
+        now = time.time()
+        names = self.asw[1] if now - self.asw[0] < zvod.ASK_TTL else ()
         return ({a for a, hit in getattr(self.vod, "refused", {}).items() if now - hit[1] < REFUSED_KEEP}
-                | {k[1] for k, e in getattr(self.vod, "down", {}).items() if e[1] > now})
+                | {k[1] for k, e in getattr(self.vod, "down", {}).items() if e[1] > now}
+                | {a for a, until in getattr(self.vod, "pause5", {}).items() if until > now}
+                | {s["account"] for s in lst if s["name"] in names})
 
     async def _busy_accounts(self, lst) -> set:
         """No free slot: connection limit, or held for a recording about to start."""
@@ -335,7 +362,8 @@ class Sources:
         AutoSwitch. Failed or slow for the title, refused, held or full ones are no alternative."""
         lst = await self.list(key)
         name = next((s["name"] for s in lst if s["account"] == account), None)
-        bad = self._failed(key) | self._slow(key) | self._bad() | await self._busy_accounts(lst)
+        await self._ask_autoswitch()
+        bad = self._failed(key) | self._slow(key) | self._bad(lst) | await self._busy_accounts(lst)
         return name, list(dict.fromkeys(s["name"] for s in lst
                                         if s["account"] != account and s["account"] not in bad))
 
@@ -368,6 +396,7 @@ class Sources:
         lst = await self.list(key)
         if len(lst) < 2:
             return False
+        await self._ask_autoswitch()
         now = time.time()
         hops = [t for t in self.hops.get(key, ()) if now - t <= SLOW_TTL]
         if len(hops) >= SLOW_HOPS:
@@ -379,7 +408,7 @@ class Sources:
         mark = self.slowed.setdefault(key, {})
         had = mark.get(account)
         mark[account] = now
-        avoid = {account} | tried | self._failed(key) | self._bad() | await self._busy_accounts(lst)
+        avoid = {account} | tried | self._failed(key) | self._bad(lst) | await self._busy_accounts(lst)
         new = await self.reroute(key, avoid)
         b = new.get("account") if new else None
         if b is None or b in avoid:

@@ -131,6 +131,12 @@ SLOW_SWITCH = os.environ.get("VOD_SLOW_SWITCH", "1") != "0"
 # which may change the VPN exit once. At most one report per title + source in SLOW_REPORT_S; failures ignored.
 AUTOSWITCH_SLOW_URL = "http://127.0.0.1:9733/vod-slow"
 SLOW_REPORT_S = 120
+# 1.3.3.3-dev4: before moving a title, AutoSwitch is asked which accounts it knows are refusing / blocked here
+# (short timeout, cached, fail-open), and an account that answered 500/502/503 is no switch target for PAUSE_5XX s.
+AUTOSWITCH_ACCOUNTS_URL = "http://127.0.0.1:9733/vod-accounts"
+ASK_TIMEOUT = 1.5
+ASK_TTL = 30
+PAUSE_5XX = 300
 REFUSED = (403, 458, 520)  # upstream refusals AutoSwitch must know about (a new exit would not fix them)
 REFUSED_KEEP = 1800
 MOVED_KEEP = 120  # s a "your source moved" mark waits for that viewer's next request (409 -> player re-sources)
@@ -685,6 +691,7 @@ class Vod:
         self.slow_mark = None  # 1.3.2.5: set by sources.py: (key, account) -> played last at the next start (SLOW_TTL)
         self.slow_posted: dict = {}  # (title, account) -> last report to AutoSwitch
         self.refused: dict = {}  # account -> (status, at) of its last upstream refusal
+        self.pause5: dict = {}  # account -> no switch target until (it answered 500/502/503)
         self.health: dict = {}  # account -> {"ok": at, "state": slow|refused, "error": short text, "at": at}
         self.rates: dict = {}  # dev131: key -> average bytes/s of the file that plays (from its probe)
         self.moved: dict = {}  # dev131: (key, viewer id) -> when its session moved to a faster source
@@ -1143,6 +1150,8 @@ class Vod:
             log.debug("%s: slow report skipped: %r", mid, e)
 
     def _note_refused(self, account, status):
+        if status in (500, 502, 503) and account is not None:
+            self.pause5[account] = time.time() + PAUSE_5XX
         if status in REFUSED and account is not None:
             self.refused[account] = (status, time.time())
             self.note_health(account, "refused", f"upstream {status}")
