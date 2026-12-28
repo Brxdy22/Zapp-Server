@@ -361,6 +361,7 @@
       {:else}
         <p class="muted small">{t('dash.noDisk')}</p>
       {/if}
+      {#await import('./CacheLine.svelte') then M}<M.default />{/await}
     {/snippet}
 
     {#snippet bGpu()}

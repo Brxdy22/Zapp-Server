@@ -1331,6 +1331,9 @@
         aria-valuemax={Math.round(dur)}
         aria-valuenow={Math.round(cur)}
       >
+        {#if full && kind !== 'rec'}
+          {#await import('./CacheBar.svelte') then M}<M.default {kind} {id} show={!idle} />{/await}
+        {/if}
         <div class="fill" style:width={`${pct}%`}></div>
         <div class="knob" style:left={`${pct}%`}></div>
       </div>

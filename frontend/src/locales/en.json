@@ -1389,6 +1389,10 @@
     "final": "Final"
   },
   "dash": {
+    "cacheLine": "VOD cache: {used} of {cap} GB, {files} files, {free} GB free on disk",
+    "cacheClear": "Clear VOD cache",
+    "cacheSure": "Press again to delete",
+    "cacheNo": "Admin only",
     "tabCatalog": "Catalog",
     "tabServer": "Server",
     "ago": "{d} ago",
@@ -1771,6 +1775,15 @@
     "viewAll": "View all"
   },
   "title": {
+    "dlSave": "Download",
+    "dlQueued": "Download queued",
+    "dlPct": "Downloading {n}%",
+    "dlReady": "Downloaded",
+    "dlFailed": "Download failed",
+    "dlRetry": "Retry download",
+    "dlRemove": "Remove download",
+    "dlRow": "Downloads",
+    "dlError": "Could not change the download",
     "trailer": "Trailer",
     "trailerTip": "Play the trailer here, with sound",
     "trailerStop": "Stop trailer",

@@ -360,6 +360,11 @@ class Source:
             except Exception as e:  # upstream already closed
                 log.debug("upstream close: %r", e)
 
+    async def drop_upstream(self):
+        """Before an ffmpeg restart. Never the VOD cache's read-ahead: ffmpeg does not read upstream then."""
+        if self.entry is None or self.entry.fetcher is None:
+            await self._drop_cur()
+
     async def open(self, rng: str | None):
         """Open upstream (closing any open response first). Returns the
         response (caller hands it back via done()) or None when stopped."""
@@ -1765,7 +1770,7 @@ class Vod:
                          job.start, job.produced(), "same mode" if (job.mode, job.audio, job.ac) == (mode, audio, ac)
                          else f"now {mode} audio #{audio} {ac}")  # dev132 (audio check): every job restart
                 self.jobs.pop(sk, None)
-                await src._drop_cur()  # upstream first
+                await src.drop_upstream()  # upstream first
                 await job.stop()
             else:
                 self._room_for_job(sk, mode)  # again under the lock (two new plays at once)
@@ -1836,7 +1841,7 @@ class Vod:
             new.retried = True
             new.req = job.req
             job.next = new  # other waiters follow it (they wait while the old one stops)
-            await job.src._drop_cur()  # upstream first
+            await job.src.drop_upstream()  # upstream first
             await job.stop()
             self.jobs[job.sk] = new
             await new.run()

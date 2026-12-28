@@ -62,6 +62,18 @@ class Queue(unittest.TestCase):
             self.assertEqual(e.read(0, SIZE), DATA)
         run(f)
 
+    def test_playing_the_title_being_downloaded(self):
+        async def f(v, up, store):
+            up.delay = 0.02
+            d = queue(v)
+            d.add(5, "movie", 5, "Movie 5")
+            await d.tick()
+            await until(lambda: d.run is not None and d.run.got > 100)
+            self.assertEqual((await get(v))[2], DATA)
+            self.assertIsNone(d.run)
+            self.assertEqual(d.jobs["5"]["state"], "queued")
+        run(f)
+
     def test_waits_while_the_account_is_used(self):
         async def f(v, up, store):
             d = queue(v)

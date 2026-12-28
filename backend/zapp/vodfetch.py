@@ -77,6 +77,7 @@ class Fetcher:
         self.got = 0  # bytes written
         self.jumps: list = []
         self.jumped = 0.0
+        self.target = None  # where the last jump is to
         self.touched = 0.0
         e = entry
         e.fetcher = self
@@ -111,6 +112,9 @@ class Fetcher:
 
     def _next(self):
         """Where to (re)open: the newest waiting reader, else the first hole after the player, else any."""
+        t, self.target = self.target, None
+        if t is not None and self.e.end(t) == t:
+            return t
         w = self._waiting()
         if w:
             return max(w, key=lambda x: x.since).pos
@@ -268,12 +272,12 @@ class Fetcher:
             if r is not None:
                 await self.src.done(r)
             e.used = time.time()
+            self.notify()
             try:
-                e.save(sync=True)
+                await e.flush()
             except OSError:
                 pass
             e.release()
-            self.notify()
             if self.reason == "complete" and self.src is not None and not self.src.closed:
                 self.src.rider = True  # the file is here: the provider slot goes back
                 if self.src.account is not None:
@@ -352,7 +356,8 @@ class Fetcher:
                 await e.flush()
             if pos >= e.total:
                 return "end"
-            if self._jump() is not None:
+            self.target = self._jump()
+            if self.target is not None:
                 return "jump"
 
 
@@ -391,21 +396,27 @@ class VodCache:
     async def serve(self, vod, mid, rel, rng, viewer: bool, v: str):
         """The answer from disk (with the fetcher filling it), or None: go to the upstream."""
         e = self.entry(rel, mid)
+        d = self.downloads
+        if d is not None and d.cur is not None and d.cur[1].account == rel.get("account") \
+                and not (e is not None and e.complete):
+            await d.preempt("a title plays")  # also for a session that was already open
         if e is None:
             return None
         sp = span(rng, e.total)
         if sp is None:
             return 416, {}, None
         a = sp[0]
-        f = e.fetcher
+        src = await vod.source(mid, v) if viewer else vod.session(mid, v)
+        if src is None:
+            return 410, {}, None
+        if e.dead:
+            return None
+        f = e.fetcher  # after the await: opening a session may have stopped a download's
         missing = e.end(a) == a
         if missing and f is None:
             return None  # opened there as usual, then adopted
         if missing and f.failing:
             return 502, {}, None
-        src = await vod.source(mid, v) if viewer else vod.session(mid, v)
-        if src is None:
-            return 410, {}, None
         src.entry = e
         e.used = time.time()
         if f is not None:

@@ -181,6 +181,7 @@
     {#if cont.length}
       <section><Shelf items={cont} title={ROWS.continue} all="#/myzapp/continue" /></section>
     {/if}
+    {#await import('./Downloads.svelte') then M}<M.default />{/await}
     <section><Shelf id="later" title={ROWS.later} all="#/myzapp/later" hideEmpty oncount={(n) => (laterN = n)} /></section>
     <section><Shelf id="liked" title={ROWS.liked} all="#/myzapp/liked" hideEmpty oncount={(n) => (likedN = n)} /></section>
 

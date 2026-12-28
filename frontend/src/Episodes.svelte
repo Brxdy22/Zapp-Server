@@ -11,6 +11,10 @@
   import { t } from './i18n.svelte.js';
   import { TV } from './tv.js';
   import { canExt, extItem } from './extplayer.js';
+  import { DL, dlItems, watchDl, dlPress, dlLabel } from './dl.svelte.js';
+  import { find } from './dl.js';
+
+  $effect(() => watchDl());
 
   let { sid, seasons, pick = null, playing = null } = $props();
 
@@ -47,7 +51,7 @@
   // TV app (0.4.0+): hold OK on an episode = Play / Open in external player (no menu elsewhere: plain buttons)
   const EXT = TV && canExt();
   function epHold(ev, e) {
-    openActs(ev.currentTarget, [{ label: t('title.play'), run: () => play('episode', e.id) }, ...extItem(t, 'episode', e.id)]);
+    openActs(ev.currentTarget, [{ label: t('title.play'), run: () => play('episode', e.id) }, ...extItem(t, 'episode', e.id), ...dlItems('episode', e.id)]);
   }
 
   // TV: Up from the first episode goes to the picked season tab (the spatial pick would take the tab
@@ -131,6 +135,13 @@
           onclick={() => markWatched([epItem(e)], !done)}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
         </button>
+        {#if DL.enabled}
+          {@const x = find(DL.items, 'episode', e.id)}
+          <button class="wk" class:on={x?.state === 'ready'} aria-label={`${dlLabel(x)}: ${e.title}`} title={dlLabel(x)}
+            onclick={(ev) => dlPress(ev.currentTarget, 'episode', e.id)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14" /></svg>
+          </button>
+        {/if}
       </li>
     {/each}
   </ol>

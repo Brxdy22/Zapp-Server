@@ -2300,8 +2300,18 @@ async def vod_downloads(request):
 
 
 async def vod_download(request):
-    """POST / DELETE /api/vod/{movies|episodes}/<id>/download (a kid: only allowed titles, removes only its own)."""
+    """POST / DELETE /api/vod/{movies|episodes}/<id>/download (a kid: only allowed titles, removes only its own).
+    GET: what of the playing file is on disk, as [from, to] fractions (the seek bar)."""
     d = _downloads(request)
+    if request.method == "GET":
+        ranges = []
+        if d is not None:
+            mid = _key(request)
+            hit = request.app.state.vod.meta.get(mid)
+            e = request.app.state.vod.vcache.entry(hit[1], mid) if hit else None
+            if e is not None:
+                ranges = [[round(a / e.total, 4), round(b / e.total, 4)] for a, b in e.iv]
+        return JSONResponse({"enabled": d is not None, "ranges": ranges}, headers={"Cache-Control": "no-store"})
     if d is None:
         return JSONResponse({"error": "downloads are off"}, status_code=404)
     mid = _key(request)
@@ -2883,8 +2893,8 @@ app = Starlette(
         Route("/api/vod/src/{key}", vod_src),
         Route("/api/vod/downloads", vod_downloads),
         Route("/api/vod/cache", vod_cache, methods=["GET", "DELETE"]),
-        Route("/api/vod/movies/{mid:int}/download", vod_download, methods=["POST", "DELETE"]),
-        Route("/api/vod/episodes/{eid:int}/download", vod_download, methods=["POST", "DELETE"]),
+        Route("/api/vod/movies/{mid:int}/download", vod_download, methods=["GET", "POST", "DELETE"]),
+        Route("/api/vod/episodes/{eid:int}/download", vod_download, methods=["GET", "POST", "DELETE"]),
         Route("/api/vod/resume", vod_resume, methods=["POST"]),
         Route("/api/vod/played", vod_played),
         Route("/api/vod/continue", vod_continue),
@@ -3024,7 +3034,8 @@ class _NoLiveAccess(logging.Filter):
         if p.startswith(("/api/live/", "/api/vod/src/", "/api/stats", "/api/playback", "/api/vod/resume",
                          "/api/vod/played", "/api/vod/continue", "/api/vod/shelf", "/api/vod/collection",
                          "/api/vod/services", "/api/search", "/api/sync", "/api/sports/now",
-                         "/api/helper/jobs", "/api/helper/hello")) or "/hls/" in p:  # 1.1-dev9: helper poll + heartbeat
+                         "/api/helper/jobs", "/api/helper/hello", "/api/vod/downloads")) or "/hls/" in p \
+                or p.endswith("/download"):  # 1.1-dev9: helper poll + heartbeat
             return False
         if "dt=" in p:
             record.args = args[:2] + (_DT_Q.sub(r"\1-", p),) + args[3:]

@@ -459,6 +459,9 @@
             {trShow ? t('title.trailerStop') : t('title.trailer')}
           </button>
         {/if}
+        {#if target}
+          {#await import('./DlButton.svelte') then M}<M.default kind={target.kind} id={target.id} />{/await}
+        {/if}
         {#if !series || eps.length || d}
           <button class="play ghost more" onclick={more} onpointerenter={warmCw} onfocus={warmCw} aria-label={t('watch.more')} title={t('watch.more')} aria-haspopup="menu">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>
