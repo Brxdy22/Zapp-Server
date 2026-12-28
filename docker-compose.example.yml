@@ -22,6 +22,8 @@ services:
       # LOGIN: "on"
       # Optional: TMDB v3 key or v4 read token (title pages, cast, theme search, trailers)
       # TMDB_KEY: "your-tmdb-key"
+      # Optional: VOD disk cache and Download for later (off by default, needs free disk in ./data)
+      # VOD_CACHE: "1"
       # Most live channels held upstream at once (your provider's limit; 0 = no cap)
       # LIVE_MAX_STREAMS: "2"
       # Live rewind window in seconds

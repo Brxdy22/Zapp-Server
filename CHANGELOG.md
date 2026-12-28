@@ -2,6 +2,27 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
+## 1.3.3.3 (2026-12-28)
+
+### Features
+- VOD disk cache (opt-in, off unless `VOD_CACHE=1`): the title being watched is read ahead to disk and played from there, with one upstream connection per file, shared by viewers.
+- Download for later (needs `VOD_CACHE=1`): download a movie or episode from its title page. Downloads run one at a time, stop for any playback or live start, retry on failure, survive restarts, and respect kid profiles. A Downloads row appears in My Zapp.
+- Account health page in Settings (admin, web).
+
+### Improvements
+- A slow or failed movie or episode moves to another usable source at the same spot, including a hand-picked one. `VOD_SLOW_SWITCH=0` turns this off.
+- No move to an account that is refusing or has just returned a server error.
+- A stalled or under-bitrate source can be reported to Gluetun AutoSwitch, which may change the VPN exit once.
+- With the cache on, the seek bar shows what is cached and the Server tab shows used and free space, with a clear button.
+
+### Fixes
+- A one-off upstream server error when opening a title is retried before giving up.
+- A stuck provider slot is left alone for 60 seconds; another source takes over, or the player says so.
+
+### Notes and limits
+- The cache and downloads are off by default. Set `VOD_CACHE=1` to enable. Files live in the data folder: `VOD_CACHE_GB` (60) caps the size, `VOD_CACHE_FREE_GB` (50) is the free space always kept, `VOD_CACHE_DAYS` (3) is the retention.
+- The Android TV app is unchanged (1.5.1).
+
 ## 1.3.3.2 (2026-12-27)
 
 ### Series
