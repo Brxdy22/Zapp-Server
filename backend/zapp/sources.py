@@ -24,6 +24,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from .reqbody import capped
+from .vod import REFUSED_KEEP
 
 log = logging.getLogger("zapp.sources")
 
@@ -313,10 +314,14 @@ class Sources:
         return bool(left)
 
     async def slow_info(self, key, account):
-        """(account name, how many accounts have this title) for Vod's slow report to AutoSwitch."""
+        """(account name, how many accounts can serve this title) for Vod's slow report to AutoSwitch. Another
+        account that failed for the title or was refused upstream lately is no alternative: not counted."""
         lst = await self.list(key)
         name = next((s["name"] for s in lst if s["account"] == account), None)
-        return name, len({s["account"] for s in lst})
+        now = time.time()
+        bad = self._failed(key) | {a for a, hit in getattr(self.vod, "refused", {}).items()
+                                   if now - hit[1] < REFUSED_KEEP}
+        return name, len({s["account"] for s in lst if s["account"] == account or s["account"] not in bad})
 
     def mark_slow(self, key, account):
         """1.3.2.5 (Vod._slow_hit, mid-play move off): remember the slow source for this title only: the next
