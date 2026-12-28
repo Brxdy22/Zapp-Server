@@ -18,7 +18,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.routing import Route
 
-from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows
+from . import auth, config, db, devices, dvr, dvrplay, dvrslots, edge, kids, kidvod, profiles, remap, reports, sports, srcinfo, state, tvapp, tvfetch, tvrows, vodcache
 from . import tvsched
 from . import skipdb
 from . import health as zhealth
@@ -57,6 +57,7 @@ from .dwatch import DWatch
 from .backstop import Backstop, is404
 from .tmdb import IMG_CC, Tmdb
 from . import vod as zvodmod
+from .vodfetch import VodCache
 from .vod import (BUSY, MAX_AUDIO, MODES, SEG, Overloaded, SlotStuck, SourceBusy, SourceMoved, UpstreamDown, Vod,
                   ok_viewer)
 
@@ -2429,6 +2430,8 @@ async def lifespan(app):
                              upstream=12)
     vod_tmp = Path(os.environ.get("VOD_TMP") or cfg.live_tmp.parent / "vod")
     app.state.vod = Vod(app.state.dc, app.state.db, vod_tmp, cfg.port)
+    store = vodcache.from_env(cfg.data_dir)  # VOD_CACHE=1: read-ahead to <data>/vod-cache (off by default)
+    app.state.vod.vcache = VodCache(store) if store else None
     # dev99 recordings: their own VOD pipeline (files from Dispatcharr, no provider) + the in-progress HLS proxy;
     # ffmpeg jobs of both count toward one VOD_MAX_JOBS, segments share the VOD tmpfs
     app.state.recvod = dvrplay.RecVod(app.state.dc, app.state.db, vod_tmp / "rec", cfg.port, app.state.dvr.get)

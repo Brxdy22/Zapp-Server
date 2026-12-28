@@ -349,6 +349,8 @@ class Source:
         self.up_t = 0.0  # dev131: s spent waiting on upstream / bytes in, this measuring window
         self.up_b = 0
         self.slow = False  # dev131: a slow-source switch was asked for (once per session)
+        self.entry = None  # VOD cache: the file this session reads
+        self.rider = False  # ... from disk only: no upstream connection of its own
 
     async def _drop_cur(self):
         r, self.cur = self.cur, None
@@ -411,6 +413,17 @@ class Source:
                 if self.account is not None and a != self.account:
                     log.warning("%s: asked for source %s, Dispatcharr plays %s", self.name, self.account, a)
                 return
+
+    async def park(self):
+        """VOD cache: the whole file is on disk, the provider slot goes back; the session stays."""
+        async with self.lock:
+            await self._drop_cur()
+            sid, self.sid, self.path = self.sid, None, None
+        if sid:
+            try:
+                await self.dc.post("/proxy/vod/stop_client/", json={"client_id": sid}, timeout=3)
+            except Exception as e:
+                log.debug("%s: stop_client skipped: %s", self.name, type(e).__name__)
 
     async def done(self, r):
         if self.cur is r:
@@ -677,6 +690,7 @@ class Vod:
     slow_info = None  # set by sources.py: async (key, account) -> (account name, source count)
     Src = Source  # dev99: the recordings player (dvrplay.RecVod) plays its own source kind through this pipeline
     persist = True  # probe results go to the DB cache (recordings keep theirs in memory: the file can change)
+    vcache = None  # set by main when VOD_CACHE=1: vodfetch.VodCache (never for recordings)
 
     def __init__(self, dc, db, tmp: Path, port: int):
         self.dc = dc
@@ -774,6 +788,7 @@ class Vod:
             m, rel = await self.episodes(int(mid[1:]))
             if self.choose:
                 rel = await self.choose(mid, None, rel)
+            rel = await self._on_disk(mid, rel)
             self.meta[mid] = (m, rel)
             return m, rel
         m = await self.dc.get_json(f"/api/vod/movies/{mid}/")
@@ -787,10 +802,18 @@ class Vod:
                    "exts": sorted({(r.get("container_extension") or "").lower() for r in rels})}
         if self.choose:
             rel = await self.choose(mid, rels or [], rel)
+        rel = await self._on_disk(mid, rel)
         if len(self.meta) > 2000:
             self.meta.clear()
         self.meta[mid] = (m, rel)
         return m, rel
+
+    async def _on_disk(self, mid, rel: dict) -> dict:
+        """A complete cached file of the title wins the source choice (unless another one is picked by hand)."""
+        e = self.vcache.store.complete_for(mid) if self.vcache is not None else None
+        if e is None or (self.picked is not None and await self.picked(mid) not in (None, e.account)):
+            return rel
+        return {**rel, "account": e.account, "stream_id": e.stream_id, "ext": e.ext, "exts": [e.ext] if e.ext else []}
 
     # ---------- sessions ----------
     def _sk(self, mid, v: str = ""):
@@ -817,7 +840,7 @@ class Vod:
         """Open sessions on an account (the one Dispatcharr really plays from, once known)."""
         n = 0
         for k, s in self.sources.items():
-            if k != skip and not s.closed and (s.actual if s.actual is not None else s.account) == account:
+            if k != skip and not s.closed and not s.rider and (s.actual if s.actual is not None else s.account) == account:
                 n += 1
         return n
 
@@ -833,7 +856,7 @@ class Vod:
             return
         _, rel = await self._meta(mid)
         a = rel.get("account")
-        if a is None:
+        if a is None or (self.vcache is not None and self.vcache.complete(rel, mid)):
             return
         rb = await self._rec_hold(a)  # dev106: a slot held for a recording about to start counts as full
         if rb is None and (self.limit is None or not self.full(a)):
@@ -1075,6 +1098,8 @@ class Vod:
         if not self.down and not self.stuck:
             return None
         hit = self.meta.get(mid)
+        if self.vcache is not None and hit and self.vcache.complete(hit[1], mid):
+            return None  # the whole file is on disk: no upstream needed
         a = hit[1].get("account") if hit else None
         now = time.time() if now is None else now
         if self.stuck.get(a, 0) > now:
@@ -1271,6 +1296,24 @@ class Vod:
 
     # ---------- byte proxy (direct play + the local ffmpeg/ffprobe link) ----------
     async def proxy(self, mid, rng: str | None, viewer: bool, v: str = ""):
+        """_proxy, through the disk cache when it is on (not for a title page pre-warm: nothing is watched)."""
+        w = self.warming
+        if self.vcache is None or (w is not None and w["mid"] == mid and not w["claimed"]):
+            return await self._proxy(mid, rng, viewer, v)
+        if viewer and self.moved and self.was_moved(mid, v):
+            return 409, {}, None
+        if not viewer and self.session(mid, v) is None:
+            return 410, {}, None
+        _, rel = await self._meta(mid)
+        async with self.vcache.lock(rel, mid):
+            out = await self.vcache.serve(self, mid, rel, rng, viewer, v)
+            if out is None:
+                return await self._proxy(mid, rng, viewer, v, rel)
+        if viewer:
+            self.touch(mid, v)
+        return out
+
+    async def _proxy(self, mid, rng: str | None, viewer: bool, v: str = "", rel: dict | None = None):
         """(status, headers, body iterator) through the session's one upstream.
         viewer=True (browser direct play) counts as client activity."""
         if viewer and self.moved and self.was_moved(mid, v):
@@ -1287,6 +1330,7 @@ class Vod:
             if src is None:
                 return 410, {}, None
         sk = self._sk(mid, v)
+        src.rider = False  # its own upstream connection again (counts against the account)
         r = await self._open_retry(src, rng)
         if r is None:
             return 410, {}, None
@@ -1306,6 +1350,10 @@ class Vod:
                 self._slow_hit(mid, src, f"upstream {st}")
             return (st if st in (404, 416) else 502), {}, None
         self._up_ok(src)
+        if rel is not None:
+            out = self.vcache.adopt(self, mid, rel, src, r, rng, viewer, v)
+            if out is not None:
+                return out
         h = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
         for k in ("content-length", "content-range"):
             if k in r.headers:
@@ -1811,6 +1859,8 @@ class Vod:
         self.reaper.cancel()
         for mid in list(self.sources) + list(self.jobs):
             await self._stop(mid, "shutdown")
+        if self.vcache is not None:
+            await self.vcache.close()
 
 
 def _read_from(f: Path, offset: int) -> bytes:

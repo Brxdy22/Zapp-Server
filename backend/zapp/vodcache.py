@@ -3,6 +3,7 @@ holds; size cap, free-space floor, retention. Off unless VOD_CACHE=1 (from_env r
 
 <dir>/<hash>.bin (sparse, mode 600) + <hash>.json. Files of different accounts are never spliced: each has its own.
 A file in use (refs) is never deleted; a pinned one (Download for later) only by age or by hand."""
+import asyncio
 import hashlib
 import json
 import logging
@@ -103,6 +104,19 @@ class Entry:
         if sync and self.fd is not None:
             os.fdatasync(self.fd)
         write_json(self.path.with_suffix(".json"), self.meta())
+
+    async def flush(self):
+        """save(sync=True) without holding up the loop: the intervals as of now, the data synced, then written."""
+        if self.dead or self.fd is None:
+            return
+        o = {**self.meta(), "iv": [list(x) for x in self.iv]}
+        fd = os.dup(self.fd)  # the entry may be closed while the thread syncs
+        try:
+            await asyncio.to_thread(os.fdatasync, fd)
+        finally:
+            os.close(fd)
+        if not self.dead:
+            write_json(self.path.with_suffix(".json"), o)
 
     def close(self):
         fd, self.fd = self.fd, None
