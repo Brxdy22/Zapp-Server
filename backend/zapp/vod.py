@@ -122,6 +122,12 @@ SLOW_FRAC = 0.6
 # looks faster (playback is never cut without cause). Slow = logged only; a real failure still moves it through the
 # player retry loop (same source first, then the next). VOD_SLOW_SWITCH=1 brings the old mid-play move back.
 SLOW_SWITCH = os.environ.get("VOD_SLOW_SWITCH", "0") == "1"
+# 1.3.3.3: a stalled / under-bitrate source is also told to Gluetun AutoSwitch (same network namespace, local only),
+# which may change the VPN exit once. At most one report per title + source in SLOW_REPORT_S; failures ignored.
+AUTOSWITCH_SLOW_URL = "http://127.0.0.1:9733/vod-slow"
+SLOW_REPORT_S = 120
+REFUSED = (403, 458, 520)  # upstream refusals AutoSwitch must know about (a new exit would not fix them)
+REFUSED_KEEP = 1800
 MOVED_KEEP = 120  # s a "your source moved" mark waits for that viewer's next request (409 -> player re-sources)
 PROBE_TIMEOUT = 45
 # dev135 quick start: a Matroska source is probed and remuxed / transcoded from the start as a plain stream
@@ -642,6 +648,7 @@ class HlsJob:
 
 
 class Vod:
+    slow_info = None  # set by sources.py: async (key, account) -> (account name, source count)
     Src = Source  # dev99: the recordings player (dvrplay.RecVod) plays its own source kind through this pipeline
     persist = True  # probe results go to the DB cache (recordings keep theirs in memory: the file can change)
 
@@ -671,6 +678,8 @@ class Vod:
         self.same = None  # set by sources.py: (account, account) -> True when both are on one provider server
         self.slowed = None  # dev131: set by sources.py: async (key, account, why) -> True when it moved the title
         self.slow_mark = None  # 1.3.2.5: set by sources.py: (key, account) -> played last at the next start (SLOW_TTL)
+        self.slow_posted: dict = {}  # (title, account) -> last report to AutoSwitch
+        self.refused: dict = {}  # account -> (status, at) of its last upstream refusal
         self.rates: dict = {}  # dev131: key -> average bytes/s of the file that plays (from its probe)
         self.moved: dict = {}  # dev131: (key, viewer id) -> when its session moved to a faster source
         self.guard = None  # dev106: set by main: dvrslots.Guard (vod_blocker: a slot held for a starting recording)
@@ -1053,6 +1062,8 @@ class Vod:
         if src.slow or src.closed or self.slowed is None or src.account is None:
             return
         src.slow = True
+        if not why.startswith("upstream"):  # a refusal is not slowness
+            self._report_slow(mid, src)
         if not SLOW_SWITCH:
             log.info("%s: source %s slow (%s), staying on it (no mid-play switch)", mid, src.account, why)
             if self.slow_mark is not None:
@@ -1061,6 +1072,41 @@ class Vod:
         t = asyncio.get_running_loop().create_task(self._slow_go(mid, src.account, why))
         _TASKS.add(t)
         t.add_done_callback(_TASKS.discard)
+
+    def _report_slow(self, mid, src):
+        """Tell AutoSwitch (a task, never on the byte path); the session may report again after SLOW_REPORT_S."""
+        if self.slow_info is None:
+            return
+        account = src.actual or src.account
+        now = time.time()
+        loop = asyncio.get_running_loop()
+        if not SLOW_SWITCH:  # still slow later: say so again
+            loop.call_later(SLOW_REPORT_S, setattr, src, "slow", False)
+        if now - self.slow_posted.get((mid, account), 0) < SLOW_REPORT_S:
+            return
+        if len(self.slow_posted) > 200:
+            self.slow_posted = {k: t for k, t in self.slow_posted.items() if now - t < SLOW_REPORT_S}
+        self.slow_posted[(mid, account)] = now
+        t = loop.create_task(self._post_slow(mid, account, src.name))
+        _TASKS.add(t)
+        t.add_done_callback(_TASKS.discard)
+
+    async def _post_slow(self, mid, account, title):
+        try:
+            name, count = await self.slow_info(mid, account)
+            body = {"account": name, "title": title, "vod": str(mid), "sources": count}
+            hit = self.refused.get(account)
+            if hit and time.time() - hit[1] < REFUSED_KEEP:
+                body["refused"] = hit[0]
+            # AutoSwitch answers after its speed check and move: wait for it, off every playback path
+            async with httpx.AsyncClient(timeout=45, trust_env=False) as c:
+                await c.post(AUTOSWITCH_SLOW_URL, json=body)
+        except Exception as e:  # no plugin / no listener: playback is unaffected
+            log.debug("%s: slow report skipped: %r", mid, e)
+
+    def _note_refused(self, account, status):
+        if status in REFUSED and account is not None:
+            self.refused[account] = (status, time.time())
 
     async def _slow_go(self, mid, account, why):
         try:
@@ -1119,6 +1165,7 @@ class Vod:
             st = r.status_code
             await src.done(r)
             log.info("%s: upstream %s", src.name, st)
+            self._note_refused(src.actual or src.account, st)
             if 500 <= st < 600 and st not in BUSY:
                 self.note_down(mid, src.account, st)
             elif st in BUSY and src.rx:  # dev131: no free slot mid-play (not the first probe): the next source
@@ -1168,6 +1215,7 @@ class Vod:
                             break
                         if nr.status_code not in (200, 206):
                             await src.done(nr)
+                            self._note_refused(src.actual or src.account, nr.status_code)
                             if 500 <= nr.status_code < 600 and nr.status_code not in BUSY:
                                 self.note_down(mid, src.account, nr.status_code)
                             elif nr.status_code in BUSY:  # dev131: the reopen hit the connection limit

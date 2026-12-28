@@ -105,6 +105,7 @@ class Sources:
         vod.reroute = self.reroute
         vod.slowed = self.slow
         vod.slow_mark = self.mark_slow
+        vod.slow_info = self.slow_info
         self.hosts: dict = {}  # account id -> provider server host (from accounts())
         self.limits: dict = {}  # account id -> max streams (0 / missing: no limit known)
         self.p2a: dict = {}  # M3U profile id -> account id (dev96 DVR guard: /proxy/ts/status names profiles)
@@ -310,6 +311,12 @@ class Sources:
         if m is None or m[1].get("account") == acct:
             await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
+
+    async def slow_info(self, key, account):
+        """(account name, how many accounts have this title) for Vod's slow report to AutoSwitch."""
+        lst = await self.list(key)
+        name = next((s["name"] for s in lst if s["account"] == account), None)
+        return name, len({s["account"] for s in lst})
 
     def mark_slow(self, key, account):
         """1.3.2.5 (Vod._slow_hit, mid-play move off): remember the slow source for this title only: the next
