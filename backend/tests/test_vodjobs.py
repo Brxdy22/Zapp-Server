@@ -74,6 +74,21 @@ class Queue(unittest.TestCase):
             self.assertEqual(d.jobs["5"]["state"], "queued")
         run(f)
 
+    def test_cancelled_and_double_preempt_still_frees_the_slot(self):
+        async def f(v, up, store):
+            up.delay = 0.02
+            d = queue(v)
+            d.add(5, "movie", 5, "Movie 5")
+            await d.tick()
+            await until(lambda: d.run is not None and d.run.got > 100)
+            a = asyncio.create_task(d.preempt("one"))
+            await asyncio.sleep(0)
+            a.cancel()
+            await d.preempt("two")
+            e = next(iter(store.entries.values()))
+            self.assertEqual((e.refs, e.fetcher, d.jobs["5"]["state"]), (0, None, "queued"))
+        run(f)
+
     def test_waits_while_the_account_is_used(self):
         async def f(v, up, store):
             d = queue(v)

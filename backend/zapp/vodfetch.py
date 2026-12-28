@@ -85,8 +85,9 @@ class Fetcher:
         src.entry, src.rider = e, False
         self.task = None
 
-    def start(self, r=None, off: int = 0):
-        self.task = asyncio.get_running_loop().create_task(self._run(r, off))
+    def start(self, r=None, off: int = 0, end: int = 0):
+        """r: an answer already open at `off`; end: where it stops (a bounded request), 0 = the file's end."""
+        self.task = asyncio.get_running_loop().create_task(self._run(r, off, end or self.e.total))
 
     def notify(self):
         ev, self.ev = self.ev, asyncio.Event()
@@ -163,7 +164,7 @@ class Fetcher:
         return True
 
     # ---------- the loop ----------
-    async def _run(self, r, off):
+    async def _run(self, r, off, end):
         vod, e = self.vod, self.e
         fails = stalls = 0
         src = None
@@ -175,6 +176,7 @@ class Fetcher:
                     break
                 ov = 0
                 if r is None:
+                    end = e.total
                     off = self._next()
                     if off is None:
                         self.reason = "complete"
@@ -225,7 +227,7 @@ class Fetcher:
                         vod._up_ok(src)
                 self.failing = False
                 before = self.got
-                why = await self._pump(src, r, off, ov)
+                why = await self._pump(src, r, off, ov, end)
                 await src.done(r)
                 r = None
                 if self.got - before > zvod.STALL_OK:
@@ -304,7 +306,7 @@ class Fetcher:
         elif st in zvod.BUSY and self.low():
             vod._slow_hit(self.mid, src, f"upstream {st}")
 
-    async def _pump(self, src, r, off: int, ov: int) -> str:
+    async def _pump(self, src, r, off: int, ov: int, end: int) -> str:
         """Upstream bytes to disk until: end | jump | stall | closed | mismatch."""
         vod, e = self.vod, self.e
         it = r.aiter_raw(zvod.CHUNK)
@@ -320,7 +322,7 @@ class Fetcher:
                 async with asyncio.timeout(zvod.STALL):
                     chunk = await anext(it)
             except StopAsyncIteration:
-                return "end" if pos >= e.total else "stall"
+                return "end" if pos >= end else "stall"
             except TimeoutError:
                 return "stall"
             except (httpx.HTTPError, RuntimeError, OSError):
@@ -381,15 +383,23 @@ class VodCache:
         e = self.entry(rel, mid)
         return e is not None and e.complete
 
+    def no_slot(self, rel: dict, mid) -> bool:
+        """A new player needs no provider connection: the file is here, or a playing session is fetching it."""
+        e = self.entry(rel, mid)
+        if e is None:
+            return False
+        f = e.fetcher
+        return e.complete or (f is not None and not f.bg and not f.done and not f.failing)
+
     def healthy(self, rel: dict, mid) -> bool:
         """The whole file, or a read-ahead with plenty on disk ahead of the player."""
         e = self.entry(rel, mid)
         return e is not None and (e.complete or (e.fetcher is not None and not e.fetcher.low()))
 
-    def _fetch(self, vod, e, src, mid, r=None, off: int = 0) -> Fetcher:
+    def _fetch(self, vod, e, src, mid, r=None, off: int = 0, end: int = 0) -> Fetcher:
         f = Fetcher(self, vod, e, src, mid)
         self.fetchers.add(f)
-        f.start(r, off)
+        f.start(r, off, end)
         f.task.add_done_callback(lambda _: self.fetchers.discard(f))
         return f
 
@@ -448,7 +458,8 @@ class VodCache:
         sp = span(rng, total)
         if sp is None:
             return None
-        self._fetch(vod, e, src, mid, r, first)
+        last = zvod.range_of(rng)[1]
+        self._fetch(vod, e, src, mid, r, first, min(int(last) + 1, total) if last else total)
         return self._answer(vod, mid, e, src, sp, viewer, vod._sk(mid, v))
 
     def _answer(self, vod, mid, e, src, sp, viewer, sk):

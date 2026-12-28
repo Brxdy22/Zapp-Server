@@ -179,6 +179,28 @@ class ReadAhead(unittest.TestCase):
             await body.aclose()
         run(f)
 
+    def test_bounded_first_request_is_not_a_stall(self):
+        async def f(v, up, store):
+            stalls = []
+            v.slowed = lambda *a: None
+            v._stall_slow = lambda *a: stalls.append(1)
+            st, h, out = await get(v, "bytes=0-1")
+            self.assertEqual((st, out), (206, DATA[:2]))
+            await until(lambda: entry(store).complete)
+            self.assertEqual(stalls, [])
+        run(f)
+
+    def test_second_viewer_needs_no_slot(self):
+        async def f(v, up, store):
+            up.delay = 0.02
+            st, h, a = await v.proxy(5, None, True, "web")
+            await anext(a)
+            v.limit = lambda acct: 1
+            await v.room(5, "tv")
+            self.assertEqual((await get(v, viewer="tv"))[2], DATA)
+            await a.aclose()
+        run(f)
+
     def test_two_viewers_one_connection(self):
         async def f(v, up, store):
             up.delay = 0.01

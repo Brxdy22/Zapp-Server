@@ -38,6 +38,7 @@ class Downloads:
         self.checked = 0.0
         self.swept = 0.0
         self.task = None
+        self.tear = None  # the teardown under way: finishes even if its caller is cancelled
         try:
             for j in json.loads(self.path.read_text()):
                 if j["state"] == "downloading":
@@ -120,11 +121,19 @@ class Downloads:
         self.gen += 1
         self.after = time.monotonic() + HOLD_OFF
         cur, f = self.cur, self.run
-        if cur is None:
-            return
-        self.cur = self.run = None
-        job, src = cur
-        log.info("download paused (%s): %s", why, job["name"])
+        if cur is not None:
+            self.cur = self.run = None
+            log.info("download paused (%s): %s", why, cur[0]["name"])
+            self.tear = asyncio.create_task(self._teardown(*cur, f, self.tear))
+        await self._torn()  # a second preempt waits for the slot too
+
+    async def _torn(self):
+        if self.tear is not None and not self.tear.done():
+            await asyncio.shield(self.tear)
+
+    async def _teardown(self, job, src, f, before):
+        if before is not None and not before.done():
+            await before
         if f is not None and f.task is not None:
             f.task.cancel()
             await asyncio.gather(f.task, return_exceptions=True)
@@ -283,7 +292,8 @@ class Downloads:
     async def _finish(self):
         f, (job, src) = self.run, self.cur
         self.run = self.cur = None
-        await src.stop()
+        self.tear = asyncio.create_task(src.stop())
+        await self._torn()
         if src.account is not None:
             self.vod.closed_at[src.account] = time.time()
         if f.reason == "complete" or f.e.complete:

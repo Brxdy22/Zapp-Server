@@ -861,7 +861,7 @@ class Vod:
             return
         _, rel = await self._meta(mid)
         a = rel.get("account")
-        if a is None or (self.vcache is not None and self.vcache.complete(rel, mid)):
+        if a is None or (self.vcache is not None and self.vcache.no_slot(rel, mid)):
             return
         rb = await self._rec_hold(a)  # dev106: a slot held for a recording about to start counts as full
         if rb is None and (self.limit is None or not self.full(a)):
