@@ -6,7 +6,7 @@
 // a minimal Data section with just the two clear buttons.
 // Login off, or status unknown (old server, network error): everything shows; the server still decides.
 
-export const ADMIN_SECTIONS = ['profiles', 'providers', 'epgoff', 'data', 'backup', 'devices', 'dsync', 'reports', 'osubs', 'trakt', 'chprof', 'tvapp', 'helper'];
+export const ADMIN_SECTIONS = ['profiles', 'providers', 'epgoff', 'data', 'backup', 'devices', 'dsync', 'reports', 'health', 'osubs', 'trakt', 'chprof', 'tvapp', 'helper'];
 
 // 1.1.4-dev1 TV barebones: a TV is never an admin in the UI. Its device token gets {"enabled": false, "device": true}
 // from /api/auth/status (which used to read as "login off = admin": admin cards on the TV, then 403 from the server),

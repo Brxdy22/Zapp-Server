@@ -73,15 +73,13 @@ class HandPick(unittest.TestCase):
         s, v, st, tmp, conn = make({"/api/vod/movies/5/providers/": [rel(1), rel(2)]})
         asyncio.run(s.set_pick(5, 2))
         v.meta[5] = ({}, {"account": 2})
-        v.forgot.clear()
-        self.assertFalse(asyncio.run(s.fallback(5, 2)))  # no silent switch
+        self.assertTrue(asyncio.run(s.fallback(5, 2)))
         self.assertEqual(s.pick.get(5), 2)
-        self.assertEqual(s._failed(5), set())
-        self.assertEqual(v.forgot, [])
-        self.assertEqual(asyncio.run(s.choose(5, None, AUTO))["account"], 2)
+        self.assertEqual(s._failed(5), {2})
+        self.assertEqual(asyncio.run(s.choose(5, None, AUTO))["account"], 1)
         conn.close(), tmp.cleanup()
 
-    def test_picked_probe_failure_raises_no_fallback(self):
+    def test_picked_probe_failure_falls_back(self):
         async def f(v, s, opens):
             await s.set_pick(5, 2)
             tried = []
@@ -94,9 +92,12 @@ class HandPick(unittest.TestCase):
             v._probe = probe
             with self.assertRaises(RuntimeError):
                 await v.info(5)
-            self.assertEqual(tried, [2])  # never on to 1
+            self.assertEqual(tried, [2, 1])
             self.assertEqual(s.pick.get(5), 2)
-            self.assertEqual(s._failed(5), set())
+            v.meta[5] = ({}, {"account": 1})
+            self.assertEqual(await s.fell_back(5), "Provider 2")
+            v.meta[5] = ({}, {"account": 2})
+            self.assertIsNone(await s.fell_back(5))
         run(f, [])
 
     def test_auto_probe_failure_still_falls_back(self):

@@ -78,7 +78,7 @@ class Overloaded(Exception):
 
 
 class SourceBusy(Exception):
-    """The picked source has no free slot (an explicit pick: no silent fallback to another source)."""
+    """No source with a free slot for this title."""
 
     def __init__(self, account, rec=None):
         super().__init__(f"source {account} busy")
@@ -90,6 +90,11 @@ class SourceBusy(Exception):
 # inside the hold nothing opens upstream (no ffmpeg restart, no probe): a fast 502 with Retry-After instead.
 DOWN_STEPS = (2, 5, 15, 30)
 DOWN_KEEP = 600  # a hold this old (past its end) is forgotten: the next failure starts the ladder again
+# A 500 on open is often one-off (a provider's intermittent 404 reaches us as Dispatcharr's 500): tried again before
+# it counts toward the hold. Only 500: never a refusal (403 / 458), never a busy answer. Short delay: the native
+# player's read timeout is 8 s.
+OPEN_RETRIES = 2
+OPEN_RETRY_S = 2.0
 
 
 def down_wait(fails: int) -> int:
@@ -118,10 +123,10 @@ SLOW_STALLS = 2
 SLOW_STALL_WIN = 120
 SLOW_WIN = 30
 SLOW_FRAC = 0.6
-# 1.3.2.5: the slow-source move above is OFF by default: a playing VOD never changes provider because another one
-# looks faster (playback is never cut without cause). Slow = logged only; a real failure still moves it through the
-# player retry loop (same source first, then the next). VOD_SLOW_SWITCH=1 brings the old mid-play move back.
-SLOW_SWITCH = os.environ.get("VOD_SLOW_SWITCH", "0") == "1"
+# 1.3.3.3-dev3: the mid-play move is ON again (user decision, reverses 1.3.2.5): a slow playing VOD goes to
+# another usable source at the same spot (sources.py slow(), SLOW_HOPS per title), and AutoSwitch hears of it only
+# when no usable source is left. VOD_SLOW_SWITCH=0 turns the move off (slow sources then only remembered).
+SLOW_SWITCH = os.environ.get("VOD_SLOW_SWITCH", "1") != "0"
 # 1.3.3.3: a stalled / under-bitrate source is also told to Gluetun AutoSwitch (same network namespace, local only),
 # which may change the VPN exit once. At most one report per title + source in SLOW_REPORT_S; failures ignored.
 AUTOSWITCH_SLOW_URL = "http://127.0.0.1:9733/vod-slow"
@@ -680,6 +685,7 @@ class Vod:
         self.slow_mark = None  # 1.3.2.5: set by sources.py: (key, account) -> played last at the next start (SLOW_TTL)
         self.slow_posted: dict = {}  # (title, account) -> last report to AutoSwitch
         self.refused: dict = {}  # account -> (status, at) of its last upstream refusal
+        self.health: dict = {}  # account -> {"ok": at, "state": slow|refused, "error": short text, "at": at}
         self.rates: dict = {}  # dev131: key -> average bytes/s of the file that plays (from its probe)
         self.moved: dict = {}  # dev131: (key, viewer id) -> when its session moved to a faster source
         self.guard = None  # dev106: set by main: dvrslots.Guard (vod_blocker: a slot held for a starting recording)
@@ -797,7 +803,7 @@ class Vod:
 
     async def room(self, mid, v: str = ""):
         """Before a new session: the title's account has a free slot, else move to a source that has one
-        (this title only; nothing running stops). Hand-picked or none free: SourceBusy. In memory, no
+        (this title only; nothing running stops; a hand pick too). None free: SourceBusy. In memory, no
         request unless the account is full."""
         if (self.limit is None and self.guard is None) or self.session(mid, v) is not None:
             return
@@ -808,7 +814,7 @@ class Vod:
         rb = await self._rec_hold(a)  # dev106: a slot held for a recording about to start counts as full
         if rb is None and (self.limit is None or not self.full(a)):
             return
-        if (self.picked and await self.picked(mid) == a) or self.reroute is None:
+        if self.reroute is None:
             raise SourceBusy(a, rb)
         avoid = {b for b in {s.actual if s.actual is not None else s.account for s in self.sources.values()}
                  if b is not None and self.limit is not None and self.full(b)}
@@ -1051,9 +1057,35 @@ class Vod:
             return None
         return UpstreamDown(e[2], e[1] - now, e[0])
 
+    def note_health(self, account, state: str, error: str = ""):
+        """Settings > account health (memory only). error: a short fixed text, never an exception or a URL."""
+        if account is None:
+            return
+        h = self.health.setdefault(account, {})
+        if state == "ok":
+            h["ok"] = time.time()
+        else:
+            h.update(state=state, error=error, at=time.time())
+
     def _up_ok(self, src):
+        self.note_health(src.actual or src.account, "ok")
         if self.down:
             self.down.pop((src.mid, src.account), None)
+
+    async def _open_retry(self, src, rng):
+        """src.open, a 500 tried again OPEN_RETRIES times. None: stopped, or a newer request of this session
+        opened meanwhile (never cut that one off)."""
+        r = await src.open(rng)
+        for _ in range(OPEN_RETRIES):
+            if r is None or r.status_code != 500:
+                break
+            await src.done(r)
+            opens = src.opens
+            await asyncio.sleep(OPEN_RETRY_S)
+            if src.closed or src.opens != opens:
+                return None
+            r = await src.open(rng)
+        return r
 
     # ---------- dev131 slow-source failover ----------
     def _slow_hit(self, mid, src, why: str):
@@ -1062,26 +1094,32 @@ class Vod:
         if src.slow or src.closed or self.slowed is None or src.account is None:
             return
         src.slow = True
-        if not why.startswith("upstream"):  # a refusal is not slowness
-            self._report_slow(mid, src)
+        report = not why.startswith("upstream")  # a refusal is not slowness
+        if report:
+            self.note_health(getattr(src, "actual", None) or src.account, "slow", why)
+        # still slow later: look again
+        try:
+            asyncio.get_running_loop().call_later(SLOW_REPORT_S, setattr, src, "slow", False)
+        except RuntimeError:  # no loop (sync caller): the session keeps its one report
+            pass
         if not SLOW_SWITCH:
+            if report:
+                self._report_slow(mid, src)
             log.info("%s: source %s slow (%s), staying on it (no mid-play switch)", mid, src.account, why)
             if self.slow_mark is not None:
                 self.slow_mark(mid, src.account)  # the next start of this title tries another source first
             return
-        t = asyncio.get_running_loop().create_task(self._slow_go(mid, src.account, why))
+        t = asyncio.get_running_loop().create_task(self._slow_go(mid, src, why, report))
         _TASKS.add(t)
         t.add_done_callback(_TASKS.discard)
 
     def _report_slow(self, mid, src):
-        """Tell AutoSwitch (a task, never on the byte path); the session may report again after SLOW_REPORT_S."""
+        """Tell AutoSwitch (a task, never on the byte path), once per title + source in SLOW_REPORT_S."""
         if self.slow_info is None:
             return
         account = src.actual or src.account
         now = time.time()
         loop = asyncio.get_running_loop()
-        if not SLOW_SWITCH:  # still slow later: say so again
-            loop.call_later(SLOW_REPORT_S, setattr, src, "slow", False)
         if now - self.slow_posted.get((mid, account), 0) < SLOW_REPORT_S:
             return
         if len(self.slow_posted) > 200:
@@ -1093,8 +1131,8 @@ class Vod:
 
     async def _post_slow(self, mid, account, title):
         try:
-            name, count = await self.slow_info(mid, account)
-            body = {"account": name, "title": title, "vod": str(mid), "sources": count}
+            name, others = await self.slow_info(mid, account)
+            body = {"account": name, "title": title, "vod": str(mid), "sources": 1 + len(others), "others": others}
             hit = self.refused.get(account)
             if hit and time.time() - hit[1] < REFUSED_KEEP:
                 body["refused"] = hit[0]
@@ -1107,12 +1145,17 @@ class Vod:
     def _note_refused(self, account, status):
         if status in REFUSED and account is not None:
             self.refused[account] = (status, time.time())
+            self.note_health(account, "refused", f"upstream {status}")
 
-    async def _slow_go(self, mid, account, why):
+    async def _slow_go(self, mid, src, why, report=False):
+        """Another source first; only when none can take over does AutoSwitch hear of it."""
+        moved = False
         try:
-            await self.slowed(mid, account, why)
+            moved = await self.slowed(mid, src.account, why)
         except Exception as e:
             log.debug("%s: slow switch skipped: %r", mid, e)
+        if not moved and report:
+            self._report_slow(mid, src)
 
     def mark_moved(self, mid, account):
         """Before a slow-source switch stops the title's sessions on `account`: each of their viewers gets one
@@ -1158,13 +1201,15 @@ class Vod:
             if src is None:
                 return 410, {}, None
         sk = self._sk(mid, v)
-        r = await src.open(rng)
+        r = await self._open_retry(src, rng)
         if r is None:
             return 410, {}, None
         if r.status_code not in (200, 206):
             st = r.status_code
             await src.done(r)
             log.info("%s: upstream %s", src.name, st)
+            if st not in (404, 416):
+                self.note_health(src.actual or src.account, "refused", f"upstream {st}")
             self._note_refused(src.actual or src.account, st)
             if 500 <= st < 600 and st not in BUSY:
                 self.note_down(mid, src.account, st)
@@ -1210,7 +1255,7 @@ class Vod:
                         again += 1
                         log.info("%s: upstream stalled %d s at byte %d, reopening (%d/%d)", src.name, STALL,
                                  first + sent, again, STALL_REOPENS)
-                        nr = await src.open(f"bytes={first + sent}-{last}")
+                        nr = await self._open_retry(src, f"bytes={first + sent}-{last}")
                         if nr is None:
                             break
                         if nr.status_code not in (200, 206):
@@ -1222,6 +1267,7 @@ class Vod:
                                 log.info("%s: reopen got upstream %s", src.name, nr.status_code)
                                 self._slow_hit(mid, src, f"upstream {nr.status_code}")
                             break
+                        self._up_ok(src)
                         cur, mark = nr, sent
                         it = cur.aiter_raw(CHUNK)
                         continue
@@ -1322,15 +1368,14 @@ class Vod:
                     if self.gen.get(mid, 0) != run[0]:
                         raise  # stopped by a source change: not this source's fault, nothing to mark
                     src = self.sources.get(self._sk(mid, v))
-                    if acct is not None and self.picked and await self.picked(mid) == acct:
-                        if src and src.status in BUSY:
-                            raise SourceBusy(acct)  # picked by hand: say so, never move on silently
-                        log.info("%s: picked source %s failed to probe, no fallback", mid, acct)
-                        raise  # dev132: the player shows the error (never a silent switch away from a pick)
                     wk = self.warming
                     if warm and (wk is None or wk["mid"] != mid or not wk["claimed"]):
                         raise  # dev136: a pre-warm alone never moves the title to another source (the play decides)
+                    self.note_health(acct, "refused", "would not start")
                     if i == 3 or not (self.fallback and await self.fallback(mid, acct)):
+                        if (src and src.status in BUSY and acct is not None and self.picked
+                                and await self.picked(mid) is not None):
+                            raise SourceBusy(acct)
                         raise
                     run[0] = self.gen.get(mid, 0)  # our own fallback moved the generation
                     log.info("%s: probe failed, trying the next source", mid)

@@ -20,10 +20,10 @@ test('srcMoved: note, same spot (reSource), never for a recording or a pick in p
   assert.match(fn, /reSource\(\);/);
 });
 
-test('direct play: a network failure asks which source plays (Auto only) before retrying', () => {
+test('direct play: a network failure asks which source plays (a hand pick too) before retrying', () => {
   const fn = VP.slice(VP.indexOf('async function fail('), VP.indexOf('const jsonOf'));
   assert.match(fn, /kind === 'net' && used === 'direct' && !rec/);
-  assert.match(fn, /st\.pick == null && st\.current != null && st\.current !== info\.acct\) return srcMoved\(\)/);
+  assert.match(fn, /st && st\.current != null && st\.current !== info\.acct\) return srcMoved\(\)/);
 });
 
 test('en: the note text', () => {

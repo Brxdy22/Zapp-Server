@@ -64,18 +64,27 @@ class Report(unittest.TestCase):
     def test_refused_or_failed_other_source_is_not_counted(self):
         async def f(v, s, opens):
             count = lambda: s.slow_info(5, 1)
-            self.assertEqual((await count())[1], 2)
+            self.assertEqual(len((await count())[1]), 1)
             v._note_refused(2, 458)
-            self.assertEqual((await count())[1], 1)
+            self.assertEqual(len((await count())[1]), 0)
             v.refused[2] = (458, zvod.time.time() - zvod.REFUSED_KEEP - 1)  # old: counts again
-            self.assertEqual((await count())[1], 2)
+            self.assertEqual(len((await count())[1]), 1)
             s.failed[5] = {2: zvod.time.time()}
-            self.assertEqual((await count())[1], 1)
+            self.assertEqual(len((await count())[1]), 0)
             s.failed.clear()
             v._note_refused(1, 403)  # the playing account itself always counts (sent as "refused")
-            self.assertEqual((await count())[1], 2)
+            self.assertEqual(len((await count())[1]), 1)
         run(f, [])
 
+
+    def test_slow_held_and_full_others_are_not_counted(self):
+        async def f(v, s, opens):
+            s.slowed[5] = {2: zvod.time.time()}
+            self.assertEqual((await s.slow_info(5, 1))[1], [])
+            s.slowed.clear()
+            v.note_down(9, 2, 520)
+            self.assertEqual((await s.slow_info(5, 1))[1], [])
+        run(f, [])
 
 if __name__ == "__main__":
     unittest.main()

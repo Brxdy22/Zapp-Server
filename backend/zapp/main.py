@@ -1525,6 +1525,14 @@ async def vod_info(request):
         if info is None:
             _log.warning("vod info %s failed: %r", mid, e, exc_info=not _is5xx(e))
             return _down_json(_is5xx(e)) if _is5xx(e) else JSONResponse({"error": "upstream error"}, status_code=502)
+    srcs = getattr(request.app.state, "sources", None)
+    if srcs is not None and srcs.pick:  # a hand pick that another source stands in for: the player says so
+        try:
+            fb = await srcs.fell_back(mid)
+        except Exception:
+            fb = None
+        if fb:
+            info = {**info, "fellBack": fb}
     ep = isinstance(mid, str)
     res = await asyncio.to_thread(request.app.state.playback.resume_of, "episode" if ep else "movie",
                                   int(mid[1:]) if ep else mid, _pid(request))

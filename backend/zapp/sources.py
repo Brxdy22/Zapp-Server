@@ -31,6 +31,8 @@ log = logging.getLogger("zapp.sources")
 EXT_RANK = {"mp4": 0, "m4v": 1, "mkv": 2}
 ORDER_MAX = 50  # account ids kept in providerOrder
 FAIL_TTL = 900  # a failed source is skipped this long for that title
+SLOW_HOLD = 300  # account health: still "slow" this long after, though the stream goes on
+SLOW_HOPS = 2  # mid-play slow moves per title inside SLOW_TTL (no ping-pong)
 SLOW_TTL = 1800  # dev131: a source that was too slow for a title is played last for that title this long
 LIST_TTL = 900
 ACCT_TTL = 600  # account limits (max_streams) re-read in the background this often (dwatch off / idle)
@@ -95,6 +97,7 @@ class Sources:
         self.epsid: dict = {}  # episode key -> series id (pick lookups)
         self.failed: dict = {}  # player key -> {account: failed at}
         self.slowed: dict = {}  # dev131: player key -> {account: too slow at} (memory only, SLOW_TTL)
+        self.hops: dict = {}  # player key -> [times of mid-play slow moves]
         self.lists: dict = {}  # player key -> (fetched, [sources])
         self.series: dict = {}  # series id -> (fetched, [{account, name, rel}])
         self.eplists: dict = {}  # (series id, account) -> (fetched, {episode id: ext} or None)
@@ -253,7 +256,8 @@ class Sources:
         if pick is not None:  # picked first, then the usual order
             ranked = [s for s in ranked if s["account"] == pick] + [s for s in ranked if s["account"] != pick]
         cands = [s for s in ranked if s["account"] not in failed]
-        late = slow - {pick}  # a hand pick is never moved back by a slow mark
+        # played last: slow for this title (a hand pick too); refused / held elsewhere (not the hand pick)
+        late = slow | (self._bad() - {pick})
         cands = [s for s in cands if s["account"] not in late] + [s for s in cands if s["account"] in late]
         if not cands:  # dev132: every source failed before: a fresh start at the top of the order (never a full
             cands = [s for s in ranked if s["account"] not in avoid]  # one); reroute() never moves to these
@@ -303,9 +307,6 @@ class Sources:
         lst = await self.list(key)
         if acct is None or len(lst) < 2:
             return False
-        if await self._pick(key) == acct:  # dev132: a hand pick is never left silently: the player says it failed
-            log.info("%s: picked source %s failed, staying on it (no fallback)", key, acct)
-            return False
         self.failed.setdefault(key, {})[acct] = time.time()
         left = [s for s in lst if s["account"] not in self._failed(key)]
         log.info("%s: source %s failed, %d left", key, acct, len(left))
@@ -313,15 +314,37 @@ class Sources:
             await self.vod.forget(key, acct)  # only sessions on that source (another viewer elsewhere plays on)
         return bool(left)
 
+    def _bad(self) -> set:
+        """Accounts Zapp knows will not serve now: refused upstream lately, or held after a 5xx."""
+        now = time.time()
+        return ({a for a, hit in getattr(self.vod, "refused", {}).items() if now - hit[1] < REFUSED_KEEP}
+                | {k[1] for k, e in getattr(self.vod, "down", {}).items() if e[1] > now})
+
+    async def _busy_accounts(self, lst) -> set:
+        """No free slot: connection limit, or held for a recording about to start."""
+        full, hold = getattr(self.vod, "full", None), getattr(self.vod, "_rec_hold", None)
+        out = set()
+        for s in lst:
+            a = s["account"]
+            if (full is not None and full(a)) or (hold is not None and await hold(a) is not None):
+                out.add(a)
+        return out
+
     async def slow_info(self, key, account):
-        """(account name, how many accounts can serve this title) for Vod's slow report to AutoSwitch. Another
-        account that failed for the title or was refused upstream lately is no alternative: not counted."""
+        """(account name, names of the other accounts that could serve this title now) for Vod's slow report to
+        AutoSwitch. Failed or slow for the title, refused, held or full ones are no alternative."""
         lst = await self.list(key)
         name = next((s["name"] for s in lst if s["account"] == account), None)
-        now = time.time()
-        bad = self._failed(key) | {a for a, hit in getattr(self.vod, "refused", {}).items()
-                                   if now - hit[1] < REFUSED_KEEP}
-        return name, len({s["account"] for s in lst if s["account"] == account or s["account"] not in bad})
+        bad = self._failed(key) | self._slow(key) | self._bad() | await self._busy_accounts(lst)
+        return name, list(dict.fromkeys(s["name"] for s in lst
+                                        if s["account"] != account and s["account"] not in bad))
+
+    async def fell_back(self, key):
+        """Name of the hand-picked source when another one plays instead (the player says so), else None."""
+        pick, m = await self._pick(key), self.vod.meta.get(key)
+        if pick is None or m is None or m[1].get("account") == pick:
+            return None
+        return next((s["name"] for s in await self.list(key) if s["account"] == pick), None)
 
     def mark_slow(self, key, account):
         """1.3.2.5 (Vod._slow_hit, mid-play move off): remember the slow source for this title only: the next
@@ -335,30 +358,31 @@ class Sources:
         self.slowed.setdefault(key, {})[account] = now
 
     async def slow(self, key, account, why="") -> bool:
-        """dev131 (Vod._slow_hit): the source that plays key is too slow, or refused mid-play. Auto only (a
-        hand-picked source is never overridden): mark it slow for this title (SLOW_TTL), move the title to the next
-        source in the usual order that has a free slot (connection limit + recording hold), and stop the sessions
-        on the slow one; their players re-source at the same spot (Vod.mark_moved -> 409). False: nothing moved."""
+        """Vod._slow_hit: the source that plays key is too slow, or refused mid-play (a hand pick too). Mark it slow
+        for this title (SLOW_TTL), move the title to the next usable source (not failed, slow, refused, held or full),
+        and stop the sessions on the slow one; their players re-source at the same spot (Vod.mark_moved -> 409).
+        At most SLOW_HOPS moves per title in SLOW_TTL. False: nothing moved."""
         m = self.vod.meta.get(key)
         if account is None or m is None or m[1].get("account") != account:
             return False  # not what plays now (moved meanwhile)
-        if await self._pick(key) is not None:
-            return False
         lst = await self.list(key)
         if len(lst) < 2:
             return False
         now = time.time()
+        hops = [t for t in self.hops.get(key, ()) if now - t <= SLOW_TTL]
+        if len(hops) >= SLOW_HOPS:
+            log.info("%s: source %s slow (%s), switch limit reached", key, account, why)
+            return False
         if len(self.slowed) > 2000:
             self.slowed = {k: f for k, f in self.slowed.items() if any(now - t <= SLOW_TTL for t in f.values())}
+        tried = self._slow(key)
         mark = self.slowed.setdefault(key, {})
         had = mark.get(account)
         mark[account] = now
-        full = getattr(self.vod, "full", None)
-        avoid = {account} | self._failed(key) | {s["account"] for s in lst if full is not None and full(s["account"])}
+        avoid = {account} | tried | self._failed(key) | self._bad() | await self._busy_accounts(lst)
         new = await self.reroute(key, avoid)
         b = new.get("account") if new else None
-        hold = getattr(self.vod, "_rec_hold", None)
-        if b is None or b in avoid or (hold is not None and await hold(b) is not None):
+        if b is None or b in avoid:
             if had is None:
                 mark.pop(account, None)  # no faster source to go to: not a penalty
             else:
@@ -368,6 +392,9 @@ class Sources:
         if self.vod.meta.get(key) is not m:
             return False  # moved meanwhile (a pick, a fallback)
         log.info("%s: source %s slow (%s), switching to %s", key, account, why, b)
+        if len(self.hops) > 2000:
+            self.hops.clear()
+        self.hops[key] = hops + [now]
         self.vod.mark_moved(key, account)
         await self.vod.forget(key, account)
         self.vod.meta[key] = (m[0], new)  # the one checked for a free slot just now
@@ -394,6 +421,7 @@ class Sources:
             self.pick[pk] = account
         self.failed.pop(key, None)  # a manual choice retries everything
         self.slowed.pop(key, None)
+        self.hops.pop(key, None)
         if not self.hosts:  # same-provider slot hold (Vod GAP): one accounts read, never in the way
             try:
                 await asyncio.wait_for(self.accounts(), 3)
@@ -541,6 +569,36 @@ async def accounts_route(request):
                         headers={"Cache-Control": "no-store"})
 
 
+def health_rows(provs, vod, now=None) -> list:
+    """Settings > account health: [{name, state ok|slow|refused|unknown, error, errorAt, okAt}]. Memory only."""
+    now = time.time() if now is None else now
+    seen = {}  # account -> last byte of an open session
+    for s in getattr(vod, "sources", {}).values():
+        a = s.actual if getattr(s, "actual", None) is not None else s.account
+        seen[a] = max(seen.get(a, 0), getattr(s, "rx_at", 0) or 0)
+    rows = []
+    for p in provs:
+        h = vod.health.get(p["id"], {})
+        ok, at = max(h.get("ok", 0), seen.get(p["id"], 0)), h.get("at", 0)
+        if at and now - at < REFUSED_KEEP and (at >= ok or h.get("state") == "slow" and now - at < SLOW_HOLD):
+            state = h["state"]
+        else:
+            state = "ok" if ok else "unknown"
+        rows.append({"name": p["name"], "state": state, "error": h.get("error", ""), "errorAt": int(at),
+                     "okAt": int(ok)})
+    return rows
+
+
+async def health_route(request):
+    from .reports import admin  # late: reports is a route module of its own
+    if not admin(request):
+        return JSONResponse({"error": "admin only"}, status_code=403)
+    src = request.app.state.sources
+    return JSONResponse({"accounts": health_rows(await src.accounts(), src.vod), "now": int(time.time())},
+                        headers={"Cache-Control": "no-store"})
+
+
 ROUTES = (("/api/vod/providers", accounts_route, ["GET"]),
+          ("/api/vod/health", health_route, ["GET"]),
           ("/api/vod/movies/{mid:int}/sources", sources_route, ["GET", "POST"]),
           ("/api/vod/episodes/{eid:int}/sources", sources_route, ["GET", "POST"]))

@@ -1,7 +1,7 @@
 """Slow-source failover (0.6-dev131): a VOD session whose source stalls again and again, streams well under the
 file's bitrate, or answers BUSY (429) mid-play moves (Auto only) to the next source with a free slot; the slow one
 is played last for that title SLOW_TTL; the viewer's next play / segment request gets one 409 (moved) so the player
-re-sources at the same spot. A hand-picked source is never overridden. No network."""
+re-sources at the same spot. A hand-picked source moves too (1.3.3.3-dev3). No network."""
 import asyncio
 import unittest
 
@@ -14,7 +14,7 @@ from test_vodstall78 import R, drain
 _SW = zvod.SLOW_SWITCH
 
 
-def setUpModule():  # 1.3.2.5: the mid-play slow move is off by default (VOD_SLOW_SWITCH=1); these test the old path
+def setUpModule():  # the mid-play slow move is on unless VOD_SLOW_SWITCH=0
     zvod.SLOW_SWITCH = True
 
 
@@ -94,15 +94,31 @@ class Stalls(unittest.TestCase):
             self.assertFalse(s.slowed.get(5))
         run(f, [R([b"a"], hang=True), R([b"b"])])
 
-    def test_hand_pick_never_overridden(self):
+    def test_hand_pick_moves_too(self):
         async def f(v, s, opens):
             s.pick[5] = 1
             st, h, body = await v.proxy(5, "bytes=0-", True, "web")
             await drain(body)
             await settle()
-            self.assertEqual(acct(v), 1)
-            self.assertFalse(s.slowed.get(5))
-            self.assertFalse(v.moved)
+            self.assertEqual(acct(v), 2)
+            self.assertEqual(s.pick[5], 1)  # remembered
+            self.assertTrue(v.moved)
+        run(f, [R([b"a"], hang=True), R(hang=True), R(hang=True), R(hang=True)])
+
+    def test_switch_limit_and_no_refused_target(self):
+        async def f(v, s, opens):
+            await v.source(5, "web")
+            s.hops[5] = [zsrc.time.time()] * zsrc.SLOW_HOPS
+            self.assertFalse(await s.slow(5, 1, "t"))
+            s.hops.clear()
+            v._note_refused(2, 458)
+            self.assertFalse(await s.slow(5, 1, "t"))
+            v.refused.clear()
+            v.note_down(9, 2, 520)  # held for another title
+            self.assertFalse(await s.slow(5, 1, "t"))
+            v.down.clear()
+            self.assertTrue(await s.slow(5, 1, "t"))
+            self.assertFalse(await s.slow(5, 2, "t"))  # never back to the slow one
         run(f, [])
 
     def test_next_source_full_no_move_no_penalty(self):
@@ -226,18 +242,19 @@ class SlowMemory(unittest.TestCase):
             self.assertEqual(new["account"], 2)
         run(f, [])
 
-    def test_hand_pick_beats_slow_mark(self):
+    def test_slow_mark_beats_hand_pick(self):
         async def f(v, s, opens):
             await v.source(5, "web")
             s.pick[await s._pkey(5)] = 1
             s.mark_slow(5, 1)
             new = await s.choose(5, None, v.meta[5][1])
-            self.assertEqual(new["account"], 1)
+            self.assertEqual(new["account"], 2)  # a slow hand pick is played last too
         run(f, [])
 
     def test_slow_hit_off_marks_only(self):
         marks = []
         v = zvod.Vod.__new__(zvod.Vod)
+        v.health = {}
 
         async def slowed(*a):
             raise AssertionError("no move")
@@ -292,10 +309,27 @@ if __name__ == "__main__":
 
 
 class NoSwitchDefault(unittest.TestCase):
-    """1.3.2.5: default (VOD_SLOW_SWITCH unset): a slow source is logged, never moved mid-play."""
+    """VOD_SLOW_SWITCH=0: a slow source is logged, never moved mid-play."""
 
-    def test_default_off(self):
-        self.assertFalse(_SW)
+    def test_default_on(self):
+        self.assertTrue(_SW)
+
+    def test_report_only_when_nothing_moved(self):
+        v = zvod.Vod.__new__(zvod.Vod)
+        v.health = {}
+        said = []
+        v._report_slow = lambda mid, src: said.append(mid)
+
+        class S:
+            account = 1
+
+        for moved in (True, False):
+            async def slowed(*a, moved=moved):
+                return moved
+
+            v.slowed = slowed
+            asyncio.run(v._slow_go(5 if moved else 6, S(), "t", True))
+        self.assertEqual(said, [6])
 
     def test_slow_hit_stays(self):
         called = []
@@ -309,6 +343,7 @@ class NoSwitchDefault(unittest.TestCase):
             account = 1
 
         v = zvod.Vod.__new__(zvod.Vod)
+        v.health = {}
         v.slowed, v.slow_mark = slowed, None
         src = S()
         zvod.SLOW_SWITCH = False

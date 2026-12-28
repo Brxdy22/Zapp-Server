@@ -118,7 +118,7 @@ class Hooks(unittest.TestCase):
 
         asyncio.run(go())
 
-    def test_picked_busy_no_fallback(self):
+    def test_picked_busy_falls_back_then_busy(self):
         async def go():
             v, s, tmp, conn = setup()
             tried = []
@@ -135,8 +135,8 @@ class Hooks(unittest.TestCase):
                 await s.set_pick(5, 2)
                 with self.assertRaises(SourceBusy) as cm:
                     await v.info(5)
-                self.assertEqual(cm.exception.account, 2)
-                self.assertEqual(tried, [2])  # never moved to source 1 behind the user's back
+                self.assertEqual(cm.exception.account, 1)
+                self.assertEqual(tried, [2, 1])  # the other source is tried, then "busy"
             finally:
                 await v.close()
                 conn.close()

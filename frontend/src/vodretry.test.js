@@ -186,12 +186,12 @@ test('dev132: every source failing, round after round: the error after UP_ROUNDS
   assert.equal(r.next('net').act, 'retry');
 });
 
-test('dev132 VodPlayer: a failed hand pick shows its own error (no srcFail, no loop); nosrc error text', () => {
+test('1.3.3.3-dev3 VodPlayer: a failed hand pick falls back like Auto, with a notice; nosrc error text', () => {
   const v = src('./VodPlayer.svelte');
-  assert.match(v, /pk = await pickedFail\(\);/);
-  assert.match(v, /if \(!pk && \(await srcFail\(\)\)\) return rt\.moved\(\);/);
-  assert.match(v, /error = pk \? tt\('vod\.err\.pick', \{ name: pk \}\)/);
+  assert.doesNotMatch(v, /pickedFail|tryAnother|st\.pick/);
+  assert.match(v, /if \(await srcFail\(\)\) return rt\.moved\(\);/);
+  assert.match(v, /d\.fellBack\) showNote\(tt\('providers\.failedNext'/);
   assert.match(v, /d\.nosrc \? tt\('vod\.err\.nosrc'\)/);
   const en = JSON.parse(src('./locales/en.json'));
-  assert.ok(en.vod.err.nosrc && en.vod.err.pick.includes('{name}'));
+  assert.ok(en.vod.err.nosrc && en.providers.failedNext.includes('{name}'));
 });

@@ -11,6 +11,16 @@ from zapp.vod import UpstreamDown, down_wait
 
 from test_vodmulti import setup
 
+_N = zvod.OPEN_RETRIES
+
+
+def setUpModule():  # the hold ladder itself; the retry before it: test_openretry133
+    zvod.OPEN_RETRIES = 0
+
+
+def tearDownModule():
+    zvod.OPEN_RETRIES = _N
+
 
 class R:
     def __init__(self, status):

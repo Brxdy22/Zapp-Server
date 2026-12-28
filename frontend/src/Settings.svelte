@@ -496,6 +496,7 @@
       <div class="cols">
       <!-- dev139: "Report a problem" queue (admins, web only; lazy chunk, its fix pickers lazy inside it) -->
       {#if shows(who, 'reports') && !TV}{#await lazy(import('./Reports.svelte'), 'report') then M}<M.default />{/await}{/if}
+      {#if shows(who, 'health') && !TV}{#await lazy(import('./AccountHealth.svelte'), 'health') then M}<M.default />{/await}{/if}
       {#if shows(who, 'dsync')}
         <section>
           <h2>{t('settings.dsync.title')}</h2>

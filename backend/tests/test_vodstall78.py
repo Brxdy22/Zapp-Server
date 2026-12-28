@@ -108,11 +108,13 @@ class Stall(unittest.TestCase):
         run(f, [])
 
     def test_reopen_5xx_ends_and_holds(self):
+        d, zvod.OPEN_RETRY_S = zvod.OPEN_RETRY_S, 0
+        self.addCleanup(setattr, zvod, "OPEN_RETRY_S", d)
         async def f(v, opens):
             st, h, body = await v.proxy(5, "bytes=0-", True, "web")
             self.assertEqual(await drain(body), b"x")
             self.assertIsNotNone(v.held(5))
-        run(f, [R([b"x"], hang=True), R(status=500)])
+        run(f, [R([b"x"], hang=True), R(status=500), R(status=500), R(status=500)])
 
     def test_newer_request_wins_no_reopen(self):
         async def f(v, opens):

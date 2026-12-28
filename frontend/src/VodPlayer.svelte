@@ -79,7 +79,6 @@
   let mode = $state('auto'); // requested
   let used = $state(''); // mode actually playing
   let status = $state(tt('vod.probing'));
-  let alt = $state(null); // dev149: {account, name} another source offered after a picked one failed (asks, never switches alone)
   let error = $state(''); // plain-language message (translated when it happens)
   let errDetail = $state(''); // technical detail, small print under it
   let paused = $state(true);
@@ -398,7 +397,8 @@
         lastRep = performance.now();
         if (ep && d.series) setLastEp(d.series, id, false);
         srcOn = !rec; // a recording has no provider sources
-        if (want) {
+        if (d.fellBack) showNote(tt('providers.failedNext', { name: d.fellBack }));
+        else if (want) {
           if (d.acct != null && d.acct !== want.account) showNote(tt('providers.notUsed', { name: want.name || `#${want.account}` }));
           want = null;
         }
@@ -585,26 +585,22 @@
       const sm = (sm0 ??= await import('./sources.js'));
       const st = await sm.cached(base, true).catch(() => null);
       if (my !== token) return;
-      if (st && st.pick == null && st.current != null && st.current !== info.acct) return srcMoved();
+      if (st && st.current != null && st.current !== info.acct) return srcMoved();
     }
     let d = rt.next(kind, opt);
-    let pk = '';
     if (d.act === 'source') {
       status = tt('vod.retrying');
       buffering = false;
-      pk = await pickedFail(); // dev132: a hand pick is never left silently: its own error
+      if (await srcFail()) return rt.moved(); // the server marked it, the next source plays (reSource)
       if (my !== token) return;
-      if (!pk && (await srcFail())) return rt.moved(); // the server marked it, the next source plays (reSource)
-      if (my !== token) return;
-      if (!pk) d = rt.next('nosrc', opt);
+      d = rt.next('nosrc', opt);
     }
-    if (!pk && d.act === 'retry') return later(d.delay);
-    if (!pk && d.act === 'round') return round(d.delay, d.n);
+    if (d.act === 'retry') return later(d.delay);
+    if (d.act === 'round') return round(d.delay, d.n);
     retrying = false; // hard error: say it at once, no loop
-    alt = pk ? otherSrc() : null;
     status = '';
     buffering = false;
-    error = pk ? tt('vod.err.pick', { name: pk }) : d.up ? tt('vod.err.provider', { status: d.up }) : d.nosrc ? tt('vod.err.nosrc') : msg || tt('vod.err.generic');
+    error = d.up ? tt('vod.err.provider', { status: d.up }) : d.nosrc ? tt('vod.err.nosrc') : msg || tt('vod.err.generic');
     errDetail = detail;
   }
   // JSON body of a failed hls.js load (its XHR; segments load as arraybuffer, where responseText throws)
@@ -796,14 +792,11 @@
     reSource();
   }
   // The playing source failed upstream: the server skips it and picks the next one (if any)
-  // Source busy (server 503 reason busy: provider connection limit): a hand-picked source waits a little and
-  // tries again (no silent move to another one); Auto / Settings order moves on first. Never an error: the loop.
+  // Source busy (server 503 reason busy: provider connection limit): move on (a hand pick too, with a note),
+  // else try again. Never an error: the loop.
   let sm0 = null; // sources.js once loaded (names for messages)
   async function onBusy() {
     if (rec) return fail('busy');
-    const sm = (sm0 = await import('./sources.js'));
-    const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
-    if (st?.pick != null) return fail('busy'); // hand-picked: a little later, then the loop
     if (!(await srcFail())) fail('busy'); // no other source to try: later, then the loop
   }
   // Which source really plays (Dispatcharr's own fallback or a plugin can move a pick): asked once a start
@@ -820,27 +813,6 @@
     showNote(tt('providers.actual', { name: sm.nameOf(base, st.actual) || `#${st.actual}` }));
   }
 
-  // dev132: the source that failed is the hand-picked one: its name (the error says so, no move); '' otherwise
-  async function pickedFail() {
-    if (rec || switching) return '';
-    const sm = (sm0 ??= await import('./sources.js'));
-    const st = sm.peek(base) || (await sm.cached(base).catch(() => null));
-    if (st?.pick == null || (info?.acct != null && info.acct !== st.pick)) return '';
-    return sm.nameOf(base, st.pick) || `#${st.pick}`;
-  }
-  // dev149: first other source not marked failed (names cached by pickedFail); null = none
-  function otherSrc() {
-    const st = sm0?.peek(base);
-    const s = st?.sources?.find((x) => x.account !== st.pick && !x.failed);
-    return s ? { account: s.account, name: s.name || `#${s.account}` } : null;
-  }
-  async function tryAlt() {
-    const a = alt;
-    alt = null;
-    if (!a) return;
-    await sm0.pick(base, a.account).catch(() => null);
-    retry();
-  }
   // true: handled (switching, or a stale report); false: no other source to try
   async function srcFail() {
     if (switching) return true;
@@ -1307,7 +1279,6 @@
         {#if errDetail && full}<small class="detail">{errDetail}</small>{/if}
         <div>
           <button class="primary" onclick={retry}>{tt('player.retry')}</button>
-          {#if alt}<button onclick={tryAlt}>{tt('vod.tryAnother', { name: alt.name })}</button>{/if}
           {#if full && !info?.live && !(rec && !info)}
             <!-- a recording refused at /info (no file, failed, kids) has no mode to try -->
             {#each ['remux', 'transcode'] as m}
