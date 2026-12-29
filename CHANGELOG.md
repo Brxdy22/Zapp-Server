@@ -2,7 +2,7 @@
 
 Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-AndroidTV repository.
 
-## 1.3.3.4 (unreleased)
+## 1.3.3.4 (2026-12-29)
 
 ### Improvements
 - VOD disk cache: a movie or episode is deleted from the cache once it is watched and playback has stopped. A download goes only when the profile that saved it has watched it, and nothing goes while another profile is part way through it.
@@ -10,6 +10,8 @@ Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-Androi
 
 ### Fixes
 - Movies and series moved between categories on Dispatcharr (for example re-sorted by a plugin after a refresh) are picked up without a manual rebuild.
+### Notes and limits
+- Rolling back to 1.3.3.3 or older: that version cannot see the per-title cache folders, so the download list is lost there.
 
 ## 1.3.3.3 (2026-12-28)
 
