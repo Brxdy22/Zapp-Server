@@ -74,6 +74,27 @@ class Base(unittest.TestCase):
         asyncio.run((w or self.w).acct_part())
 
 
+class Moved(Base):
+    """A category-only change (same count, same newest id): rebuild once it is seen twice."""
+
+    def test_rebuild_after_two_equal_looks(self):
+        seen = []
+        c = self.cats["movie"]
+
+        async def cats_moved():
+            return dict(seen)
+        c.cats_moved = cats_moved
+        self.vod()
+        self.assertEqual(c.builds, 0)
+        seen[:] = [("|EN| X", 3)]
+        self.assertEqual(self.vod(), [])
+        self.assertEqual(self.w.slow["pending"], ["movie"])
+        seen[:] = [("|EN| X", 0)]  # still being re-sorted
+        self.assertEqual(self.vod(), [])
+        self.assertEqual(self.vod(), ["movie"])
+        self.assertEqual((c.builds, self.w.slow["pending"]), (1, []))
+
+
 class Signals(unittest.TestCase):
     def test_acct_sig_ignores_viewers_and_messages(self):
         a, busy = acct_sig([acct()])

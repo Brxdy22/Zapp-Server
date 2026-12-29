@@ -121,6 +121,7 @@ FILL_BATCH = 40
 FILL_RETRY = 86400  # failed (non-404) ids retried after a day
 FEW_VOTES = 25  # TMDB votes below this: sorted after real ratings
 OVERLAP_POOL = 2000  # most popular titles scored for the genre-overlap fallback
+CAT_PROBE = 6  # categories recounted per dwatch VOD probe (cats_moved)
 GEN_EVERY = 300  # during the fill, cached bodies (lists, shelves, search) are dropped at most this often
 BODIES_MAX = 400  # grid list bodies kept (LRU)
 ROW_N = 20  # dev111 smart home row: cards per row (grid page 1, first ROW_N)
@@ -268,6 +269,7 @@ class Catalog:
         self.qual = None  # quality.Quality (set by main): probe badges on cards (qs), a dict lookup per card
         self.build_task = None
         self.build_fail = 0.0
+        self.cat_at = 0  # cats_moved: where the next batch starts
         self.fill_task = None
         self.fill_fail = 0.0  # TMDB unreachable: next fill run after 10 min
         self.fill_state = {"running": False, "rate": 0.0, "started": None, "fetched": 0}
@@ -382,6 +384,32 @@ class Catalog:
             out.append((int(c["id"]), c["name"].strip(), 1 if not accts or any(a.get("enabled") for a in accts) else 0))
         return out
 
+    async def cats_moved(self) -> dict:
+        """{category: titles now} of the categories whose size differs from what the last build indexed ({}: none
+        seen). Titles moved between categories (a plugin re-sorting them after an account refresh, maybe after the
+        build) change neither the title count nor the newest id, so dwatch also recounts CAT_PROBE categories per
+        probe, in turn (one tiny GET each). The batch stays until it matches or a build replaces the counts, so
+        dwatch can see the same answer twice before it rebuilds."""
+        if self.build_task is not None and not self.build_task.done():
+            return {}
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (self.k.built + ":cats",)).fetchone()
+        had = json.loads(row[0]) if row else {}
+        names = sorted(had)
+        if not names:
+            return {}
+        at = self.cat_at % len(names)
+        out = {}
+        for name in (names[at:] + names[:at])[:CAT_PROBE]:
+            r = await self.dc.get(self.k.path, params={"category": f"{name}|{self.k.ctype}", "page": 1, "page_size": 1})
+            if r.status_code != 200:
+                continue
+            n = int((await ajson(r) or {}).get("count") or 0)
+            if n != had[name]:
+                out[name] = n
+        if not out:
+            self.cat_at = at + CAT_PROBE
+        return out
+
     async def _build(self):
         """Pages Dispatcharr's list (DB only) per VOD category, 4 pages at a
         time; a plain list paging only when that misses titles."""
@@ -470,9 +498,11 @@ class Catalog:
 
             total = int((await fetch(1, size=1)).get("count") or 0)
             cats = await self._dcats() if total else None
+            sizes = {}  # category -> titles as indexed (cats_moved)
             if cats:
                 q = lambda name: {"category": f"{name}|{k.ctype}"}  # noqa: E731
                 firsts = await run([(1, q(name), cid) for cid, name, _ in cats])
+                sizes = {name: cnt for (_, name, _), cnt in zip(cats, firsts) if cnt}
                 rest = [(p, q(name), cid) for (cid, name, _), cnt in zip(cats, firsts)
                         for p in range(2, -(-cnt // 100) + 1)]
                 await run(rest)
@@ -485,7 +515,7 @@ class Catalog:
                 order = (sorted(cats, key=lambda c: (c[1].casefold() == "uncategorized", c[1].casefold(), c[0]))
                          if cats else None)
                 built = time.time()
-                await wr(self._finish, stamp, order, built)
+                await wr(self._finish, stamp, order, built, sizes)
                 self.built_at = built
                 self._bump(True)
                 self.recat = False
@@ -525,7 +555,7 @@ class Catalog:
         c.execute(f"PRAGMA busy_timeout = {dbm.STATS_BUSY_MS}")
         return c
 
-    def _finish(self, c, stamp, order, built):
+    def _finish(self, c, stamp, order, built, sizes=None):
         """The build's last transaction: stale rows / categories / links out, TMDB data applied, built stamp."""
         k = self.k
         try:
@@ -535,6 +565,8 @@ class Catalog:
                 c.executemany(f"INSERT INTO {k.cats} (id, name, enabled, ord) VALUES (?,?,?,?)",
                               [(x[0], x[1], x[2], i) for i, x in enumerate(order)])
                 c.execute(f"DELETE FROM {k.link} WHERE seen < ?", (stamp,))
+                c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                          (k.built + ":cats", json.dumps(sizes or {})))
             c.execute(self.apply)
             c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (k.built, str(built)))
             c.commit()

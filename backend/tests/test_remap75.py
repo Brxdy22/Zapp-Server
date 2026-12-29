@@ -350,6 +350,44 @@ class Build(unittest.IsolatedAsyncioTestCase):
                 conn.close()
 
 
+class CatsDc:
+    """Titles per category, movable between them (a plugin re-sorting after a refresh)."""
+    def __init__(self, where):
+        self.where = where  # movie id -> category name
+
+    async def get(self, path, params=None, **kw):
+        names = ["Netflix", "|EN| CLASSIC"]
+        if "categories" in path:
+            body = [{"id": i + 1, "name": n, "category_type": "movie", "m3u_accounts": []} for i, n in enumerate(names)]
+        else:
+            want = (params.get("category") or "").rsplit("|", 1)[0]
+            ids = [m for m, c in self.where.items() if not want or c == want]
+            size, page = params.get("page_size", 100), params.get("page", 1)
+            body = {"count": len(ids), "results": [{"id": m, "name": f"M{m}"} for m in ids[(page - 1) * size:page * size]]}
+        return SimpleNamespace(status_code=200, json=lambda: body)
+
+
+class CategoryMove(unittest.IsolatedAsyncioTestCase):
+    async def test_moved_titles_are_seen_and_the_rebuild_clears_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            conn = db.connect(Path(d))
+            try:
+                dc = CatsDc({1: "|EN| CLASSIC", 2: "|EN| CLASSIC", 3: "Netflix"})  # indexed before the re-sort
+                cat = Catalog(dc, conn, SimpleNamespace(on=False), kind="movie")
+                await cat.close()
+                self.assertEqual(await cat.cats_moved(), {})  # nothing built yet
+                await cat._build()
+                self.assertEqual(await cat.cats_moved(), {})
+                dc.where = {1: "Netflix", 2: "Netflix", 3: "Netflix"}  # same count, same newest id
+                self.assertEqual(await cat.cats_moved(), {"Netflix": 3, "|EN| CLASSIC": 0})
+                await cat._build()
+                self.assertEqual(await cat.cats_moved(), {})
+                self.assertEqual(rows(conn, "SELECT c.name, count(*) FROM movie_cats l JOIN categories c "
+                                            "ON c.id = l.cat GROUP BY 1"), [("Netflix", 3)])
+            finally:
+                conn.close()
+
+
 class Migration(unittest.TestCase):
     def test_v9_to_v10(self):
         with tempfile.TemporaryDirectory() as d:

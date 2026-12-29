@@ -15,6 +15,8 @@ Part registry (PARTS): name -> how often it looks, what its signal is, what a ch
           is Dispatcharr's count query, ~0.2-0.35 s each). Armed (account change): every VOD_SETTLE s until the
           accounts are not busy and two probes in a row match (settled), then the changed kind is rebuilt
           (catalog.reindex). Unarmed: every VOD_EVERY s while Zapp is in use.
+          Titles only moved between categories leave (count, newest id) alone: each probe also recounts a few
+          categories (catalog.cats_moved); the same difference twice rebuilds that kind.
 The first slow check waits START_DELAY s after start (the catalog's own start delay): no extra startup fetch.
 acct / vod keep their last applied signal in meta (SIG + part), so the first check after a restart or after idle
 compares with it and catches changes made while Zapp was down or idle. Fast parts: the first check after start
@@ -134,6 +136,7 @@ class DWatch:
         self.due = {"acct": time.monotonic() + START_DELAY, "vod": time.monotonic() + START_DELAY}
         self.armed = 0.0  # monotonic time the VOD probe was armed (0 = not armed)
         self.prev = None  # last VOD probe {kind: [count, newest id]}
+        self.moved = {}  # kind -> category sizes that differed at the last probe
         self.acct_busy = False
         self.slow = {"acct": 0.0, "vod": 0.0, "ms": 0, "pending": [], "error": ""}  # status (checked at, probe ms)
         self.sfails = 0
@@ -357,6 +360,21 @@ class DWatch:
         settled = self.prev == cur and not self.acct_busy
         self.prev = cur
         started = []
+        for k in cur:
+            look = getattr(self.catalogs[k], "cats_moved", None)
+            if look is None or k in diff:  # a new title / count change rebuilds anyway
+                self.moved.pop(k, None)
+                continue
+            moved = await look()
+            if not moved:
+                self.moved.pop(k, None)
+            elif moved == self.moved.get(k) and not self.acct_busy and self.catalogs[k].reindex():
+                del self.moved[k]
+                started.append(k)
+                self._mark(k, True)
+                log.info("[DWATCH] VOD categories changed: rebuilding %s", k)
+            else:
+                self.moved[k] = moved
         if diff and settled:
             for k in diff:
                 if self.catalogs[k].reindex():
@@ -367,6 +385,7 @@ class DWatch:
             log.info("[DWATCH] VOD changed: rebuilding %s (probe %d ms)", ",".join(started) or "-", self.slow["ms"])
         if st != self.stored["vod"]:
             self._save_sig("vod", st)
+        diff += [k for k in self.moved if k not in diff]  # seen once: look again soon
         self.slow["pending"] = diff
         if self.armed and settled and not diff and now - self.armed >= ARM_HOLD:
             self.armed = 0.0

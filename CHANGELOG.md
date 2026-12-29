@@ -8,6 +8,9 @@ Docker images: `brxdy22/zapp:<version>`. TV app releases live in the Zapp-Androi
 - VOD disk cache: a movie or episode is deleted from the cache once it is watched and playback has stopped. A download goes only when the profile that saved it has watched it, and nothing goes while another profile is part way through it.
 - VOD disk cache: each title's files sit in their own folder named after it (title and year, or show and SxxExx). Existing files are moved on start.
 
+### Fixes
+- Movies and series moved between categories on Dispatcharr (for example re-sorted by a plugin after a refresh) are picked up without a manual rebuild.
+
 ## 1.3.3.3 (2026-12-28)
 
 ### Features
