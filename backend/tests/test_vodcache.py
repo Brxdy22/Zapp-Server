@@ -123,15 +123,15 @@ class Folders(unittest.TestCase):
         self.assertEqual(vc.folder_name("", "e7"), "e7")
         long = vc.folder_name("\u00e9" * 400, 123)
         self.assertLessEqual(len(long.encode()), vc.NAME_MAX + 6)
-        self.assertEqual(vc.title_of({"name": "Dune", "year": 2021}), "Dune (2021)")
-        self.assertEqual(vc.title_of({"name": "Dune (2021)", "year": 2021}), "Dune (2021)")
+        self.assertEqual(vc.title_of({"name": "Movie Title", "year": 2021}), "Movie Title (2021)")
+        self.assertEqual(vc.title_of({"name": "Movie Title (2021)", "year": 2021}), "Movie Title (2021)")
         self.assertEqual(vc.title_of({"name": "x", "folder": "Show S01E02"}), "Show S01E02")
 
     def test_same_title_apart_and_folders_go(self):
         s = vc.Store(Path(self.tmp.name), 10**6, 0, 3)
-        a = s.open(1, "a", 100, mid=1, title="Dune (2021)")
-        b = s.open(1, "b", 100, mid=2, title="Dune (2021)")
-        c = s.open(2, "c", 100, mid=1, title="Dune (2021)")  # another account, same title
+        a = s.open(1, "a", 100, mid=1, title="Movie Title (2021)")
+        b = s.open(1, "b", 100, mid=2, title="Movie Title (2021)")
+        c = s.open(2, "c", 100, mid=1, title="Movie Title (2021)")  # another account, same title
         self.assertNotEqual(a.path.parent, b.path.parent)
         self.assertEqual(a.path.parent, c.path.parent)
         s.drop(a)
@@ -140,7 +140,7 @@ class Folders(unittest.TestCase):
         self.assertFalse(c.path.parent.exists())
         s.clear()
         self.assertEqual(list(s.root.iterdir()), [])
-        b = s.open(1, "b", 100, mid=2, title="Dune (2021)")
+        b = s.open(1, "b", 100, mid=2, title="Movie Title (2021)")
         b.used -= 4 * 86400
         s.sweep()
         self.assertEqual(list(s.root.iterdir()), [])
