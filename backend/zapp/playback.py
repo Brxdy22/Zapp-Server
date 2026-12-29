@@ -533,6 +533,19 @@ class Playback:
             rows = [r for r in rows if tomb.get((r[0], r[1]), -1) < r[6]]
         return rows
 
+    def states(self, kind, item) -> dict:
+        """{profile id: (watched, in progress, updated)} of one title, every profile that has a row for it. Same
+        rules as the card marks: watched = finished or at RES_MAX. For the VOD cache. Worker thread."""
+        cond = "kind = ? AND item = ?"
+        out = {}
+        with self.st.dblock:
+            pids = {r[0] for r in self._q(f"SELECT profile_id FROM resume WHERE {cond}", kind, item)} | {DEFAULT}
+            for pid in pids:
+                for r in self._merged(pid, cond, kind, item):
+                    done = bool(r[7] or (r[5] and r[4] / r[5] >= RES_MAX))
+                    out[pid] = (done, in_progress(r), r[6] or 0)
+        return out
+
     def _tomb(self, pid=DEFAULT):
         """{(kind, item): hidden at} History tombstones of profile pid (history.py; stats.dblock held)."""
         return {(k, i): at for k, i, at in self._q("SELECT kind, item, at FROM history_hidden WHERE profile_id = ?", pid)}

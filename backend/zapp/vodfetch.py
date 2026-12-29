@@ -12,7 +12,7 @@ import time
 import httpx
 
 from . import vod as zvod
-from .vodcache import gap_from
+from .vodcache import gap_from, title_of
 
 log = logging.getLogger("zapp.vodfetch")
 
@@ -451,7 +451,7 @@ class VodCache:
             if old.total == total:
                 return None
             old.fetcher.task.cancel()
-        e = self.store.open(k[0], k[1], total, src.ext, mid)
+        e = self.store.open(k[0], k[1], total, src.ext, mid, title=title_of(vod.meta.get(mid, ({},))[0]))
         if e is None:
             log.info("%s: no room in the VOD cache, playing without it", src.name)
             return None

@@ -2519,6 +2519,8 @@ async def lifespan(app):
                              (300, 169), 75)
     app.state.stats = Stats(app.state, cfg.data_dir, cfg.live_tmp.parent)
     app.state.playback = Playback(app.state.stats)
+    if downloads is not None:
+        downloads.playback = app.state.playback  # watched titles leave the VOD cache
     app.state.history = History(app.state.playback)
     app.state.shelves = Shelves(app.state)
     app.state.colls = app.state.tmdb.colls = Colls(app.state)

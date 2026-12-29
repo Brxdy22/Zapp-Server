@@ -170,7 +170,7 @@ All settings come from environment variables. Keep secrets (`DISPATCHARR_PASS`, 
 | `VOD_CACHE` | `0` (off) | `1` turns on the VOD disk cache: read-ahead for the watched title, plus Download for later. Files go to `DATA_DIR/vod-cache`. |
 | `VOD_CACHE_GB` | `60` | Size cap of the cache. |
 | `VOD_CACHE_FREE_GB` | `50` | Free disk space the cache always leaves. |
-| `VOD_CACHE_DAYS` | `3` | Retention of cached files and downloads, in days. |
+| `VOD_CACHE_DAYS` | `3` | Retention of cached files and downloads, in days. A watched title leaves sooner, once playback stops. |
 | `VOD_SLOW_SWITCH` | `1` | `0` stops a slow movie or episode from moving to another source mid-play. |
 | `VOD_DEBUG` | `0` | `1` logs every upstream open of a movie. |
 | `DVR_DIR` | `/data/recordings` | If this folder is visible inside the container, the disk guard measures it. Otherwise it measures `DATA_DIR`. Zapp itself reads recordings only through the Dispatcharr API. |

@@ -3,20 +3,31 @@
 One download at a time, lowest priority: any new play or live start stops it at once (preempt), and it starts
 again only when the account has room. Pinned files: deleted after the retention days or by hand. A download is a
 Fetcher(bg=True) on a Source of its own, so its refusals never reach the playback bookkeeping or AutoSwitch.
-Jobs are kept in <cache>/jobs.json and survive a restart."""
+Jobs are kept in <cache>/jobs.json and survive a restart.
+
+Delete on watched (drop_watched, every tick, read-ahead files too): a cached title goes once it is watched and
+nobody holds it. Server side only, so web and TV behave the same, however the session ended (release, idle reap)
+and however it was marked (played to RES_MAX, or by hand).
+- Held = a session, ffmpeg job or setup of the title, or a reader / fetcher on the file. Never dropped then.
+- Read-ahead file: some profile watched it after the file was made (older marks do not count: a rewatch that
+  fails or stops early keeps it).
+- Download for later: only a finished one, and every profile that saved it has watched it since it saved it.
+- Either: kept while any profile has the title in progress."""
 import asyncio
 import json
 import logging
 import time
 
 from . import dvrslots, vod as zvod
-from .vodcache import gap_from, write_json
+from .profiles import DEFAULT
+from .vodcache import gap_from, title_of, write_json
 from .vodfetch import Fetcher, key_of, total_of
 
 log = logging.getLogger("zapp.vodjobs")
 
 TICK = 5
 RECHECK = 30  # s between "may it still run" looks
+NAME_AGAIN = 600  # s before the name of an unnamed cache folder is asked for again
 HOLD_OFF = 30  # s after a preempt before anything starts again
 LADDER = (60, 300, 900, 3600)  # s before the next try; after the last one: failed (retry button)
 SWITCH_AT = 2  # failures in a row before another source is tried
@@ -39,6 +50,9 @@ class Downloads:
         self.swept = 0.0
         self.task = None
         self.tear = None  # the teardown under way: finishes even if its caller is cancelled
+        self.playback = None  # playback.Playback (set by main): who watched what
+        self.seen_state = None  # (progress generation, idle files) of the last look: unchanged = nothing new
+        self.named: dict = {}  # entry key -> not before (name_folders)
         try:
             for j in json.loads(self.path.read_text()):
                 if j["state"] == "downloading":
@@ -72,6 +86,10 @@ class Downloads:
             job = self.jobs[str(mid)] = {"mid": mid, "kind": kind, "id": i, "name": name, "sid": sid, "pid": pid,
                                          "added": time.time(), "state": "queued"}
         elif job["state"] != "failed":
+            savers = self._savers(job)
+            if str(pid) not in savers:  # another profile saves it too: it must watch it before it goes
+                job["savers"] = {**savers, str(pid): time.time()}
+                self.save()
             return job
         job.update(state="queued", tries=0, next=0, error="", avoid=[])
         e = self.store.complete_for(mid)
@@ -114,6 +132,75 @@ class Downloads:
                 o["error"] = job["error"]
             out.append(o)
         return out
+
+    # ---------- delete on watched ----------
+    @staticmethod
+    def _savers(job) -> dict:
+        """{str(profile id): when it saved the title}."""
+        return job.get("savers") or {str(job.get("pid") or DEFAULT): job["added"]}
+
+    def _held(self, e) -> bool:
+        vod, mid = self.vod, e.mid
+        return bool(e.refs or e.fetcher is not None or vod._keys(mid)
+                    or any(k == mid or (isinstance(k, tuple) and k[0] == mid) for k in vod.opening))
+
+    def _may_go(self, e) -> bool:
+        job = self.jobs.get(str(e.mid))
+        if job is not None and job["state"] != "ready":
+            return False  # queued, downloading or failed: the download is still wanted
+        if job is None and e.pinned:
+            return False  # a download whose record is lost: the saver is unknown
+        ep = isinstance(e.mid, str) and e.mid.startswith("e")
+        states = self.playback.states("episode" if ep else "movie", int(str(e.mid).lstrip("e")))
+        if any(busy for _, busy, _ in states.values()):
+            return False
+        if job is None:
+            return any(done and at > e.born for done, _, at in states.values())
+        for pid, saved in self._savers(job).items():
+            done, _, at = states.get(int(pid), (False, False, 0))
+            if not done or at <= saved:
+                return False
+        return True
+
+    async def drop_watched(self):
+        if self.playback is None:
+            return
+        idle = [e for e in self.store.entries.values() if e.mid is not None and not self._held(e)
+                and self.jobs.get(str(e.mid), {}).get("state", "ready") == "ready"]
+        state = (self.playback.gen, frozenset(e.key for e in idle))
+        if state == self.seen_state:
+            return
+        for e in idle:
+            gen = self.playback.gen
+            go = await asyncio.to_thread(self._may_go, e)
+            # the await: a player may have opened it, or a report / unmark come in (next tick looks again)
+            if not go or gen != self.playback.gen or e.dead or self._held(e):
+                continue
+            log.info("cache: %s watched, removed", e.mid)
+            self.store.drop(e)
+            self.vod.meta.pop(e.mid, None)  # the next play picks its source again
+            job = self.jobs.get(str(e.mid))
+            if job is not None and self._entry(job) is None:
+                del self.jobs[str(e.mid)]
+                self.save()
+        self.seen_state = state
+
+    # ---------- folder names ----------
+    async def name_folders(self):
+        """Give folders still named by id their title (files from the flat layout, or named while the metadata
+        was unknown). Metadata only: no source is picked and nothing is opened at a provider."""
+        for e in list(self.store.entries.values()):
+            if e.title or e.mid is None or time.monotonic() < self.named.get(e.key, 0):
+                continue
+            self.named[e.key] = time.monotonic() + NAME_AGAIN
+            try:
+                if isinstance(e.mid, str):
+                    m = (await self.vod.episodes(int(e.mid[1:])))[0]
+                else:
+                    m = await self.vod.dc.get_json(f"/api/vod/movies/{e.mid}/")
+                self.store.name(e, title_of(m))
+            except Exception as ex:
+                log.debug("cache folder not named: %s", type(ex).__name__)
 
     # ---------- priority ----------
     async def preempt(self, why: str):
@@ -194,6 +281,8 @@ class Downloads:
             self.save()
 
     async def tick(self):
+        await self.name_folders()
+        await self.drop_watched()
         now = time.monotonic()
         if now - self.swept > 600 or not self.swept:
             self.swept = now
@@ -251,7 +340,7 @@ class Downloads:
                                  else "this source cannot be downloaded")
                     return False
                 k = key_of(rel, mid)
-                e = self.store.open(k[0], k[1], total, src.ext, mid, pinned=True)
+                e = self.store.open(k[0], k[1], total, src.ext, mid, pinned=True, title=title_of(m))
             elif not self.store.make_room(e.total, e.total - e.present(), e):
                 e = None
             if e is None:

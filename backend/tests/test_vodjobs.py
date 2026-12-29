@@ -5,7 +5,9 @@ import time
 import unittest
 
 from zapp import auth, kids, kidvod, vod as zvod, vodjobs
+from zapp.playback import Playback
 
+from test_history import FakeStats
 from test_vodfetch import DATA, SIZE, get, run, until
 
 
@@ -21,6 +23,107 @@ async def done(d, mid=5):
             return
         await asyncio.sleep(0.005)
     raise AssertionError("timeout")
+
+
+def watching(v):
+    d = queue(v)
+    d.playback = Playback(FakeStats(":memory:"))
+    return d, d.playback
+
+
+class Watched(unittest.TestCase):
+    """Delete on watched: only once watched, and only when nothing holds it."""
+
+    def test_played_title_goes_after_release_not_before(self):
+        async def f(v, up, store):
+            d, pb = watching(v)
+            await get(v, viewer="tv")
+            await until(lambda: all(not e.refs for e in store.entries.values()))
+            pb.report("movie", 5, None, 950, 1000)
+            await d.drop_watched()
+            self.assertEqual(len(store.entries), 1)  # the session is still open
+            await v.release(5, "tv")
+            await d.drop_watched()
+            self.assertEqual(store.entries, {})
+            self.assertEqual([p.name for p in store.root.iterdir() if p.name != "jobs.json"], [])
+        run(f)
+
+    def test_stopped_early_old_mark_and_other_profile_keep_it(self):
+        async def f(v, up, store):
+            d, pb = watching(v)
+            pb.mark([("movie", 5, None)], True)  # watched before this copy was made: a rewatch
+            await get(v, viewer="tv")
+            await v.release(5, "tv")
+            await until(lambda: all(not e.refs for e in store.entries.values()))
+            await d.drop_watched()
+            self.assertEqual(len(store.entries), 1)
+            pb.report("movie", 5, None, 300, 1000)  # stopped early
+            await d.drop_watched()
+            self.assertEqual(len(store.entries), 1)
+            pb.report("movie", 5, None, 300, 1000, pid=2)
+            pb.mark([("movie", 5, None)], True)
+            await d.drop_watched()
+            self.assertEqual(len(store.entries), 1)  # profile 2 is part way through
+            pb.mark([("movie", 5, None)], True, pid=2)
+            await d.drop_watched()
+            self.assertEqual(store.entries, {})
+        run(f)
+
+    def test_download_goes_when_every_saver_watched(self):
+        async def f(v, up, store):
+            d, pb = watching(v)
+            d.add(5, "movie", 5, "Movie 5", pid=2)
+            await done(d)
+            pb.mark([("movie", 5, None)], True)  # somebody else watched it
+            await d.drop_watched()
+            self.assertEqual(len(store.entries), 1)
+            d.add(5, "movie", 5, "Movie 5", pid=3)  # a second profile saves it too
+            pb.mark([("movie", 5, None)], True, pid=2)
+            await d.drop_watched()
+            self.assertEqual(len(store.entries), 1)
+            pb.mark([("movie", 5, None)], True, pid=3)
+            await d.tick()
+            self.assertEqual((store.entries, d.items()), ({}, []))
+        run(f)
+
+    def test_unfinished_download_is_kept(self):
+        async def f(v, up, store):
+            up.delay = 0.02
+            d, pb = watching(v)
+            d.add(5, "movie", 5, "Movie 5", pid=1)
+            await d.tick()
+            await until(lambda: d.run is not None and d.run.got > 100)
+            await d.preempt("test")
+            pb.mark([("movie", 5, None)], True)
+            await d.drop_watched()
+            self.assertEqual((len(store.entries), d.jobs["5"]["state"]), (1, "queued"))
+        run(f)
+
+    def test_folders_are_named_after_the_title(self):
+        async def f(v, up, store):
+            d = queue(v)
+            d.add(5, "movie", 5, "Movie 5", pid=1)
+            await done(d)
+            e = next(iter(store.entries.values()))
+            self.assertEqual(e.path.parent.name, "Movie 5 [5]")
+            store.name(e, "")  # no title: stays
+            old = store.open(1, "s", SIZE, mid=6)  # cached while its name was unknown
+            self.assertEqual(old.path.parent.name, "6")
+            await d.name_folders()
+            self.assertEqual(old.path.parent.name, "Movie 6 [6]")
+            self.assertFalse((store.root / "6").exists())
+            self.assertEqual((await get(v))[2], DATA)
+        run(f)
+
+    def test_episode(self):
+        async def f(v, up, store):
+            d, pb = watching(v)
+            e = store.open(1, "s", SIZE, mid="e7")
+            d.playback.mark([("episode", 7, 9)], True)
+            e.born -= 1
+            await d.drop_watched()
+            self.assertEqual(store.entries, {})
+        run(f)
 
 
 class Queue(unittest.TestCase):

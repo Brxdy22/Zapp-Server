@@ -111,5 +111,60 @@ class Files(unittest.TestCase):
             self.assertEqual(vc.from_env(Path(self.tmp.name)).cap, 2 * vc.GB)
 
 
+class Folders(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_names(self):
+        self.assertEqual(vc.folder_name("A/B\\C\n\x00D", 5), "A B C D [5]")
+        self.assertEqual(vc.folder_name("..", 5), "5")
+        self.assertEqual(vc.folder_name("../..", "e7"), "e7")
+        self.assertEqual(vc.folder_name("", "e7"), "e7")
+        long = vc.folder_name("\u00e9" * 400, 123)
+        self.assertLessEqual(len(long.encode()), vc.NAME_MAX + 6)
+        self.assertEqual(vc.title_of({"name": "Dune", "year": 2021}), "Dune (2021)")
+        self.assertEqual(vc.title_of({"name": "Dune (2021)", "year": 2021}), "Dune (2021)")
+        self.assertEqual(vc.title_of({"name": "x", "folder": "Show S01E02"}), "Show S01E02")
+
+    def test_same_title_apart_and_folders_go(self):
+        s = vc.Store(Path(self.tmp.name), 10**6, 0, 3)
+        a = s.open(1, "a", 100, mid=1, title="Dune (2021)")
+        b = s.open(1, "b", 100, mid=2, title="Dune (2021)")
+        c = s.open(2, "c", 100, mid=1, title="Dune (2021)")  # another account, same title
+        self.assertNotEqual(a.path.parent, b.path.parent)
+        self.assertEqual(a.path.parent, c.path.parent)
+        s.drop(a)
+        self.assertTrue(c.path.parent.is_dir())
+        s.drop(c)
+        self.assertFalse(c.path.parent.exists())
+        s.clear()
+        self.assertEqual(list(s.root.iterdir()), [])
+        b = s.open(1, "b", 100, mid=2, title="Dune (2021)")
+        b.used -= 4 * 86400
+        s.sweep()
+        self.assertEqual(list(s.root.iterdir()), [])
+
+    def test_flat_layout_moves_in_and_survives_restart(self):
+        root = Path(self.tmp.name)
+        s = vc.Store(root, 10**6, 0, 3)
+        e = s.open(1, "a", 100, mid=5, pinned=True)
+        e.write(0, b"abc")
+        e.save(sync=True)
+        e.close()
+        name = e.path.stem
+        for p in (e.path, e.path.with_suffix(".json")):  # as an older version left it
+            os.replace(p, root / p.name)
+        e.path.parent.rmdir()
+        (root / "jobs.json").write_text("[]")
+        for _ in range(2):
+            s = vc.Store(root, 10**6, 0, 3)
+            got = s.get(1, "a")
+            self.assertEqual((got.path, got.pinned, got.iv, got.read(0, 3)),
+                             (root / "5" / f"{name}.bin", True, [[0, 3]], b"abc"))
+            got.close()
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ["5", "jobs.json"])
+
+
 if __name__ == "__main__":
     unittest.main()

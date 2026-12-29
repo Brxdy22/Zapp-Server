@@ -412,7 +412,8 @@ class Shows:
         self._ep_key(e)
         title = self._title(e)
         name = f"{e['sname']} · {_label(e)}" + (f" · {title}" if title else "")
-        return ({"id": f"e{eid}", "uuid": e["uuid"], "name": name, "year": e.get("year"),
+        folder = f"{e['sname']} S{e['s'] or 0:02}E{e['n'] or 0:02}" if e["sname"] else ""  # VOD cache folder
+        return ({"id": f"e{eid}", "uuid": e["uuid"], "name": name, "folder": folder, "year": e.get("year"),
                  "duration_secs": e.get("dur"), "sid": e.get("sid")},
                 {"account": e.get("account"), "stream_id": None, "ext": e.get("ext") or "",
                  "exts": [e["ext"]] if e.get("ext") else []})
